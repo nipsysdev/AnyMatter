@@ -22,6 +22,24 @@ type ChatEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "done"; data: { text: string } };
 
+type DetectPhase = "off" | "needs_permission" | "watching";
+
+type DetectFrame = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+type DetectStatus = {
+  phase: DetectPhase;
+  detected: boolean;
+  appName: string | null;
+  bundleId: string | null;
+  kind: "apple_mail" | "outlook" | "gmail_browser" | null;
+  frame: DetectFrame | null;
+};
+
 function toError(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === "string") return e;
@@ -34,6 +52,7 @@ function toError(e: unknown): string {
 
 function App() {
   const [status, setStatus] = useState<MlxStatus | null>(null);
+  const [detect, setDetect] = useState<DetectStatus | null>(null);
   const [prompt, setPrompt] = useState("");
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
@@ -61,6 +80,33 @@ function App() {
     // Initial one-shot; ignore it if an event has already given us fresher state.
     invoke<MlxStatus>("mlx_status").then((s) => {
       if (!cancelled && !gotEvent) setStatus(s);
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
+    let gotEvent = false;
+
+    // Same StrictMode-safe pattern as the MLX effect above.
+    listen<DetectStatus>("detect://status", (e) => {
+      gotEvent = true;
+      if (!cancelled) setDetect(e.payload);
+    }).then((u) => {
+      if (cancelled) {
+        u();
+      } else {
+        unlisten = u;
+      }
+    });
+
+    invoke<DetectStatus>("detect_status").then((s) => {
+      if (!cancelled && !gotEvent) setDetect(s);
     });
 
     return () => {
@@ -109,6 +155,12 @@ function App() {
   const dotState = ready ? "ready" : failed ? "failed" : "loading";
   const dotLabel = ready ? "Ready" : failed ? "Error" : "Starting";
 
+  const detectWatching = detect?.phase === "watching";
+  const detectLabel =
+    detectWatching && detect?.detected && detect?.frame
+      ? `${detect.appName} · ${Math.round(detect.frame.x)},${Math.round(detect.frame.y)} ${Math.round(detect.frame.width)}×${Math.round(detect.frame.height)}`
+      : "No email client frontmost";
+
   return (
     <div className="popover">
       <header className="top">
@@ -118,6 +170,39 @@ function App() {
           Quit
         </button>
       </header>
+
+      {detect?.phase === "needs_permission" ? (
+        <div className="detect">
+          <span className="detect-label">Needs Accessibility permission</span>
+          <button
+            className="detect-open"
+            onClick={() =>
+              invoke("open_accessibility_settings").catch(console.error)
+            }
+          >
+            Open Settings
+          </button>
+        </div>
+      ) : detectWatching ? (
+        <div className="detect">
+          <span
+            className="dot"
+            data-state={detect?.detected ? "ready" : "loading"}
+            role="status"
+            aria-label={detect?.detected ? "Mail client detected" : "No mail client"}
+          />
+          <span className="detect-label">{detectLabel}</span>
+        </div>
+      ) : (
+        <div className="detect">
+          <button
+            className="detect-start"
+            onClick={() => invoke("detect_start").catch(console.error)}
+          >
+            Detect mail app
+          </button>
+        </div>
+      )}
 
       {!ready && !failed && (
         <div className="progress">

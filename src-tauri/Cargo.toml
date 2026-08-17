@@ -26,7 +26,13 @@ libc = "0.2"
 ureq = { version = "2", features = ["json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", features = ["NSNotification", "NSString", "NSDictionary", "NSOperation"] }
+objc2 = "0.6"
+block2 = "0.6"
+accessibility-sys = "0.2"
+core-foundation = "0.10"
+core-graphics = "0.25"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
