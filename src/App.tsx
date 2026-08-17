@@ -72,6 +72,7 @@ function App() {
   async function send() {
     const p = prompt.trim();
     if (!p || sending) return;
+    setPrompt(""); // clear immediately — the message is captured in `p`
     setSending(true);
     setError(null);
     setReply("");
@@ -82,7 +83,6 @@ function App() {
     };
     try {
       await invoke<string>("mlx_chat", { prompt: p, onEvent });
-      setPrompt("");
     } catch (e) {
       setError(toError(e));
     } finally {
