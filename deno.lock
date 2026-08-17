@@ -1,6 +1,7 @@
 {
   "version": "5",
   "specifiers": {
+    "npm:@nanostores/react@^1.1.0": "1.1.0_nanostores@1.5.0_react@19.2.8",
     "npm:@tauri-apps/api@2": "2.11.1",
     "npm:@tauri-apps/cli@2": "2.11.4",
     "npm:@testing-library/react@^16.3.2": "16.3.2_@testing-library+dom@10.4.1_@types+react@19.2.18_@types+react-dom@19.2.4__@types+react@19.2.18_react@19.2.8_react-dom@19.2.8__react@19.2.8",
@@ -9,6 +10,7 @@
     "npm:@types/react@^19.1.8": "19.2.18",
     "npm:@vitejs/plugin-react@^6.0.2": "6.0.5_vite@8.2.0",
     "npm:happy-dom@20": "20.11.2",
+    "npm:nanostores@^1.5.0": "1.5.0",
     "npm:react-dom@^19.1.0": "19.2.8_react@19.2.8",
     "npm:react@^19.1.0": "19.2.8",
     "npm:typescript@~6.0.3": "6.0.3",
@@ -51,6 +53,13 @@
     },
     "@jridgewell/sourcemap-codec@1.5.5": {
       "integrity": "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="
+    },
+    "@nanostores/react@1.1.0_nanostores@1.5.0_react@19.2.8": {
+      "integrity": "sha512-MbH35fjhcf7LAubYX5vhOChYUfTLzNLqH/mBGLVsHkcvjy0F8crO1WQwdmQ2xKbAmtpalDa2zBt3Hlg5kqr8iw==",
+      "dependencies": [
+        "nanostores",
+        "react"
+      ]
     },
     "@napi-rs/wasm-runtime@1.2.2_@emnapi+core@2.0.0-alpha.3_@emnapi+runtime@2.0.0-alpha.3": {
       "integrity": "sha512-JfB4kuJQjaoHuCTseIINHtHWeJnvgEcxjwA5t/Y00ZgaOO1Crz3fjT/p8kT28zA/Caz7oiUMn3d6H2yOVCVwuw==",
@@ -539,6 +548,9 @@
       "integrity": "sha512-bzlKTyNJ7+LdGIIwy8ijFpIqEQIvafahV7eYykJ8Cvh42EdJeODoJ6gUJXpQJvej1BddH8OqTXZNE/KfbWAu8Q==",
       "bin": true
     },
+    "nanostores@1.5.0": {
+      "integrity": "sha512-E0SrU7uLV/k4E6YbBIpQNDnRj00vgE5wlutM1sYVSAXDtHQosiRCGS9eKMKyiGg4ChXfDiJmTB+NCR3yXr6UAw=="
+    },
     "obug@2.1.4": {
       "integrity": "sha512-4a+OsYv9UktOJKE+l1A4OufDgdRF9PifWj+tJnHURo/P+WOxpG4GzUFL9qCalmWauao6ogiG+QvnCovwPoyAWA=="
     },
@@ -708,6 +720,7 @@
   "workspace": {
     "packageJson": {
       "dependencies": [
+        "npm:@nanostores/react@^1.1.0",
         "npm:@tauri-apps/api@2",
         "npm:@tauri-apps/cli@2",
         "npm:@testing-library/react@^16.3.2",
@@ -716,6 +729,7 @@
         "npm:@types/react@^19.1.8",
         "npm:@vitejs/plugin-react@^6.0.2",
         "npm:happy-dom@20",
+        "npm:nanostores@^1.5.0",
         "npm:react-dom@^19.1.0",
         "npm:react@^19.1.0",
         "npm:typescript@~6.0.3",
