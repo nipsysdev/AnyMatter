@@ -92,7 +92,8 @@ function App() {
   }
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    // Enter sends; guard against IME composition confirmations.
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       send();
     }
