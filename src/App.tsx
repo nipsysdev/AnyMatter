@@ -1,0 +1,165 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import "./App.css";
+
+type Phase = "not_started" | "starting" | "ready" | "failed";
+
+type MlxStatus = {
+  ready: boolean;
+  base_url: string | null;
+  phase: Phase;
+  detail: string;
+};
+
+function toError(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+function App() {
+  const [status, setStatus] = useState<MlxStatus | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [reply, setReply] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
+    let gotEvent = false;
+
+    // Cleanup can run before `listen` resolves (e.g. React StrictMode in dev):
+    // if so, tear the subscription down as soon as it arrives.
+    listen<MlxStatus>("mlx://status", (e) => {
+      gotEvent = true;
+      if (!cancelled) setStatus(e.payload);
+    }).then((u) => {
+      if (cancelled) {
+        u();
+      } else {
+        unlisten = u;
+      }
+    });
+
+    // Initial one-shot; ignore it if an event has already given us fresher state.
+    invoke<MlxStatus>("mlx_status").then((s) => {
+      if (!cancelled && !gotEvent) setStatus(s);
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  async function send() {
+    const p = prompt.trim();
+    if (!p || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const text = await invoke<string>("mlx_chat", { prompt: p });
+      setReply(text);
+      setPrompt("");
+    } catch (e) {
+      setError(toError(e));
+    } finally {
+      setSending(false);
+      inputRef.current?.focus();
+    }
+  }
+
+  function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      send();
+    }
+  }
+
+  function onChange(e: ChangeEvent<HTMLInputElement>) {
+    setPrompt(e.currentTarget.value);
+    if (error) setError(null);
+  }
+
+  const ready = !!status?.ready;
+  const failed = status?.phase === "failed";
+  const dotState = ready ? "ready" : failed ? "failed" : "loading";
+  const dotLabel = ready ? "Ready" : failed ? "Error" : "Starting";
+
+  return (
+    <div className="popover">
+      <header className="top">
+        <span className="dot" data-state={dotState} role="status" aria-label={dotLabel} />
+        <span className="title">AnyMatter</span>
+        <button className="quit" onClick={() => invoke("quit").catch(() => {})}>
+          Quit
+        </button>
+      </header>
+
+      {!ready && !failed && (
+        <div className="progress">
+          <div className="spinner" />
+          <div className="progress-text">
+            {status?.detail ?? "Starting…"}
+          </div>
+        </div>
+      )}
+
+      {failed && (
+        <div className="progress">
+          <div className="progress-text err">{status?.detail ?? "Failed"}</div>
+        </div>
+      )}
+
+      {ready && (
+        <>
+          <div className="response">
+            {error ? (
+              <span className="err">{error}</span>
+            ) : reply ? (
+              reply
+            ) : sending ? (
+              <span className="muted">…</span>
+            ) : (
+              <span className="muted">Ask me anything.</span>
+            )}
+          </div>
+          {reply && sending && <div className="generating">Generating…</div>}
+          <div className="input-row">
+            <input
+              ref={inputRef}
+              value={prompt}
+              onChange={onChange}
+              onKeyDown={onKey}
+              placeholder="Message…  (⌘↵)"
+              autoFocus
+            />
+            <button
+              className="send"
+              onClick={send}
+              disabled={sending || !prompt.trim()}
+              aria-label="Send"
+            >
+              ➤
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default App;
