@@ -4,6 +4,7 @@ use tauri::Manager;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
+mod detect;
 mod mlx;
 
 const SHOW_GRACE: Duration = Duration::from_millis(150);
@@ -184,6 +185,10 @@ pub fn run() {
 
             app.manage(PopoverTiming(Mutex::new(TimingInner::default())));
 
+            // Mail-client detection (story #6): user-gated — starts only when
+            // the frontend invokes detect_start.
+            app.manage(detect::DetectServer::new());
+
             // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
             // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
             let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
@@ -220,7 +225,14 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![quit, mlx::mlx_status, mlx::mlx_chat])
+        .invoke_handler(tauri::generate_handler![
+            quit,
+            mlx::mlx_status,
+            mlx::mlx_chat,
+            detect::detect_status,
+            detect::detect_start,
+            detect::open_accessibility_settings
+        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
