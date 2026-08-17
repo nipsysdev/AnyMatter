@@ -185,10 +185,15 @@ pub fn start(app: AppHandle) {
 }
 
 enum Runtime {
-    External { base_url: String },
+    External {
+        base_url: String,
+    },
     /// Spawn a SwiftLM sidecar: the bundled binary in prod, or the binary at
     /// `sidecar` when overridden via ANYMATTER_MLX_SIDECAR (dev).
-    Sidecar { model: String, sidecar: Option<PathBuf> },
+    Sidecar {
+        model: String,
+        sidecar: Option<PathBuf>,
+    },
 }
 
 fn runtime_config() -> Runtime {
@@ -204,7 +209,9 @@ fn runtime_config() -> Runtime {
 }
 
 fn run_managed(app: AppHandle, cfg: Runtime) {
-    let Some(state) = app.try_state::<MlxServer>() else { return };
+    let Some(state) = app.try_state::<MlxServer>() else {
+        return;
+    };
     let pidfile = state.pidfile();
 
     let Some((base, model)) = prepare(&app, &state, &cfg, &pidfile) else {
@@ -284,7 +291,10 @@ fn spawn_server(
     let log_path = pidfile.with_file_name("mlx-server.log");
     let (out, err) = match File::create(&log_path) {
         Ok(f) => {
-            let e = f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+            let e = f
+                .try_clone()
+                .map(Stdio::from)
+                .unwrap_or_else(|_| Stdio::null());
             (Stdio::from(f), e)
         }
         Err(_) => (Stdio::null(), Stdio::null()),
@@ -350,7 +360,12 @@ fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
             return;
         }
         if !has_child && start.elapsed() > EXTERNAL_TIMEOUT {
-            set_phase(app, false, "failed", "External server did not become healthy");
+            set_phase(
+                app,
+                false,
+                "failed",
+                "External server did not become healthy",
+            );
             return;
         }
         if !hinted && start.elapsed() > SLOW_HINT {
@@ -486,10 +501,47 @@ pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStateSnapshot {
 #[derive(Clone, serde::Serialize)]
 // rename_all lowercases the TAG VALUES ("delta"/"done") — without it the
 // frontend's `event === "delta"` never matches (serde emits "Delta"/"Done").
-#[serde(tag = "event", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "event",
+    content = "data",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ChatEvent {
     Delta { text: String },
     Done { text: String },
+}
+
+/// Outcome of feeding one SSE line into the accumulator.
+#[derive(Debug, PartialEq)]
+enum SseStep {
+    Continue,
+    Done,
+}
+
+/// Pure SSE line-parsing step extracted from `mlx_chat`'s read loop: feed one
+/// raw line (newline included, exactly as `read_line` yields it) and the
+/// assembled reply; appends any `choices[0].delta.content` text to `full`.
+/// Callers detect appended text by comparing `full`'s length across the call.
+fn feed_sse_line(line: &str, full: &mut String) -> Result<SseStep, String> {
+    let l = line.trim_end();
+    if l.is_empty() || l.starts_with(':') {
+        return Ok(SseStep::Continue);
+    }
+    let Some(data) = l.strip_prefix("data: ") else {
+        return Ok(SseStep::Continue);
+    };
+    if data.trim() == "[DONE]" {
+        return Ok(SseStep::Done);
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(data).map_err(|e| format!("invalid SSE data ({e}): {data}"))?;
+    if let Some(piece) = v["choices"][0]["delta"]["content"].as_str() {
+        if !piece.is_empty() {
+            full.push_str(piece);
+        }
+    }
+    Ok(SseStep::Continue)
 }
 
 /// Streaming chat: POST /v1/chat/completions with stream=true, forward
@@ -538,22 +590,16 @@ pub async fn mlx_chat(
             if n == 0 {
                 break; // EOF: server closed the stream
             }
-            let l = line.trim_end();
-            if l.is_empty() || l.starts_with(':') {
-                continue;
-            }
-            let Some(data) = l.strip_prefix("data: ") else {
-                continue;
-            };
-            if data.trim() == "[DONE]" {
-                break;
-            }
-            let v: serde_json::Value = serde_json::from_str(data)
-                .map_err(|e| format!("invalid SSE data ({e}): {data}"))?;
-            if let Some(piece) = v["choices"][0]["delta"]["content"].as_str() {
-                if !piece.is_empty() {
-                    full.push_str(piece);
-                    let _ = on_event.send(ChatEvent::Delta { text: piece.to_string() });
+            let before = full.len();
+            match feed_sse_line(&line, &mut full) {
+                Err(e) => return Err(e),
+                Ok(SseStep::Done) => break,
+                Ok(SseStep::Continue) => {
+                    if full.len() > before {
+                        let _ = on_event.send(ChatEvent::Delta {
+                            text: full[before..].to_string(),
+                        });
+                    }
                 }
             }
         }
@@ -562,4 +608,270 @@ pub async fn mlx_chat(
     })
     .await
     .map_err(|e| format!("stream task failed: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Verified SwiftLM wire format (probed live 2026-08-17): /health reports
+    // status "ok" (not "healthy") and the loaded model id.
+    const TEST_MODEL: &str = "test-model";
+    const HEALTH_OK_TEST_MODEL: &str = r#"{"status":"ok","model":"test-model"}"#;
+    const HEALTH_STATUS_HEALTHY: &str = r#"{"status":"healthy","model":"test-model"}"#;
+
+    static PIDFILE_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_pidfile() -> PathBuf {
+        let n = PIDFILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("anymatter-mlx-test-{}-{n}.pid", std::process::id()))
+    }
+
+    /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers every
+    /// request (any method/path) with 200, `application/json`, and
+    /// `health_body`, then closes the connection. Serves up to 16 requests
+    /// (more than any single test makes); the detached thread exits once the
+    /// cap is hit, and `set_read_timeout` keeps a silent client from hanging it.
+    fn spawn_fake_server(health_body: &'static str) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake server");
+        let port = listener.local_addr().expect("local addr").port();
+        thread::spawn(move || {
+            for _ in 0..16 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let Ok(sock) = stream.try_clone() else {
+                    continue;
+                };
+                let mut reader = BufReader::new(sock);
+                // Drain the request line + headers (through the blank line) so
+                // closing never RSTs unread request bytes into the client.
+                let mut req_line = String::new();
+                loop {
+                    req_line.clear();
+                    match reader.read_line(&mut req_line) {
+                        Ok(0) => break,
+                        Ok(_) if req_line.trim_end().is_empty() => break,
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{health_body}",
+                    health_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    // ---- feed_sse_line ----
+
+    #[test]
+    fn sse_first_chunk_with_role_appends_content() {
+        let mut full = String::new();
+        let step = feed_sse_line(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"1\"}}]}\n",
+            &mut full,
+        );
+        assert_eq!(step, Ok(SseStep::Continue));
+        assert_eq!(full, "1");
+    }
+
+    #[test]
+    fn sse_mid_stream_chunk_with_content_and_role_appends() {
+        let mut full = String::new();
+        let step = feed_sse_line(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\",\",\"role\":\"assistant\"}}]}",
+            &mut full,
+        );
+        assert_eq!(step, Ok(SseStep::Continue));
+        assert_eq!(full, ",");
+    }
+
+    #[test]
+    fn sse_terminal_chunk_with_finish_reason_appends_nothing() {
+        let mut full = String::new();
+        let step = feed_sse_line(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+            &mut full,
+        );
+        assert_eq!(step, Ok(SseStep::Continue));
+        assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_done_marker_stops_stream() {
+        let mut full = String::new();
+        assert_eq!(
+            feed_sse_line("data: [DONE]\n", &mut full),
+            Ok(SseStep::Done)
+        );
+        assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_empty_and_comment_lines_are_skipped() {
+        let mut full = String::new();
+        for l in ["", "\n", "\r\n", "   \n", ": keep-alive comment\n"] {
+            assert_eq!(
+                feed_sse_line(l, &mut full),
+                Ok(SseStep::Continue),
+                "line {l:?}"
+            );
+        }
+        assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_data_without_space_is_skipped() {
+        // Strict "data: " prefix (single space): "data:{...}" without the space
+        // is skipped. WHATWG SSE also allows the no-space form; tolerance is
+        // deferred, this pins the current behavior.
+        let mut full = String::new();
+        let step = feed_sse_line("data:{\"no-space-prefix\":true}", &mut full);
+        assert_eq!(step, Ok(SseStep::Continue));
+        assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_invalid_json_is_error_with_raw_data() {
+        let mut full = String::new();
+        let err = feed_sse_line("data: {not json", &mut full).unwrap_err();
+        assert!(
+            err.contains("{not json"),
+            "error should include raw data: {err}"
+        );
+        assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_multi_token_accumulation() {
+        let mut full = String::new();
+        let lines = [
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"1\"}}]}\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\",\",\"role\":\"assistant\"}}]}\r\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" 2\"}}]}\n",
+            "data: [DONE]\n",
+        ];
+        assert_eq!(feed_sse_line(lines[0], &mut full), Ok(SseStep::Continue));
+        assert_eq!(feed_sse_line(lines[1], &mut full), Ok(SseStep::Continue));
+        assert_eq!(feed_sse_line(lines[2], &mut full), Ok(SseStep::Continue));
+        assert_eq!(feed_sse_line(lines[3], &mut full), Ok(SseStep::Done));
+        assert_eq!(full, "1, 2");
+    }
+
+    #[test]
+    fn sse_empty_content_delta_is_skipped() {
+        let mut full = String::new();
+        let step = feed_sse_line(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}",
+            &mut full,
+        );
+        assert_eq!(step, Ok(SseStep::Continue));
+        assert!(full.is_empty());
+    }
+
+    // ---- pidfile adoption ----
+
+    #[test]
+    fn try_adopt_valid_pidfile_adopts_fake_server() {
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let pidfile = temp_pidfile();
+        fs::write(
+            &pidfile,
+            format!("{}\n{port}\n{TEST_MODEL}\n", std::process::id()),
+        )
+        .unwrap();
+        let adopted = try_adopt(&pidfile);
+        let _ = fs::remove_file(&pidfile); // success path keeps the file
+        let (base, model) = adopted.expect("live pid + healthy matching server adopts");
+        assert_eq!(base, format!("http://127.0.0.1:{port}"));
+        assert_eq!(model, TEST_MODEL);
+    }
+
+    #[test]
+    fn try_adopt_legacy_four_line_pidfile_is_rejected_and_deleted() {
+        let pidfile = temp_pidfile();
+        fs::write(
+            &pidfile,
+            format!(
+                "{}\n1\n{TEST_MODEL}\nlegacy-extra-line\n",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        assert!(
+            try_adopt(&pidfile).is_none(),
+            "legacy 4-line pidfile must not adopt"
+        );
+        assert!(!pidfile.exists(), "legacy pidfile must be deleted");
+    }
+
+    #[test]
+    fn try_adopt_garbage_pidfile_returns_none() {
+        let pidfile = temp_pidfile();
+        fs::write(&pidfile, "not-a-pid\n9999\nsome-model\n").unwrap();
+        let adopted = try_adopt(&pidfile);
+        let _ = fs::remove_file(&pidfile); // parse failure keeps the file
+        assert!(adopted.is_none());
+
+        let pidfile = temp_pidfile();
+        fs::write(&pidfile, "42\nnot-a-port\nsome-model\n").unwrap();
+        let adopted = try_adopt(&pidfile);
+        let _ = fs::remove_file(&pidfile);
+        assert!(adopted.is_none());
+    }
+
+    #[test]
+    fn try_adopt_dead_pid_returns_none() {
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let mut child = Command::new("/bin/sleep")
+            .arg("0.01")
+            .spawn()
+            .expect("spawn /bin/sleep");
+        let dead_pid = child.id();
+        let _ = child.wait(); // reap so the pid is genuinely gone
+        let pidfile = temp_pidfile();
+        fs::write(&pidfile, format!("{dead_pid}\n{port}\n{TEST_MODEL}\n")).unwrap();
+        // None even though a perfectly healthy server answers on the port:
+        // the dead-pid check rejects before the probe.
+        assert!(try_adopt(&pidfile).is_none(), "dead pid must not adopt");
+        assert!(!pidfile.exists(), "dead-pid pidfile must be deleted");
+    }
+
+    // ---- health probes ----
+
+    #[test]
+    fn read_health_and_probe_healthy_ok_with_matching_model() {
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let base = format!("http://127.0.0.1:{port}");
+        let v = read_health(&base).expect("/health is readable JSON");
+        assert_eq!(v["status"], "ok");
+        assert_eq!(v["model"], TEST_MODEL);
+        assert!(probe_healthy(&base, TEST_MODEL));
+        // Empty expected model = status-only check (the wait_healthy path).
+        assert!(probe_healthy(&base, ""));
+    }
+
+    #[test]
+    fn probe_healthy_false_on_model_mismatch() {
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let base = format!("http://127.0.0.1:{port}");
+        assert!(!probe_healthy(&base, "other-model"));
+    }
+
+    #[test]
+    fn probe_healthy_rejects_status_healthy() {
+        // Post-cleanup SwiftLM contract: only "ok" counts; "healthy" was the
+        // old mlx_vlm status and must no longer pass.
+        let port = spawn_fake_server(HEALTH_STATUS_HEALTHY);
+        let base = format!("http://127.0.0.1:{port}");
+        assert!(!probe_healthy(&base, TEST_MODEL));
+        assert!(!probe_healthy(&base, ""));
+    }
 }

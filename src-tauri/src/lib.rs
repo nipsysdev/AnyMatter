@@ -31,20 +31,20 @@ impl PopoverTiming {
         }
     }
 
-    fn shown_recently(&self) -> bool {
+    fn shown_recently(&self, now: Instant) -> bool {
         self.0
             .lock()
             .ok()
             .and_then(|inner| inner.last_show)
-            .is_some_and(|at| at.elapsed() < SHOW_GRACE)
+            .is_some_and(|at| now.duration_since(at) < SHOW_GRACE)
     }
 
-    fn hidden_recently(&self) -> bool {
+    fn hidden_recently(&self, now: Instant) -> bool {
         self.0
             .lock()
             .ok()
             .and_then(|inner| inner.last_hide)
-            .is_some_and(|at| at.elapsed() < HIDE_GRACE)
+            .is_some_and(|at| now.duration_since(at) < HIDE_GRACE)
     }
 }
 
@@ -111,7 +111,7 @@ fn toggle_popover(app: &tauri::AppHandle, rect: &tauri::Rect) {
     }
 
     if let Some(timing) = app.try_state::<PopoverTiming>() {
-        if timing.hidden_recently() {
+        if timing.hidden_recently(Instant::now()) {
             return;
         }
         timing.set_show(Instant::now());
@@ -209,7 +209,7 @@ pub fn run() {
                 if !focused && window.label() == "popover" {
                     let recent_show = window
                         .try_state::<PopoverTiming>()
-                        .is_some_and(|t| t.shown_recently());
+                        .is_some_and(|t| t.shown_recently(Instant::now()));
                     if !recent_show {
                         if let Some(t) = window.try_state::<PopoverTiming>() {
                             t.set_hide(Instant::now());
@@ -246,4 +246,79 @@ pub fn run() {
                 shutdown(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn timing() -> PopoverTiming {
+        PopoverTiming(Mutex::new(TimingInner::default()))
+    }
+
+    #[test]
+    fn shown_recently_is_true_within_grace() {
+        let t = timing();
+        let now = Instant::now();
+        t.set_show(now - SHOW_GRACE / 2);
+        assert!(t.shown_recently(now));
+    }
+
+    #[test]
+    fn shown_recently_is_false_beyond_grace() {
+        let t = timing();
+        let now = Instant::now();
+        t.set_show(now - SHOW_GRACE * 2);
+        assert!(!t.shown_recently(now));
+    }
+
+    #[test]
+    fn shown_recently_is_false_when_never_shown() {
+        let t = timing();
+        assert!(!t.shown_recently(Instant::now()));
+    }
+
+    #[test]
+    fn shown_recently_boundary_is_exclusive() {
+        let t = timing();
+        let now = Instant::now();
+        // Exactly at the grace duration: expired (strict less-than).
+        t.set_show(now - SHOW_GRACE);
+        assert!(!t.shown_recently(now));
+        // One nanosecond inside the window: still recent.
+        t.set_show(now - SHOW_GRACE + Duration::from_nanos(1));
+        assert!(t.shown_recently(now));
+    }
+
+    #[test]
+    fn hidden_recently_is_true_within_grace() {
+        let t = timing();
+        let now = Instant::now();
+        t.set_hide(now - HIDE_GRACE / 2);
+        assert!(t.hidden_recently(now));
+    }
+
+    #[test]
+    fn hidden_recently_is_false_beyond_grace() {
+        let t = timing();
+        let now = Instant::now();
+        t.set_hide(now - HIDE_GRACE * 2);
+        assert!(!t.hidden_recently(now));
+    }
+
+    #[test]
+    fn hidden_recently_is_false_when_never_hidden() {
+        let t = timing();
+        assert!(!t.hidden_recently(Instant::now()));
+    }
+
+    #[test]
+    fn hidden_recently_boundary_is_exclusive() {
+        let t = timing();
+        let now = Instant::now();
+        t.set_hide(now - HIDE_GRACE);
+        assert!(!t.hidden_recently(now));
+        t.set_hide(now - HIDE_GRACE + Duration::from_nanos(1));
+        assert!(t.hidden_recently(now));
+    }
 }

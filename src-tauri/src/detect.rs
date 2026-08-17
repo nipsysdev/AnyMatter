@@ -159,6 +159,7 @@ fn frame_eq(a: Option<&Frame>, b: Option<&Frame>) -> bool {
 
 // ---- classification ----
 
+#[derive(Debug, PartialEq, Eq)]
 enum ClientKind {
     AppleMail,
     Outlook,
@@ -353,6 +354,90 @@ unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
 
 // ---- frontmost pipeline ----
 
+/// Result of folding one evaluation into the detector state — drives the
+/// caller's logging/emission so the state mutation itself stays pure and
+/// unit-testable.
+#[derive(Debug, PartialEq, Eq)]
+enum ApplyOutcome {
+    /// Older than the current generation: discarded without mutation.
+    Stale,
+    /// Accessibility trust revoked while watching: phase demoted to
+    /// needs_permission.
+    DemotedTrust,
+    /// Repeated AX failures hit the limit: detection state cleared.
+    ClearedAfterFailures,
+    /// Identical to current state: nothing emitted (pid still refreshed).
+    NoChange,
+    /// State updated with the evaluated result.
+    Updated,
+}
+
+/// Pure post-query decision: fold one evaluation (classification + AX query
+/// result, tagged with its activation generation) into the detector state.
+/// Performs NO IO — the caller applies logging/emission from the returned
+/// outcome while still holding the state lock.
+fn apply_evaluation(
+    g: &mut DetectInner,
+    pid: i32,
+    bundle_id: &Option<String>,
+    app_name: &Option<String>,
+    kind: Option<String>,
+    detected: bool,
+    frame: Option<Frame>,
+    ax_ok: bool,
+    trust_lost: bool,
+    my_gen: u64,
+) -> ApplyOutcome {
+    if trust_lost {
+        // Accessibility trust was revoked while watching: demote the phase so
+        // the UI surfaces it. Nothing else may change on this path.
+        if g.phase == "watching" {
+            g.phase = "needs_permission".into();
+            return ApplyOutcome::DemotedTrust;
+        }
+        return ApplyOutcome::NoChange;
+    }
+    // Discard stale evaluations: a newer activation already superseded this
+    // one (its generation is higher).
+    if my_gen < g.gen {
+        return ApplyOutcome::Stale;
+    }
+    g.gen = my_gen;
+    // The pid is ALWAYS refreshed, even when the result dedupes below: a
+    // relaunched app gets a new pid with otherwise identical state, and the
+    // watchdog must not keep polling the dead one.
+    g.last_pid = Some(pid);
+    // Repeated AX failures mean the target quit or its AX server died:
+    // after a few strikes, stop polling it and clear the stale detection.
+    if !ax_ok {
+        g.fail_streak += 1;
+        if g.fail_streak >= AX_FAIL_LIMIT {
+            g.last_pid = None;
+            g.detected = false;
+            g.kind = None;
+            g.frame = None;
+            return ApplyOutcome::ClearedAfterFailures;
+        }
+    } else {
+        g.fail_streak = 0;
+    }
+    // Dedupe: identical results must not emit events or log (change-only).
+    if g.detected == detected
+        && g.kind == kind
+        && g.app_name == *app_name
+        && g.bundle_id == *bundle_id
+        && frame_eq(g.frame.as_ref(), frame.as_ref())
+    {
+        return ApplyOutcome::NoChange;
+    }
+    g.detected = detected;
+    g.kind = kind;
+    g.frame = frame;
+    g.app_name = app_name.clone();
+    g.bundle_id = bundle_id.clone();
+    ApplyOutcome::Updated
+}
+
 /// Worker half of the pipeline: classify, AX-query, update state, emit. Runs
 /// off the main thread because AX queries are Mach IPC (a few ms each) and a
 /// hung target app must never freeze our UI.
@@ -417,92 +502,67 @@ fn evaluate(
     let kind = kind.map(|s| s.to_string());
 
     if trust_lost {
-        // Accessibility trust was revoked while watching: surface it in the
-        // UI and re-arm the trust poller so a re-grant resumes watching
-        // without a relaunch.
         eprintln!("[anymatter:detect] accessibility trust lost");
-        let mut demoted = false;
-        if let Some(state) = app.try_state::<DetectServer>() {
-            let mut g = state.0.lock().unwrap();
-            if g.phase == "watching" {
-                g.phase = "needs_permission".into();
-                demoted = true;
-                let snap = status_of(&g);
-                let _ = app.emit(DETECT_EVENT, snap);
-            }
-        }
-        if demoted {
-            spawn_trust_poller(app.clone());
-        }
-        return;
     }
 
     let Some(state) = app.try_state::<DetectServer>() else {
         return;
     };
-    let mut g = state.0.lock().unwrap();
-    // Discard stale evaluations: a newer activation already superseded this
-    // one (its generation is higher).
-    if my_gen < g.gen {
-        eprintln!(
-            "[anymatter:detect] discarding stale evaluation (gen {my_gen} < {})",
-            g.gen
+    let outcome = {
+        let mut g = state.0.lock().unwrap();
+        let outcome = apply_evaluation(
+            &mut g,
+            pid,
+            &bundle_id,
+            &app_name,
+            kind,
+            detected,
+            frame,
+            ax_ok,
+            trust_lost,
+            my_gen,
         );
-        return;
-    }
-    g.gen = my_gen;
-    // The pid is ALWAYS refreshed, even when the result dedupes below: a
-    // relaunched app gets a new pid with otherwise identical state, and the
-    // watchdog must not keep polling the dead one.
-    g.last_pid = Some(pid);
-    // Repeated AX failures mean the target quit or its AX server died:
-    // after a few strikes, stop polling it and clear the stale detection.
-    if !ax_ok {
-        g.fail_streak += 1;
-        if g.fail_streak >= AX_FAIL_LIMIT {
-            g.last_pid = None;
-            g.detected = false;
-            g.kind = None;
-            g.frame = None;
-            eprintln!("[anymatter:detect] giving up on app after repeated AX failures");
-            let snap = status_of(&g);
-            let _ = app.emit(DETECT_EVENT, snap);
-            return;
+        match outcome {
+            ApplyOutcome::Stale => eprintln!(
+                "[anymatter:detect] discarding stale evaluation (gen {my_gen} < {})",
+                g.gen
+            ),
+            ApplyOutcome::ClearedAfterFailures => {
+                eprintln!("[anymatter:detect] giving up on app after repeated AX failures");
+                let _ = app.emit(DETECT_EVENT, status_of(&g));
+            }
+            ApplyOutcome::Updated => {
+                // Emit while still holding the lock (see status_of) so the
+                // event stream can't interleave out of order with competing
+                // writers. Log first — emit consumes the snapshot.
+                let snap = status_of(&g);
+                let frame_str = match &snap.frame {
+                    Some(f) => format!("{},{} {}×{}", f.x, f.y, f.width, f.height),
+                    None => "-".into(),
+                };
+                eprintln!(
+                    "[anymatter:detect] frontmost bundle={} name={} kind={} detected={} frame={}",
+                    snap.bundle_id.as_deref().unwrap_or("-"),
+                    snap.app_name.as_deref().unwrap_or("-"),
+                    snap.kind.as_deref().unwrap_or("none"),
+                    snap.detected,
+                    frame_str
+                );
+                let _ = app.emit(DETECT_EVENT, snap);
+            }
+            ApplyOutcome::DemotedTrust => {
+                // Accessibility trust was revoked while watching: surface it
+                // in the UI; the poller re-armed below resumes watching
+                // without a relaunch once trust is re-granted.
+                let _ = app.emit(DETECT_EVENT, status_of(&g));
+            }
+            ApplyOutcome::NoChange => {}
         }
-    } else {
-        g.fail_streak = 0;
-    }
-    // Dedupe: identical results must not emit events or log (change-only).
-    if g.detected == detected
-        && g.kind == kind
-        && g.app_name == app_name
-        && g.bundle_id == bundle_id
-        && frame_eq(g.frame.as_ref(), frame.as_ref())
-    {
-        return;
-    }
-    g.detected = detected;
-    g.kind = kind;
-    g.frame = frame;
-    g.app_name = app_name;
-    g.bundle_id = bundle_id;
-    // Emit while still holding the lock (see status_of) so the event stream
-    // can't interleave out of order with competing writers. Log first —
-    // emit consumes the snapshot.
-    let snap = status_of(&g);
-    let frame_str = match &snap.frame {
-        Some(f) => format!("{},{} {}×{}", f.x, f.y, f.width, f.height),
-        None => "-".into(),
+        outcome
     };
-    eprintln!(
-        "[anymatter:detect] frontmost bundle={} name={} kind={} detected={} frame={}",
-        snap.bundle_id.as_deref().unwrap_or("-"),
-        snap.app_name.as_deref().unwrap_or("-"),
-        snap.kind.as_deref().unwrap_or("none"),
-        snap.detected,
-        frame_str
-    );
-    let _ = app.emit(DETECT_EVENT, snap);
+    if matches!(outcome, ApplyOutcome::DemotedTrust) {
+        spawn_trust_poller(app.clone());
+    }
 }
 
 /// Watchdog poller: app-level activation events miss in-app changes (tab
@@ -750,4 +810,268 @@ pub fn open_accessibility_settings() -> Result<String, String> {
         .spawn()
         .map(|_| "opened".to_string())
         .map_err(|e| format!("failed to open accessibility settings: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
+        Frame { x, y, width, height }
+    }
+
+    fn server() -> DetectServer {
+        DetectServer::new(std::path::PathBuf::from("/tmp/test-flag"))
+    }
+
+    // ---- classify ----
+
+    #[test]
+    fn classify_recognizes_every_browser_bundle_id() {
+        for id in BROWSER_BUNDLE_IDS {
+            assert_eq!(classify(id), Some(ClientKind::Browser), "{id}");
+        }
+    }
+
+    #[test]
+    fn classify_recognizes_native_mail_clients() {
+        assert_eq!(classify("com.apple.mail"), Some(ClientKind::AppleMail));
+        assert_eq!(classify("com.microsoft.Outlook"), Some(ClientKind::Outlook));
+    }
+
+    #[test]
+    fn classify_rejects_unknown_bundle_ids() {
+        assert_eq!(classify("com.apple.finder"), None);
+        // Bundle-id matching is exact, not prefix-based: Nightly's distinct
+        // id is not the release browser's id.
+        assert_eq!(classify("org.mozilla.firefox.nightly"), None);
+    }
+
+    // ---- is_gmail ----
+
+    #[test]
+    fn gmail_title_heuristic() {
+        let positive = [
+            "Inbox (5) - user@gmail.com - Gmail",
+            "Gmail - user@gmail.com",
+            "(3) Gmail",
+            "Promotions (2) - user@gmail.com - Gmail",
+            // Logged-out landing page contains "Gmail" — accepted spike
+            // behavior (known false positive).
+            "Gmail - Email from Google",
+            // Second disjunct: Inbox + local-part without the word Gmail.
+            "Inbox (3) - user@corp.example.com",
+        ];
+        for title in positive {
+            assert!(is_gmail(title), "expected positive: {title}");
+        }
+        let negative = ["Start Page", "New Tab - Chromium"];
+        for title in negative {
+            assert!(!is_gmail(title), "expected negative: {title}");
+        }
+    }
+
+    // ---- frame_eq ----
+
+    #[test]
+    fn frame_eq_within_half_point_on_each_axis() {
+        let a = frame(0.0, 0.0, 100.0, 100.0);
+        assert!(frame_eq(Some(&a), Some(&frame(0.0, 0.0, 100.0, 100.0))));
+        // Just under the 0.5pt threshold, one axis at a time.
+        assert!(frame_eq(Some(&a), Some(&frame(0.49, 0.0, 100.0, 100.0))));
+        assert!(frame_eq(Some(&a), Some(&frame(0.0, 0.49, 100.0, 100.0))));
+        assert!(frame_eq(Some(&a), Some(&frame(0.0, 0.0, 100.49, 100.0))));
+        assert!(frame_eq(Some(&a), Some(&frame(0.0, 0.0, 100.0, 100.49))));
+    }
+
+    #[test]
+    fn frame_eq_rejects_delta_above_threshold() {
+        let a = frame(0.0, 0.0, 100.0, 100.0);
+        assert!(!frame_eq(Some(&a), Some(&frame(0.51, 0.0, 100.0, 100.0))));
+        assert!(!frame_eq(Some(&a), Some(&frame(0.0, 0.51, 100.0, 100.0))));
+        assert!(!frame_eq(Some(&a), Some(&frame(0.0, 0.0, 100.51, 100.0))));
+        assert!(!frame_eq(Some(&a), Some(&frame(0.0, 0.0, 100.0, 100.51))));
+    }
+
+    #[test]
+    fn frame_eq_none_semantics() {
+        let f = frame(1.0, 2.0, 3.0, 4.0);
+        assert!(frame_eq(None, None));
+        assert!(!frame_eq(Some(&f), None));
+        assert!(!frame_eq(None, Some(&f)));
+    }
+
+    // ---- ax_error ----
+
+    #[test]
+    fn ax_error_names_the_two_interesting_codes() {
+        assert_eq!(ax_error(kAXErrorAPIDisabled), "accessibility permission missing");
+        assert_eq!(ax_error(kAXErrorCannotComplete), "app not responding");
+    }
+
+    #[test]
+    fn ax_error_keeps_raw_code_for_other_errors() {
+        let msg = ax_error(-25212);
+        assert!(msg.contains("-25212"), "{msg}");
+    }
+
+    // ---- apply_evaluation ----
+
+    #[test]
+    fn apply_discards_stale_generation_without_mutation() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 6;
+        g.detected = true;
+        let out = apply_evaluation(
+            &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
+            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 5,
+        );
+        assert_eq!(out, ApplyOutcome::Stale);
+        // Nothing was written.
+        assert_eq!(g.gen, 6);
+        assert_eq!(g.last_pid, None);
+        assert!(g.detected);
+        assert_eq!(g.fail_streak, 0);
+    }
+
+    #[test]
+    fn apply_accepts_same_generation() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 3;
+        let out = apply_evaluation(
+            &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
+            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 3,
+        );
+        assert_eq!(out, ApplyOutcome::Updated);
+        assert_eq!(g.gen, 3);
+    }
+
+    #[test]
+    fn apply_advances_generation_to_evaluation_gen() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 2;
+        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, true, false, 7);
+        assert_eq!(out, ApplyOutcome::NoChange);
+        assert_eq!(g.gen, 7);
+    }
+
+    #[test]
+    fn apply_refreshes_last_pid_even_on_dedupe_no_change() {
+        // Relaunch: same detection values, new pid — the watchdog must not
+        // keep polling the dead pid.
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 4;
+        g.detected = true;
+        g.kind = Some("apple_mail".into());
+        g.app_name = Some("Mail".into());
+        g.bundle_id = Some("com.apple.mail".into());
+        g.frame = Some(frame(0.0, 0.0, 100.0, 100.0));
+        g.last_pid = Some(111);
+        let out = apply_evaluation(
+            &mut g, 222, &Some("com.apple.mail".into()), &Some("Mail".into()),
+            Some("apple_mail".into()), true, Some(frame(0.0, 0.0, 100.0, 100.0)), true, false, 4,
+        );
+        assert_eq!(out, ApplyOutcome::NoChange);
+        assert_eq!(g.last_pid, Some(222));
+    }
+
+    #[test]
+    fn apply_fail_streak_accumulates_then_clears_at_limit() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 1;
+        g.last_pid = Some(111);
+        g.detected = true;
+        g.kind = Some("apple_mail".into());
+        g.app_name = Some("Mail".into());
+        g.bundle_id = Some("com.apple.mail".into());
+        g.frame = Some(frame(1.0, 2.0, 3.0, 4.0));
+        let eval = |g: &mut DetectInner, ax_ok: bool| {
+            apply_evaluation(
+                g, 111,
+                &Some("com.apple.mail".into()), &Some("Mail".into()),
+                Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)),
+                ax_ok, false, 1,
+            )
+        };
+        // Identical values but failing AX: below the limit the streak grows
+        // and the (deduped) detection survives.
+        assert_eq!(eval(&mut g, false), ApplyOutcome::NoChange);
+        assert_eq!(g.fail_streak, 1);
+        assert_eq!(eval(&mut g, false), ApplyOutcome::NoChange);
+        assert_eq!(g.fail_streak, 2);
+        assert_eq!(g.last_pid, Some(111));
+        // Third strike: give up and clear the stale detection.
+        assert_eq!(eval(&mut g, false), ApplyOutcome::ClearedAfterFailures);
+        assert_eq!(g.fail_streak, AX_FAIL_LIMIT);
+        assert_eq!(g.last_pid, None);
+        assert!(!g.detected);
+        assert_eq!(g.kind, None);
+        assert!(g.frame.is_none());
+    }
+
+    #[test]
+    fn apply_fail_streak_resets_on_success() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 1;
+        g.fail_streak = 2;
+        let out = apply_evaluation(
+            &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
+            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 1,
+        );
+        assert_eq!(out, ApplyOutcome::Updated);
+        assert_eq!(g.fail_streak, 0);
+    }
+
+    #[test]
+    fn apply_updated_writes_all_fields() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 2;
+        let out = apply_evaluation(
+            &mut g, 333,
+            &Some("org.mozilla.firefox".into()), &Some("Firefox".into()),
+            Some("gmail_browser".into()), true, Some(frame(10.0, 20.0, 30.0, 40.0)),
+            true, false, 2,
+        );
+        assert_eq!(out, ApplyOutcome::Updated);
+        assert!(g.detected);
+        assert_eq!(g.kind.as_deref(), Some("gmail_browser"));
+        assert_eq!(g.app_name.as_deref(), Some("Firefox"));
+        assert_eq!(g.bundle_id.as_deref(), Some("org.mozilla.firefox"));
+        let f = g.frame.as_ref().expect("frame written");
+        assert_eq!((f.x, f.y, f.width, f.height), (10.0, 20.0, 30.0, 40.0));
+        assert_eq!(g.last_pid, Some(333));
+        assert_eq!(g.gen, 2);
+    }
+
+    #[test]
+    fn apply_trust_lost_demotes_watching_phase() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.phase = "watching".into();
+        g.gen = 9;
+        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 9);
+        assert_eq!(out, ApplyOutcome::DemotedTrust);
+        assert_eq!(g.phase, "needs_permission");
+        // Trust path touches nothing else — no gen update, no pid refresh.
+        assert_eq!(g.gen, 9);
+        assert_eq!(g.last_pid, None);
+    }
+
+    #[test]
+    fn apply_trust_lost_when_not_watching_is_no_change() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.phase = "off".into();
+        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 5);
+        assert_eq!(out, ApplyOutcome::NoChange);
+        assert_eq!(g.phase, "off");
+        assert_eq!(g.gen, 0);
+    }
 }
