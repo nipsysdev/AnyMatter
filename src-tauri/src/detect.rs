@@ -4,9 +4,13 @@
 //! an NSWorkspace did-activate observer (registered on the main thread) feeds
 //! a worker-thread pipeline — classify by bundle id, for browsers apply a
 //! Gmail window-title heuristic, then an AX query for the frontmost window's
-//! frame. Permission-gated: the Accessibility prompt is only shown when the
-//! user starts detection, and a 1s poller advances to watching once trust is
-//! granted.
+//! frame. Because app-level activation events miss in-app changes (e.g.
+//! switching browser tabs away from Gmail), a 500ms watchdog poller
+//! re-evaluates the frontmost candidate app continuously — detection state
+//! is a self-updating source of truth, never driven by UI events (the
+//! overlay must appear/hide without any interaction). Permission-gated: the
+//! Accessibility prompt is only shown when the user explicitly starts
+//! detection; later launches auto-start quietly from the persisted flag.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -40,6 +44,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const DETECT_EVENT: &str = "detect://status";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Watchdog cadence: re-evaluate the frontmost candidate app this often so
+/// in-app changes (tab switches) surface without any app-level event. Bounds
+/// overlay staleness; AX queries are a few ms so the cost is negligible.
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 // kAXFrameAttribute is missing from the published accessibility-sys 0.2.0
 // (added upstream after release); its value is the plain attribute name.
 const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
@@ -75,12 +83,16 @@ struct DetectInner {
     bundle_id: Option<String>,
     kind: Option<String>,
     frame: Option<Frame>,
+    /// Last non-self frontmost app — the watchdog poller re-evaluates it.
+    last_pid: Option<i32>,
+    /// Flag file recording the user's explicit one-time consent to detect.
+    flag_path: std::path::PathBuf,
 }
 
 pub struct DetectServer(Mutex<DetectInner>);
 
 impl DetectServer {
-    pub fn new() -> Self {
+    pub fn new(flag_path: std::path::PathBuf) -> Self {
         Self(Mutex::new(DetectInner {
             started: false,
             phase: "off".into(),
@@ -89,6 +101,8 @@ impl DetectServer {
             bundle_id: None,
             kind: None,
             frame: None,
+            last_pid: None,
+            flag_path,
         }))
     }
 
@@ -102,6 +116,21 @@ impl DetectServer {
             kind: g.kind.clone(),
             frame: g.frame.clone(),
         }
+    }
+}
+
+/// Frames compare equal within half a point — repeated AX queries of an
+/// unmoved window should be identical, but float noise must not spam events.
+fn frame_eq(a: Option<&Frame>, b: Option<&Frame>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            (a.x - b.x).abs() < 0.5
+                && (a.y - b.y).abs() < 0.5
+                && (a.width - b.width).abs() < 0.5
+                && (a.height - b.height).abs() < 0.5
+        }
+        _ => false,
     }
 }
 
@@ -318,13 +347,55 @@ fn evaluate(app: AppHandle, pid: i32, bundle_id: Option<String>, app_name: Optio
 
     if let Some(state) = app.try_state::<DetectServer>() {
         let mut g = state.0.lock().unwrap();
+        // Dedupe: the watchdog poller re-evaluates every 500ms; identical
+        // results must not emit events or log (change-only signal).
+        if g.detected == detected
+            && g.kind == kind
+            && g.app_name == app_name
+            && g.bundle_id == bundle_id
+            && frame_eq(g.frame.as_ref(), frame.as_ref())
+        {
+            return;
+        }
         g.detected = detected;
         g.kind = kind;
         g.frame = frame;
         g.app_name = app_name;
         g.bundle_id = bundle_id;
+        g.last_pid = Some(pid);
     }
     emit_now(&app);
+}
+
+/// Watchdog poller: app-level activation events miss in-app changes (tab
+/// switches), so continuously re-evaluate the frontmost app when it is an
+/// email-client candidate (Mail/Outlook/browser). Non-candidates idle at
+/// zero cost — nothing to detect while e.g. Finder is frontmost. Runs for
+/// app lifetime alongside the observer; story #9's AXObserver will provide
+/// push-based move/title events for the overlay, with this poller kept as a
+/// safety net.
+fn spawn_watchdog(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(WATCH_POLL_INTERVAL);
+        let Some(state) = app.try_state::<DetectServer>() else {
+            return;
+        };
+        let eval = {
+            let g = state.0.lock().unwrap();
+            if g.phase != "watching" {
+                continue;
+            }
+            // Only poll candidates: re-querying a non-candidate frontmost app
+            // cannot produce a detection and wastes AX round-trips.
+            match (g.last_pid, g.bundle_id.as_deref().and_then(classify)) {
+                (Some(pid), Some(_)) => Some((pid, g.bundle_id.clone(), g.app_name.clone())),
+                _ => None,
+            }
+        };
+        if let Some((pid, bundle_id, app_name)) = eval {
+            evaluate(app.clone(), pid, bundle_id, app_name);
+        }
+    });
 }
 
 /// Copy the running app's pid/bundle/name to owned values (thread-safe
@@ -384,6 +455,8 @@ fn watch(app: AppHandle) {
     emit_now(&app);
     eprintln!("[anymatter:detect] observer registered");
 
+    spawn_watchdog(app.clone());
+
     if let Some(run) = NSWorkspace::sharedWorkspace().frontmostApplication() {
         spawn_eval(&app, &run);
     }
@@ -420,31 +493,27 @@ pub fn detect_status(state: tauri::State<'_, DetectServer>) -> DetectStatus {
     state.snapshot()
 }
 
-/// The gate: start detection (idempotent). If the app is already trusted, go
-/// straight to watching; otherwise show the system prompt once and poll
-/// until the user grants, then start watching.
-#[tauri::command]
-pub fn detect_start(app: AppHandle, state: tauri::State<'_, DetectServer>) {
-    {
-        let mut g = state.0.lock().unwrap();
-        if g.started {
-            return;
-        }
-        g.started = true;
-    }
+/// Shared start path. `allow_prompt` is false on auto-start: the gate
+/// principle still holds — only an explicit user action may trigger the
+/// system permission dialog.
+fn start_internal(app: &AppHandle, allow_prompt: bool) {
     eprintln!("[anymatter:detect] start requested");
 
     if unsafe { AXIsProcessTrusted() } {
-        start_watching(&app);
+        start_watching(app);
         return;
     }
 
-    eprintln!("[anymatter:detect] trust=false, showing accessibility prompt");
-    unsafe { show_trust_prompt() };
+    if allow_prompt {
+        eprintln!("[anymatter:detect] trust=false, showing accessibility prompt");
+        unsafe { show_trust_prompt() };
+    } else {
+        eprintln!("[anymatter:detect] trust=false (auto-start, no prompt)");
+    }
     if let Some(s) = app.try_state::<DetectServer>() {
         s.0.lock().unwrap().phase = "needs_permission".into();
     }
-    emit_now(&app);
+    emit_now(app);
 
     // Poller: plain thread; app quit (process exit) kills it naturally —
     // fine for the spike. On granted trust, register the observer and
@@ -458,6 +527,37 @@ pub fn detect_start(app: AppHandle, state: tauri::State<'_, DetectServer>) {
             return;
         }
     });
+}
+
+/// The gate: start detection (idempotent) and persist the user's consent.
+#[tauri::command]
+pub fn detect_start(app: AppHandle, state: tauri::State<'_, DetectServer>) {
+    {
+        let mut g = state.0.lock().unwrap();
+        if g.started {
+            return;
+        }
+        g.started = true;
+        let _ = std::fs::write(&g.flag_path, b"1");
+    }
+    start_internal(&app, true);
+}
+
+/// Launch-time auto-start when the persisted consent flag exists. Never
+/// prompts — if trust was revoked, the popover shows the needs-permission
+/// state with its manual Open Settings path.
+pub fn autostart(app: AppHandle) {
+    {
+        let Some(state) = app.try_state::<DetectServer>() else {
+            return;
+        };
+        let mut g = state.0.lock().unwrap();
+        if g.started || !g.flag_path.exists() {
+            return;
+        }
+        g.started = true;
+    }
+    start_internal(&app, false);
 }
 
 #[tauri::command]

@@ -185,10 +185,6 @@ pub fn run() {
 
             app.manage(PopoverTiming(Mutex::new(TimingInner::default())));
 
-            // Mail-client detection (story #6): user-gated — starts only when
-            // the frontend invokes detect_start.
-            app.manage(detect::DetectServer::new());
-
             // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
             // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
             let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
@@ -196,6 +192,13 @@ pub fn run() {
                 std::env::temp_dir().join("anymatter")
             });
             let _ = std::fs::create_dir_all(&data_dir);
+
+            // Mail-client detection (story #6): first enable is always the
+            // explicit popover button (writes a flag file); later launches
+            // auto-start quietly if the flag exists — no prompt, no click.
+            app.manage(detect::DetectServer::new(data_dir.join("detection.enabled")));
+            detect::autostart(app.handle().clone());
+
             app.manage(mlx::MlxServer::new(data_dir.join("mlx-server.pid")));
             mlx::start(app.handle().clone());
 
