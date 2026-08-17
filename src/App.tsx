@@ -105,9 +105,11 @@ function App() {
       }
     });
 
-    invoke<DetectStatus>("detect_status").then((s) => {
-      if (!cancelled && !gotEvent) setDetect(s);
-    });
+    invoke<DetectStatus>("detect_status")
+      .then((s) => {
+        if (!cancelled && !gotEvent) setDetect(s);
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -171,7 +173,7 @@ function App() {
         </button>
       </header>
 
-      {detect?.phase === "needs_permission" ? (
+      {detect === null ? null : detect?.phase === "needs_permission" ? (
         <div className="detect">
           <span className="detect-label">Needs Accessibility permission</span>
           <button

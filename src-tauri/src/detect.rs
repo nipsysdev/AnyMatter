@@ -13,21 +13,24 @@
 //! detection; later launches auto-start quietly from the persisted flag.
 
 use std::ffi::c_void;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use accessibility_sys::{
-    kAXErrorAPIDisabled, kAXErrorCannotComplete, kAXErrorSuccess, kAXFocusedWindowAttribute,
-    kAXMainWindowAttribute, kAXTitleAttribute, kAXTrustedCheckOptionPrompt, kAXValueTypeCGRect,
-    kAXWindowsAttribute, AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
-    AXUIElementCopyAttributeValue, AXUIElementCreateApplication, AXUIElementRef,
-    AXUIElementSetMessagingTimeout, AXValueGetValue, AXValueRef,
+    kAXErrorAPIDisabled, kAXErrorCannotComplete, kAXErrorNoValue, kAXErrorSuccess,
+    kAXFocusedWindowAttribute, kAXMainWindowAttribute, kAXTitleAttribute,
+    kAXTrustedCheckOptionPrompt, kAXValueTypeCGRect, kAXWindowsAttribute, AXError,
+    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElementCopyAttributeValue,
+    AXUIElementCreateApplication, AXUIElementGetTypeID, AXUIElementRef,
+    AXUIElementSetMessagingTimeout, AXValueGetTypeID, AXValueGetValue, AXValueRef,
 };
 use block2::RcBlock;
 use core_foundation::array::CFArray;
-use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::base::{CFGetTypeID, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
@@ -48,6 +51,9 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// in-app changes (tab switches) surface without any app-level event. Bounds
 /// overlay staleness; AX queries are a few ms so the cost is negligible.
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Consecutive AX failures before the watchdog gives up on the last app
+/// (quit/crashed target → dead pid): stop polling it and clear the detection.
+const AX_FAIL_LIMIT: u32 = 3;
 // kAXFrameAttribute is missing from the published accessibility-sys 0.2.0
 // (added upstream after release); its value is the plain attribute name.
 const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
@@ -85,6 +91,13 @@ struct DetectInner {
     frame: Option<Frame>,
     /// Last non-self frontmost app — the watchdog poller re-evaluates it.
     last_pid: Option<i32>,
+    /// Monotonic activation generation. Bumped on every observer event;
+    /// evaluations carry the generation they were spawned with and stale
+    /// ones (older than the current state) are discarded — a slow AX query
+    /// for a previously-frontmost app must never overwrite newer state.
+    gen: u64,
+    /// Consecutive AX failures for `last_pid` (see AX_FAIL_LIMIT).
+    fail_streak: u32,
     /// Flag file recording the user's explicit one-time consent to detect.
     flag_path: std::path::PathBuf,
 }
@@ -102,20 +115,30 @@ impl DetectServer {
             kind: None,
             frame: None,
             last_pid: None,
+            gen: 0,
+            fail_streak: 0,
             flag_path,
         }))
     }
 
     fn snapshot(&self) -> DetectStatus {
         let g = self.0.lock().unwrap();
-        DetectStatus {
-            phase: g.phase.clone(),
-            detected: g.detected,
-            app_name: g.app_name.clone(),
-            bundle_id: g.bundle_id.clone(),
-            kind: g.kind.clone(),
-            frame: g.frame.clone(),
-        }
+        status_of(&g)
+    }
+}
+
+/// Build the frontend snapshot from a held lock — lets callers emit while
+/// still holding the lock so events serialize with writes (otherwise two
+/// racing evaluations could emit out of order and leave the frontend
+/// rendering older state).
+fn status_of(g: &DetectInner) -> DetectStatus {
+    DetectStatus {
+        phase: g.phase.clone(),
+        detected: g.detected,
+        app_name: g.app_name.clone(),
+        bundle_id: g.bundle_id.clone(),
+        kind: g.kind.clone(),
+        frame: g.frame.clone(),
     }
 }
 
@@ -189,16 +212,29 @@ fn ax_error(err: AXError) -> String {
     }
 }
 
+/// AX failure carrying its raw code so callers can branch on specifics
+/// (e.g. kAXErrorAPIDisabled → permission demotion).
+struct AxErr {
+    code: AXError,
+    msg: String,
+}
+
 /// Copy one attribute as an owned CFType.
-unsafe fn copy_attr(element: AXUIElementRef, name: &str) -> Result<CFType, String> {
+unsafe fn copy_attr(element: AXUIElementRef, name: &str) -> Result<CFType, AxErr> {
     let attr = CFString::new(name);
     let mut value: CFTypeRef = std::ptr::null();
     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
     if err != kAXErrorSuccess {
-        return Err(ax_error(err));
+        return Err(AxErr {
+            code: err,
+            msg: ax_error(err),
+        });
     }
     if value.is_null() {
-        return Err(format!("attribute {name} is null"));
+        return Err(AxErr {
+            code: kAXErrorNoValue,
+            msg: format!("attribute {name} is null"),
+        });
     }
     Ok(CFType::wrap_under_create_rule(value))
 }
@@ -211,37 +247,43 @@ unsafe fn copy_attr(element: AXUIElementRef, name: &str) -> Result<CFType, Strin
 /// rule, or get rule when borrowing an array element) so Drop CFReleases
 /// exactly once — no manual CFRelease, no leaks, no double-frees; raw
 /// pointers are used only while their wrapper is in scope.
-unsafe fn ax_window(pid: i32) -> Result<(Frame, String), String> {
+unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
     let app_raw = AXUIElementCreateApplication(pid);
     if app_raw.is_null() {
-        return Err("AXUIElementCreateApplication returned null".into());
+        return Err(AxErr {
+            code: kAXErrorCannotComplete,
+            msg: "AXUIElementCreateApplication returned null".into(),
+        });
     }
     let _app = CFType::wrap_under_create_rule(app_raw as CFTypeRef);
     // Bound AX Mach-IPC waits so a hung target app cannot stall the worker.
     let _ = AXUIElementSetMessagingTimeout(app_raw, 1.0);
 
     // Window pick: focused window, else main window, else first of AXWindows.
-    let mut last_err = String::from("no window found");
+    let mut last_err = AxErr {
+        code: kAXErrorCannotComplete,
+        msg: "no window found".into(),
+    };
     let window = match copy_attr(app_raw, kAXFocusedWindowAttribute) {
         Ok(w) => Some(w),
         Err(e) => {
-            eprintln!("[anymatter:detect] ax focused-window: {e}");
+            eprintln!("[anymatter:detect] ax focused-window: {}", e.msg);
             last_err = e;
             match copy_attr(app_raw, kAXMainWindowAttribute) {
                 Ok(w) => Some(w),
                 Err(e) => {
-                    eprintln!("[anymatter:detect] ax main-window: {e}");
+                    eprintln!("[anymatter:detect] ax main-window: {}", e.msg);
                     last_err = e;
                     match copy_attr(app_raw, kAXWindowsAttribute) {
-                        Ok(v) => v.downcast_into::<CFArray<*const c_void>>().and_then(|arr| {
-                            arr.get(0).map(|item| {
-                                // Get-rule retain: the element belongs to the
-                                // array, so +1 it before the array wrapper drops.
-                                CFType::wrap_under_get_rule(*item)
-                            })
-                        }),
+                        Ok(v) => v
+                            .downcast_into::<CFArray<*const c_void>>()
+                            .and_then(|arr| arr.get(0).map(|item| *item))
+                            // A hostile/buggy AX server could hand us a null
+                            // array element — CFRetain(NULL) is UB.
+                            .filter(|p| !p.is_null())
+                            .map(|p| CFType::wrap_under_get_rule(p)),
                         Err(e) => {
-                            eprintln!("[anymatter:detect] ax windows: {e}");
+                            eprintln!("[anymatter:detect] ax windows: {}", e.msg);
                             last_err = e;
                             None
                         }
@@ -253,10 +295,30 @@ unsafe fn ax_window(pid: i32) -> Result<(Frame, String), String> {
     let Some(window) = window else {
         return Err(last_err);
     };
+    // Validate the runtime type before the raw-pointer cast: a lying AX
+    // server returning e.g. a CFString here would be type confusion in the
+    // C framework (UB risk), not a clean error.
+    if CFGetTypeID(window.as_CFTypeRef()) != AXUIElementGetTypeID() {
+        return Err(AxErr {
+            code: kAXErrorCannotComplete,
+            msg: "window attribute is not an AXUIElement".into(),
+        });
+    }
     let win_raw = window.as_CFTypeRef() as AXUIElementRef;
+    // The messaging timeout is per-element: bound the window element's
+    // queries too, or a hung app stalls each at the system default (~6s).
+    let _ = AXUIElementSetMessagingTimeout(win_raw, 1.0);
 
-    let frame_value =
-        copy_attr(win_raw, K_AX_FRAME_ATTRIBUTE).map_err(|e| format!("frame: {e}"))?;
+    let frame_value = copy_attr(win_raw, K_AX_FRAME_ATTRIBUTE).map_err(|e| AxErr {
+        code: e.code,
+        msg: format!("frame: {}", e.msg),
+    })?;
+    if CFGetTypeID(frame_value.as_CFTypeRef()) != AXValueGetTypeID() {
+        return Err(AxErr {
+            code: kAXErrorCannotComplete,
+            msg: "frame attribute is not an AXValue".into(),
+        });
+    }
     let mut rect = CGRect {
         origin: CGPoint { x: 0.0, y: 0.0 },
         size: CGSize { width: 0.0, height: 0.0 },
@@ -266,7 +328,10 @@ unsafe fn ax_window(pid: i32) -> Result<(Frame, String), String> {
         kAXValueTypeCGRect,
         &mut rect as *mut CGRect as *mut c_void,
     ) {
-        return Err("AXValueGetValue failed for frame".into());
+        return Err(AxErr {
+            code: kAXErrorCannotComplete,
+            msg: "AXValueGetValue failed for frame".into(),
+        });
     }
 
     let title = copy_attr(win_raw, kAXTitleAttribute)
@@ -291,7 +356,18 @@ unsafe fn ax_window(pid: i32) -> Result<(Frame, String), String> {
 /// Worker half of the pipeline: classify, AX-query, update state, emit. Runs
 /// off the main thread because AX queries are Mach IPC (a few ms each) and a
 /// hung target app must never freeze our UI.
-fn evaluate(app: AppHandle, pid: i32, bundle_id: Option<String>, app_name: Option<String>) {
+///
+/// `my_gen` is the activation generation this evaluation was spawned with;
+/// writes from older generations are discarded so a slow AX query for a
+/// previously-frontmost app can never overwrite newer state (which the
+/// watchdog would then keep re-asserting).
+fn evaluate(
+    app: AppHandle,
+    pid: i32,
+    bundle_id: Option<String>,
+    app_name: Option<String>,
+    my_gen: u64,
+) {
     // Ignore our own activations: opening the popover steals focus and fires
     // didActivate for AnyMatter itself, which would wipe the detection state
     // the user is trying to read. When the popover closes, macOS re-activates
@@ -301,70 +377,132 @@ fn evaluate(app: AppHandle, pid: i32, bundle_id: Option<String>, app_name: Optio
         eprintln!("[anymatter:detect] ignoring self activation");
         return;
     }
-    let (kind, detected, frame) = match bundle_id.as_deref().and_then(classify) {
+    // NOTE: never log window titles — tab titles are browsing history and
+    // frequently contain email addresses (PII).
+    let (kind, detected, frame, ax_ok, trust_lost) = match bundle_id
+        .as_deref()
+        .and_then(classify)
+    {
         Some(ClientKind::AppleMail) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some("apple_mail".to_string()), true, Some(frame)),
+            Ok((frame, _)) => (Some("apple_mail"), true, Some(frame), true, false),
+            Err(e) if e.code == kAXErrorAPIDisabled => {
+                (Some("apple_mail"), false, None, false, true)
+            }
             Err(e) => {
-                eprintln!("[anymatter:detect] ax error: {e}");
-                (Some("apple_mail".to_string()), false, None)
+                eprintln!("[anymatter:detect] ax error (mail): {}", e.msg);
+                (Some("apple_mail"), false, None, false, false)
             }
         },
         Some(ClientKind::Outlook) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some("outlook".to_string()), true, Some(frame)),
+            Ok((frame, _)) => (Some("outlook"), true, Some(frame), true, false),
+            Err(e) if e.code == kAXErrorAPIDisabled => (Some("outlook"), false, None, false, true),
             Err(e) => {
-                eprintln!("[anymatter:detect] ax error: {e}");
-                (Some("outlook".to_string()), false, None)
+                eprintln!("[anymatter:detect] ax error (outlook): {}", e.msg);
+                (Some("outlook"), false, None, false, false)
             }
         },
         Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
             Ok((frame, title)) if is_gmail(&title) => {
-                (Some("gmail_browser".to_string()), true, Some(frame))
+                (Some("gmail_browser"), true, Some(frame), true, false)
             }
-            Ok((_, title)) => {
-                eprintln!("[anymatter:detect] browser frontmost, not gmail: {title}");
-                (None, false, None)
-            }
+            Ok(_) => (None, false, None, true, false),
+            Err(e) if e.code == kAXErrorAPIDisabled => (None, false, None, false, true),
             Err(e) => {
-                eprintln!("[anymatter:detect] ax error: {e}");
-                (None, false, None)
+                eprintln!("[anymatter:detect] ax error (browser): {}", e.msg);
+                (None, false, None, false, false)
             }
         },
-        None => (None, false, None),
+        None => (None, false, None, true, false),
     };
+    let kind = kind.map(|s| s.to_string());
 
-    let frame_str = match &frame {
+    if trust_lost {
+        // Accessibility trust was revoked while watching: surface it in the
+        // UI and re-arm the trust poller so a re-grant resumes watching
+        // without a relaunch.
+        eprintln!("[anymatter:detect] accessibility trust lost");
+        let mut demoted = false;
+        if let Some(state) = app.try_state::<DetectServer>() {
+            let mut g = state.0.lock().unwrap();
+            if g.phase == "watching" {
+                g.phase = "needs_permission".into();
+                demoted = true;
+                let snap = status_of(&g);
+                let _ = app.emit(DETECT_EVENT, snap);
+            }
+        }
+        if demoted {
+            spawn_trust_poller(app.clone());
+        }
+        return;
+    }
+
+    let Some(state) = app.try_state::<DetectServer>() else {
+        return;
+    };
+    let mut g = state.0.lock().unwrap();
+    // Discard stale evaluations: a newer activation already superseded this
+    // one (its generation is higher).
+    if my_gen < g.gen {
+        eprintln!(
+            "[anymatter:detect] discarding stale evaluation (gen {my_gen} < {})",
+            g.gen
+        );
+        return;
+    }
+    g.gen = my_gen;
+    // The pid is ALWAYS refreshed, even when the result dedupes below: a
+    // relaunched app gets a new pid with otherwise identical state, and the
+    // watchdog must not keep polling the dead one.
+    g.last_pid = Some(pid);
+    // Repeated AX failures mean the target quit or its AX server died:
+    // after a few strikes, stop polling it and clear the stale detection.
+    if !ax_ok {
+        g.fail_streak += 1;
+        if g.fail_streak >= AX_FAIL_LIMIT {
+            g.last_pid = None;
+            g.detected = false;
+            g.kind = None;
+            g.frame = None;
+            eprintln!("[anymatter:detect] giving up on app after repeated AX failures");
+            let snap = status_of(&g);
+            let _ = app.emit(DETECT_EVENT, snap);
+            return;
+        }
+    } else {
+        g.fail_streak = 0;
+    }
+    // Dedupe: identical results must not emit events or log (change-only).
+    if g.detected == detected
+        && g.kind == kind
+        && g.app_name == app_name
+        && g.bundle_id == bundle_id
+        && frame_eq(g.frame.as_ref(), frame.as_ref())
+    {
+        return;
+    }
+    g.detected = detected;
+    g.kind = kind;
+    g.frame = frame;
+    g.app_name = app_name;
+    g.bundle_id = bundle_id;
+    // Emit while still holding the lock (see status_of) so the event stream
+    // can't interleave out of order with competing writers. Log first —
+    // emit consumes the snapshot.
+    let snap = status_of(&g);
+    let frame_str = match &snap.frame {
         Some(f) => format!("{},{} {}×{}", f.x, f.y, f.width, f.height),
         None => "-".into(),
     };
     eprintln!(
         "[anymatter:detect] frontmost bundle={} name={} kind={} detected={} frame={}",
-        bundle_id.as_deref().unwrap_or("-"),
-        app_name.as_deref().unwrap_or("-"),
-        kind.as_deref().unwrap_or("none"),
-        detected,
+        snap.bundle_id.as_deref().unwrap_or("-"),
+        snap.app_name.as_deref().unwrap_or("-"),
+        snap.kind.as_deref().unwrap_or("none"),
+        snap.detected,
         frame_str
     );
-
-    if let Some(state) = app.try_state::<DetectServer>() {
-        let mut g = state.0.lock().unwrap();
-        // Dedupe: the watchdog poller re-evaluates every 500ms; identical
-        // results must not emit events or log (change-only signal).
-        if g.detected == detected
-            && g.kind == kind
-            && g.app_name == app_name
-            && g.bundle_id == bundle_id
-            && frame_eq(g.frame.as_ref(), frame.as_ref())
-        {
-            return;
-        }
-        g.detected = detected;
-        g.kind = kind;
-        g.frame = frame;
-        g.app_name = app_name;
-        g.bundle_id = bundle_id;
-        g.last_pid = Some(pid);
-    }
-    emit_now(&app);
+    let _ = app.emit(DETECT_EVENT, snap);
 }
 
 /// Watchdog poller: app-level activation events miss in-app changes (tab
@@ -386,14 +524,22 @@ fn spawn_watchdog(app: AppHandle) {
                 continue;
             }
             // Only poll candidates: re-querying a non-candidate frontmost app
-            // cannot produce a detection and wastes AX round-trips.
-            match (g.last_pid, g.bundle_id.as_deref().and_then(classify)) {
-                (Some(pid), Some(_)) => Some((pid, g.bundle_id.clone(), g.app_name.clone())),
+            // cannot produce a detection and wastes AX round-trips. The
+            // current generation makes the resulting write discardable if a
+            // real activation supersedes it mid-query.
+            match (
+                g.last_pid,
+                g.bundle_id.as_deref().and_then(classify),
+                g.gen,
+            ) {
+                (Some(pid), Some(_), gen) => {
+                    Some((pid, g.bundle_id.clone(), g.app_name.clone(), gen))
+                }
                 _ => None,
             }
         };
-        if let Some((pid, bundle_id, app_name)) = eval {
-            evaluate(app.clone(), pid, bundle_id, app_name);
+        if let Some((pid, bundle_id, app_name, gen)) = eval {
+            evaluate(app.clone(), pid, bundle_id, app_name, gen);
         }
     });
 }
@@ -404,8 +550,18 @@ fn spawn_eval(app: &AppHandle, run: &NSRunningApplication) {
     let pid = run.processIdentifier();
     let bundle_id = run.bundleIdentifier().map(|s| s.to_string());
     let app_name = run.localizedName().map(|s| s.to_string());
+    // Bump the activation generation: in-flight evaluations for previously
+    // frontmost apps become stale and are discarded at write time.
+    let gen = app
+        .try_state::<DetectServer>()
+        .map(|s| {
+            let mut g = s.0.lock().unwrap();
+            g.gen += 1;
+            g.gen
+        })
+        .unwrap_or(0);
     let app = app.clone();
-    thread::spawn(move || evaluate(app, pid, bundle_id, app_name));
+    thread::spawn(move || evaluate(app, pid, bundle_id, app_name, gen));
 }
 
 /// Main-thread callback for each app activation.
@@ -431,11 +587,26 @@ fn handle_activation(app: &AppHandle, note: NonNull<NSNotification>) {
 /// Register the did-activate observer and evaluate the current frontmost
 /// app. Must run on the main thread (see start_watching).
 fn watch(app: AppHandle) {
+    // Single-call invariant: a second registration would duplicate every
+    // event and spawn a second watchdog.
+    if let Some(s) = app.try_state::<DetectServer>() {
+        if s.0.lock().unwrap().phase == "watching" {
+            return;
+        }
+    }
     // SAFETY: reading the extern static copies the &'static notification name.
     let name = unsafe { NSWorkspaceDidActivateApplicationNotification };
     let block_app = app.clone();
     let block = RcBlock::new(move |note: NonNull<NSNotification>| {
-        handle_activation(&block_app, note);
+        // A panic must not unwind through the ObjC block trampoline — that is
+        // UB in unwind builds (release aborts anyway). Contain it here.
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle_activation(&block_app, note);
+        }))
+        .is_err()
+        {
+            eprintln!("[anymatter:detect] observer callback panicked");
+        }
     });
     // SAFETY: the notification center copies the block, so it stays invokable
     // after this function returns. The returned token keeps the observation
@@ -515,10 +686,12 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     }
     emit_now(app);
 
-    // Poller: plain thread; app quit (process exit) kills it naturally —
-    // fine for the spike. On granted trust, register the observer and
-    // transition to watching, then exit.
-    let app = app.clone();
+    spawn_trust_poller(app.clone());
+}
+
+/// Poll until Accessibility trust is granted, then start watching. Threads
+/// die with the process (spike scope).
+fn spawn_trust_poller(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(POLL_INTERVAL);
         if unsafe { AXIsProcessTrusted() } {
@@ -538,8 +711,17 @@ pub fn detect_start(app: AppHandle, state: tauri::State<'_, DetectServer>) {
             return;
         }
         g.started = true;
-        let _ = std::fs::write(&g.flag_path, b"1");
     }
+    // Persist consent OUTSIDE the state lock (disk IO must not block
+    // evaluates) and user-private (0600).
+    let flag = state.0.lock().unwrap().flag_path.clone();
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&flag)
+        .and_then(|mut f| f.write_all(b"1"));
     start_internal(&app, true);
 }
 
@@ -562,7 +744,8 @@ pub fn autostart(app: AppHandle) {
 
 #[tauri::command]
 pub fn open_accessibility_settings() -> Result<String, String> {
-    std::process::Command::new("open")
+    // Absolute path: never resolve `open` through a manipulable PATH.
+    std::process::Command::new("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .spawn()
         .map(|_| "opened".to_string())
