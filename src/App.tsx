@@ -5,7 +5,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "./App.css";
 
@@ -17,6 +17,10 @@ type MlxStatus = {
   phase: Phase;
   detail: string;
 };
+
+type ChatEvent =
+  | { event: "delta"; data: { text: string } }
+  | { event: "done"; data: { text: string } };
 
 function toError(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -70,9 +74,14 @@ function App() {
     if (!p || sending) return;
     setSending(true);
     setError(null);
+    setReply("");
+    const onEvent = new Channel<ChatEvent>();
+    onEvent.onmessage = (msg) => {
+      if (msg.event === "delta") setReply((r) => r + msg.data.text);
+      else setReply(msg.data.text);
+    };
     try {
-      const text = await invoke<string>("mlx_chat", { prompt: p });
-      setReply(text);
+      await invoke<string>("mlx_chat", { prompt: p, onEvent });
       setPrompt("");
     } catch (e) {
       setError(toError(e));

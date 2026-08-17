@@ -14,7 +14,7 @@
 //!   (none set)            -> spawn the bundled SwiftLM sidecar.            [prod]
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -33,7 +33,6 @@ const SIDECAR_RESOURCE: &str = "resources/swiftlm";
 const STATUS_EVENT: &str = "mlx://status";
 const SLOW_HINT: Duration = Duration::from_secs(180); // after this, show "still working"
 const EXTERNAL_TIMEOUT: Duration = Duration::from_secs(60); // hard ceiling for external mode
-const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
 /// Flat, frontend-friendly snapshot of the server state.
@@ -484,9 +483,23 @@ pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStateSnapshot {
     state.snapshot()
 }
 
-/// Non-streaming chat: POST /v1/chat/completions and return the reply text.
+#[derive(Clone, serde::Serialize)]
+// rename_all lowercases the TAG VALUES ("delta"/"done") — without it the
+// frontend's `event === "delta"` never matches (serde emits "Delta"/"Done").
+#[serde(tag = "event", content = "data", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ChatEvent {
+    Delta { text: String },
+    Done { text: String },
+}
+
+/// Streaming chat: POST /v1/chat/completions with stream=true, forward
+/// content deltas over the channel, return the assembled reply.
 #[tauri::command]
-pub fn mlx_chat(state: tauri::State<'_, MlxServer>, prompt: String) -> Result<String, String> {
+pub async fn mlx_chat(
+    state: tauri::State<'_, MlxServer>,
+    prompt: String,
+    on_event: tauri::ipc::Channel<ChatEvent>,
+) -> Result<String, String> {
     if !state.is_ready() {
         return Err("MLX server is not ready".into());
     }
@@ -499,18 +512,54 @@ pub fn mlx_chat(state: tauri::State<'_, MlxServer>, prompt: String) -> Result<St
         "model": model,
         "messages": [ { "role": "user", "content": prompt } ],
         "max_tokens": 512,
-        "stream": false,
+        "stream": true,
     });
 
-    let resp = ureq::post(&format!("{base}/v1/chat/completions"))
-        .timeout(CHAT_TIMEOUT)
-        .send_json(body)
-        .map_err(|e| format!("request failed: {e}"))?;
-    let v: serde_json::Value = resp
-        .into_json()
-        .map_err(|e| format!("invalid response: {e}"))?;
-    v["choices"][0]["message"]["content"]
-        .as_str()
-        .map(|s| s.to_string())
-        .ok_or_else(|| format!("unexpected response shape: {v}"))
+    // No overall timeout: it would kill long SSE streams. connect timeout to
+    // fail fast if the server is gone; read timeout as an idle watchdog.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = agent
+            .post(&format!("{base}/v1/chat/completions"))
+            .send_json(body)
+            .map_err(|e| format!("request failed: {e}"))?;
+        let mut reader = BufReader::new(resp.into_reader());
+        let mut full = String::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = reader
+                .read_line(&mut line)
+                .map_err(|e| format!("stream failed: {e}"))?;
+            if n == 0 {
+                break; // EOF: server closed the stream
+            }
+            let l = line.trim_end();
+            if l.is_empty() || l.starts_with(':') {
+                continue;
+            }
+            let Some(data) = l.strip_prefix("data: ") else {
+                continue;
+            };
+            if data.trim() == "[DONE]" {
+                break;
+            }
+            let v: serde_json::Value = serde_json::from_str(data)
+                .map_err(|e| format!("invalid SSE data ({e}): {data}"))?;
+            if let Some(piece) = v["choices"][0]["delta"]["content"].as_str() {
+                if !piece.is_empty() {
+                    full.push_str(piece);
+                    let _ = on_event.send(ChatEvent::Delta { text: piece.to_string() });
+                }
+            }
+        }
+        let _ = on_event.send(ChatEvent::Done { text: full.clone() });
+        Ok(full)
+    })
+    .await
+    .map_err(|e| format!("stream task failed: {e}"))?
 }
