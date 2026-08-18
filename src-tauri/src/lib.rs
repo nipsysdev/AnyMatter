@@ -1,7 +1,7 @@
 use std::sync::Mutex;
-use tauri::Manager;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::Manager;
 
 mod detect;
 mod mlx;
@@ -27,9 +27,28 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            // Data dir first: the overlay's enable flag (which seeds the
+            // tray checkbox below) and every server further down need it.
+            let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
+                eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
+                std::env::temp_dir().join("anymatter")
+            });
+            let _ = std::fs::create_dir_all(&data_dir);
+
+            // The tray checkbox is an enable gate (not a show/hide
+            // toggle): seed it from the persisted flag file.
+            let overlay_enabled = ui::overlay::load_enabled(&data_dir);
+            let overlay_item = CheckMenuItem::with_id(
+                app,
+                "toggle_overlay",
+                "Overlay Panel",
+                true,
+                overlay_enabled,
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&sep, &quit])?;
+            let menu = Menu::with_items(app, &[&overlay_item, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id("main")
                 .tooltip("AnyMatter")
@@ -43,6 +62,8 @@ pub fn run() {
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
+                    } else if ev.id().as_ref() == "toggle_overlay" {
+                        ui::overlay::toggle_enabled(app);
                     }
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -67,20 +88,34 @@ pub fn run() {
                 ui::popover::TimingInner::default(),
             )));
 
-            // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
-            // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
-            let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
-                eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
-                std::env::temp_dir().join("anymatter")
-            });
-            let _ = std::fs::create_dir_all(&data_dir);
-
             // Mail-client detection: first enable is always the
             // explicit popover button (writes a flag file); later launches
             // auto-start quietly if the flag exists — no prompt, no click.
-            app.manage(detect::DetectServer::new(data_dir.join("detection.enabled")));
+            app.manage(detect::DetectServer::new(
+                data_dir.join("detection.enabled"),
+            ));
             detect::autostart(app.handle().clone());
 
+            // Overlay (after detect: visibility is driven by the detect
+            // feed). Managed with the flag-backed enable state; the
+            // listener's first event shows the window on its own when a
+            // mail client is frontmost — no user interaction needed.
+            app.manage(ui::overlay::OverlayState {
+                inner: Mutex::new(ui::overlay::OverlayInner {
+                    enabled: overlay_enabled,
+                    detected: false,
+                }),
+                data_dir: data_dir.clone(),
+            });
+            if let Some(window) = app.get_webview_window("overlay") {
+                ui::overlay::apply_overlay_treatment(&window);
+            }
+            ui::overlay::spawn_detect_listener(app.handle());
+            // Managed so toggle_enabled can sync the item's check state.
+            app.manage(overlay_item.clone());
+
+            // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
+            // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
             app.manage(mlx::MlxServer::new(data_dir.join("mlx-server.pid")));
             mlx::start(app.handle().clone());
 

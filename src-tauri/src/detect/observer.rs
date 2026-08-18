@@ -28,9 +28,11 @@ use super::{
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Watchdog cadence: re-evaluate the frontmost candidate app this often so
-/// in-app changes (tab switches) surface without any app-level event. Bounds
-/// overlay staleness; AX queries are a few ms so the cost is negligible.
-const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// in-app changes (tab switches, minimize) surface without any app-level
+/// event. Bounds overlay staleness; AX queries are a few ms so the cost is
+/// negligible. Polling stands in for AXObserver push events (see
+/// spawn_watchdog for that plan).
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 // ---- frontmost pipeline ----
 
@@ -67,7 +69,12 @@ fn evaluate(
         Some(kind @ (ClientKind::AppleMail | ClientKind::Outlook | ClientKind::MailClient)) => {
             let mail_kind = kind.mail_kind();
             match unsafe { ax_window(pid) } {
-                Ok((frame, _)) => (Some(mail_kind), true, Some(frame), true, false),
+                Ok((frame, _, false)) => (Some(mail_kind), true, Some(frame), true, false),
+                // Minimized: the app is alive but nothing is visible — not
+                // detected, yet not an AX failure (ax_ok stays true so the
+                // failure streak doesn't grow; the next watchdog tick after
+                // unminimize re-detects).
+                Ok(_) => (Some(mail_kind), false, None, true, false),
                 Err(e) if e.code == kAXErrorAPIDisabled => {
                     (Some(mail_kind), false, None, false, true)
                 }
@@ -78,7 +85,7 @@ fn evaluate(
             }
         }
         Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
-            Ok((frame, title)) if is_gmail(&title) => {
+            Ok((frame, title, false)) if is_gmail(&title) => {
                 (Some(MailKind::GmailBrowser), true, Some(frame), true, false)
             }
             Ok(_) => (None, false, None, true, false),

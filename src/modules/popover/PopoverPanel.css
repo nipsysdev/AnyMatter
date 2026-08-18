@@ -1,4 +1,4 @@
-/* App shell: global reset, popover surface, shared status-dot primitive.
+/* Popover window surface: global reset, panel shell, status-dot primitive.
    (The .dot is used by both the mlx status header and the detect row.) */
 
 html,
