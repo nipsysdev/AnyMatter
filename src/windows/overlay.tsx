@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import OverlayPanel from "../../modules/overlay/OverlayPanel";
-import { initDetect } from "../../modules/detect/store";
+import OverlayPanel from "../modules/overlay/OverlayPanel";
+import { initDetect } from "../modules/detect/store";
 
 // Subscriptions live for the app lifetime: initialize before rendering so
 // StrictMode's double render cannot double-subscribe. Each Tauri window
