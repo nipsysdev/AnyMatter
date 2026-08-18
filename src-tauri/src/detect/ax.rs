@@ -1,14 +1,15 @@
-//! THE unsafe box: every raw accessibility/core-foundation call in the
-//! detector lives in this file — the frontmost-window frame+title query
-//! (`ax_window`), attribute copying (`copy_attr`), the trust check/prompt,
-//! and the CF ownership discipline (Create/Copy results are wrapped in
-//! core-foundation RAII so Drop CFReleases exactly once). Reviewers: any new
-//! unsafe accessibility/core-foundation code elsewhere under `detect/` is a
-//! bug — it belongs here.
+//! macOS Accessibility (AX) + Core Foundation FFI for the detector.
 //!
-//! Safe entry points for the rest of the module: `ax_window`, `is_trusted`,
-//! `show_trust_prompt` (the latter still `unsafe` because it shows a system
-//! dialog — a deliberate user-visible side effect).
+//! All raw accessibility-sys / core-foundation calls live in this file:
+//! the frontmost-window frame+title query (`ax_window`), attribute
+//! copying (`copy_attr`), the trust check/prompt, and the CF ownership
+//! discipline — Create/Copy results are wrapped in core-foundation RAII
+//! so Drop CFReleases exactly once. New unsafe AX/CF code belongs here
+//! too, not in the other detect submodules.
+//!
+//! Exposed to the rest of the module as safe entry points: `ax_window`,
+//! `is_trusted`, and `show_trust_prompt` (still `unsafe` — it shows a
+//! system dialog, a deliberate user-visible side effect).
 
 use std::ffi::c_void;
 
