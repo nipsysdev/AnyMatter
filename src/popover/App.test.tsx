@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import App from "./App";
-import { $mlxStatus } from "./modules/mlx/store";
-import { readyStatus } from "./modules/mlx/fixtures";
-import { $detectStatus } from "./modules/detect/store";
-import { EXPECTED_LABEL, watchingDetect } from "./modules/detect/fixtures";
+import { $mlxStatus } from "../modules/mlx/store";
+import { readyStatus } from "../modules/mlx/fixtures";
+import { $detectStatus } from "../modules/detect/store";
+import { EXPECTED_LABEL, watchingDetect } from "../modules/detect/fixtures";
 
 beforeEach(() => {
   $mlxStatus.set(null);
