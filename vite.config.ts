@@ -1,11 +1,26 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import process from "node:process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 const host = process.env.TAURI_DEV_HOST;
+const rootDir = fileURLToPath(new URL(".", import.meta.url));
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+
+  // Two entries: the tray popover (index.html) and the Mail overlay
+  // (overlay.html). Tauri windows point at these by URL.
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(rootDir, "index.html"),
+        overlay: resolve(rootDir, "overlay.html"),
+      },
+    },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

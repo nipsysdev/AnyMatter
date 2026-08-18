@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 use tauri::Manager;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 mod detect;
@@ -27,9 +27,17 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            let overlay_item = CheckMenuItem::with_id(
+                app,
+                "toggle_overlay",
+                "Overlay Panel",
+                true,
+                false,
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&sep, &quit])?;
+            let menu = Menu::with_items(app, &[&overlay_item, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id("main")
                 .tooltip("AnyMatter")
@@ -43,6 +51,8 @@ pub fn run() {
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
+                    } else if ev.id().as_ref() == "toggle_overlay" {
+                        ui::overlay::toggle_overlay(app);
                     }
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -66,6 +76,14 @@ pub fn run() {
             app.manage(ui::popover::PopoverTiming(Mutex::new(
                 ui::popover::TimingInner::default(),
             )));
+
+            if let Some(window) = app.get_webview_window("overlay") {
+                ui::overlay::apply_overlay_treatment(&window);
+            }
+
+            app.manage(ui::overlay::OverlayState(Mutex::new(false)));
+            // Managed so toggle_overlay can sync the item's check state.
+            app.manage(overlay_item.clone());
 
             // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
             // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
