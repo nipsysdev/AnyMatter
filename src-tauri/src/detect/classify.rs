@@ -2,11 +2,29 @@
 //! email-client candidates, plus the Gmail window-title heuristic applied to
 //! browser window titles. No unsafe, no FFI.
 
+use super::MailKind;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ClientKind {
     AppleMail,
     Outlook,
+    /// Third-party native mail clients — detected directly by bundle id,
+    /// same as AppleMail/Outlook (no title heuristic needed).
+    MailClient,
     Browser,
+}
+
+impl ClientKind {
+    /// The wire kind for a native-client variant (Browser maps conditionally
+    /// via the Gmail heuristic, not here).
+    pub(super) fn mail_kind(&self) -> MailKind {
+        match self {
+            ClientKind::AppleMail => MailKind::AppleMail,
+            ClientKind::Outlook => MailKind::Outlook,
+            ClientKind::MailClient => MailKind::MailClient,
+            ClientKind::Browser => MailKind::GmailBrowser,
+        }
+    }
 }
 
 /// macOS browsers whose window title reflects the active tab's page title
@@ -27,12 +45,37 @@ const BROWSER_BUNDLE_IDS: &[&str] = &[
     "com.kagi.kagimacOS", // Orion
 ];
 
+/// Third-party native mail clients (verified active 2026-08-18 via
+/// appcatalog.cloud + Apple's iTunes lookup; source table in the
+/// macos-ax-window-detection skill). Spark ships TWO ids (direct download +
+/// Mac App Store variant); Airmail never churned — v26.x still uses the
+/// original id; Outlook's "New Outlook" is a toggle inside the same bundle.
+/// Excluded as discontinued/stale: Newton, Postbox, Edison (desktop), Mail
+/// Pilot, Unibox, Airmail-for-Business.
+const MAIL_CLIENT_BUNDLE_IDS: &[&str] = &[
+    "com.emclient.mail.client",
+    "com.freron.MailMate",
+    "com.hey.app.desktop",
+    "com.mimestream.Mimestream",
+    "com.missiveapp.osx",
+    "com.readdle.SparkDesktop",
+    "com.readdle.SparkDesktop.appstore",
+    "com.readdle.smartemail-Mac", // Spark Classic (2.x, still maintained)
+    "com.superhuman.electron",
+    "com.tencent.Foxmail",
+    "io.canarymail.mac",
+    "it.bloop.airmail2",
+    "me.blueone.mac",
+    "org.mozilla.thunderbird",
+];
+
 /// Bundle-id classification. Browsers need a second (AX title) check to tell
 /// whether the frontmost window is actually Gmail.
 pub(super) fn classify(bundle_id: &str) -> Option<ClientKind> {
     match bundle_id {
         "com.apple.mail" => Some(ClientKind::AppleMail),
         "com.microsoft.Outlook" => Some(ClientKind::Outlook),
+        id if MAIL_CLIENT_BUNDLE_IDS.contains(&id) => Some(ClientKind::MailClient),
         id if BROWSER_BUNDLE_IDS.contains(&id) => Some(ClientKind::Browser),
         _ => None,
     }
@@ -59,6 +102,32 @@ mod tests {
     fn classify_recognizes_native_mail_clients() {
         assert_eq!(classify("com.apple.mail"), Some(ClientKind::AppleMail));
         assert_eq!(classify("com.microsoft.Outlook"), Some(ClientKind::Outlook));
+    }
+
+    #[test]
+    fn classify_recognizes_every_third_party_mail_client() {
+        for id in MAIL_CLIENT_BUNDLE_IDS {
+            assert_eq!(classify(id), Some(ClientKind::MailClient), "{id}");
+        }
+        // Spark's two distribution ids both match.
+        assert_eq!(
+            classify("com.readdle.SparkDesktop"),
+            Some(ClientKind::MailClient)
+        );
+        assert_eq!(
+            classify("com.readdle.SparkDesktop.appstore"),
+            Some(ClientKind::MailClient)
+        );
+        // Discontinued clients are NOT in the table.
+        assert_eq!(classify("com.cloudmagic.mac"), None); // Newton
+        assert_eq!(classify("com.postbox-inc.postbox"), None); // Postbox
+    }
+
+    #[test]
+    fn native_client_kinds_map_to_wire_kinds() {
+        assert_eq!(ClientKind::AppleMail.mail_kind(), MailKind::AppleMail);
+        assert_eq!(ClientKind::Outlook.mail_kind(), MailKind::Outlook);
+        assert_eq!(ClientKind::MailClient.mail_kind(), MailKind::MailClient);
     }
 
     #[test]

@@ -61,26 +61,22 @@ fn evaluate(
     // NOTE: never log window titles — tab titles are browsing history and
     // frequently contain email addresses (PII).
     let (kind, detected, frame, ax_ok, trust_lost) = match bundle_id.as_deref().and_then(classify) {
-        Some(ClientKind::AppleMail) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some(MailKind::AppleMail), true, Some(frame), true, false),
-            Err(e) if e.code == kAXErrorAPIDisabled => {
-                (Some(MailKind::AppleMail), false, None, false, true)
+        // Native clients (Apple Mail, Outlook, third-party) all take the
+        // same path: direct detection by bundle id, frame query, no title
+        // heuristic.
+        Some(kind @ (ClientKind::AppleMail | ClientKind::Outlook | ClientKind::MailClient)) => {
+            let mail_kind = kind.mail_kind();
+            match unsafe { ax_window(pid) } {
+                Ok((frame, _)) => (Some(mail_kind), true, Some(frame), true, false),
+                Err(e) if e.code == kAXErrorAPIDisabled => {
+                    (Some(mail_kind), false, None, false, true)
+                }
+                Err(e) => {
+                    eprintln!("[anymatter:detect] ax error (mail app): {}", e.msg);
+                    (Some(mail_kind), false, None, false, false)
+                }
             }
-            Err(e) => {
-                eprintln!("[anymatter:detect] ax error (mail): {}", e.msg);
-                (Some(MailKind::AppleMail), false, None, false, false)
-            }
-        },
-        Some(ClientKind::Outlook) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some(MailKind::Outlook), true, Some(frame), true, false),
-            Err(e) if e.code == kAXErrorAPIDisabled => {
-                (Some(MailKind::Outlook), false, None, false, true)
-            }
-            Err(e) => {
-                eprintln!("[anymatter:detect] ax error (outlook): {}", e.msg);
-                (Some(MailKind::Outlook), false, None, false, false)
-            }
-        },
+        }
         Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
             Ok((frame, title)) if is_gmail(&title) => {
                 (Some(MailKind::GmailBrowser), true, Some(frame), true, false)
@@ -132,6 +128,7 @@ fn evaluate(
                     match snap.kind {
                         Some(MailKind::AppleMail) => "apple_mail",
                         Some(MailKind::Outlook) => "outlook",
+                        Some(MailKind::MailClient) => "mail_client",
                         Some(MailKind::GmailBrowser) => "gmail_browser",
                         None => "none",
                     },
