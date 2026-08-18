@@ -28,9 +28,11 @@ use super::{
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Watchdog cadence: re-evaluate the frontmost candidate app this often so
-/// in-app changes (tab switches) surface without any app-level event. Bounds
-/// overlay staleness; AX queries are a few ms so the cost is negligible.
-const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// in-app changes (tab switches, minimize) surface without any app-level
+/// event. Bounds overlay staleness; AX queries are a few ms so the cost is
+/// negligible. Stopgap until AXObserver push events make tracking instant
+/// (poller then stays as the safety net).
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 // ---- frontmost pipeline ----
 
