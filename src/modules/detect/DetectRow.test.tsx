@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { COMMANDS } from "../ipc";
 import DetectRow from "./DetectRow";
 import { $detectStatus, type DetectStatus } from "./store";
 
@@ -79,7 +80,7 @@ describe("DetectRow", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Detect mail app" }));
-    expect(calls).toContain("detect_start");
+    expect(calls).toContain(COMMANDS.detectStart);
   });
 
   it("shows the Open Settings button when phase is needs_permission and fires open_accessibility_settings", async () => {
@@ -90,7 +91,7 @@ describe("DetectRow", () => {
 
     expect(screen.queryByRole("button", { name: "Detect mail app" })).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Open Settings" }));
-    expect(calls).toContain("open_accessibility_settings");
+    expect(calls).toContain(COMMANDS.openAccessibilitySettings);
   });
 
   it("labels the row with the rounded window frame when watching and detected", () => {
