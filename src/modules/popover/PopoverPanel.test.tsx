@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import App from "./App";
-import { $mlxStatus } from "../modules/mlx/store";
-import { readyStatus } from "../modules/mlx/fixtures";
-import { $detectStatus } from "../modules/detect/store";
-import { EXPECTED_LABEL, watchingDetect } from "../modules/detect/fixtures";
+import PopoverPanel from "./PopoverPanel";
+import { $mlxStatus } from "../mlx/store";
+import { readyStatus } from "../mlx/fixtures";
+import { $detectStatus } from "../detect/store";
+import { EXPECTED_LABEL, watchingDetect } from "../detect/fixtures";
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -17,11 +17,11 @@ afterEach(() => {
   clearMocks();
 });
 
-describe("App composition", () => {
+describe("PopoverPanel composition", () => {
   it("renders header, detect row, and chat panel from the shared atoms", () => {
     $mlxStatus.set(readyStatus);
     $detectStatus.set(watchingDetect());
-    render(<App />);
+    render(<PopoverPanel />);
 
     expect(screen.getByText("AnyMatter")).toBeDefined();
     expect(screen.getByRole("button", { name: "Quit" })).toBeDefined();
