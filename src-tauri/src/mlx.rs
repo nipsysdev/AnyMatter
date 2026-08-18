@@ -86,7 +86,7 @@ impl MlxServer {
         }))
     }
 
-    pub fn snapshot(&self) -> MlxStatus {
+    fn snapshot(&self) -> MlxStatus {
         let g = self.0.lock().unwrap();
         MlxStatus {
             ready: g.ready,

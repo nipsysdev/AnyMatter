@@ -4,7 +4,8 @@ import { COMMANDS, EVENTS, initStatusStream } from "../ipc";
 
 export type DetectPhase = "off" | "needs_permission" | "watching";
 
-export type DetectFrame = {
+/** Window frame in logical points, top-left origin — same coordinate space as Tauri positions (no Y flip). x/y = top-left corner. */
+export type Frame = {
   x: number;
   y: number;
   width: number;
@@ -17,7 +18,7 @@ export type DetectStatus = {
   appName: string | null;
   bundleId: string | null;
   kind: "apple_mail" | "outlook" | "gmail_browser" | null;
-  frame: DetectFrame | null;
+  frame: Frame | null;
 };
 
 export const $detectStatus = atom<DetectStatus | null>(null);

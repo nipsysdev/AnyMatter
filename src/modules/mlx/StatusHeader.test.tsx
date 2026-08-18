@@ -1,47 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { COMMANDS, EVENTS } from "../ipc";
+import { mockCommands } from "../../testing/mock-commands";
 import StatusHeader from "./StatusHeader";
+import { failedStatus, readyStatus, startingStatus } from "./fixtures";
 import { $mlxStatus, initMlx, type MlxStatus } from "./store";
-
-const readyStatus: MlxStatus = {
-  ready: true,
-  baseUrl: "http://127.0.0.1:8787",
-  phase: "ready",
-  detail: "",
-};
-
-const startingStatus: MlxStatus = {
-  ready: false,
-  baseUrl: null,
-  phase: "starting",
-  detail: "Loading model…",
-};
-
-const failedStatus: MlxStatus = {
-  ready: false,
-  baseUrl: null,
-  phase: "failed",
-  detail: "boom",
-};
-
-// mockIPC wrapper that records every non-event command that reaches the mock.
-// shouldMockEvents is always on so `listen`/`emit`/unlisten work.
-function mockCommands(
-  handler: (cmd: string, payload?: unknown) => unknown,
-): string[] {
-  const calls: string[] = [];
-  mockIPC(
-    (cmd, payload) => {
-      calls.push(cmd);
-      return handler(cmd, payload);
-    },
-    { shouldMockEvents: true },
-  );
-  return calls;
-}
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -68,24 +33,14 @@ describe("StatusHeader event flow", () => {
     expect(dot.getAttribute("data-state")).toBe("loading");
 
     await act(async () => {
-      await emit(EVENTS.mlxStatus, {
-        ready: true,
-        baseUrl: null,
-        phase: "ready",
-        detail: "",
-      });
+      await emit<MlxStatus>(EVENTS.mlxStatus, readyStatus);
     });
     expect($mlxStatus.get()?.phase).toBe("ready");
     expect(dot.getAttribute("data-state")).toBe("ready");
     expect(dot.getAttribute("aria-label")).toBe("Ready");
 
     await act(async () => {
-      await emit(EVENTS.mlxStatus, {
-        ready: false,
-        baseUrl: null,
-        phase: "failed",
-        detail: "boom",
-      });
+      await emit<MlxStatus>(EVENTS.mlxStatus, failedStatus);
     });
     expect($mlxStatus.get()?.phase).toBe("failed");
     expect(dot.getAttribute("data-state")).toBe("failed");
