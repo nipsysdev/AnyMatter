@@ -94,51 +94,83 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
     let _ = AXUIElementSetMessagingTimeout(app_raw, 1.0);
 
     // Window pick: focused window, else main window, else first of AXWindows.
+    // `win_raw` borrows from the holders below, so they must outlive every
+    // later use — the AXWindows path especially: AX arrays don't retain
+    // their elements, so retaining a borrowed element ourselves (the get
+    // rule) would CFRetain a pointer the AX server may have already torn
+    // down with a quitting app — a live crash (SIGTRAP in CFRetain).
+    // Borrowing under a live array never touches the element's refcount.
     let mut last_err = AxErr {
         code: kAXErrorCannotComplete,
         msg: "no window found".into(),
     };
-    let window = match copy_attr(app_raw, kAXFocusedWindowAttribute) {
-        Ok(w) => Some(w),
-        Err(e) => {
-            eprintln!("[anymatter:detect] ax focused-window: {}", e.msg);
-            last_err = e;
-            match copy_attr(app_raw, kAXMainWindowAttribute) {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    eprintln!("[anymatter:detect] ax main-window: {}", e.msg);
-                    last_err = e;
-                    match copy_attr(app_raw, kAXWindowsAttribute) {
-                        Ok(v) => v
-                            .downcast_into::<CFArray<*const c_void>>()
-                            .and_then(|arr| arr.get(0).map(|item| *item))
-                            // A hostile/buggy AX server could hand us a null
-                            // array element — CFRetain(NULL) is UB.
-                            .filter(|p| !p.is_null())
-                            .map(|p| CFType::wrap_under_get_rule(p)),
-                        Err(e) => {
-                            eprintln!("[anymatter:detect] ax windows: {}", e.msg);
-                            last_err = e;
-                            None
+    // Keep-alive holders for the borrowed `win_raw`: their initial Nones
+    // are overwritten before any read on every path that consults them,
+    // which the dead-store lint can't see — the pattern is the point.
+    #[allow(unused_assignments)]
+    let mut owned_window: Option<CFType> = None;
+    #[allow(unused_assignments)]
+    let mut windows_array: Option<CFArray<*const c_void>> = None;
+    let win_opt: Option<CFTypeRef> =
+        match copy_attr(app_raw, kAXFocusedWindowAttribute) {
+            Ok(w) => {
+                owned_window = Some(w);
+                owned_window.as_ref().map(|w| w.as_CFTypeRef())
+            }
+            Err(e) => {
+                eprintln!("[anymatter:detect] ax focused-window: {}", e.msg);
+                last_err = e;
+                match copy_attr(app_raw, kAXMainWindowAttribute) {
+                    Ok(w) => {
+                        owned_window = Some(w);
+                        owned_window.as_ref().map(|w| w.as_CFTypeRef())
+                    }
+                    Err(e) => {
+                        eprintln!("[anymatter:detect] ax main-window: {}", e.msg);
+                        last_err = e;
+                        match copy_attr(app_raw, kAXWindowsAttribute) {
+                            Ok(v) => match v.downcast_into::<CFArray<*const c_void>>() {
+                                Some(arr) => {
+                                    windows_array = Some(arr);
+                                    // Borrowed element, null-guarded (a null
+                                    // element stays a plain miss, not UB).
+                                    windows_array
+                                        .as_ref()
+                                        .and_then(|arr| arr.get(0))
+                                        .filter(|p| !p.is_null())
+                                        .map(|p| *p)
+                                }
+                                None => {
+                                    last_err = AxErr {
+                                        code: kAXErrorCannotComplete,
+                                        msg: "windows attribute is not an array".into(),
+                                    };
+                                    None
+                                }
+                            },
+                            Err(e) => {
+                                eprintln!("[anymatter:detect] ax windows: {}", e.msg);
+                                last_err = e;
+                                None
+                            }
                         }
                     }
                 }
             }
-        }
-    };
-    let Some(window) = window else {
+        };
+    let Some(win_raw_cf) = win_opt else {
         return Err(last_err);
     };
     // Validate the runtime type before the raw-pointer cast: a lying AX
     // server returning e.g. a CFString here would be type confusion in the
     // C framework (UB risk), not a clean error.
-    if CFGetTypeID(window.as_CFTypeRef()) != AXUIElementGetTypeID() {
+    if CFGetTypeID(win_raw_cf) != AXUIElementGetTypeID() {
         return Err(AxErr {
             code: kAXErrorCannotComplete,
             msg: "window attribute is not an AXUIElement".into(),
         });
     }
-    let win_raw = window.as_CFTypeRef() as AXUIElementRef;
+    let win_raw = win_raw_cf as AXUIElementRef;
     // The messaging timeout is per-element: bound the window element's
     // queries too, or a hung app stalls each at the system default (~6s).
     let _ = AXUIElementSetMessagingTimeout(win_raw, 1.0);
