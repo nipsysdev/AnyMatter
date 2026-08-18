@@ -1,52 +1,11 @@
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use tauri::Manager;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 mod detect;
 mod mlx;
-
-const SHOW_GRACE: Duration = Duration::from_millis(150);
-const HIDE_GRACE: Duration = Duration::from_millis(200);
-
-#[derive(Default)]
-struct TimingInner {
-    last_show: Option<Instant>,
-    last_hide: Option<Instant>,
-}
-
-struct PopoverTiming(Mutex<TimingInner>);
-
-impl PopoverTiming {
-    fn set_show(&self, at: Instant) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.last_show = Some(at);
-        }
-    }
-
-    fn set_hide(&self, at: Instant) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.last_hide = Some(at);
-        }
-    }
-
-    fn shown_recently(&self, now: Instant) -> bool {
-        self.0
-            .lock()
-            .ok()
-            .and_then(|inner| inner.last_show)
-            .is_some_and(|at| now.duration_since(at) < SHOW_GRACE)
-    }
-
-    fn hidden_recently(&self, now: Instant) -> bool {
-        self.0
-            .lock()
-            .ok()
-            .and_then(|inner| inner.last_hide)
-            .is_some_and(|at| now.duration_since(at) < HIDE_GRACE)
-    }
-}
+mod ui;
 
 /// Tear down the MLX server. Called from every exit path so we never leak it.
 fn shutdown(app: &tauri::AppHandle) {
@@ -59,68 +18,6 @@ fn shutdown(app: &tauri::AppHandle) {
 fn quit(app: tauri::AppHandle) {
     shutdown(&app);
     app.exit(0);
-}
-
-fn popover_position(app: &tauri::AppHandle, rect: &tauri::Rect) -> tauri::PhysicalPosition<i32> {
-    let pos = rect.position.to_physical::<i32>(1.0);
-    let sz = rect.size.to_physical::<i32>(1.0);
-    let icon_center_x = pos.x + sz.width / 2;
-    let top_y = pos.y + sz.height;
-
-    let win_w = app
-        .get_webview_window("popover")
-        .and_then(|w| w.inner_size().ok())
-        .map(|s| s.width as i32)
-        .unwrap_or(320);
-
-    let mut x = icon_center_x - win_w / 2;
-    let mut y = top_y;
-
-    if let Ok(monitors) = app.available_monitors() {
-        for m in &monitors {
-            let mx = m.position().x;
-            let mw = m.size().width as i32;
-            if icon_center_x >= mx && icon_center_x < mx + mw {
-                let min_x = mx;
-                let max_x = mx + mw - win_w;
-                x = if max_x >= min_x {
-                    x.clamp(min_x, max_x)
-                } else {
-                    min_x
-                };
-                break;
-            }
-        }
-    }
-
-    y += 4;
-    tauri::PhysicalPosition { x, y }
-}
-
-fn toggle_popover(app: &tauri::AppHandle, rect: &tauri::Rect) {
-    let Some(win) = app.get_webview_window("popover") else {
-        return;
-    };
-
-    if win.is_visible().unwrap_or(false) {
-        if let Some(timing) = app.try_state::<PopoverTiming>() {
-            timing.set_hide(Instant::now());
-        }
-        let _ = win.hide();
-        return;
-    }
-
-    if let Some(timing) = app.try_state::<PopoverTiming>() {
-        if timing.hidden_recently(Instant::now()) {
-            return;
-        }
-        timing.set_show(Instant::now());
-    }
-
-    let pos = popover_position(app, rect);
-    let _ = win.set_position(pos);
-    let _ = win.show();
-    let _ = win.set_focus();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -156,34 +53,19 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_popover(tray.app_handle(), &rect);
+                        ui::popover::toggle_popover(tray.app_handle(), &rect);
                     }
                 })
                 .build(app)?;
             std::mem::forget(tray);
 
             if let Some(window) = app.get_webview_window("popover") {
-                #[cfg(target_os = "macos")]
-                {
-                    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-                    if let Err(e) = apply_vibrancy(
-                        &window,
-                        NSVisualEffectMaterial::Popover,
-                        Some(NSVisualEffectState::Active),
-                        Some(12.0),
-                    ) {
-                        eprintln!("[anymatter] apply_vibrancy failed: {e:?}");
-                    }
-
-                    if let Ok(ptr) = window.ns_window() {
-                        let nswin: &objc2_app_kit::NSWindow =
-                            unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-                        nswin.setLevel(objc2_app_kit::NSStatusWindowLevel);
-                    }
-                }
+                ui::popover::apply_window_treatment(&window);
             }
 
-            app.manage(PopoverTiming(Mutex::new(TimingInner::default())));
+            app.manage(ui::popover::PopoverTiming(Mutex::new(
+                ui::popover::TimingInner::default(),
+            )));
 
             // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
             // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
@@ -204,30 +86,7 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::Focused(focused) => {
-                if !focused && window.label() == "popover" {
-                    let recent_show = window
-                        .try_state::<PopoverTiming>()
-                        .is_some_and(|t| t.shown_recently(Instant::now()));
-                    if !recent_show {
-                        if let Some(t) = window.try_state::<PopoverTiming>() {
-                            t.set_hide(Instant::now());
-                        }
-                        let _ = window.hide();
-                        #[cfg(target_os = "macos")]
-                        {
-                            let _ = window.app_handle().hide();
-                        }
-                    }
-                }
-            }
-            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "popover" => {
-                let _ = window.hide();
-                api.prevent_close();
-            }
-            _ => {}
-        })
+        .on_window_event(ui::popover::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             quit,
             mlx::mlx_status,
@@ -246,79 +105,4 @@ pub fn run() {
                 shutdown(app);
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn timing() -> PopoverTiming {
-        PopoverTiming(Mutex::new(TimingInner::default()))
-    }
-
-    #[test]
-    fn shown_recently_is_true_within_grace() {
-        let t = timing();
-        let now = Instant::now();
-        t.set_show(now - SHOW_GRACE / 2);
-        assert!(t.shown_recently(now));
-    }
-
-    #[test]
-    fn shown_recently_is_false_beyond_grace() {
-        let t = timing();
-        let now = Instant::now();
-        t.set_show(now - SHOW_GRACE * 2);
-        assert!(!t.shown_recently(now));
-    }
-
-    #[test]
-    fn shown_recently_is_false_when_never_shown() {
-        let t = timing();
-        assert!(!t.shown_recently(Instant::now()));
-    }
-
-    #[test]
-    fn shown_recently_boundary_is_exclusive() {
-        let t = timing();
-        let now = Instant::now();
-        // Exactly at the grace duration: expired (strict less-than).
-        t.set_show(now - SHOW_GRACE);
-        assert!(!t.shown_recently(now));
-        // One nanosecond inside the window: still recent.
-        t.set_show(now - SHOW_GRACE + Duration::from_nanos(1));
-        assert!(t.shown_recently(now));
-    }
-
-    #[test]
-    fn hidden_recently_is_true_within_grace() {
-        let t = timing();
-        let now = Instant::now();
-        t.set_hide(now - HIDE_GRACE / 2);
-        assert!(t.hidden_recently(now));
-    }
-
-    #[test]
-    fn hidden_recently_is_false_beyond_grace() {
-        let t = timing();
-        let now = Instant::now();
-        t.set_hide(now - HIDE_GRACE * 2);
-        assert!(!t.hidden_recently(now));
-    }
-
-    #[test]
-    fn hidden_recently_is_false_when_never_hidden() {
-        let t = timing();
-        assert!(!t.hidden_recently(Instant::now()));
-    }
-
-    #[test]
-    fn hidden_recently_boundary_is_exclusive() {
-        let t = timing();
-        let now = Instant::now();
-        t.set_hide(now - HIDE_GRACE);
-        assert!(!t.hidden_recently(now));
-        t.set_hide(now - HIDE_GRACE + Duration::from_nanos(1));
-        assert!(t.hidden_recently(now));
-    }
 }
