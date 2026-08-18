@@ -180,7 +180,8 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
         .map(|s| detect::detect_status(s).detected)
         .unwrap_or(false);
 
-    // Sync the mirror and fold under one guard so the decision uses the
+    // inner.detected mirrors the detect feed; refresh it and fold under
+    // one guard so the decision uses the authoritative detection. Actions
     // authoritative detection. Actions run after the fold: menu and
     // detect events are both delivered on the main thread, so folds
     // cannot interleave.
@@ -278,7 +279,7 @@ mod tests {
     fn detect_true_while_disabled_never_shows() {
         let mut i = inner(false, false);
         assert_eq!(apply_detect(&mut i, true), OverlayAction::None);
-        // The mirror still updates so a later enable can decide.
+        // inner.detected still updates so a later enable can decide.
         assert!(i.detected);
     }
 

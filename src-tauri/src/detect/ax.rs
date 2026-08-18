@@ -222,8 +222,8 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String, bool), AxErr>
     // Pointer equality with the singleton is exact here: CF booleans are
     // the two constants kCFBooleanTrue/kCFBooleanFalse, never fresh
     // allocations. An app that doesn't expose the attribute (or returns
-    // something odd) reads as not minimized — the safe default keeps
-    // detection working exactly as before for those apps.
+    // something odd) reads as not minimized — the safe default, so apps
+    // that don't expose the attribute stay detectable.
     let minimized = copy_attr(win_raw, K_AX_MINIMIZED_ATTRIBUTE)
         .ok()
         .and_then(|v| v.downcast_into::<CFBoolean>())
