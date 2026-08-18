@@ -1,3 +1,4 @@
+import "./StatusHeader.css";
 import { useStore } from "@nanostores/react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS } from "../ipc";

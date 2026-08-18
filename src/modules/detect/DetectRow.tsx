@@ -1,3 +1,4 @@
+import "./DetectRow.css";
 import { useStore } from "@nanostores/react";
 import { $detectStatus, openSettings, startDetection } from "./store";
 
