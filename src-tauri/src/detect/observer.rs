@@ -30,8 +30,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Watchdog cadence: re-evaluate the frontmost candidate app this often so
 /// in-app changes (tab switches, minimize) surface without any app-level
 /// event. Bounds overlay staleness; AX queries are a few ms so the cost is
-/// negligible. Stopgap until AXObserver push events make tracking instant
-/// (poller then stays as the safety net).
+/// negligible. Polling stands in for AXObserver push events (see
+/// spawn_watchdog for that plan).
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 // ---- frontmost pipeline ----
@@ -71,8 +71,9 @@ fn evaluate(
             match unsafe { ax_window(pid) } {
                 Ok((frame, _, false)) => (Some(mail_kind), true, Some(frame), true, false),
                 // Minimized: the app is alive but nothing is visible — not
-                // detected, yet NOT a failure (no fail-strike; the next
-                // tick after unminimize re-detects).
+                // detected, yet not an AX failure (ax_ok stays true so the
+                // failure streak doesn't grow; the next watchdog tick after
+                // unminimize re-detects).
                 Ok(_) => (Some(mail_kind), false, None, true, false),
                 Err(e) if e.code == kAXErrorAPIDisabled => {
                     (Some(mail_kind), false, None, false, true)

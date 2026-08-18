@@ -5,7 +5,7 @@
 //! a worker-thread pipeline — classify by bundle id, for browsers apply a
 //! Gmail window-title heuristic, then an AX query for the frontmost window's
 //! frame. Because app-level activation events miss in-app changes (e.g.
-//! switching browser tabs away from Gmail), a 500ms watchdog poller
+//! switching browser tabs away from Gmail), a 200ms watchdog poller
 //! re-evaluates the frontmost candidate app continuously — detection state
 //! is a self-updating source of truth, never driven by UI events (the
 //! overlay must appear/hide without any interaction). Permission-gated: the
