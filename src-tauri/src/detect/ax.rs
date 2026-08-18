@@ -34,6 +34,10 @@ use super::Frame;
 // (added upstream after release); its value is the plain attribute name.
 const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
 
+// Same story: standard AppKit window attribute absent from the published
+// crate. Boolean on the window element.
+const K_AX_MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
+
 /// Map an AXError to a short reason; only the two interesting codes get
 /// names, everything else keeps its raw code for greppability.
 fn ax_error(err: AXError) -> String {
@@ -73,15 +77,19 @@ unsafe fn copy_attr(element: AXUIElementRef, name: &str) -> Result<CFType, AxErr
     Ok(CFType::wrap_under_create_rule(value))
 }
 
-/// Query the pid's frontmost window for (frame, title). Frame is in points
-/// with a top-left origin — identical to Tauri logical coordinates.
+/// Query the pid's frontmost window for (frame, title, minimized). Frame
+/// is in points with a top-left origin — identical to Tauri logical
+/// coordinates. `minimized` matters because macOS happily focuses an app
+/// whose every window is minimized (cmd-tab does it; minimize itself never
+/// deactivates the app): AX still returns the minimized window, so callers
+/// must treat `minimized=true` as "nothing visible" rather than detected.
 ///
 /// CF ownership discipline: every Create/Copy below returns a +1 reference
 /// that is immediately wrapped in a core-foundation RAII wrapper (create
 /// rule, or get rule when borrowing an array element) so Drop CFReleases
 /// exactly once — no manual CFRelease, no leaks, no double-frees; raw
 /// pointers are used only while their wrapper is in scope.
-pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
+pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String, bool), AxErr> {
     let app_raw = AXUIElementCreateApplication(pid);
     if app_raw.is_null() {
         return Err(AxErr {
@@ -94,51 +102,85 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
     let _ = AXUIElementSetMessagingTimeout(app_raw, 1.0);
 
     // Window pick: focused window, else main window, else first of AXWindows.
+    // `win_raw` borrows from the holders below, so they must outlive every
+    // later use — the AXWindows path especially: AX arrays don't retain
+    // their elements, so retaining a borrowed element ourselves (the get
+    // rule) would CFRetain a pointer the AX server may have already torn
+    // down with a quitting app — a live crash (SIGTRAP in CFRetain).
+    // Borrowing under a live array never touches the element's refcount.
     let mut last_err = AxErr {
         code: kAXErrorCannotComplete,
         msg: "no window found".into(),
     };
-    let window = match copy_attr(app_raw, kAXFocusedWindowAttribute) {
-        Ok(w) => Some(w),
-        Err(e) => {
-            eprintln!("[anymatter:detect] ax focused-window: {}", e.msg);
-            last_err = e;
-            match copy_attr(app_raw, kAXMainWindowAttribute) {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    eprintln!("[anymatter:detect] ax main-window: {}", e.msg);
-                    last_err = e;
-                    match copy_attr(app_raw, kAXWindowsAttribute) {
-                        Ok(v) => v
-                            .downcast_into::<CFArray<*const c_void>>()
-                            .and_then(|arr| arr.get(0).map(|item| *item))
-                            // A hostile/buggy AX server could hand us a null
-                            // array element — CFRetain(NULL) is UB.
-                            .filter(|p| !p.is_null())
-                            .map(|p| CFType::wrap_under_get_rule(p)),
-                        Err(e) => {
-                            eprintln!("[anymatter:detect] ax windows: {}", e.msg);
-                            last_err = e;
-                            None
+    // Keep-alive holders for the borrowed `win_raw`: their initial Nones
+    // are overwritten before any read on every path that consults them,
+    // which the dead-store lint can't see — the pattern is the point.
+    #[allow(unused_assignments)]
+    let mut owned_window: Option<CFType> = None;
+    #[allow(unused_assignments)]
+    let mut windows_array: Option<CFArray<*const c_void>> = None;
+    let win_opt: Option<CFTypeRef> =
+        match copy_attr(app_raw, kAXFocusedWindowAttribute) {
+            Ok(w) => {
+                owned_window = Some(w);
+                owned_window.as_ref().map(|w| w.as_CFTypeRef())
+            }
+            Err(e) => {
+                // No per-attempt logging here: the watchdog re-queries the
+                // frontmost candidate a few times a second, and a
+                // minimized-window app persistently fails these lookups —
+                // logging each attempt floods the log. The failure detail
+                // rides the returned AxErr; callers log change-only.
+                last_err = e;
+                match copy_attr(app_raw, kAXMainWindowAttribute) {
+                    Ok(w) => {
+                        owned_window = Some(w);
+                        owned_window.as_ref().map(|w| w.as_CFTypeRef())
+                    }
+                    Err(e) => {
+                        last_err = e;
+                        match copy_attr(app_raw, kAXWindowsAttribute) {
+                            Ok(v) => match v.downcast_into::<CFArray<*const c_void>>() {
+                                Some(arr) => {
+                                    windows_array = Some(arr);
+                                    // Borrowed element, null-guarded (a null
+                                    // element stays a plain miss, not UB).
+                                    windows_array
+                                        .as_ref()
+                                        .and_then(|arr| arr.get(0))
+                                        .filter(|p| !p.is_null())
+                                        .map(|p| *p)
+                                }
+                                None => {
+                                    last_err = AxErr {
+                                        code: kAXErrorCannotComplete,
+                                        msg: "windows attribute is not an array".into(),
+                                    };
+                                    None
+                                }
+                            },
+                            Err(e) => {
+                                last_err = e;
+                                None
+                            }
                         }
                     }
                 }
             }
-        }
-    };
-    let Some(window) = window else {
+        };
+    let Some(win_raw_cf) = win_opt else {
         return Err(last_err);
     };
     // Validate the runtime type before the raw-pointer cast: a lying AX
     // server returning e.g. a CFString here would be type confusion in the
     // C framework (UB risk), not a clean error.
-    if CFGetTypeID(window.as_CFTypeRef()) != AXUIElementGetTypeID() {
+    if CFGetTypeID(win_raw_cf) != AXUIElementGetTypeID() {
         return Err(AxErr {
             code: kAXErrorCannotComplete,
             msg: "window attribute is not an AXUIElement".into(),
         });
     }
-    let win_raw = window.as_CFTypeRef() as AXUIElementRef;
+    let win_raw = win_raw_cf as AXUIElementRef;
     // The messaging timeout is per-element: bound the window element's
     // queries too, or a hung app stalls each at the system default (~6s).
     let _ = AXUIElementSetMessagingTimeout(win_raw, 1.0);
@@ -177,6 +219,17 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
         .map(|s| s.to_string())
         .unwrap_or_default();
 
+    // Pointer equality with the singleton is exact here: CF booleans are
+    // the two constants kCFBooleanTrue/kCFBooleanFalse, never fresh
+    // allocations. An app that doesn't expose the attribute (or returns
+    // something odd) reads as not minimized — the safe default, so apps
+    // that don't expose the attribute stay detectable.
+    let minimized = copy_attr(win_raw, K_AX_MINIMIZED_ATTRIBUTE)
+        .ok()
+        .and_then(|v| v.downcast_into::<CFBoolean>())
+        .map(|b| b.as_concrete_TypeRef() == CFBoolean::true_value().as_concrete_TypeRef())
+        .unwrap_or(false);
+
     Ok((
         Frame {
             x: rect.origin.x,
@@ -185,6 +238,7 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
             height: rect.size.height,
         },
         title,
+        minimized,
     ))
 }
 

@@ -27,6 +27,25 @@
         "visibleOnAllWorkspaces": true,
         "skipTaskbar": true,
         "hiddenTitle": true
+      },
+      {
+        "label": "overlay",
+        "url": "overlay.html",
+        "title": "",
+        "width": 320,
+        "height": 160,
+        "x": 240,
+        "y": 240,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "visible": false,
+        "focus": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "skipTaskbar": true,
+        "hiddenTitle": true
       }
     ],
     "security": {
