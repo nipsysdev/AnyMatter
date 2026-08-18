@@ -4,13 +4,13 @@ import { $detectStatus, openSettings, startDetection } from "./store";
 function DetectRow() {
   const detect = useStore($detectStatus);
 
-  const detectWatching = detect?.phase === "watching";
+  if (detect === null) return null;
+
+  const detectWatching = detect.phase === "watching";
   const detectLabel =
-    detectWatching && detect?.detected && detect?.frame
+    detectWatching && detect.detected && detect.frame
       ? `${detect.appName} · ${Math.round(detect.frame.x)},${Math.round(detect.frame.y)} ${Math.round(detect.frame.width)}×${Math.round(detect.frame.height)}`
       : "No email client frontmost";
-
-  if (detect === null) return null;
 
   if (detect.phase === "needs_permission") {
     return (

@@ -8,10 +8,16 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { COMMANDS } from "../ipc";
+import { mockCommands } from "../../testing/mock-commands";
 import ChatPanel from "./ChatPanel";
-import { $mlxStatus, type MlxStatus } from "../mlx/store";
+import { $mlxStatus } from "../mlx/store";
+import {
+  failedStatus,
+  readyStatus,
+  startingStatus,
+} from "../mlx/fixtures";
 import { $error, $input, $reply, $sending, setInput } from "./store";
 import type { ChatEvent } from "./store";
 
@@ -19,42 +25,6 @@ type ChatInvokePayload = {
   prompt: string;
   onEvent: { onmessage?: (msg: ChatEvent) => void };
 };
-
-const readyStatus: MlxStatus = {
-  ready: true,
-  baseUrl: "http://127.0.0.1:8787",
-  phase: "ready",
-  detail: "",
-};
-
-const startingStatus: MlxStatus = {
-  ready: false,
-  baseUrl: null,
-  phase: "starting",
-  detail: "Loading model…",
-};
-
-const failedStatus: MlxStatus = {
-  ready: false,
-  baseUrl: null,
-  phase: "failed",
-  detail: "boom",
-};
-
-// mockIPC wrapper that records every non-event command that reaches the mock.
-function mockCommands(
-  handler: (cmd: string, payload?: unknown) => unknown,
-): string[] {
-  const calls: string[] = [];
-  mockIPC(
-    (cmd, payload) => {
-      calls.push(cmd);
-      return handler(cmd, payload);
-    },
-    { shouldMockEvents: true },
-  );
-  return calls;
-}
 
 beforeEach(() => {
   $mlxStatus.set(null);

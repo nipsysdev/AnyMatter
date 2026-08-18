@@ -68,7 +68,7 @@ function ChatPanel() {
               value={input}
               onChange={onChange}
               onKeyDown={onKey}
-              placeholder="Message…  (⌘↵)"
+              placeholder="Message…  (↵)"
               autoFocus
             />
             <button

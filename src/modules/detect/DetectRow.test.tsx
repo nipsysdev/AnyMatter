@@ -1,60 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { COMMANDS } from "../ipc";
+import { mockCommands } from "../../testing/mock-commands";
 import DetectRow from "./DetectRow";
-import { $detectStatus, type DetectStatus } from "./store";
-
-function offDetect(): DetectStatus {
-  return {
-    phase: "off",
-    detected: false,
-    appName: null,
-    bundleId: null,
-    kind: null,
-    frame: null,
-  };
-}
-
-function needsPermissionDetect(): DetectStatus {
-  return {
-    phase: "needs_permission",
-    detected: false,
-    appName: null,
-    bundleId: null,
-    kind: null,
-    frame: null,
-  };
-}
-
-function watchingDetect(detected: boolean): DetectStatus {
-  return {
-    phase: "watching",
-    detected,
-    appName: "Mail",
-    bundleId: "com.apple.mail",
-    kind: "apple_mail",
-    frame: detected
-      ? { x: 395.4, y: 105.6, width: 1280.2, height: 720.9 }
-      : null,
-  };
-}
-
-// mockIPC wrapper that records every non-event command that reaches the mock.
-function mockCommands(
-  handler: (cmd: string, payload?: unknown) => unknown,
-): string[] {
-  const calls: string[] = [];
-  mockIPC(
-    (cmd, payload) => {
-      calls.push(cmd);
-      return handler(cmd, payload);
-    },
-    { shouldMockEvents: true },
-  );
-  return calls;
-}
+import {
+  EXPECTED_LABEL,
+  needsPermissionDetect,
+  offDetect,
+  watchingDetect,
+} from "./fixtures";
+import { $detectStatus } from "./store";
 
 beforeEach(() => {
   $detectStatus.set(null);
@@ -95,17 +52,17 @@ describe("DetectRow", () => {
   });
 
   it("labels the row with the rounded window frame when watching and detected", () => {
-    $detectStatus.set(watchingDetect(true));
+    $detectStatus.set(watchingDetect());
     const { container } = render(<DetectRow />);
 
-    expect(screen.getByText("Mail · 395,106 1280×721")).toBeDefined();
+    expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
     const dot = container.querySelector(".detect .dot") as HTMLElement;
     expect(dot.getAttribute("data-state")).toBe("ready");
     expect(dot.getAttribute("aria-label")).toBe("Mail client detected");
   });
 
   it("labels the row 'No email client frontmost' when watching but not detected", () => {
-    $detectStatus.set(watchingDetect(false));
+    $detectStatus.set(watchingDetect({ detected: false, frame: null }));
     const { container } = render(<DetectRow />);
 
     expect(screen.getByText("No email client frontmost")).toBeDefined();

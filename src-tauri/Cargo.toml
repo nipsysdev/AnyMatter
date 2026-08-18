@@ -26,8 +26,8 @@ libc = "0.2"
 ureq = { version = "2", features = ["json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSWorkspace", "NSRunningApplication"] }
-objc2-foundation = { version = "0.3", features = ["NSNotification", "NSString", "NSDictionary", "NSOperation"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", features = ["NSNotification", "NSString", "NSDictionary"] }
 objc2 = "0.6"
 block2 = "0.6"
 accessibility-sys = "0.2"
