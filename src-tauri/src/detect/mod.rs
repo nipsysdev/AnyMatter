@@ -68,6 +68,8 @@ pub enum DetectPhase {
 pub enum MailKind {
     AppleMail,
     Outlook,
+    /// Third-party native client (Spark, Thunderbird, Mimestream, …).
+    MailClient,
     GmailBrowser,
 }
 

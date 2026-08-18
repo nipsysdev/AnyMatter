@@ -17,7 +17,7 @@ export type DetectStatus = {
   detected: boolean;
   appName: string | null;
   bundleId: string | null;
-  kind: "apple_mail" | "outlook" | "gmail_browser" | null;
+  kind: "apple_mail" | "outlook" | "mail_client" | "gmail_browser" | null;
   frame: Frame | null;
 };
 
