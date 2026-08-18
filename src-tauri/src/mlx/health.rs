@@ -11,10 +11,15 @@ const SLOW_HINT: Duration = Duration::from_secs(180); // after this, show "still
 const EXTERNAL_TIMEOUT: Duration = Duration::from_secs(60); // hard ceiling for external mode
 
 /// Poll `{base}/health` until `status == "ok"` (model loaded), then mark
-/// ready. For a spawned child we never false-fail on a slow first run (model
-/// download): as long as the child is alive we keep waiting and, after a while,
-/// surface a "still working" hint. We only fail if the child actually died. For
-/// external mode (no child to watch) we apply a hard timeout.
+/// ready.
+///
+/// `has_child` is true when this app spawned the SwiftLM server process
+/// itself; false in external mode, where ANYMATTER_MLX_BASE_URL points at a
+/// server we did not spawn. With our own process we never false-fail on a
+/// slow first run (model download): as long as it is alive we keep waiting
+/// and, after a while, surface a "still working" hint. We only fail if the
+/// process actually died. In external mode there is no process to watch, so
+/// we apply a hard timeout instead.
 pub(super) fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
     set_phase(app, false, MlxPhase::Starting, "Loading model…");
     let start = Instant::now();
@@ -61,6 +66,8 @@ pub(super) fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
     }
 }
 
+/// True while the SwiftLM server process this app spawned is still running
+/// (false in external mode, where no such process exists).
 fn app_try_child_alive(app: &AppHandle) -> bool {
     app.try_state::<MlxServer>()
         .map(|s| s.child_alive())
