@@ -118,7 +118,11 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
                 owned_window.as_ref().map(|w| w.as_CFTypeRef())
             }
             Err(e) => {
-                eprintln!("[anymatter:detect] ax focused-window: {}", e.msg);
+                // No per-attempt logging here: the watchdog re-queries the
+                // frontmost candidate a few times a second, and a
+                // minimized-window app persistently fails these lookups —
+                // logging each attempt floods the log. The failure detail
+                // rides the returned AxErr; callers log change-only.
                 last_err = e;
                 match copy_attr(app_raw, kAXMainWindowAttribute) {
                     Ok(w) => {
@@ -126,7 +130,6 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
                         owned_window.as_ref().map(|w| w.as_CFTypeRef())
                     }
                     Err(e) => {
-                        eprintln!("[anymatter:detect] ax main-window: {}", e.msg);
                         last_err = e;
                         match copy_attr(app_raw, kAXWindowsAttribute) {
                             Ok(v) => match v.downcast_into::<CFArray<*const c_void>>() {
@@ -149,7 +152,6 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
                                 }
                             },
                             Err(e) => {
-                                eprintln!("[anymatter:detect] ax windows: {}", e.msg);
                                 last_err = e;
                                 None
                             }
