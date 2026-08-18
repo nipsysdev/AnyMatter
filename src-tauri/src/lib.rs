@@ -104,8 +104,6 @@ pub fn run() {
                 inner: Mutex::new(ui::overlay::OverlayInner {
                     enabled: overlay_enabled,
                     detected: false,
-                    shown: false,
-                    hide_gen: 0,
                 }),
                 data_dir: data_dir.clone(),
             });
