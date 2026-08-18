@@ -1,0 +1,131 @@
+/* ChatPanel: not-ready progress state, response area, input row. */
+
+/* Progress (loading) */
+.progress {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  text-align: center;
+  padding: 0 6px;
+}
+
+.progress-text {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.6);
+  line-height: 1.35;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(0, 0, 0, 0.18);
+  border-top-color: rgba(0, 0, 0, 0.65);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+/* Chat response area */
+.response {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 2px 2px 2px 0;
+}
+
+.muted {
+  color: rgba(0, 0, 0, 0.4);
+  font-style: italic;
+}
+
+.err {
+  color: #ff3b30;
+}
+
+.generating {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
+  font-style: italic;
+}
+
+/* Input row */
+.input-row {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.input-row input {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-family: inherit;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: rgba(255, 255, 255, 0.55);
+  color: inherit;
+  outline: none;
+}
+.input-row input:focus {
+  border-color: rgba(0, 122, 255, 0.6);
+}
+
+.send {
+  flex: 0 0 auto;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #fff;
+  background-color: #007aff;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+.send:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+.send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (prefers-color-scheme: dark) {
+  .progress-text {
+    color: rgba(255, 255, 255, 0.62);
+  }
+  .spinner {
+    border-color: rgba(255, 255, 255, 0.22);
+    border-top-color: rgba(255, 255, 255, 0.8);
+  }
+  .muted {
+    color: rgba(255, 255, 255, 0.4);
+  }
+  .generating {
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .input-row input {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: rgba(255, 255, 255, 0.9);
+  }
+}

@@ -1,3 +1,4 @@
+import "./ChatPanel.css";
 import { useRef, type ChangeEvent, type KeyboardEvent } from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";

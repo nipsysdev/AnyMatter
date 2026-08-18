@@ -19,7 +19,7 @@ export function setInput(v: string): void {
 export async function send(): Promise<void> {
   const p = $input.get().trim();
   if (!p || $sending.get()) return;
-  setInput(""); // clear immediately — the message is captured in `p`
+  setInput("");
   $sending.set(true);
   $error.set(null);
   $reply.set("");
