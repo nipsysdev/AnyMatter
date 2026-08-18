@@ -69,7 +69,11 @@ fn evaluate(
         Some(kind @ (ClientKind::AppleMail | ClientKind::Outlook | ClientKind::MailClient)) => {
             let mail_kind = kind.mail_kind();
             match unsafe { ax_window(pid) } {
-                Ok((frame, _)) => (Some(mail_kind), true, Some(frame), true, false),
+                Ok((frame, _, false)) => (Some(mail_kind), true, Some(frame), true, false),
+                // Minimized: the app is alive but nothing is visible — not
+                // detected, yet NOT a failure (no fail-strike; the next
+                // tick after unminimize re-detects).
+                Ok(_) => (Some(mail_kind), false, None, true, false),
                 Err(e) if e.code == kAXErrorAPIDisabled => {
                     (Some(mail_kind), false, None, false, true)
                 }
@@ -80,7 +84,7 @@ fn evaluate(
             }
         }
         Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
-            Ok((frame, title)) if is_gmail(&title) => {
+            Ok((frame, title, false)) if is_gmail(&title) => {
                 (Some(MailKind::GmailBrowser), true, Some(frame), true, false)
             }
             Ok(_) => (None, false, None, true, false),

@@ -34,6 +34,10 @@ use super::Frame;
 // (added upstream after release); its value is the plain attribute name.
 const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
 
+// Same story: standard AppKit window attribute absent from the published
+// crate. Boolean on the window element.
+const K_AX_MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
+
 /// Map an AXError to a short reason; only the two interesting codes get
 /// names, everything else keeps its raw code for greppability.
 fn ax_error(err: AXError) -> String {
@@ -73,15 +77,19 @@ unsafe fn copy_attr(element: AXUIElementRef, name: &str) -> Result<CFType, AxErr
     Ok(CFType::wrap_under_create_rule(value))
 }
 
-/// Query the pid's frontmost window for (frame, title). Frame is in points
-/// with a top-left origin — identical to Tauri logical coordinates.
+/// Query the pid's frontmost window for (frame, title, minimized). Frame
+/// is in points with a top-left origin — identical to Tauri logical
+/// coordinates. `minimized` matters because macOS happily focuses an app
+/// whose every window is minimized (cmd-tab does it; minimize itself never
+/// deactivates the app): AX still returns the minimized window, so callers
+/// must treat `minimized=true` as "nothing visible" rather than detected.
 ///
 /// CF ownership discipline: every Create/Copy below returns a +1 reference
 /// that is immediately wrapped in a core-foundation RAII wrapper (create
 /// rule, or get rule when borrowing an array element) so Drop CFReleases
 /// exactly once — no manual CFRelease, no leaks, no double-frees; raw
 /// pointers are used only while their wrapper is in scope.
-pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
+pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String, bool), AxErr> {
     let app_raw = AXUIElementCreateApplication(pid);
     if app_raw.is_null() {
         return Err(AxErr {
@@ -211,6 +219,17 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
         .map(|s| s.to_string())
         .unwrap_or_default();
 
+    // Pointer equality with the singleton is exact here: CF booleans are
+    // the two constants kCFBooleanTrue/kCFBooleanFalse, never fresh
+    // allocations. An app that doesn't expose the attribute (or returns
+    // something odd) reads as not minimized — the safe default keeps
+    // detection working exactly as before for those apps.
+    let minimized = copy_attr(win_raw, K_AX_MINIMIZED_ATTRIBUTE)
+        .ok()
+        .and_then(|v| v.downcast_into::<CFBoolean>())
+        .map(|b| b.as_concrete_TypeRef() == CFBoolean::true_value().as_concrete_TypeRef())
+        .unwrap_or(false);
+
     Ok((
         Frame {
             x: rect.origin.x,
@@ -219,6 +238,7 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<(Frame, String), AxErr> {
             height: rect.size.height,
         },
         title,
+        minimized,
     ))
 }
 
