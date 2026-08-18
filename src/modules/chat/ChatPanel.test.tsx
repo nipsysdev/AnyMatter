@@ -12,8 +12,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import ChatPanel from "./ChatPanel";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { $error, $input, $reply, $sending, setInput } from "./store";
-
-type ChatEvent = { event: "delta" | "done"; data: { text: string } };
+import type { ChatEvent } from "./store";
 
 type ChatInvokePayload = {
   prompt: string;
