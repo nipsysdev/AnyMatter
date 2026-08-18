@@ -46,6 +46,10 @@ pub struct MlxStateSnapshot {
 
 struct MlxInner {
     child: Option<Child>,
+    /// Pid of an ADOPTED server (recovered from a crashed prior app's
+    /// pidfile). No `Child` handle exists for it — on quit we kill its
+    /// process group by pid instead (see `kill`).
+    adopted_pid: Option<i32>,
     base_url: Option<String>,
     model: Option<String>,
     ready: bool,
@@ -60,6 +64,7 @@ impl MlxServer {
     pub fn new(pidfile: PathBuf) -> Self {
         Self(Mutex::new(MlxInner {
             child: None,
+            adopted_pid: None,
             base_url: None,
             model: None,
             ready: false,
@@ -124,21 +129,27 @@ impl MlxServer {
     fn set_child(&self, child: Child) {
         self.0.lock().unwrap().child = Some(child);
     }
+    fn set_adopted(&self, pid: i32) {
+        self.0.lock().unwrap().adopted_pid = Some(pid);
+    }
 
-    /// Clean shutdown. The child is taken out from under the lock first, so the
-    /// blocking kill/wait never holds the mutex (status/chat calls stay
-    /// responsive during exit). We SIGTERM the whole process group, give it a
-    /// short grace window, then SIGKILL the group and reap — so no GPU/port is
-    /// leaked if the leader exits before its (nonexistent here) children. The
-    /// pidfile is removed so the next launch starts fresh; a *crashed* prior app
-    /// leaves its pidfile behind, which the next launch adopts instead.
+    /// Clean shutdown. The child (or adopted pid) is taken out from under the
+    /// lock first, so the blocking kill/wait never holds the mutex (status/chat
+    /// calls stay responsive during exit). We SIGTERM the whole process group,
+    /// give it a short grace window, then SIGKILL the group and reap — so no
+    /// GPU/port is leaked if the leader exits before its (nonexistent here)
+    /// children. An ADOPTED server has no Child handle (waitpid is impossible
+    /// for a non-child and unneeded — launchd reaps it), so its group is
+    /// killed by pid. The pidfile is removed so the next launch starts fresh;
+    /// a *crashed* prior app leaves its pidfile behind, which the next launch
+    /// adopts instead.
     pub fn kill(&self) {
-        let (child, pidfile) = {
+        let (child, adopted_pid, pidfile) = {
             let mut g = self.0.lock().unwrap();
             g.ready = false;
             g.phase = "not_started".into();
             g.detail = "Stopped".into();
-            (g.child.take(), g.pidfile.clone())
+            (g.child.take(), g.adopted_pid.take(), g.pidfile.clone())
         };
 
         if let Some(mut child) = child {
@@ -165,6 +176,11 @@ impl MlxServer {
                 }
                 let _ = child.wait();
             }
+        } else if let Some(pid) = adopted_pid {
+            // Adopted server: kill its process group (pgid == pid per the
+            // spawn contract). Without this leg, quitting an instance that
+            // had adopted an orphan leaks the server forever.
+            kill_group(pid);
         }
 
         let _ = fs::remove_file(&pidfile);
@@ -234,7 +250,10 @@ fn prepare(
     match cfg {
         Runtime::External { base_url } => Some((base_url.clone(), None)),
         Runtime::Sidecar { .. } => {
-            if let Some((base, model)) = try_adopt(pidfile) {
+            if let Some((pid, base, model)) = try_adopt(pidfile) {
+                // Remember the adopted server's pid: quitting later must kill
+                // its process group even though we hold no Child handle.
+                state.set_adopted(pid);
                 return Some((base, Some(model)));
             }
             let (sidecar, model) = resolve_sidecar(app, cfg)?;
@@ -426,7 +445,7 @@ fn read_health(base: &str) -> Option<serde_json::Value> {
 
 // ---- helpers ----
 
-fn try_adopt(pidfile: &Path) -> Option<(String, String)> {
+fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
     let text = fs::read_to_string(pidfile).ok()?;
     let mut lines = text.lines();
     let pid: i32 = lines.next()?.trim().parse().ok()?;
@@ -447,11 +466,46 @@ fn try_adopt(pidfile: &Path) -> Option<(String, String)> {
     // Confirm the port is genuinely our SwiftLM sidecar before trusting.
     let base = format!("http://127.0.0.1:{port}");
     if !probe_healthy(&base, &model) {
+        // Alive but not our healthy server: a hung/stale orphan still holding
+        // its GPU memory and port. Kill its group so the fresh spawn we are
+        // about to do doesn't leak it forever. (Residual pid-reuse risk on a
+        // stale pidfile is accepted for the spike: same user, same machine.)
+        kill_group(pid);
         let _ = fs::remove_file(pidfile);
         return None;
     }
-    Some((base, model))
+    Some((pid, base, model))
 }
+
+/// Kill an entire process group (pgid == pid, the spawn contract): SIGTERM,
+/// grace window, then SIGKILL. `killpg(pid, 0)` is the existence probe
+/// (signal 0 = no delivery) — ESRCH means every member is gone. Reaping is
+/// the caller's concern: a spawned child goes through `Child::wait`; an
+/// adopted pid is not our child (its original parent died — it was reparented
+/// to launchd, which reaps it).
+#[cfg(unix)]
+fn kill_group(pid: i32) {
+    let gone = || unsafe { libc::killpg(pid, 0) != 0 };
+    unsafe {
+        libc::killpg(pid, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + KILL_GRACE;
+    while Instant::now() < deadline && !gone() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !gone() {
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+        }
+        let deadline = Instant::now() + KILL_GRACE;
+        while Instant::now() < deadline && !gone() {
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_pid: i32) {}
 
 fn pid_alive(pid: i32) -> bool {
     // signal 0 = existence check, no delivery.
@@ -789,7 +843,8 @@ mod tests {
         .unwrap();
         let adopted = try_adopt(&pidfile);
         let _ = fs::remove_file(&pidfile); // success path keeps the file
-        let (base, model) = adopted.expect("live pid + healthy matching server adopts");
+        let (pid, base, model) = adopted.expect("live pid + healthy matching server adopts");
+        assert_eq!(pid as u32, std::process::id());
         assert_eq!(base, format!("http://127.0.0.1:{port}"));
         assert_eq!(model, TEST_MODEL);
     }
@@ -842,6 +897,83 @@ mod tests {
         // the dead-pid check rejects before the probe.
         assert!(try_adopt(&pidfile).is_none(), "dead pid must not adopt");
         assert!(!pidfile.exists(), "dead-pid pidfile must be deleted");
+    }
+
+    #[test]
+    fn try_adopt_kills_alive_but_unhealthy_orphan() {
+        // A live process on the pidfile pid but nothing healthy on the port:
+        // the stale orphan must be killed, not leaked alongside a fresh spawn.
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").process_group(0);
+        let mut child = cmd.spawn().expect("spawn orphan /bin/sleep");
+        // A port with nothing listening: bind :0, note the port, close it.
+        let closed_port = {
+            let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let p = l.local_addr().unwrap().port();
+            drop(l);
+            p
+        };
+        let pidfile = temp_pidfile();
+        fs::write(
+            &pidfile,
+            format!("{}\n{closed_port}\n{TEST_MODEL}\n", child.id()),
+        )
+        .unwrap();
+        assert!(try_adopt(&pidfile).is_none(), "unhealthy orphan must not adopt");
+        assert!(!pidfile.exists(), "orphan pidfile must be deleted");
+        let status = child.wait().expect("reap orphan in test (launchd's role)");
+        assert!(
+            !status.success(),
+            "orphan must have been signaled by try_adopt"
+        );
+    }
+
+    // ---- lifecycle kill paths (fake child processes) ----
+
+    #[test]
+    fn kill_terminates_spawned_child_group() {
+        // Must mirror spawn_server's process_group(0) — without it the child
+        // shares OUR group and killpg(child_pid) is a no-op (the group-kill
+        // would never land; the first version of this test passed only
+        // because the sleep exited naturally after 30s).
+        use std::os::unix::process::CommandExt;
+        let server = MlxServer::new(temp_pidfile());
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").process_group(0);
+        let child = cmd.spawn().expect("spawn /bin/sleep");
+        let pid = child.id() as i32;
+        server.set_child(child);
+        server.kill();
+        assert!(
+            unsafe { libc::killpg(pid, 0) != 0 },
+            "process group must be gone after kill"
+        );
+    }
+
+    #[test]
+    fn kill_terminates_adopted_server_group() {
+        // Regression: quitting an instance that ADOPTED its server used to
+        // leak the process — kill() only handled a spawned Child.
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").process_group(0);
+        let mut child = cmd.spawn().expect("spawn fake adopted server");
+        let pid = child.id() as i32;
+        let server = MlxServer::new(temp_pidfile());
+        server.set_adopted(pid);
+        server.kill();
+        // The test process plays launchd's role: reap the non-child... it IS
+        // our child here, so reap it, then the group must be empty.
+        let status = child.wait().expect("reap after kill");
+        assert!(!status.success(), "adopted group must have been signaled");
+        assert!(
+            unsafe { libc::killpg(pid, 0) != 0 },
+            "adopted process group must be gone after kill"
+        );
+        // NOTE: the fake is OUR child, so it zombifies on SIGTERM until we
+        // reap above — real adopted servers were reparented to launchd
+        // (original parent died), which reaps instantly.
     }
 
     // ---- health probes ----
