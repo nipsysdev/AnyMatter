@@ -1,6 +1,6 @@
 import { atom } from "nanostores";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { COMMANDS, EVENTS, initStatusStream } from "../ipc";
 
 export type DetectPhase = "off" | "needs_permission" | "watching";
 
@@ -22,32 +22,14 @@ export type DetectStatus = {
 
 export const $detectStatus = atom<DetectStatus | null>(null);
 
-let inited = false;
-
 export function initDetect(): void {
-  if (inited) return;
-  inited = true;
-
-  let gotEvent = false;
-
-  // Same lifetime-once pattern as initMlx.
-  listen<DetectStatus>("detect://status", (e) => {
-    gotEvent = true;
-    $detectStatus.set(e.payload);
-  });
-
-  // Initial one-shot; ignore it if an event has already given us fresher state.
-  invoke<DetectStatus>("detect_status")
-    .then((s) => {
-      if (!gotEvent) $detectStatus.set(s);
-    })
-    .catch(() => {});
+  initStatusStream(EVENTS.detectStatus, COMMANDS.detectStatus, $detectStatus);
 }
 
 export function startDetection(): void {
-  invoke("detect_start").catch(console.error);
+  invoke(COMMANDS.detectStart).catch(console.error);
 }
 
 export function openSettings(): void {
-  invoke("open_accessibility_settings").catch(console.error);
+  invoke(COMMANDS.openAccessibilitySettings).catch(console.error);
 }

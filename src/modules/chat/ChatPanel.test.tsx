@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { COMMANDS } from "../ipc";
 import ChatPanel from "./ChatPanel";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { $error, $input, $reply, $sending, setInput } from "./store";
@@ -109,7 +110,7 @@ describe("ChatPanel send", () => {
       finish = resolve;
     });
     mockCommands((cmd, payload) => {
-      if (cmd === "mlx_chat") {
+      if (cmd === COMMANDS.mlxChat) {
         const p = payload as ChatInvokePayload;
         chatPrompt = p.prompt;
         channel = p.onEvent;
@@ -150,7 +151,7 @@ describe("ChatPanel send", () => {
 
   it("clears the prompt and shows the error when mlx_chat rejects with a string", async () => {
     mockCommands((cmd) => {
-      if (cmd === "mlx_chat") return Promise.reject("MLX server is not ready");
+      if (cmd === COMMANDS.mlxChat) return Promise.reject("MLX server is not ready");
       return null;
     });
     $mlxStatus.set(readyStatus);
@@ -186,7 +187,7 @@ describe("ChatPanel send", () => {
     expect(send.disabled).toBe(true);
 
     await user.type(screen.getByRole("textbox"), "{Enter}");
-    expect(calls).not.toContain("mlx_chat");
+    expect(calls).not.toContain(COMMANDS.mlxChat);
   });
 
   it("does not send when Enter confirms an IME composition (isComposing guard)", async () => {
@@ -199,13 +200,13 @@ describe("ChatPanel send", () => {
     await user.type(input, "hi");
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
 
-    expect(calls).not.toContain("mlx_chat");
+    expect(calls).not.toContain(COMMANDS.mlxChat);
     expect(input.value).toBe("hi");
   });
 
   it("sends via the Send button when the input is non-empty", async () => {
     const calls = mockCommands((cmd) =>
-      cmd === "mlx_chat" ? Promise.resolve("ok") : null,
+      cmd === COMMANDS.mlxChat ? Promise.resolve("ok") : null,
     );
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
@@ -215,7 +216,7 @@ describe("ChatPanel send", () => {
     await user.type(input, "hi");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(calls).toContain("mlx_chat");
+    expect(calls).toContain(COMMANDS.mlxChat);
     expect(input.value).toBe("");
   });
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
+import { COMMANDS, EVENTS } from "../ipc";
 import StatusHeader from "./StatusHeader";
 import { $mlxStatus, initMlx, type MlxStatus } from "./store";
 
@@ -55,7 +56,7 @@ describe("StatusHeader event flow", () => {
   it("initMlx binds mlx://status to the atom (idempotent; one-shot loses to events)", async () => {
     // Must be the first test in this file: initMlx's module-level guard
     // binds the listener to whichever mock event system is live right now.
-    mockCommands((cmd) => (cmd === "mlx_status" ? startingStatus : null));
+    mockCommands((cmd) => (cmd === COMMANDS.mlxStatus ? startingStatus : null));
     initMlx();
     initMlx(); // second call is a no-op
 
@@ -67,7 +68,7 @@ describe("StatusHeader event flow", () => {
     expect(dot.getAttribute("data-state")).toBe("loading");
 
     await act(async () => {
-      await emit("mlx://status", {
+      await emit(EVENTS.mlxStatus, {
         ready: true,
         baseUrl: null,
         phase: "ready",
@@ -79,7 +80,7 @@ describe("StatusHeader event flow", () => {
     expect(dot.getAttribute("aria-label")).toBe("Ready");
 
     await act(async () => {
-      await emit("mlx://status", {
+      await emit(EVENTS.mlxStatus, {
         ready: false,
         baseUrl: null,
         phase: "failed",

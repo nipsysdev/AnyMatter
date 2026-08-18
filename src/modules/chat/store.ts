@@ -1,5 +1,6 @@
 import { atom } from "nanostores";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { COMMANDS, toError } from "../ipc";
 
 export type ChatEvent =
   | { event: "delta"; data: { text: string } }
@@ -9,16 +10,6 @@ export const $input = atom("");
 export const $reply = atom("");
 export const $sending = atom(false);
 export const $error = atom<string | null>(null);
-
-function toError(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (typeof e === "string") return e;
-  try {
-    return JSON.stringify(e);
-  } catch {
-    return String(e);
-  }
-}
 
 export function setInput(v: string): void {
   $input.set(v);
@@ -38,7 +29,7 @@ export async function send(): Promise<void> {
     else $reply.set(msg.data.text);
   };
   try {
-    await invoke<string>("mlx_chat", { prompt: p, onEvent });
+    await invoke<string>(COMMANDS.mlxChat, { prompt: p, onEvent });
   } catch (e) {
     $error.set(toError(e));
   } finally {
