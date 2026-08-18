@@ -147,7 +147,7 @@ mod tests {
             "Gmail - user@gmail.com",
             "(3) Gmail",
             "Promotions (2) - user@gmail.com - Gmail",
-            // Logged-out landing page contains "Gmail" — accepted spike
+            // Logged-out landing page contains "Gmail" — accepted for now
             // behavior (known false positive).
             "Gmail - Email from Google",
             // Second disjunct: Inbox + local-part without the word Gmail.

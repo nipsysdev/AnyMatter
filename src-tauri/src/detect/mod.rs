@@ -1,4 +1,4 @@
-//! Email-client detection (spike story #6).
+//! Email-client detection.
 //!
 //! Detects when a mail client becomes frontmost and reads its window frame:
 //! an NSWorkspace did-activate observer (registered on the main thread) feeds

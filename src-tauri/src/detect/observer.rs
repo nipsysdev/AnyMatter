@@ -156,7 +156,7 @@ fn evaluate(
 /// switches), so continuously re-evaluate the frontmost app when it is an
 /// email-client candidate (Mail/Outlook/browser). Non-candidates idle at
 /// zero cost — nothing to detect while e.g. Finder is frontmost. Runs for
-/// app lifetime alongside the observer; story #9's AXObserver will provide
+/// app lifetime alongside the observer; a future AXObserver will provide
 /// push-based move/title events for the overlay, with this poller kept as a
 /// safety net.
 fn spawn_watchdog(app: AppHandle) {
@@ -253,9 +253,8 @@ fn watch(app: AppHandle) {
     });
     // SAFETY: the notification center copies the block, so it stays invokable
     // after this function returns. The returned token keeps the observation
-    // registered for as long as it is alive; removal on shutdown is not
-    // needed for the spike, so deliberately leak it (process exit reclaims
-    // it).
+    // registered for as long as it is alive; it is deliberately leaked —
+    // observation lasts for the app's lifetime and process exit reclaims it.
     let token = unsafe {
         NSWorkspace::sharedWorkspace()
             .notificationCenter()
@@ -286,7 +285,7 @@ pub(super) fn start_watching(app: &AppHandle) {
 }
 
 /// Poll until Accessibility trust is granted, then start watching. Threads
-/// die with the process (spike scope).
+/// die with the process — no explicit shutdown is needed.
 pub(super) fn spawn_trust_poller(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(POLL_INTERVAL);

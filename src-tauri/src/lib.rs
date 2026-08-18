@@ -193,7 +193,7 @@ pub fn run() {
             });
             let _ = std::fs::create_dir_all(&data_dir);
 
-            // Mail-client detection (story #6): first enable is always the
+            // Mail-client detection: first enable is always the
             // explicit popover button (writes a flag file); later launches
             // auto-start quietly if the flag exists — no prompt, no click.
             app.manage(detect::DetectServer::new(data_dir.join("detection.enabled")));
