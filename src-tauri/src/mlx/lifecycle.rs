@@ -88,7 +88,7 @@ pub(super) fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
         // Alive but not our healthy server: a hung/stale orphan still holding
         // its GPU memory and port. Kill its group so the fresh spawn we are
         // about to do doesn't leak it forever. (Residual pid-reuse risk on a
-        // stale pidfile is accepted for the spike: same user, same machine.)
+        // stale pidfile is accepted: same user, same machine.)
         kill_group(pid);
         let _ = fs::remove_file(pidfile);
         return None;
