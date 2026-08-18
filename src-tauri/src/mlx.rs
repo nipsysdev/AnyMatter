@@ -35,12 +35,24 @@ const SLOW_HINT: Duration = Duration::from_secs(180); // after this, show "still
 const EXTERNAL_TIMEOUT: Duration = Duration::from_secs(60); // hard ceiling for external mode
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
+/// Server lifecycle phase — serialized snake_case on the wire, matching the
+/// frontend `Phase` union in src/modules/mlx/store.ts.
+#[derive(Clone, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum MlxPhase {
+    NotStarted,
+    Starting,
+    Ready,
+    Failed,
+}
+
 /// Flat, frontend-friendly snapshot of the server state.
 #[derive(Clone, Serialize)]
-pub struct MlxStateSnapshot {
+#[serde(rename_all = "camelCase")]
+pub struct MlxStatus {
     pub ready: bool,
     pub base_url: Option<String>,
-    pub phase: String, // not_started | starting | ready | failed
+    pub phase: MlxPhase,
     pub detail: String,
 }
 
@@ -53,7 +65,7 @@ struct MlxInner {
     base_url: Option<String>,
     model: Option<String>,
     ready: bool,
-    phase: String,
+    phase: MlxPhase,
     detail: String,
     pidfile: PathBuf,
 }
@@ -68,15 +80,15 @@ impl MlxServer {
             base_url: None,
             model: None,
             ready: false,
-            phase: "not_started".into(),
+            phase: MlxPhase::NotStarted,
             detail: "Initializing".into(),
             pidfile,
         }))
     }
 
-    pub fn snapshot(&self) -> MlxStateSnapshot {
+    pub fn snapshot(&self) -> MlxStatus {
         let g = self.0.lock().unwrap();
-        MlxStateSnapshot {
+        MlxStatus {
             ready: g.ready,
             base_url: g.base_url.clone(),
             phase: g.phase.clone(),
@@ -120,10 +132,10 @@ impl MlxServer {
     fn set_model(&self, model: Option<String>) {
         self.0.lock().unwrap().model = model;
     }
-    fn set_status(&self, ready: bool, phase: &str, detail: impl Into<String>) {
+    fn set_status(&self, ready: bool, phase: MlxPhase, detail: impl Into<String>) {
         let mut g = self.0.lock().unwrap();
         g.ready = ready;
-        g.phase = phase.into();
+        g.phase = phase;
         g.detail = detail.into();
     }
     fn set_child(&self, child: Child) {
@@ -147,7 +159,7 @@ impl MlxServer {
         let (child, adopted_pid, pidfile) = {
             let mut g = self.0.lock().unwrap();
             g.ready = false;
-            g.phase = "not_started".into();
+            g.phase = MlxPhase::NotStarted;
             g.detail = "Stopped".into();
             (g.child.take(), g.adopted_pid.take(), g.pidfile.clone())
         };
@@ -260,7 +272,7 @@ fn prepare(
             let port = match free_port() {
                 Ok(p) => p,
                 Err(e) => {
-                    set_phase(app, false, "failed", format!("No free port: {e}"));
+                    set_phase(app, false, MlxPhase::Failed, format!("No free port: {e}"));
                     return None;
                 }
             };
@@ -269,13 +281,13 @@ fn prepare(
             set_phase(
                 app,
                 false,
-                "starting",
+                MlxPhase::Starting,
                 format!("Starting SwiftLM ({model})…"),
             );
             match spawn_server(&sidecar, &model, port, pidfile, state) {
                 Ok(()) => Some((base, Some(model))),
                 Err(e) => {
-                    set_phase(app, false, "failed", format!("Failed to start server: {e}"));
+                    set_phase(app, false, MlxPhase::Failed, format!("Failed to start server: {e}"));
                     None
                 }
             }
@@ -292,7 +304,7 @@ fn resolve_sidecar(app: &AppHandle, cfg: &Runtime) -> Option<(PathBuf, String)> 
         None => match resource_sidecar(app) {
             Ok(p) => p,
             Err(e) => {
-                set_phase(app, false, "failed", e);
+                set_phase(app, false, MlxPhase::Failed, e);
                 return None;
             }
         },
@@ -356,7 +368,7 @@ fn spawn_server(
 /// surface a "still working" hint. We only fail if the child actually died. For
 /// external mode (no child to watch) we apply a hard timeout.
 fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
-    set_phase(app, false, "starting", "Loading model…");
+    set_phase(app, false, MlxPhase::Starting, "Loading model…");
     let start = Instant::now();
     let mut hinted = false;
     loop {
@@ -368,21 +380,21 @@ fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
                 }
             }
             if let Some(s) = app.try_state::<MlxServer>() {
-                s.set_status(true, "ready", "Ready");
+                s.set_status(true, MlxPhase::Ready, "Ready");
             }
             emit_now(app);
             return;
         }
 
         if has_child && !app_try_child_alive(app) {
-            set_phase(app, false, "failed", "Server process exited during startup");
+            set_phase(app, false, MlxPhase::Failed, "Server process exited during startup");
             return;
         }
         if !has_child && start.elapsed() > EXTERNAL_TIMEOUT {
             set_phase(
                 app,
                 false,
-                "failed",
+                MlxPhase::Failed,
                 "External server did not become healthy",
             );
             return;
@@ -392,7 +404,7 @@ fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
             set_phase(
                 app,
                 false,
-                "starting",
+                MlxPhase::Starting,
                 "Still loading the model (first run may download weights)…",
             );
         }
@@ -532,7 +544,7 @@ fn resource_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn set_phase(app: &AppHandle, ready: bool, phase: &str, detail: impl Into<String>) {
+fn set_phase(app: &AppHandle, ready: bool, phase: MlxPhase, detail: impl Into<String>) {
     if let Some(s) = app.try_state::<MlxServer>() {
         s.set_status(ready, phase, detail);
     }
@@ -548,7 +560,7 @@ fn emit_now(app: &AppHandle) {
 // ---- Tauri commands ----
 
 #[tauri::command]
-pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStateSnapshot {
+pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStatus {
     state.snapshot()
 }
 

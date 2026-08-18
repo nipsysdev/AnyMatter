@@ -6,7 +6,7 @@ export type Phase = "not_started" | "starting" | "ready" | "failed";
 
 export type MlxStatus = {
   ready: boolean;
-  base_url: string | null;
+  baseUrl: string | null;
   phase: Phase;
   detail: string;
 };

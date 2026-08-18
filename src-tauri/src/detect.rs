@@ -69,25 +69,45 @@ pub struct Frame {
     pub height: f64,
 }
 
+/// Detector phase — serialized snake_case on the wire, matching the frontend
+/// `DetectPhase` union in src/modules/detect/store.ts.
+#[derive(Clone, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectPhase {
+    Off,
+    NeedsPermission,
+    Watching,
+}
+
+/// Detected mail client kind — serialized snake_case on the wire, matching
+/// the frontend `kind` union in src/modules/detect/store.ts.
+#[derive(Clone, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum MailKind {
+    AppleMail,
+    Outlook,
+    GmailBrowser,
+}
+
 /// Flat, frontend-friendly snapshot of the detector state.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectStatus {
-    pub phase: String, // off | needs_permission | watching
+    pub phase: DetectPhase,
     pub detected: bool,
     pub app_name: Option<String>,
     pub bundle_id: Option<String>,
-    pub kind: Option<String>, // apple_mail | outlook | gmail_browser
+    pub kind: Option<MailKind>,
     pub frame: Option<Frame>,
 }
 
 struct DetectInner {
     started: bool,
-    phase: String,
+    phase: DetectPhase,
     detected: bool,
     app_name: Option<String>,
     bundle_id: Option<String>,
-    kind: Option<String>,
+    kind: Option<MailKind>,
     frame: Option<Frame>,
     /// Last non-self frontmost app — the watchdog poller re-evaluates it.
     last_pid: Option<i32>,
@@ -108,7 +128,7 @@ impl DetectServer {
     pub fn new(flag_path: std::path::PathBuf) -> Self {
         Self(Mutex::new(DetectInner {
             started: false,
-            phase: "off".into(),
+            phase: DetectPhase::Off,
             detected: false,
             app_name: None,
             bundle_id: None,
@@ -381,7 +401,7 @@ fn apply_evaluation(
     pid: i32,
     bundle_id: &Option<String>,
     app_name: &Option<String>,
-    kind: Option<String>,
+    kind: Option<MailKind>,
     detected: bool,
     frame: Option<Frame>,
     ax_ok: bool,
@@ -391,8 +411,8 @@ fn apply_evaluation(
     if trust_lost {
         // Accessibility trust was revoked while watching: demote the phase so
         // the UI surfaces it. Nothing else may change on this path.
-        if g.phase == "watching" {
-            g.phase = "needs_permission".into();
+        if g.phase == DetectPhase::Watching {
+            g.phase = DetectPhase::NeedsPermission;
             return ApplyOutcome::DemotedTrust;
         }
         return ApplyOutcome::NoChange;
@@ -469,26 +489,28 @@ fn evaluate(
         .and_then(classify)
     {
         Some(ClientKind::AppleMail) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some("apple_mail"), true, Some(frame), true, false),
+            Ok((frame, _)) => (Some(MailKind::AppleMail), true, Some(frame), true, false),
             Err(e) if e.code == kAXErrorAPIDisabled => {
-                (Some("apple_mail"), false, None, false, true)
+                (Some(MailKind::AppleMail), false, None, false, true)
             }
             Err(e) => {
                 eprintln!("[anymatter:detect] ax error (mail): {}", e.msg);
-                (Some("apple_mail"), false, None, false, false)
+                (Some(MailKind::AppleMail), false, None, false, false)
             }
         },
         Some(ClientKind::Outlook) => match unsafe { ax_window(pid) } {
-            Ok((frame, _)) => (Some("outlook"), true, Some(frame), true, false),
-            Err(e) if e.code == kAXErrorAPIDisabled => (Some("outlook"), false, None, false, true),
+            Ok((frame, _)) => (Some(MailKind::Outlook), true, Some(frame), true, false),
+            Err(e) if e.code == kAXErrorAPIDisabled => {
+                (Some(MailKind::Outlook), false, None, false, true)
+            }
             Err(e) => {
                 eprintln!("[anymatter:detect] ax error (outlook): {}", e.msg);
-                (Some("outlook"), false, None, false, false)
+                (Some(MailKind::Outlook), false, None, false, false)
             }
         },
         Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
             Ok((frame, title)) if is_gmail(&title) => {
-                (Some("gmail_browser"), true, Some(frame), true, false)
+                (Some(MailKind::GmailBrowser), true, Some(frame), true, false)
             }
             Ok(_) => (None, false, None, true, false),
             Err(e) if e.code == kAXErrorAPIDisabled => (None, false, None, false, true),
@@ -499,7 +521,6 @@ fn evaluate(
         },
         None => (None, false, None, true, false),
     };
-    let kind = kind.map(|s| s.to_string());
 
     if trust_lost {
         eprintln!("[anymatter:detect] accessibility trust lost");
@@ -544,7 +565,12 @@ fn evaluate(
                     "[anymatter:detect] frontmost bundle={} name={} kind={} detected={} frame={}",
                     snap.bundle_id.as_deref().unwrap_or("-"),
                     snap.app_name.as_deref().unwrap_or("-"),
-                    snap.kind.as_deref().unwrap_or("none"),
+                    match snap.kind {
+                        Some(MailKind::AppleMail) => "apple_mail",
+                        Some(MailKind::Outlook) => "outlook",
+                        Some(MailKind::GmailBrowser) => "gmail_browser",
+                        None => "none",
+                    },
                     snap.detected,
                     frame_str
                 );
@@ -580,7 +606,7 @@ fn spawn_watchdog(app: AppHandle) {
         };
         let eval = {
             let g = state.0.lock().unwrap();
-            if g.phase != "watching" {
+            if g.phase != DetectPhase::Watching {
                 continue;
             }
             // Only poll candidates: re-querying a non-candidate frontmost app
@@ -650,7 +676,7 @@ fn watch(app: AppHandle) {
     // Single-call invariant: a second registration would duplicate every
     // event and spawn a second watchdog.
     if let Some(s) = app.try_state::<DetectServer>() {
-        if s.0.lock().unwrap().phase == "watching" {
+        if s.0.lock().unwrap().phase == DetectPhase::Watching {
             return;
         }
     }
@@ -681,7 +707,7 @@ fn watch(app: AppHandle) {
     std::mem::forget(token);
 
     if let Some(s) = app.try_state::<DetectServer>() {
-        s.0.lock().unwrap().phase = "watching".into();
+        s.0.lock().unwrap().phase = DetectPhase::Watching;
     }
     emit_now(&app);
     eprintln!("[anymatter:detect] observer registered");
@@ -742,7 +768,7 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
         eprintln!("[anymatter:detect] trust=false (auto-start, no prompt)");
     }
     if let Some(s) = app.try_state::<DetectServer>() {
-        s.0.lock().unwrap().phase = "needs_permission".into();
+        s.0.lock().unwrap().phase = DetectPhase::NeedsPermission;
     }
     emit_now(app);
 
@@ -925,7 +951,7 @@ mod tests {
         g.detected = true;
         let out = apply_evaluation(
             &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
-            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 5,
+            Some(MailKind::AppleMail), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 5,
         );
         assert_eq!(out, ApplyOutcome::Stale);
         // Nothing was written.
@@ -942,7 +968,7 @@ mod tests {
         g.gen = 3;
         let out = apply_evaluation(
             &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
-            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 3,
+            Some(MailKind::AppleMail), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 3,
         );
         assert_eq!(out, ApplyOutcome::Updated);
         assert_eq!(g.gen, 3);
@@ -966,14 +992,14 @@ mod tests {
         let mut g = s.0.lock().unwrap();
         g.gen = 4;
         g.detected = true;
-        g.kind = Some("apple_mail".into());
+        g.kind = Some(MailKind::AppleMail);
         g.app_name = Some("Mail".into());
         g.bundle_id = Some("com.apple.mail".into());
         g.frame = Some(frame(0.0, 0.0, 100.0, 100.0));
         g.last_pid = Some(111);
         let out = apply_evaluation(
             &mut g, 222, &Some("com.apple.mail".into()), &Some("Mail".into()),
-            Some("apple_mail".into()), true, Some(frame(0.0, 0.0, 100.0, 100.0)), true, false, 4,
+            Some(MailKind::AppleMail), true, Some(frame(0.0, 0.0, 100.0, 100.0)), true, false, 4,
         );
         assert_eq!(out, ApplyOutcome::NoChange);
         assert_eq!(g.last_pid, Some(222));
@@ -986,7 +1012,7 @@ mod tests {
         g.gen = 1;
         g.last_pid = Some(111);
         g.detected = true;
-        g.kind = Some("apple_mail".into());
+        g.kind = Some(MailKind::AppleMail);
         g.app_name = Some("Mail".into());
         g.bundle_id = Some("com.apple.mail".into());
         g.frame = Some(frame(1.0, 2.0, 3.0, 4.0));
@@ -994,7 +1020,7 @@ mod tests {
             apply_evaluation(
                 g, 111,
                 &Some("com.apple.mail".into()), &Some("Mail".into()),
-                Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)),
+                Some(MailKind::AppleMail), true, Some(frame(1.0, 2.0, 3.0, 4.0)),
                 ax_ok, false, 1,
             )
         };
@@ -1022,7 +1048,7 @@ mod tests {
         g.fail_streak = 2;
         let out = apply_evaluation(
             &mut g, 111, &Some("com.apple.mail".into()), &Some("Mail".into()),
-            Some("apple_mail".into()), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 1,
+            Some(MailKind::AppleMail), true, Some(frame(1.0, 2.0, 3.0, 4.0)), true, false, 1,
         );
         assert_eq!(out, ApplyOutcome::Updated);
         assert_eq!(g.fail_streak, 0);
@@ -1036,12 +1062,12 @@ mod tests {
         let out = apply_evaluation(
             &mut g, 333,
             &Some("org.mozilla.firefox".into()), &Some("Firefox".into()),
-            Some("gmail_browser".into()), true, Some(frame(10.0, 20.0, 30.0, 40.0)),
+            Some(MailKind::GmailBrowser), true, Some(frame(10.0, 20.0, 30.0, 40.0)),
             true, false, 2,
         );
         assert_eq!(out, ApplyOutcome::Updated);
         assert!(g.detected);
-        assert_eq!(g.kind.as_deref(), Some("gmail_browser"));
+        assert_eq!(g.kind, Some(MailKind::GmailBrowser));
         assert_eq!(g.app_name.as_deref(), Some("Firefox"));
         assert_eq!(g.bundle_id.as_deref(), Some("org.mozilla.firefox"));
         let f = g.frame.as_ref().expect("frame written");
@@ -1054,11 +1080,11 @@ mod tests {
     fn apply_trust_lost_demotes_watching_phase() {
         let s = server();
         let mut g = s.0.lock().unwrap();
-        g.phase = "watching".into();
+        g.phase = DetectPhase::Watching;
         g.gen = 9;
         let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 9);
         assert_eq!(out, ApplyOutcome::DemotedTrust);
-        assert_eq!(g.phase, "needs_permission");
+        assert_eq!(g.phase, DetectPhase::NeedsPermission);
         // Trust path touches nothing else — no gen update, no pid refresh.
         assert_eq!(g.gen, 9);
         assert_eq!(g.last_pid, None);
@@ -1068,10 +1094,10 @@ mod tests {
     fn apply_trust_lost_when_not_watching_is_no_change() {
         let s = server();
         let mut g = s.0.lock().unwrap();
-        g.phase = "off".into();
+        g.phase = DetectPhase::Off;
         let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 5);
         assert_eq!(out, ApplyOutcome::NoChange);
-        assert_eq!(g.phase, "off");
+        assert_eq!(g.phase, DetectPhase::Off);
         assert_eq!(g.gen, 0);
     }
 }

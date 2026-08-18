@@ -7,21 +7,21 @@ import { $mlxStatus, initMlx, type MlxStatus } from "./store";
 
 const readyStatus: MlxStatus = {
   ready: true,
-  base_url: "http://127.0.0.1:8787",
+  baseUrl: "http://127.0.0.1:8787",
   phase: "ready",
   detail: "",
 };
 
 const startingStatus: MlxStatus = {
   ready: false,
-  base_url: null,
+  baseUrl: null,
   phase: "starting",
   detail: "Loading model…",
 };
 
 const failedStatus: MlxStatus = {
   ready: false,
-  base_url: null,
+  baseUrl: null,
   phase: "failed",
   detail: "boom",
 };
@@ -69,7 +69,7 @@ describe("StatusHeader event flow", () => {
     await act(async () => {
       await emit("mlx://status", {
         ready: true,
-        base_url: null,
+        baseUrl: null,
         phase: "ready",
         detail: "",
       });
@@ -81,7 +81,7 @@ describe("StatusHeader event flow", () => {
     await act(async () => {
       await emit("mlx://status", {
         ready: false,
-        base_url: null,
+        baseUrl: null,
         phase: "failed",
         detail: "boom",
       });
