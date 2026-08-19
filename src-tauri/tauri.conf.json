@@ -34,8 +34,6 @@
         "title": "",
         "width": 320,
         "height": 160,
-        "x": 240,
-        "y": 240,
         "resizable": false,
         "decorations": false,
         "transparent": true,
