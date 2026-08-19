@@ -16,6 +16,15 @@
 //! level) so an open popover always layers above the overlay.
 //! Click-through is static and whole-window for now; making only chosen
 //! regions of the overlay interactive is future work.
+//!
+//! Positioning anchors the overlay bottom-right inside the detected
+//! mail client's window frame, with a configurable margin (story #8).
+//! The same detect events that drive visibility carry the frame, so the
+//! overlay follows window moves/resizes with the watchdog's ~200ms
+//! lag (story #9's AXObserver will upgrade that to instant). One
+//! accepted edge: dismissing the popover calls `app.hide()`, which
+//! hides the overlay too while detected — repositioning deliberately
+//! does NOT re-show the window; the next detect flip does.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -32,6 +41,18 @@ const DETECT_STATUS_EVENT: &str = "detect://status";
 
 /// Enable-gate flag file inside the app data dir.
 const ENABLED_FLAG: &str = "overlay.enabled";
+
+/// Hand-edited margin config file (points) inside the app data dir.
+/// No UI writes it yet; missing/unparseable means the default.
+const MARGIN_FILE: &str = "overlay.margin";
+
+/// Overlay window size in logical points — must mirror the `overlay`
+/// window entry in tauri.conf.json (width 320, height 160).
+const OVERLAY_WIDTH: f64 = 320.0;
+const OVERLAY_HEIGHT: f64 = 160.0;
+
+/// Default bottom-right margin in points.
+const DEFAULT_MARGIN: f64 = 20.0;
 
 // ---- enable flag file (mirrors detect's consent flag) ----
 
@@ -52,6 +73,22 @@ pub(crate) fn save_enabled(dir: &Path, enabled: bool) {
         .mode(0o600)
         .open(dir.join(ENABLED_FLAG))
         .and_then(|mut f| f.write_all(if enabled { b"1" } else { b"0" }));
+}
+
+/// Load the margin config. Hand-edited file, so every failure mode
+/// (missing, unparseable) falls back to the default rather than erroring.
+/// `f64::from_str` happily parses "inf"/"NaN", so non-finite values are
+/// treated as garbage too — inf would pin the overlay to the mail
+/// window's top-left through the clamp. Negatives clamp to 0 — the
+/// overlay is always clamped inside the mail window anyway, so a
+/// negative margin has no meaning.
+pub(crate) fn load_margin(dir: &Path) -> f64 {
+    std::fs::read_to_string(dir.join(MARGIN_FILE))
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|m| m.is_finite())
+        .unwrap_or(DEFAULT_MARGIN)
+        .max(0.0)
 }
 
 // ---- pure visibility state machine ----
@@ -112,9 +149,35 @@ pub(crate) fn apply_enable(inner: &mut OverlayInner, enabled: bool) -> OverlayAc
     transition(was, shown(inner.enabled, inner.detected))
 }
 
+// ---- pure positioning ----
+
+/// Clamp one axis of the overlay's top-left position into the mail
+/// window's bounds along that axis. Real frames go negative (windows
+/// partly off-screen) and windows can be smaller than the overlay, so
+/// the range is `[origin, origin + max(0, size - overlay)]` — never an
+/// inverted range, never a panic.
+fn clamp_axis(origin: f64, size: f64, overlay: f64, margin: f64) -> f64 {
+    let min = origin;
+    let max = origin + (size - overlay).max(0.0);
+    (origin + size - overlay - margin).clamp(min, max)
+}
+
+/// Top-left position anchoring the overlay bottom-right inside `frame`
+/// with `margin` points of breathing room, clamped to the window's
+/// bounds. Pure: no window I/O, unit-testable.
+pub(crate) fn bottom_right(frame: &detect::Frame, margin: f64) -> (f64, f64) {
+    (
+        clamp_axis(frame.x, frame.width, OVERLAY_WIDTH, margin),
+        clamp_axis(frame.y, frame.height, OVERLAY_HEIGHT, margin),
+    )
+}
+
 pub(crate) struct OverlayState {
     pub(crate) inner: Mutex<OverlayInner>,
     pub(crate) data_dir: PathBuf,
+    /// Bottom-right margin in points, loaded once at setup from
+    /// `overlay.margin` (hand-edited; disk IO stays out of the event path).
+    pub(crate) margin: f64,
 }
 
 // ---- tauri-facing drivers ----
@@ -134,12 +197,12 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
     }
 }
 
-fn show_overlay(app: &tauri::AppHandle) {
+fn show_overlay(app: &tauri::AppHandle, why: &str) {
     if let Some(win) = app.get_webview_window("overlay") {
         // No set_focus: the overlay must never steal focus from the
         // app it floats over.
         let _ = win.show();
-        eprintln!("[anymatter:overlay] shown (mail frontmost)");
+        eprintln!("[anymatter:overlay] shown ({why})");
     }
 }
 
@@ -150,47 +213,121 @@ fn hide_overlay(app: &tauri::AppHandle, why: &str) {
     }
 }
 
-/// Detect-feed input: the status listener calls this for every event.
-pub(crate) fn on_detect_event(app: &tauri::AppHandle, detected: bool) {
-    let Some(state) = app.try_state::<OverlayState>() else {
-        return;
-    };
-    let action = match state.inner.lock() {
-        Ok(mut inner) => apply_detect(&mut inner, detected),
-        Err(_) => return,
-    };
-    match action {
-        OverlayAction::ShowNow => show_overlay(app),
-        OverlayAction::HideNow => hide_overlay(app, "no mail frontmost"),
-        OverlayAction::None => {}
+fn overlay_visible(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Level-triggered visibility reconciliation, always executed on the
+/// main thread. Reads BOTH inputs live — enabled under `OverlayState`,
+/// detected under `DetectServer`, never nested (the detect worker holds
+/// `DetectServer` across its emit → this listener → `OverlayState`
+/// chain, so nesting the other way round could deadlock) — and
+/// converges the window onto `enabled && detected`.
+///
+/// Why level-triggered rather than acting on the fold's edge actions:
+/// window ops dispatched off-main are queued, while menu-driven ones
+/// run inline — a queued `show()` can drain after a later inline
+/// `hide()`, leaving the overlay stuck visible while disabled. Reading
+/// the state at drain time instead of carrying a captured action makes
+/// the LATEST fold always win; a stale queued reconciliation simply
+/// re-asserts the current truth.
+fn reconcile_visibility(app: &tauri::AppHandle) {
+    let cb_app = app.clone();
+    // Non-blocking enqueue: safe from the detect worker (inside the
+    // emit chain) and from the main thread (menu handler).
+    let _ = app.run_on_main_thread(move || {
+        let enabled_and_margin = cb_app
+            .try_state::<OverlayState>()
+            .and_then(|s| s.inner.lock().ok().map(|i| (i.enabled, s.margin)));
+        let Some((enabled, margin)) = enabled_and_margin else {
+            return;
+        };
+        let status = cb_app
+            .try_state::<detect::DetectServer>()
+            .map(|s| detect::detect_status(s));
+        let detected = status.as_ref().map(|s| s.detected).unwrap_or(false);
+        match (shown(enabled, detected), overlay_visible(&cb_app)) {
+            (true, false) => {
+                // Anchor before show so a newly shown window never
+                // flashes at a stale spot (launch autostart, detect
+                // flip, or enable-while-detected all land here).
+                if let Some(frame) = status.as_ref().and_then(|s| s.frame.as_ref()) {
+                    position_overlay(&cb_app, frame, margin);
+                }
+                show_overlay(&cb_app, "mail frontmost");
+            }
+            (false, true) => hide_overlay(&cb_app, "disabled or no mail frontmost"),
+            _ => {}
+        }
+    });
+}
+
+/// Move the overlay window to its bottom-right anchor inside `frame`.
+/// Logical points, top-left origin — the same space the AX frame
+/// arrives in (verified in story #6), so no Y flip, no physical
+/// conversion. Deliberately does NOT show the window: positioning a
+/// hidden window is harmless, and re-showing is visibility's job (the
+/// accepted popover-`app.hide()` edge must keep its current behavior).
+fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) {
+    if let Some(win) = app.get_webview_window("overlay") {
+        let (x, y) = bottom_right(frame, margin);
+        if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+            eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+        }
     }
 }
 
-/// Tray checkbox input: flips the persisted enable gate and acts on the
-/// CURRENT detection (enable while a mail client is frontmost shows
-/// immediately; disable always hides immediately — user intent).
+/// Detect-feed input: the status listener calls this for every event.
+/// Folds visibility AND follows the mail window: detect emits on every
+/// ≥0.5pt frame change, so this is the reposition path for moves and
+/// resizes alike (watchdog cadence, ~200ms lag). Runs inline on the
+/// detect worker thread (Tauri delivers listeners synchronously on the
+/// emitting thread), which holds `DetectServer` throughout — hence no
+/// nested lock acquisition here and only non-blocking dispatches.
+pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return;
+    };
+    let Ok(mut inner) = state.inner.lock() else {
+        return;
+    };
+    // Fold under the guard; the edge action it returns is deliberately
+    // unused — reconcile_visibility derives what to do from live state.
+    apply_detect(&mut inner, feed.detected);
+    // Reposition on every frame-bearing event while detected — including
+    // (especially) ones with no visibility transition — before any show
+    // drains, so a newly shown window never flashes at its old spot.
+    // Dispatch is a non-blocking event-loop send, safe under the guard.
+    if feed.detected {
+        if let Some(frame) = feed.frame.as_ref() {
+            position_overlay(app, frame, state.margin);
+        }
+    }
+    drop(inner);
+    reconcile_visibility(app);
+}
+
+/// Tray checkbox input: flips the persisted enable gate; visibility
+/// itself is reconciled from live state (enable while a mail client is
+/// frontmost shows immediately; disable always hides immediately —
+/// user intent).
 pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<OverlayState>() else {
         return;
     };
-    // Authoritative detected value, read the same way the detect_status
-    // command does; absent detect state counts as not detected.
-    let detected = app
-        .try_state::<detect::DetectServer>()
-        .map(|s| detect::detect_status(s).detected)
-        .unwrap_or(false);
-
-    // inner.detected mirrors the detect feed; refresh it and fold under
-    // one guard so the decision uses the authoritative detection. Actions
-    // authoritative detection. Actions run after the fold: menu and
-    // detect events are both delivered on the main thread, so folds
-    // cannot interleave.
-    let (action, enabled) = match state.inner.lock() {
+    // Fold ONLY the enable gate. `inner.detected` is deliberately not
+    // written here: a detection snapshot taken before the fold can be
+    // stale by the time the fold runs (detect transitions land on the
+    // worker thread mid-menu-handler), and overwriting the
+    // feed-maintained value would swallow the next real transition.
+    // reconcile_visibility reads detection live instead.
+    let enabled = match state.inner.lock() {
         Ok(mut inner) => {
-            inner.detected = detected;
             let next = !inner.enabled;
-            let action = apply_enable(&mut inner, next);
-            (action, next)
+            apply_enable(&mut inner, next);
+            next
         }
         Err(_) => return,
     };
@@ -198,11 +335,7 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     // Persist outside the state lock (disk IO must not block folds).
     save_enabled(&state.data_dir, enabled);
 
-    match action {
-        OverlayAction::ShowNow => show_overlay(app),
-        OverlayAction::HideNow => hide_overlay(app, "disabled"),
-        OverlayAction::None => {}
-    }
+    reconcile_visibility(app);
 
     // Keep the tray check item in sync with the enable gate; the item
     // is managed during setup so it stays reachable here.
@@ -218,10 +351,12 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
 
 /// Minimal slice of the detect status payload: `DetectStatus` itself is
 /// Serialize-only (frontend-facing), so the listener deserializes just
-/// the field it needs; unknown fields are ignored.
+/// the fields it needs; unknown fields are ignored. `frame` rides the
+/// same feed (present exactly while a mail client is detected).
 #[derive(Deserialize)]
-struct DetectFeed {
+pub(crate) struct DetectFeed {
     detected: bool,
+    frame: Option<detect::Frame>,
 }
 
 /// Register the `detect://status` listener at setup. Detect emits an
@@ -237,7 +372,7 @@ pub(crate) fn spawn_detect_listener(app: &tauri::AppHandle) {
     let _ = app.listen(
         DETECT_STATUS_EVENT,
         move |event| match serde_json::from_str::<DetectFeed>(event.payload()) {
-            Ok(feed) => on_detect_event(&handler_app, feed.detected),
+            Ok(feed) => on_detect_event(&handler_app, &feed),
             Err(e) => eprintln!("[anymatter:overlay] unparseable detect payload: {e}"),
         },
     );
@@ -359,5 +494,222 @@ mod tests {
         let dir = temp_data_dir();
         assert!(!load_enabled(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- margin file ----
+
+    #[test]
+    fn margin_missing_or_garbage_falls_back_to_default() {
+        let dir = temp_data_dir();
+        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MARGIN_FILE), "not-a-number").unwrap();
+        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn margin_round_trips_through_file() {
+        let dir = temp_data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MARGIN_FILE), "35").unwrap();
+        assert_eq!(load_margin(&dir), 35.0);
+        std::fs::write(dir.join(MARGIN_FILE), "  12.5\n").unwrap();
+        assert_eq!(load_margin(&dir), 12.5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn margin_negative_clamps_to_zero() {
+        let dir = temp_data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MARGIN_FILE), "-5").unwrap();
+        assert_eq!(load_margin(&dir), 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn margin_nonfinite_falls_back_to_default() {
+        // f64::from_str accepts these — they are parse "successes" that
+        // must still be treated as garbage (inf would pin the overlay
+        // top-left via the clamp).
+        let dir = temp_data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for raw in ["inf", "-inf", "infinity", "NaN", "nan", "1e999"] {
+            std::fs::write(dir.join(MARGIN_FILE), raw).unwrap();
+            assert_eq!(load_margin(&dir), DEFAULT_MARGIN, "raw = {raw}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- bottom_right positioning ----
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> detect::Frame {
+        detect::Frame {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn bottom_right_standard_window() {
+        // Mail window at (100, 50), 1200×800, margin 20: literals pin
+        // the formula against constant/mutation swaps.
+        let (x, y) = bottom_right(&frame(100.0, 50.0, 1200.0, 800.0), 20.0);
+        assert_eq!((x, y), (960.0, 670.0));
+    }
+
+    #[test]
+    fn bottom_right_zero_margin_flush_corner() {
+        let (x, y) = bottom_right(&frame(0.0, 0.0, 1000.0, 700.0), 0.0);
+        assert_eq!(x, 1000.0 - OVERLAY_WIDTH);
+        assert_eq!(y, 700.0 - OVERLAY_HEIGHT);
+    }
+
+    #[test]
+    fn bottom_right_negative_origin_window() {
+        // Partly off-screen top-left: frame coords go negative, the math
+        // must not (same space, no flipping).
+        let (x, y) = bottom_right(&frame(-200.0, -100.0, 1200.0, 800.0), 20.0);
+        assert_eq!(x, -200.0 + 1200.0 - OVERLAY_WIDTH - 20.0);
+        assert_eq!(y, -100.0 + 800.0 - OVERLAY_HEIGHT - 20.0);
+        // Still inside the window.
+        assert!(x >= -200.0 && x + OVERLAY_WIDTH <= -200.0 + 1200.0);
+        assert!(y >= -100.0 && y + OVERLAY_HEIGHT <= -100.0 + 800.0);
+    }
+
+    #[test]
+    fn bottom_right_clamps_when_margin_overflows_window() {
+        // Window barely bigger than the overlay: the raw anchor lands
+        // above/left of the window origin and clamps to it.
+        let (x, y) = bottom_right(
+            &frame(0.0, 0.0, OVERLAY_WIDTH + 10.0, OVERLAY_HEIGHT + 10.0),
+            20.0,
+        );
+        assert_eq!((x, y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn bottom_right_clamps_window_smaller_than_overlay() {
+        // Tiny window: overlay pins to the window origin (max == min,
+        // never an inverted clamp range).
+        let (x, y) = bottom_right(&frame(40.0, 60.0, 100.0, 80.0), 20.0);
+        assert_eq!((x, y), (40.0, 60.0));
+    }
+
+    #[test]
+    fn bottom_right_margin_is_honored_per_axis() {
+        let base = bottom_right(&frame(0.0, 0.0, 2000.0, 2000.0), 0.0);
+        let margined = bottom_right(&frame(0.0, 0.0, 2000.0, 2000.0), 64.0);
+        assert_eq!(base.0 - margined.0, 64.0);
+        assert_eq!(base.1 - margined.1, 64.0);
+    }
+
+    #[test]
+    fn bottom_right_negative_margin_stays_inside_window() {
+        // Only a negative margin can push the raw anchor past the UPPER
+        // bound; the clamp must keep the overlay inside the window.
+        let (x, y) = bottom_right(&frame(0.0, 0.0, 1000.0, 700.0), -50.0);
+        assert_eq!((x, y), (1000.0 - OVERLAY_WIDTH, 700.0 - OVERLAY_HEIGHT));
+    }
+
+    #[test]
+    fn bottom_right_exact_size_and_boundary_margins() {
+        // Frame exactly overlay-sized: the only valid position is the
+        // origin, with or without margin.
+        let f = frame(5.0, 7.0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+        assert_eq!(bottom_right(&f, 0.0), (5.0, 7.0));
+        assert_eq!(bottom_right(&f, 1.0), (5.0, 7.0));
+        // Margin exactly consumes the horizontal slack: raw == min, no
+        // clamp needed.
+        let (x, _) = bottom_right(&frame(0.0, 0.0, 1000.0, 2000.0), 1000.0 - OVERLAY_WIDTH);
+        assert_eq!(x, 0.0);
+        // Zero-area frame: degenerate, must not panic, pins to origin.
+        assert_eq!(bottom_right(&frame(9.0, 11.0, 0.0, 0.0), 20.0), (9.0, 11.0));
+    }
+
+    #[test]
+    fn bottom_right_always_inside_and_anchored() {
+        // Invariant form of the acceptance criteria: for any frame and
+        // margin, the result is inside the window AND as bottom-right
+        // as the margin allows.
+        let frames = [
+            (100.0, 50.0, 1200.0, 800.0),
+            (-200.0, -100.0, 1200.0, 800.0),
+            (0.0, 0.0, OVERLAY_WIDTH, OVERLAY_HEIGHT),
+            (40.0, 60.0, 100.0, 80.0),
+            (0.0, 0.0, 0.0, 0.0),
+            (12.5, -7.5, 333.0, 161.0),
+        ];
+        for (fx, fy, fw, fh) in frames {
+            for m in [0.0, 1.0, 20.0, 680.0, 10_000.0] {
+                let f = frame(fx, fy, fw, fh);
+                let (x, y) = bottom_right(&f, m);
+                assert!(
+                    x >= fx && y >= fy,
+                    "before origin: ({x},{y}) vs ({fx},{fy}) m={m}"
+                );
+                // Containment is only achievable when the window is at
+                // least overlay-sized; smaller windows pin to origin
+                // (pinned separately below).
+                if fw >= OVERLAY_WIDTH && fh >= OVERLAY_HEIGHT {
+                    assert!(
+                        x + OVERLAY_WIDTH <= fx + fw && y + OVERLAY_HEIGHT <= fy + fh,
+                        "overflow: ({x},{y}) m={m}"
+                    );
+                } else {
+                    assert_eq!(
+                        (x, y),
+                        (fx, fy),
+                        "smaller-than-overlay frame must pin to origin, m={m}"
+                    );
+                }
+                assert!(
+                    x >= fx + fw - OVERLAY_WIDTH - m && y >= fy + fh - OVERLAY_HEIGHT - m,
+                    "not bottom-right-anchored: ({x},{y}) m={m}"
+                );
+            }
+        }
+    }
+
+    // ---- DetectFeed DTO ----
+
+    #[test]
+    fn feed_parses_detected_with_frame() {
+        let feed: DetectFeed = serde_json::from_str(
+            r#"{"detected":true,"frame":{"x":10,"y":20,"width":30,"height":40}}"#,
+        )
+        .expect("payload with frame must parse");
+        assert!(feed.detected);
+        let f = feed.frame.expect("frame present");
+        assert_eq!((f.x, f.y, f.width, f.height), (10.0, 20.0, 30.0, 40.0));
+    }
+
+    #[test]
+    fn feed_parses_without_frame_and_ignores_unknown_fields() {
+        let feed: DetectFeed =
+            serde_json::from_str(r#"{"detected":false,"phase":"watching","appName":"Mail"}"#)
+                .expect("payload without frame must parse");
+        assert!(!feed.detected);
+        assert!(feed.frame.is_none());
+    }
+
+    #[test]
+    fn feed_rejects_missing_detected() {
+        // `detected` is the load-bearing field; a payload without it
+        // must fail loudly, not default.
+        assert!(serde_json::from_str::<DetectFeed>(
+            r#"{"frame":{"x":0,"y":0,"width":1,"height":1}}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn feed_explicit_frame_null_is_none() {
+        let feed: DetectFeed = serde_json::from_str(r#"{"detected":true,"frame":null}"#).unwrap();
+        assert!(feed.detected);
+        assert!(feed.frame.is_none());
     }
 }

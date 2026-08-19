@@ -97,15 +97,19 @@ pub fn run() {
             detect::autostart(app.handle().clone());
 
             // Overlay (after detect: visibility is driven by the detect
-            // feed). Managed with the flag-backed enable state; the
-            // listener's first event shows the window on its own when a
-            // mail client is frontmost — no user interaction needed.
+            // feed). Managed with the flag-backed enable state and the
+            // margin config (loaded once — disk IO stays out of the
+            // event path); the listener's first event shows the window
+            // on its own when a mail client is frontmost and anchors it
+            // inside that window's frame.
+            let overlay_margin = ui::overlay::load_margin(&data_dir);
             app.manage(ui::overlay::OverlayState {
                 inner: Mutex::new(ui::overlay::OverlayInner {
                     enabled: overlay_enabled,
                     detected: false,
                 }),
                 data_dir: data_dir.clone(),
+                margin: overlay_margin,
             });
             if let Some(window) = app.get_webview_window("overlay") {
                 ui::overlay::apply_overlay_treatment(&window);
