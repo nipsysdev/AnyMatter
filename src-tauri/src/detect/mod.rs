@@ -32,7 +32,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 const DETECT_EVENT: &str = "detect://status";
@@ -42,7 +42,9 @@ const AX_FAIL_LIMIT: u32 = 3;
 
 /// Window frame in points with a top-left origin — the same coordinate space
 /// as Tauri logical coordinates, so the overlay can use it without a Y flip.
-#[derive(Clone, Serialize)]
+/// Deserialized too: the overlay's status listener reads the frame back out
+/// of the emitted payload to position itself (story #8).
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     pub x: f64,
@@ -74,6 +76,10 @@ pub enum MailKind {
 }
 
 /// Flat, frontend-friendly snapshot of the detector state.
+///
+/// PRIVACY: must never carry window/tab titles — the browser title is
+/// browsing history (often containing email addresses), and downstream
+/// parse-error logs can echo serde value fragments.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectStatus {
