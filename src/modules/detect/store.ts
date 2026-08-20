@@ -15,8 +15,6 @@ export type Frame = {
 export type DetectStatus = {
   phase: DetectPhase;
   detected: boolean;
-  /** True while the mail window is dragged/resized/minimizing — the overlay hides for the duration (story #29). */
-  motionActive?: boolean;
   appName: string | null;
   bundleId: string | null;
   kind: "apple_mail" | "outlook" | "mail_client" | "gmail_browser" | null;
