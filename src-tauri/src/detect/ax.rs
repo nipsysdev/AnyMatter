@@ -43,6 +43,13 @@ const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
 // crate. Boolean on the window element.
 const K_AX_MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
 
+/// The window's native-fullscreen state (story #31). Like AXFrame, this
+/// constant is missing from published accessibility-sys 0.2.0 (and from
+/// the SDK's AX headers — it exists only as a runtime attribute; see
+/// .kilo/skills/macos-overlay-above-fullscreen). Readable AND settable
+/// per AppleScript/Hammerspoon prior art; we only read.
+const K_AX_FULLSCREEN_ATTRIBUTE: &str = "AXFullScreen";
+
 /// Map an AXError to a short reason; only the two interesting codes get
 /// names, everything else keeps its raw code for greppability.
 fn ax_error(err: AXError) -> String {
@@ -73,6 +80,9 @@ pub(super) struct AxWindow {
     pub(super) frame: Frame,
     pub(super) title: String,
     pub(super) minimized: bool,
+    /// Native-fullscreen state (story #31) — read at pick time and on
+    /// every full evaluation; feeds `DetectInner::target_fullscreen`.
+    pub(super) fullscreen: bool,
     pub(super) element: Option<CFType>,
 }
 
@@ -149,11 +159,30 @@ unsafe fn read_minimized(win: AXUIElementRef) -> bool {
         .unwrap_or(false)
 }
 
+/// Read AXFullScreen off a window element (native-fullscreen state,
+/// story #31): same CFBoolean-singleton discipline as read_minimized.
+/// The attribute doesn't fire any push notification (none exists in the
+/// public SDK), but the fullscreen transition ANIMATES the frame, so the
+/// existing AXMoved/AXResized observer callbacks arm follow mode and the
+/// stability-exit full evaluation re-reads this attribute at exactly the
+/// right moment (settled). Apps that don't expose it read as false —
+/// the safe default (no fullscreen behavior without proof).
+unsafe fn read_fullscreen(win: AXUIElementRef) -> bool {
+    copy_attr(win, K_AX_FULLSCREEN_ATTRIBUTE)
+        .ok()
+        .and_then(|v| v.downcast_into::<CFBoolean>())
+        .map(|b| b.as_concrete_TypeRef() == CFBoolean::true_value().as_concrete_TypeRef())
+        .unwrap_or(false)
+}
+
 /// Follow-mode query (story #29): read just the frame + minimized flag
 /// off an ATTACHED window element — the retained +1 `AxWindow::element`
 /// — instead of re-running the full pick chain. Two attribute copies per
 /// call is what makes the 8ms follow poll affordable; the element's
 /// messaging timeout was already bounded at pick time in `ax_window`.
+/// (Fullscreen is deliberately NOT read here: follow is the drag fast
+/// path and fullscreen transitions reach the state through the
+/// stability-exit full evaluation — no third read in the hot loop.)
 pub(super) unsafe fn ax_frame_of_element(win: AXUIElementRef) -> Result<(Frame, bool), AxErr> {
     let frame = read_frame(win)?;
     let minimized = read_minimized(win);
@@ -279,11 +308,13 @@ pub(super) unsafe fn ax_window(pid: i32) -> Result<AxWindow, AxErr> {
         .map(|s| s.to_string())
         .unwrap_or_default();
     let minimized = read_minimized(win_raw);
+    let fullscreen = read_fullscreen(win_raw);
 
     Ok(AxWindow {
         frame,
         title,
         minimized,
+        fullscreen,
         // Some on the focused/main paths (owned +1 wrapped above); None on
         // the AXWindows[0] path — that element is only BORROWED from the
         // array, and retaining it would SIGTRAP when a quitting app tears

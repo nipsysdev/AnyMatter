@@ -105,11 +105,22 @@ pub(crate) fn load_margin(dir: &Path) -> f64 {
 pub(crate) struct OverlayInner {
     /// Enable gate from the flag file; changed only by the menu toggle.
     pub(crate) enabled: bool,
+    /// Last applied canJoinAllSpaces state (story #31): change-only —
+    /// the NSWindow toggle is dispatched only on target-fullscreen
+    /// transitions, not per feed event.
+    pub(crate) all_spaces: bool,
 }
 
 /// Visibility intent, derived from the two live inputs.
 fn shown(enabled: bool, detected: bool) -> bool {
     enabled && detected
+}
+
+/// Pure visibility gate from live detect status (story #29 motion,
+/// story #31 space_hidden): the overlay shows only while a mail client
+/// is detected, its window is at rest, and its space is the active one.
+fn gate(detected: bool, motion_active: bool, space_hidden: bool) -> bool {
+    detected && !motion_active && !space_hidden
 }
 
 // ---- pure positioning ----
@@ -152,10 +163,52 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
             let nswin: &objc2_app_kit::NSWindow =
                 unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
             nswin.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+            // Fullscreen support (story #31): FullScreenAuxiliary is set
+            // PERMANENTLY at creation — it is inert on normal spaces and
+            // required (with CanJoinAllSpaces) for the overlay to draw
+            // above another app's fullscreen space. CanJoinAllSpaces is
+            // NOT set here: it would pin the overlay over every space;
+            // it's toggled dynamically from the detect feed instead (see
+            // set_all_spaces). Set-before-orderFront timing rule (winit
+            // PR#4614): behaviors are configured while the window is
+            // still hidden so showing can never yank macOS out of a
+            // fullscreen space or tile Split View.
+            let behavior = nswin.collectionBehavior()
+                | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
+            nswin.setCollectionBehavior(behavior);
         }
 
         if let Err(e) = window.set_ignore_cursor_events(true) {
             eprintln!("[anymatter] set_ignore_cursor_events failed: {e:?}");
+        }
+    }
+}
+
+/// Dynamically toggle the overlay's every-space membership (story #31).
+/// Called from the detect feed listener with `on = target fullscreen`:
+/// joining all spaces is what lets the overlay follow the mail window
+/// INTO its fullscreen space, and it is also what would pin it over
+/// every unrelated desktop — so it stays on exactly while the target is
+/// fullscreen and is cleared the moment that ends (the space-hidden
+/// guard covers the swipe-away case in between). FullScreenAuxiliary
+/// stays regardless (set at creation, inert on normal spaces). Main
+/// thread only (NSWindow).
+#[cfg(target_os = "macos")]
+fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    if let Some(win) = app.get_webview_window("overlay") {
+        if let Ok(ptr) = win.ns_window() {
+            let nswin: &objc2_app_kit::NSWindow =
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+            let behavior = if on {
+                nswin.collectionBehavior() | NSWindowCollectionBehavior::CanJoinAllSpaces
+            } else {
+                let mask = NSWindowCollectionBehavior::CanJoinAllSpaces;
+                objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
+                    nswin.collectionBehavior().bits() & !mask.bits(),
+                )
+            };
+            nswin.setCollectionBehavior(behavior);
         }
     }
 }
@@ -369,13 +422,13 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
-        // Motion gate: while the mail window is being dragged, resized,
-        // or minimizing (detect's `motion` flag — hidden-while-moving is
-        // the tracking UX), the overlay must not fight the manipulation;
-        // the clearing transition re-anchors and reshows it.
+        // Visibility gate (pure — see `gate`): motion = window being
+        // manipulated (hidden-while-moving tracking UX); space_hidden =
+        // target fullscreen on a non-active space (canJoinAllSpaces must
+        // not pin the overlay over unrelated desktops).
         let detected = status
             .as_ref()
-            .map(|s| s.detected && !s.motion_active)
+            .map(|s| gate(s.detected, s.motion_active, s.space_hidden))
             .unwrap_or(false);
         match (shown(enabled, detected), overlay_visible(&cb_app)) {
             (true, false) => {
@@ -423,6 +476,28 @@ pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
     // No state fold here (story #33): visibility is derived live in
     // reconcile_visibility from the detect server + enable gate, so the
     // event only needs to carry the repositioning forward.
+    //
+    // Space-membership toggle (story #31), change-only: joining all
+    // spaces while the target is fullscreen is what keeps the overlay
+    // visible above it; leaving it on anywhere else would pin the
+    // overlay over every desktop. Dispatched BEFORE the reconcile's
+    // main-thread block — the main queue is FIFO, so the behavior is
+    // always configured before any show drains (the set-before-
+    // orderFront discipline, enforced by ordering).
+    {
+        let Ok(mut inner) = state.inner.lock() else {
+            return;
+        };
+        if inner.all_spaces != feed.target_fullscreen {
+            inner.all_spaces = feed.target_fullscreen;
+            #[cfg(target_os = "macos")]
+            {
+                let on = inner.all_spaces;
+                let sp_app = app.clone();
+                let _ = app.run_on_main_thread(move || set_all_spaces(&sp_app, on));
+            }
+        }
+    }
     // Reposition on every frame-bearing event while detected — including
     // (especially) ones with no visibility transition — before any show
     // drains, so a newly shown window never flashes at its old spot.
@@ -478,9 +553,16 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
 /// the fields it needs; unknown fields are ignored. `frame` rides the
 /// same feed (present exactly while a mail client is detected).
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DetectFeed {
     detected: bool,
     frame: Option<detect::Frame>,
+    /// Target is in native fullscreen (story #31) — drives the dynamic
+    /// canJoinAllSpaces toggle before any show reconciles. Defaulted:
+    /// an older/odd payload without it reads as "not fullscreen" (the
+    /// safe no-toggle state), and the guard + next emit self-heal.
+    #[serde(default)]
+    target_fullscreen: bool,
 }
 
 /// Register the `detect://status` listener at setup. Detect emits an
@@ -529,6 +611,21 @@ mod tests {
         // target — a caller asking for an instant transition gets one.
         assert_eq!(fade_step(0.3, 0.9, 0, 0), 0.9);
         assert_eq!(fade_step(0.9, 0.3, 7, 0), 0.3);
+    }
+
+    // ---- visibility gate (story #29 motion, story #31 space_hidden) ----
+
+    #[test]
+    fn gate_requires_detected_at_rest_on_active_space() {
+        assert!(gate(true, false, false));
+    }
+
+    #[test]
+    fn gate_blocks_on_motion_or_space_hidden_or_undetected() {
+        assert!(!gate(false, false, false));
+        assert!(!gate(true, true, false));
+        assert!(!gate(true, false, true));
+        assert!(!gate(true, true, true));
     }
 
     // ---- enable flag file ----
