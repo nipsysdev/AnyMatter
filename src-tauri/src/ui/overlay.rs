@@ -196,20 +196,58 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
 #[cfg(target_os = "macos")]
 fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     use objc2_app_kit::NSWindowCollectionBehavior;
-    if let Some(win) = app.get_webview_window("overlay") {
-        if let Ok(ptr) = win.ns_window() {
-            let nswin: &objc2_app_kit::NSWindow =
-                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-            let behavior = if on {
-                nswin.collectionBehavior() | NSWindowCollectionBehavior::CanJoinAllSpaces
+    let join = NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary;
+    // The popover needs the same space-membership treatment as the
+    // overlay (story #31): without it, clicking the tray icon while a
+    // mail window is fullscreen shows a window that still lives on its
+    // original space — the panel simply never appears. Its own level
+    // (status) and show/hide lifecycle are untouched; the behavior only
+    // makes it EXIST on the active space when opened.
+    for label in ["overlay", "popover"] {
+        let Some(win) = app.get_webview_window(label) else {
+            continue;
+        };
+        let Ok(ptr) = win.ns_window() else {
+            continue;
+        };
+        let nswin: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+        let behavior = if on {
+            nswin.collectionBehavior() | join
+        } else {
+            objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
+                nswin.collectionBehavior().bits() & !join.bits(),
+            )
+        };
+        nswin.setCollectionBehavior(behavior);
+        if label == "overlay" {
+            // Level ride-along (story #31): floating(3) proved
+            // insufficient to stack above the fullscreen space's content
+            // (live-failed 2026-08-20) — mainMenu+1 is the canonical
+            // "above fullscreen incl. its auto-hiding menu bar" level.
+            // Restore floating when leaving so the normal-space overlay
+            // stays below the popover.
+            let level = if on {
+                objc2_app_kit::NSMainMenuWindowLevel + 1
             } else {
-                let mask = NSWindowCollectionBehavior::CanJoinAllSpaces;
-                objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
-                    nswin.collectionBehavior().bits() & !mask.bits(),
-                )
+                objc2_app_kit::NSFloatingWindowLevel
             };
-            nswin.setCollectionBehavior(behavior);
+            nswin.setLevel(level);
+            if on {
+                // Space membership updates LAZILY: a window already
+                // ordered-in keeps its original space assignment until
+                // the next ordering (live-verified 2026-08-20: behaviors
+                // 0x101 set, yet the overlay never appeared in the
+                // fullscreen space's on-screen list). The canonical
+                // pattern (SO 36205834) forces the re-order. Non-
+                // activating: no focus steal from the mail app.
+                nswin.orderFrontRegardless();
+            }
         }
+        eprintln!(
+            "[anymatter:overlay] all_spaces={on} window={label} behavior_bits={:#x}",
+            behavior.bits()
+        );
     }
 }
 

@@ -229,6 +229,7 @@ pub(super) fn set_space_hidden(app: &AppHandle, on: bool) {
             return;
         }
         g.space_hidden = on;
+        eprintln!("[anymatter:detect] target space hidden={on}");
         let _ = app.emit(DETECT_EVENT, status_of(&g));
     }
 }
