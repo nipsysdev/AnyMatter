@@ -40,12 +40,7 @@ pub(super) fn wait_healthy(app: &AppHandle, base: &str, has_child: bool) {
         }
 
         if has_child && !app_try_child_alive(app) {
-            set_phase(
-                app,
-                false,
-                MlxPhase::Failed,
-                "Server process exited during startup",
-            );
+            set_phase(app, false, MlxPhase::Failed, "Server process exited during startup");
             return;
         }
         if !has_child && start.elapsed() > EXTERNAL_TIMEOUT {
@@ -118,9 +113,7 @@ fn read_health(base: &str) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mlx::tests::{
-        spawn_fake_server, HEALTH_OK_TEST_MODEL, HEALTH_STATUS_HEALTHY, TEST_MODEL,
-    };
+    use crate::mlx::tests::{spawn_fake_server, HEALTH_OK_TEST_MODEL, HEALTH_STATUS_HEALTHY, TEST_MODEL};
 
     // ---- health probes ----
 

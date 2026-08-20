@@ -34,3 +34,4 @@ AGENTS.md
 # (see scripts/build-swift.sh). Not committed: ~194MB, reproducibly fetched +
 # sha256-verified at setup/build time.
 src-tauri/resources/
+.playwright-mcp/

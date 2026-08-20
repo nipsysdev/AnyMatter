@@ -271,12 +271,7 @@ fn prepare(
             match spawn_server(&sidecar, &model, port, pidfile, state) {
                 Ok(()) => Some((base, Some(model))),
                 Err(e) => {
-                    set_phase(
-                        app,
-                        false,
-                        MlxPhase::Failed,
-                        format!("Failed to start server: {e}"),
-                    );
+                    set_phase(app, false, MlxPhase::Failed, format!("Failed to start server: {e}"));
                     None
                 }
             }

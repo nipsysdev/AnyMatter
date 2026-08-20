@@ -226,10 +226,7 @@ mod tests {
             format!("{}\n{closed_port}\n{TEST_MODEL}\n", child.id()),
         )
         .unwrap();
-        assert!(
-            try_adopt(&pidfile).is_none(),
-            "unhealthy orphan must not adopt"
-        );
+        assert!(try_adopt(&pidfile).is_none(), "unhealthy orphan must not adopt");
         assert!(!pidfile.exists(), "orphan pidfile must be deleted");
         let status = child.wait().expect("reap orphan in test (launchd's role)");
         assert!(
