@@ -40,7 +40,7 @@ use tauri::{AppHandle, Manager};
 
 use super::ax;
 use super::observer::{self, FrameOutcome};
-use super::{set_motion, ApplyOutcome, DetectServer};
+use super::{set_motion, set_space_hidden, ApplyOutcome, DetectServer};
 
 /// Minimum spacing between FULL evaluation starts on the push path.
 /// 16ms ≈ one frame at 60fps: a window drag fires dozens of AXMoved
@@ -773,6 +773,25 @@ fn bounds_depart(ax: &super::Frame, cg: (f64, f64, f64, f64)) -> bool {
         || (ax.height - cg.3).abs() > GUARD_DEPART_PT
 }
 
+/// Pure space-hidden step (story #31): while the target is FULLSCREEN,
+/// its CG window leaving the on-screen list means the user switched to
+/// another space (the fullscreen window exists only on its own space) —
+/// the overlay must hide or canJoinAllSpaces would pin it over every
+/// unrelated space. Returns (next_confirm, hidden_now). Not-fullscreen
+/// or bounds-present → never hidden; two-poll confirm both ways to
+/// avoid single-poll flicker at swipe edges.
+fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
+    if !target_fs {
+        return (0, false);
+    }
+    if cg_present {
+        (0, false)
+    } else {
+        let next = confirm.saturating_add(1);
+        (next, next >= 2)
+    }
+}
+
 /// Minimize-onset guard (story #29, live-verified 2026-08-19): the AX
 /// tree reports minimize only at genie-animation END (`AXMinimized`
 /// flips ~594ms after the trigger; the AX frame never moves during the
@@ -787,25 +806,36 @@ fn bounds_depart(ax: &super::Frame, cg: (f64, f64, f64, f64)) -> bool {
 /// fires the HIDE. It defers while the follow loop is armed
 /// (drag/resize subsume it — their onset also departs bounds until the
 /// AX frame catches up) and clears the flag itself when bounds return
-/// to rest, so a false positive can't wedge the overlay hidden. Runs
-/// for the process lifetime.
+/// to rest, so a false positive can't wedge the overlay hidden. Also
+/// owns the space-hidden flag (story #31) — same CG poll, see
+/// `space_step`. Runs for the process lifetime.
 fn minimize_guard(app: AppHandle) {
     let mut confirm: u32 = 0;
+    let mut space_confirm: u32 = 0;
     loop {
         thread::sleep(FOLLOW_POLL);
         if hub().follow_active.load(Ordering::Acquire) {
             confirm = 0;
+            space_confirm = 0;
             continue;
         }
         let Some(state) = app.try_state::<DetectServer>() else {
             continue;
         };
-        let (pid, ax_frame, detected, motion) = {
+        let (pid, ax_frame, detected, motion, target_fs, space_hidden) = {
             let g = state.0.lock().unwrap();
-            (g.last_pid, g.frame.clone(), g.detected, g.motion)
+            (
+                g.last_pid,
+                g.frame.clone(),
+                g.detected,
+                g.motion,
+                g.target_fullscreen,
+                g.space_hidden,
+            )
         };
         let Some(pid) = pid.filter(|_| detected) else {
             confirm = 0;
+            space_confirm = 0;
             continue;
         };
         // Closest-to-AX-frame CG pick (see cg_front_bounds): a persistent
@@ -813,6 +843,14 @@ fn minimize_guard(app: AppHandle) {
         let cg = ax_frame
             .as_ref()
             .and_then(|ax| unsafe { ax::cg_front_bounds(pid, ax) });
+        // Space-hidden first (it also consumes cg): with the target
+        // fullscreen and off-screen there is nothing for the departure
+        // heuristic to compare against anyway.
+        let (next_space_confirm, hidden_now) = space_step(target_fs, cg.is_some(), space_confirm);
+        space_confirm = next_space_confirm;
+        if hidden_now != space_hidden {
+            set_space_hidden(&app, hidden_now);
+        }
         let departing = match (ax_frame.as_ref(), cg) {
             (Some(ax), Some(cg)) => bounds_depart(ax, cg),
             _ => false,
@@ -1158,5 +1196,28 @@ mod tests {
         assert!(bounds_depart(&ax, (0.0, 48.1, 1000.0, 800.0)));
         assert!(bounds_depart(&ax, (0.0, 0.0, 1048.1, 800.0)));
         assert!(bounds_depart(&ax, (0.0, 0.0, 1000.0, 848.1)));
+    }
+
+    // ---- space_step (fullscreen space-hidden, story #31) ----
+
+    #[test]
+    fn space_step_never_hides_when_target_not_fullscreen() {
+        // Normal spaces: the CG window off-screen just means minimized or
+        // quit — the detect pipeline owns those transitions.
+        assert_eq!(space_step(false, false, 5), (0, false));
+        assert_eq!(space_step(false, true, 2), (0, false));
+    }
+
+    #[test]
+    fn space_step_fullscreen_bounds_present_shows() {
+        assert_eq!(space_step(true, true, 3), (0, false));
+    }
+
+    #[test]
+    fn space_step_fullscreen_bounds_gone_needs_two_polls() {
+        // First absent poll: counting. Second: hidden.
+        assert_eq!(space_step(true, false, 0), (1, false));
+        assert_eq!(space_step(true, false, 1), (2, true));
+        assert_eq!(space_step(true, false, 2), (3, true));
     }
 }
