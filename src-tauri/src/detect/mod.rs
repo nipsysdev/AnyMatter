@@ -4,13 +4,16 @@
 //! an NSWorkspace did-activate observer (registered on the main thread) feeds
 //! a worker-thread pipeline — classify by bundle id, for browsers apply a
 //! Gmail window-title heuristic, then an AX query for the frontmost window's
-//! frame. Because app-level activation events miss in-app changes (e.g.
-//! switching browser tabs away from Gmail), a 200ms watchdog poller
-//! re-evaluates the frontmost candidate app continuously — detection state
-//! is a self-updating source of truth, never driven by UI events (the
-//! overlay must appear/hide without any interaction). Permission-gated: the
-//! Accessibility prompt is only shown when the user explicitly starts
-//! detection; later launches auto-start quietly from the persisted flag.
+//! frame. App-level activation events miss in-app changes (e.g. switching
+//! browser tabs away from Gmail), so window-level push events lead: an
+//! AXObserver attached to the detected app's window (story #29) re-runs the
+//! pipeline instantly on moves/resizes/title/focus changes, with a 750ms
+//! watchdog poller as a pure safety net (minimized windows, dead pids,
+//! missed push events) — detection state is a self-updating source of
+//! truth, never driven by UI events (the overlay must appear/hide without
+//! any interaction). Permission-gated: the Accessibility prompt is only
+//! shown when the user explicitly starts detection; later launches
+//! auto-start quietly from the persisted flag.
 //!
 //! Submodules:
 //! - `classify`: pure bundle-id classification + the Gmail title heuristic
@@ -19,6 +22,9 @@
 //!   queries and trust checks live only there.
 //! - `observer`: the NSWorkspace did-activate observer, the evaluation
 //!   pipeline, and the watchdog/trust pollers that drive this state machine.
+//! - `window_observer`: the push-based AXObserver — per-app window
+//!   notifications (move/resize/title/minimize/focus) feeding the same
+//!   evaluation pipeline (story #29).
 //!
 //! This file holds the shared state (`DetectServer`/`DetectInner`), the
 //! wire types, the pure `apply_evaluation` state machine, and the Tauri
@@ -27,6 +33,7 @@
 mod ax;
 mod classify;
 mod observer;
+mod window_observer;
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -85,6 +92,14 @@ pub enum MailKind {
 pub struct DetectStatus {
     pub phase: DetectPhase,
     pub detected: bool,
+    /// The mail window is being interactively manipulated (dragged,
+    /// resized, or minimizing — see `DetectInner::motion`). The overlay
+    /// hides for the duration and re-anchors when motion ends: end-to-end
+    /// latency (AX read → emit → set_position → next compositor frame)
+    /// is a few display frames, which reads as trailing lag when painted
+    /// directly over a window the user is moving — hiding is the only
+    /// UX that doesn't fight that floor.
+    pub motion_active: bool,
     pub app_name: Option<String>,
     pub bundle_id: Option<String>,
     pub kind: Option<MailKind>,
@@ -101,6 +116,14 @@ struct DetectInner {
     frame: Option<Frame>,
     /// Last non-self frontmost app — the watchdog poller re-evaluates it.
     last_pid: Option<i32>,
+    /// The detected window is in interactive motion (drag/resize/minimize
+    /// animation). Written ONLY through `set_motion` (change-only, emits
+    /// under the lock) by the follow loop and the minimize guard — never
+    /// by `apply_evaluation`, so the two writers converge instead of
+    /// fighting the fold. While true: frame-update emits are suppressed,
+    /// the overlay's visibility gate closes, and the watchdog stands down
+    /// (the manipulator owns updates until rest).
+    motion: bool,
     /// Monotonic activation generation. Bumped on every observer event;
     /// evaluations carry the generation they were spawned with and stale
     /// ones (older than the current state) are discarded — a slow AX query
@@ -120,6 +143,7 @@ impl DetectServer {
             started: false,
             phase: DetectPhase::Off,
             detected: false,
+            motion: false,
             app_name: None,
             bundle_id: None,
             kind: None,
@@ -145,10 +169,27 @@ fn status_of(g: &DetectInner) -> DetectStatus {
     DetectStatus {
         phase: g.phase.clone(),
         detected: g.detected,
+        motion_active: g.motion,
         app_name: g.app_name.clone(),
         bundle_id: g.bundle_id.clone(),
         kind: g.kind.clone(),
         frame: g.frame.clone(),
+    }
+}
+
+/// Flip the interactive-motion flag (change-only): the ONLY writer path
+/// for `motion`. Emits the snapshot while still holding the lock (same
+/// serialization discipline as every other emit) so the overlay hides on
+/// the arming transition and re-anchors + reshows on the clearing one —
+/// the clearing emit carries the freshest settled frame.
+pub(super) fn set_motion(app: &AppHandle, on: bool) {
+    if let Some(s) = app.try_state::<DetectServer>() {
+        let mut g = s.0.lock().unwrap();
+        if g.motion == on {
+            return;
+        }
+        g.motion = on;
+        let _ = app.emit(DETECT_EVENT, status_of(&g));
     }
 }
 
@@ -189,6 +230,9 @@ enum ApplyOutcome {
 /// result, tagged with its activation generation) into the detector state.
 /// Performs NO IO — the caller applies logging/emission from the returned
 /// outcome while still holding the state lock.
+// One flat parameter per input keeps each call site explicit and greppable;
+// a bundle struct would just mirror DetectInner's fields.
+#[allow(clippy::too_many_arguments)]
 fn apply_evaluation(
     g: &mut DetectInner,
     pid: i32,
