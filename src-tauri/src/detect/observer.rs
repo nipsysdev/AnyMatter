@@ -108,6 +108,10 @@ pub(super) fn evaluate_frame(
     let bundle_id = g.bundle_id.clone();
     let app_name = g.app_name.clone();
     let kind = g.kind.clone();
+    // Frame-only: the stored fullscreen state rides unchanged (the fast
+    // path never re-reads the attribute — fullscreen flips land via the
+    // stability-exit full evaluation).
+    let fullscreen = g.target_fullscreen;
     let outcome = apply_evaluation(
         &mut g,
         pid,
@@ -116,6 +120,7 @@ pub(super) fn evaluate_frame(
         kind,
         true,
         Some(frame),
+        fullscreen,
         true,
         false,
         my_gen,
@@ -169,7 +174,7 @@ pub(super) fn evaluate(
     // Only candidates get push observation: a non-candidate's window events
     // are pure waste (nothing to detect there).
     let candidate = classified.is_some();
-    let (kind, detected, frame, ax_ok, trust_lost, element) = match classified {
+    let (kind, detected, frame, fullscreen, ax_ok, trust_lost, element) = match classified {
         // Native clients (Apple Mail, Outlook, third-party) all take the
         // same path: direct detection by bundle id, frame query, no title
         // heuristic.
@@ -186,17 +191,25 @@ pub(super) fn evaluate(
                         // visible — not detected, yet not an AX failure
                         // (ax_ok stays true so the failure streak doesn't
                         // grow; the deminiaturize push event re-detects).
-                        (Some(mail_kind), false, None, true, false, element)
+                        (Some(mail_kind), false, None, false, true, false, element)
                     } else {
-                        (Some(mail_kind), true, Some(w.frame), true, false, element)
+                        (
+                            Some(mail_kind),
+                            true,
+                            Some(w.frame),
+                            w.fullscreen,
+                            true,
+                            false,
+                            element,
+                        )
                     }
                 }
                 Err(e) if e.code == kAXErrorAPIDisabled => {
-                    (Some(mail_kind), false, None, false, true, None)
+                    (Some(mail_kind), false, None, false, false, true, None)
                 }
                 Err(e) => {
                     eprintln!("[anymatter:detect] ax error (mail app): {}", e.msg);
-                    (Some(mail_kind), false, None, false, false, None)
+                    (Some(mail_kind), false, None, false, false, false, None)
                 }
             }
         }
@@ -208,21 +221,24 @@ pub(super) fn evaluate(
                         Some(MailKind::GmailBrowser),
                         true,
                         Some(w.frame),
+                        w.fullscreen,
                         true,
                         false,
                         element,
                     )
                 } else {
-                    (None, false, None, true, false, element)
+                    (None, false, None, false, true, false, element)
                 }
             }
-            Err(e) if e.code == kAXErrorAPIDisabled => (None, false, None, false, true, None),
+            Err(e) if e.code == kAXErrorAPIDisabled => {
+                (None, false, None, false, false, true, None)
+            }
             Err(e) => {
                 eprintln!("[anymatter:detect] ax error (browser): {}", e.msg);
-                (None, false, None, false, false, None)
+                (None, false, None, false, false, false, None)
             }
         },
-        None => (None, false, None, true, false, None),
+        None => (None, false, None, false, true, false, None),
     };
 
     if trust_lost {
@@ -235,7 +251,8 @@ pub(super) fn evaluate(
     let outcome = {
         let mut g = state.0.lock().unwrap();
         let outcome = apply_evaluation(
-            &mut g, pid, &bundle_id, &app_name, kind, detected, frame, ax_ok, trust_lost, my_gen,
+            &mut g, pid, &bundle_id, &app_name, kind, detected, frame, fullscreen, ax_ok,
+            trust_lost, my_gen,
         );
         match outcome {
             ApplyOutcome::Stale => eprintln!(
