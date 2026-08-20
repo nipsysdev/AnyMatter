@@ -94,62 +94,22 @@ pub(crate) fn load_margin(dir: &Path) -> f64 {
         .max(0.0)
 }
 
-// ---- pure visibility state machine ----
+// ---- visibility state ----
 
-/// Pure overlay visibility state — no window I/O, so transitions are
-/// unit-testable. Visibility itself is derived (enabled && detected),
-/// never stored, so the two inputs cannot disagree outside a fold.
+/// The overlay's ONLY stored state: the enable gate. Detection is never
+/// stored — `reconcile_visibility` reads it live from the detect
+/// server on every input (level-triggered), so a stale snapshot can
+/// never decide visibility. (The pre-#29 edge-triggered fold machine —
+/// `apply_detect`/`apply_enable`/`OverlayAction` — was removed in story
+/// #33 after the review showed the reconcile made it vestigial.)
 pub(crate) struct OverlayInner {
     /// Enable gate from the flag file; changed only by the menu toggle.
     pub(crate) enabled: bool,
-    /// Last value seen on the detect feed.
-    pub(crate) detected: bool,
 }
 
-/// What the caller should do after folding an input into `OverlayInner`.
-#[derive(Debug, PartialEq)]
-pub(crate) enum OverlayAction {
-    ShowNow,
-    /// Immediate hide: no mail client frontmost, or the user disabled
-    /// the overlay.
-    HideNow,
-    None,
-}
-
-/// Visibility intent, derived from the two inputs.
+/// Visibility intent, derived from the two live inputs.
 fn shown(enabled: bool, detected: bool) -> bool {
     enabled && detected
-}
-
-/// Map a visibility transition to the action it demands.
-fn transition(was: bool, now: bool) -> OverlayAction {
-    match (was, now) {
-        (false, true) => OverlayAction::ShowNow,
-        (true, false) => OverlayAction::HideNow,
-        _ => OverlayAction::None,
-    }
-}
-
-/// Fold a detect-feed value into the state.
-pub(crate) fn apply_detect(inner: &mut OverlayInner, detected: bool) -> OverlayAction {
-    if detected == inner.detected {
-        // Feed repeat: no transition.
-        return OverlayAction::None;
-    }
-    let was = shown(inner.enabled, inner.detected);
-    inner.detected = detected;
-    transition(was, shown(inner.enabled, inner.detected))
-}
-
-/// Fold a menu enable/disable into the state.
-pub(crate) fn apply_enable(inner: &mut OverlayInner, enabled: bool) -> OverlayAction {
-    if enabled == inner.enabled {
-        // Repeat toggles are no-ops.
-        return OverlayAction::None;
-    }
-    let was = shown(inner.enabled, inner.detected);
-    inner.enabled = enabled;
-    transition(was, shown(inner.enabled, inner.detected))
 }
 
 // ---- pure positioning ----
@@ -460,22 +420,19 @@ pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
     let Some(state) = app.try_state::<OverlayState>() else {
         return;
     };
-    let Ok(mut inner) = state.inner.lock() else {
-        return;
-    };
-    // Fold under the guard; the edge action it returns is deliberately
-    // unused — reconcile_visibility derives what to do from live state.
-    apply_detect(&mut inner, feed.detected);
+    // No state fold here (story #33): visibility is derived live in
+    // reconcile_visibility from the detect server + enable gate, so the
+    // event only needs to carry the repositioning forward.
     // Reposition on every frame-bearing event while detected — including
     // (especially) ones with no visibility transition — before any show
     // drains, so a newly shown window never flashes at its old spot.
-    // Dispatch is a non-blocking event-loop send, safe under the guard.
+    // Dispatch is a non-blocking event-loop send, safe under the detect
+    // server lock this listener runs inside.
     if feed.detected {
         if let Some(frame) = feed.frame.as_ref() {
             position_overlay(app, frame, state.margin);
         }
     }
-    drop(inner);
     reconcile_visibility(app);
 }
 
@@ -487,17 +444,14 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<OverlayState>() else {
         return;
     };
-    // Fold ONLY the enable gate. `inner.detected` is deliberately not
-    // written here: a detection snapshot taken before the fold can be
-    // stale by the time the fold runs (detect transitions land on the
-    // worker thread mid-menu-handler), and overwriting the
-    // feed-maintained value would swallow the next real transition.
+    // Flip ONLY the enable gate — detection is never stored (a snapshot
+    // taken here can be stale by the time the reconcile runs; detect
+    // transitions land on the worker thread mid-menu-handler).
     // reconcile_visibility reads detection live instead.
     let enabled = match state.inner.lock() {
         Ok(mut inner) => {
-            let next = !inner.enabled;
-            apply_enable(&mut inner, next);
-            next
+            inner.enabled = !inner.enabled;
+            inner.enabled
         }
         Err(_) => return,
     };
@@ -555,10 +509,6 @@ mod tests {
 
     static DIR_SEQ: AtomicU32 = AtomicU32::new(0);
 
-    fn inner(enabled: bool, detected: bool) -> OverlayInner {
-        OverlayInner { enabled, detected }
-    }
-
     // ---- fade_step (alpha lerp) ----
 
     #[test]
@@ -579,84 +529,6 @@ mod tests {
         // target — a caller asking for an instant transition gets one.
         assert_eq!(fade_step(0.3, 0.9, 0, 0), 0.9);
         assert_eq!(fade_step(0.9, 0.3, 7, 0), 0.3);
-    }
-
-    // ---- apply_detect ----
-
-    #[test]
-    fn detect_shows_when_enabled_and_newly_detected() {
-        let mut i = inner(true, false);
-        assert_eq!(apply_detect(&mut i, true), OverlayAction::ShowNow);
-        assert!(i.detected);
-    }
-
-    #[test]
-    fn detect_repeat_true_is_noop() {
-        let mut i = inner(true, true);
-        assert_eq!(apply_detect(&mut i, true), OverlayAction::None);
-    }
-
-    #[test]
-    fn detect_repeat_false_is_noop() {
-        let mut i = inner(true, false);
-        assert_eq!(apply_detect(&mut i, false), OverlayAction::None);
-    }
-
-    #[test]
-    fn detect_true_while_disabled_never_shows() {
-        let mut i = inner(false, false);
-        assert_eq!(apply_detect(&mut i, true), OverlayAction::None);
-        // inner.detected still updates so a later enable can decide.
-        assert!(i.detected);
-    }
-
-    #[test]
-    fn detect_false_while_shown_hides_now() {
-        let mut i = inner(true, true);
-        assert_eq!(apply_detect(&mut i, false), OverlayAction::HideNow);
-        assert!(!i.detected);
-    }
-
-    #[test]
-    fn detect_false_while_not_shown_is_noop() {
-        let mut i = inner(false, true);
-        assert_eq!(apply_detect(&mut i, false), OverlayAction::None);
-    }
-
-    // ---- apply_enable ----
-
-    #[test]
-    fn enable_while_detected_shows_immediately() {
-        let mut i = inner(false, true);
-        assert_eq!(apply_enable(&mut i, true), OverlayAction::ShowNow);
-        assert!(i.enabled);
-    }
-
-    #[test]
-    fn enable_while_undetected_is_none() {
-        let mut i = inner(false, false);
-        assert_eq!(apply_enable(&mut i, true), OverlayAction::None);
-        assert!(i.enabled);
-    }
-
-    #[test]
-    fn disable_while_shown_hides_now() {
-        let mut i = inner(true, true);
-        assert_eq!(apply_enable(&mut i, false), OverlayAction::HideNow);
-        assert!(!i.enabled);
-    }
-
-    #[test]
-    fn disable_while_not_shown_is_none() {
-        let mut i = inner(true, false);
-        assert_eq!(apply_enable(&mut i, false), OverlayAction::None);
-        assert!(!i.enabled);
-    }
-
-    #[test]
-    fn enable_repeat_is_noop() {
-        let mut i = inner(true, false);
-        assert_eq!(apply_enable(&mut i, true), OverlayAction::None);
     }
 
     // ---- enable flag file ----
