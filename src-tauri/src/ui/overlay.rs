@@ -26,7 +26,8 @@
 //! is only the safety net). One
 //! accepted edge: dismissing the popover calls `app.hide()`, which
 //! hides the overlay too while detected — repositioning deliberately
-//! does NOT re-show the window; the next detect flip does.
+//! does NOT re-show the window; any subsequent detect event does (the
+//! reconcile is level-triggered, so every emit re-converges).
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -209,14 +210,18 @@ const FADE_DURATION_MS: u64 = 120;
 /// Step cadence — one alpha write per display frame's worth of time.
 const FADE_STEP_MS: u64 = 15;
 
-/// Fade bookkeeping (UI-thread touched via run_on_main; the atomics
-/// only gate duplicate requests racing in from level-triggered
-/// reconciles). `epoch` != 0 means a fade stepper is in flight; each
-/// stepper stores 0 back when done. `toward_show` is its direction —
-/// a same-direction request while fading is a no-op, an opposite one
-/// supersedes (epoch bump) and the old stepper aborts on its next
-/// step check.
+/// Fade bookkeeping. `epoch` is STRICTLY MONOTONIC — issued by
+/// `fade_overlay`, never reset — so a preempted stepper can never see
+/// its own value recur (no ABA) and aborts unconditionally once
+/// superseded. `active` marks a fade in flight (cleared ONLY by the
+/// completing owner; aborting steppers leave it — their superseder
+/// owns it), gating duplicate same-direction requests from
+/// level-triggered reconciles. `toward_show` is the in-flight fade's
+/// direction: same-direction requests no-op; opposite-direction
+/// requests supersede (epoch bump) and the old stepper aborts on its
+/// next check.
 static FADE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FADE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Linear interpolation for one fade step — pure for testability.
@@ -268,6 +273,7 @@ fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() +
     {
         use std::sync::atomic::Ordering;
         let my_epoch = FADE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        FADE_ACTIVE.store(true, Ordering::Release);
         let from = app
             .get_webview_window("overlay")
             .map(|w| overlay_alpha(&w))
@@ -277,21 +283,36 @@ fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() +
         std::thread::spawn(move || {
             for i in 1..=steps {
                 if FADE_EPOCH.load(Ordering::Acquire) != my_epoch {
-                    return; // superseded — the newer fade owns the window
+                    // Superseded — the newer fade owns the window AND
+                    // the active flag; abort without touching either.
+                    return;
                 }
                 let alpha = fade_step(from, to, i, steps);
                 let step_app = app.clone();
                 let _ = app.run_on_main_thread(move || set_overlay_alpha(&step_app, alpha));
                 std::thread::sleep(std::time::Duration::from_millis(FADE_STEP_MS));
             }
-            if let Some(done) = done {
-                let _ = app.run_on_main_thread(done);
+            match done {
+                Some(done) => {
+                    // Ownership re-check AT EXECUTION time on the main
+                    // thread: without it, a re-show racing the final
+                    // ~15ms of a fade-out lets this zombie `done` run
+                    // win.hide() + alpha reset AFTER the new fade-in
+                    // seeded alpha 0 — stranding the overlay hidden
+                    // under stable detection (change-only emits mean
+                    // nothing would reconcile it). Skip if superseded.
+                    let _ = app.run_on_main_thread(move || {
+                        if FADE_EPOCH.load(Ordering::Acquire) != my_epoch {
+                            return;
+                        }
+                        done();
+                        if FADE_EPOCH.load(Ordering::Acquire) == my_epoch {
+                            FADE_ACTIVE.store(false, Ordering::Release);
+                        }
+                    });
+                }
+                None => FADE_ACTIVE.store(false, Ordering::Release),
             }
-            // Release the fade slot ONLY if still the owner; a newer
-            // fade has already replaced the epoch value.
-            FADE_EPOCH
-                .compare_exchange(my_epoch, 0, Ordering::AcqRel, Ordering::Acquire)
-                .ok();
         });
     }
 }
@@ -301,19 +322,24 @@ fn show_overlay(app: &tauri::AppHandle, why: &str) {
     if let Some(win) = app.get_webview_window("overlay") {
         // No set_focus: the overlay must never steal focus from the
         // app it floats over.
-        let already_fading_in =
-            FADE_EPOCH.load(Ordering::Acquire) != 0 && FADE_TOWARD_SHOW.load(Ordering::Acquire);
+        let fading_out =
+            FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
         let _ = win.show();
-        if already_fading_in {
+        if FADE_ACTIVE.load(Ordering::Acquire) && FADE_TOWARD_SHOW.load(Ordering::Acquire) {
             return; // an in-flight fade-in owns the animation
         }
         FADE_TOWARD_SHOW.store(true, Ordering::Release);
         eprintln!("[anymatter:overlay] shown ({why})");
-        // Start from fully transparent: show() itself is instantaneous,
-        // so seeding alpha 0 on the main thread before the first step
-        // avoids a one-frame flash at full opacity.
-        #[cfg(target_os = "macos")]
-        set_overlay_alpha(app, 0.0);
+        // Start from fully transparent ONLY for a fresh show: show()
+        // itself is instantaneous, so seeding alpha 0 before the first
+        // step avoids a one-frame flash at full opacity. When reversing
+        // an in-flight fade-out, keep the current alpha — the fade-in
+        // continues from wherever the fade-out got to (symmetric with
+        // the hide path's reverse-from-current).
+        if !fading_out {
+            #[cfg(target_os = "macos")]
+            set_overlay_alpha(app, 0.0);
+        }
         fade_overlay(app, 1.0, None);
     }
 }
@@ -326,7 +352,7 @@ fn hide_overlay(app: &tauri::AppHandle, why: &str) {
         .unwrap_or(false)
     {
         let already_fading_out =
-            FADE_EPOCH.load(Ordering::Acquire) != 0 && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
+            FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
         if already_fading_out {
             return;
         }

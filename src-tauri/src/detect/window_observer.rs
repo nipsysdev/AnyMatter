@@ -209,22 +209,29 @@ fn floor_wait(last_start: Instant) -> Duration {
 
 // ---- owned window element across threads ----
 
-/// Owned AXUIElement reference crossing exactly one thread boundary: the
-/// eval thread produces it (an owned +1 from the focused/main-window
-/// attribute copy in `ax_window` — never the borrowed AXWindows[0] path)
-/// and hands it off through the Cmd channel; only the runloop thread
-/// touches it afterwards. Cloning retains again (CFType's Clone is
-/// CFRetain — thread-safe on an owned ref) for the hub slot the follow
-/// loop reads.
+/// Owned AXUIElement reference. Produced by the eval thread (an owned
+/// +1 from the focused/main-window attribute copy in `ax_window` —
+/// never the borrowed AXWindows[0] path), handed through the Cmd
+/// channel to the runloop thread, and cloned (CFRetain) into the hub
+/// slot the follow loop reads — so TWO threads (runloop keep-alive +
+/// eval worker poller) hold clones simultaneously; that is sound
+/// because the value is an AXUIElement, not a general CF object (see
+/// the SAFETY note below).
 #[derive(Clone)]
 pub(super) struct SendElement(CFType);
 
 // SAFETY: CFType is not Send because CF objects are not generally
-// thread-safe, but this wrapper performs an EXCLUSIVE handoff — a channel
-// move with no clones and no shared access — onto the runloop thread,
-// and the wrapped value is an AXUIElement: a Mach-port-backed remote
-// handle whose reference counting and IPC are thread-safe. No two threads
-// ever hold it simultaneously.
+// thread-safe, but AXUIElement is the exception this wrapper exists
+// for: a Mach-port-backed remote handle to the target app's AX server
+// whose CFRetain/CFRelease are thread-safe (CF refcounting is atomic)
+// and whose query IPC is explicitly cross-thread. The clone-held-by-two
+// -threads situation (runloop keep-alive + follow-loop poller) is safe
+// because the runloop thread only holds its clone for lifetime (never
+// queries it); the ONLY queryer is the follow loop's single thread.
+// Retarget/clear drop the runloop copy while follow may be mid-poll —
+// the follow clone's own +1 keeps the element alive until its RAII
+// drop, and a dead target then fails the query cleanly (never UAF:
+// the port, not memory, backs the element).
 unsafe impl Send for SendElement {}
 
 // ---- eval steering: pure decision + impure dispatch ----
@@ -552,22 +559,39 @@ fn eval_worker(app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
     let mut last_start: Option<Instant> = None;
     while let Ok(req) = eval_rx.recv() {
         // Latest-wins drain: a notification storm (window drag) collapses
-        // to its newest request — only the final state matters; the drain
-        // keeps FocusPick semantics if one is queued behind Changes.
+        // to its newest request — only the final state matters. A
+        // FocusPick anywhere in the batch beats the newest Change: it
+        // carries window-identity semantics (new window focused) that a
+        // frame poll cannot recover — arming follow on the OLD attached
+        // element while discarding the pick would silently degrade the
+        // new window's tracking to the watchdog.
         let mut req = req;
         while let Ok(next) = eval_rx.try_recv() {
-            req = next;
+            if !matches!(req, ReEval::FocusPick { .. }) {
+                req = next;
+            }
         }
         let focus_pick = matches!(req, ReEval::FocusPick { .. });
         let (pid, gen) = match req {
             ReEval::Change { pid, gen } | ReEval::FocusPick { pid, gen } => (pid, gen),
         };
+        // Identity of the ATTACHED app, written at retarget: push events
+        // carry no bundle/name of their own. Note this read can pair an
+        // old request's pid with a NEW attach's identity (retarget raced
+        // the dispatch) — benign ONLY because the verbatim gen then
+        // stale-discards the request inside apply_evaluation; the gen
+        // gate is the correctness backstop for this pairing, by design.
         let (bundle_id, app_name) = hub().last_identity.lock().unwrap().clone();
         if !focus_pick {
             // Move/resize: enter follow mode rather than one full eval —
             // one full pipeline run answers ONE notification, and the AX
-            // server coalesces AXMoved to ~10-15Hz (live-verified
-            // 2026-08-19), which reads as visible lag at drag speed.
+            // server coalesces AXMoved to ~10-15Hz (measured locally on
+            // Safari/Chromium/Mail 2026-08-19; macOS documents no rate —
+            // Apple docs and community sources attest throttling only
+            // qualitatively, and 2013-era macOS didn't fire AXMoved
+            // during drags at all, so treat the number as app- and
+            // version-variable), which reads as visible lag at drag
+            // speed.
             follow(&app, &eval_rx, pid, gen, bundle_id, app_name);
             last_start = None;
             continue;
@@ -661,7 +685,19 @@ fn follow(
         if let Ok(next) = eval_rx.try_recv() {
             if matches!(next, ReEval::FocusPick { .. }) {
                 set_motion(app, false);
-                full_eval(app);
+                // focus_pick=true is the point of this exit: the eval
+                // re-picks the focused window and handle_eval_outcome
+                // re-attaches the observer to the NEW element even for
+                // the same pid (full_eval's `false` would skip the
+                // retarget and leave the observer on the old window).
+                observer::evaluate(
+                    app.clone(),
+                    pid,
+                    bundle_id.clone(),
+                    app_name.clone(),
+                    gen,
+                    true,
+                );
                 return;
             }
             // Change while armed: the poll loop below is already the
@@ -697,8 +733,14 @@ fn follow(
         match stable_next(outcome, stable) {
             None => {
                 // Stable at rest: clear motion — the emit re-anchors the
-                // overlay on this last settled frame and reshows it.
+                // overlay on this last settled frame and reshows it —
+                // then ONE full evaluation: follow polls frames only, so
+                // a title change that landed mid-drag (Gmail tab switch:
+                // same frame, different page) was swallowed; the full
+                // pipeline re-reads the title and re-classifies, keeping
+                // tab switches instant instead of watchdog-paced.
                 set_motion(app, false);
+                full_eval(app);
                 return;
             }
             Some(next_stable) => {
@@ -766,8 +808,13 @@ fn minimize_guard(app: AppHandle) {
             confirm = 0;
             continue;
         };
-        let departing = match (ax_frame, unsafe { ax::cg_front_bounds(pid) }) {
-            (Some(ax), Some(cg)) => bounds_depart(&ax, cg),
+        // Closest-to-AX-frame CG pick (see cg_front_bounds): a persistent
+        // wrong window would hold the departure signal and wedge motion.
+        let cg = ax_frame
+            .as_ref()
+            .and_then(|ax| unsafe { ax::cg_front_bounds(pid, ax) });
+        let departing = match (ax_frame.as_ref(), cg) {
+            (Some(ax), Some(cg)) => bounds_depart(ax, cg),
             _ => false,
         };
         // Two-poll confirmation both ways: enter/leave the hidden state
