@@ -49,8 +49,9 @@ const AX_FAIL_LIMIT: u32 = 3;
 
 /// Window frame in points with a top-left origin — the same coordinate space
 /// as Tauri logical coordinates, so the overlay can use it without a Y flip.
-/// Deserialized too: the overlay's status listener reads the frame back out
-/// of the emitted payload to position itself (story #8).
+/// Serialized to the frontend's detect store; the overlay's rail anchoring
+/// (story #34) re-reads it LIVE from the server snapshot on the main thread
+/// instead of deserializing it out of the emitted payload.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -100,6 +101,18 @@ pub struct DetectStatus {
     /// directly over a window the user is moving — hiding is the only
     /// UX that doesn't fight that floor.
     pub motion_active: bool,
+    /// The detected mail window is in native macOS fullscreen (story #31).
+    /// Drives the overlay's dynamic canJoinAllSpaces toggle: the overlay
+    /// must join the fullscreen space to stay visible, but must NOT keep
+    /// the all-spaces behavior on normal spaces (it would float over
+    /// every desktop — the #1 complaint pattern for this technique).
+    pub target_fullscreen: bool,
+    /// The target's space is not the active space (target fullscreen and
+    /// its CG window left the on-screen list — the user swiped to another
+    /// space). While true the overlay hides: canJoinAllSpaces would
+    /// otherwise pin it over unrelated spaces. Self-clears when the
+    /// target's bounds return.
+    pub space_hidden: bool,
     pub app_name: Option<String>,
     pub bundle_id: Option<String>,
     pub kind: Option<MailKind>,
@@ -124,6 +137,14 @@ struct DetectInner {
     /// the overlay's visibility gate closes, and the watchdog stands down
     /// (the manipulator owns updates until rest).
     motion: bool,
+    /// The detected window is in native fullscreen (from the AXFullScreen
+    /// attribute, folded by `apply_evaluation` like other detection
+    /// state — unlike `motion` it IS detection-derived).
+    target_fullscreen: bool,
+    /// The target's space is not active (guard-derived; see
+    /// DetectStatus::space_hidden). Written ONLY through
+    /// `set_space_hidden` by the minimize guard thread.
+    space_hidden: bool,
     /// Monotonic activation generation. Bumped on every observer event;
     /// evaluations carry the generation they were spawned with and stale
     /// ones (older than the current state) are discarded — a slow AX query
@@ -144,6 +165,8 @@ impl DetectServer {
             phase: DetectPhase::Off,
             detected: false,
             motion: false,
+            target_fullscreen: false,
+            space_hidden: false,
             app_name: None,
             bundle_id: None,
             kind: None,
@@ -170,6 +193,8 @@ fn status_of(g: &DetectInner) -> DetectStatus {
         phase: g.phase.clone(),
         detected: g.detected,
         motion_active: g.motion,
+        target_fullscreen: g.target_fullscreen,
+        space_hidden: g.space_hidden,
         app_name: g.app_name.clone(),
         bundle_id: g.bundle_id.clone(),
         kind: g.kind.clone(),
@@ -189,6 +214,23 @@ pub(super) fn set_motion(app: &AppHandle, on: bool) {
             return;
         }
         g.motion = on;
+        let _ = app.emit(DETECT_EVENT, status_of(&g));
+    }
+}
+
+/// Flip the target-space-not-active flag (story #31): sibling of
+/// `set_motion`, owned by the minimize guard thread (the CG-bounds
+/// poller is the only component that can see the target's space come
+/// and go). Change-only, emits under the lock — the overlay's gate
+/// reads `space_hidden` live from the snapshot.
+pub(super) fn set_space_hidden(app: &AppHandle, on: bool) {
+    if let Some(s) = app.try_state::<DetectServer>() {
+        let mut g = s.0.lock().unwrap();
+        if g.space_hidden == on {
+            return;
+        }
+        g.space_hidden = on;
+        eprintln!("[anymatter:detect] target space hidden={on}");
         let _ = app.emit(DETECT_EVENT, status_of(&g));
     }
 }
@@ -241,6 +283,7 @@ fn apply_evaluation(
     kind: Option<MailKind>,
     detected: bool,
     frame: Option<Frame>,
+    fullscreen: bool,
     ax_ok: bool,
     trust_lost: bool,
     my_gen: u64,
@@ -273,6 +316,7 @@ fn apply_evaluation(
             g.detected = false;
             g.kind = None;
             g.frame = None;
+            g.target_fullscreen = false;
             return ApplyOutcome::ClearedAfterFailures;
         }
     } else {
@@ -283,6 +327,7 @@ fn apply_evaluation(
         && g.kind == kind
         && g.app_name == *app_name
         && g.bundle_id == *bundle_id
+        && g.target_fullscreen == fullscreen
         && frame_eq(g.frame.as_ref(), frame.as_ref())
     {
         return ApplyOutcome::NoChange;
@@ -290,6 +335,7 @@ fn apply_evaluation(
     g.detected = detected;
     g.kind = kind;
     g.frame = frame;
+    g.target_fullscreen = fullscreen;
     g.app_name = app_name.clone();
     g.bundle_id = bundle_id.clone();
     ApplyOutcome::Updated
@@ -446,6 +492,7 @@ mod tests {
             Some(MailKind::AppleMail),
             true,
             Some(frame(1.0, 2.0, 3.0, 4.0)),
+            false,
             true,
             false,
             5,
@@ -471,6 +518,7 @@ mod tests {
             Some(MailKind::AppleMail),
             true,
             Some(frame(1.0, 2.0, 3.0, 4.0)),
+            false,
             true,
             false,
             3,
@@ -484,7 +532,9 @@ mod tests {
         let s = server();
         let mut g = s.0.lock().unwrap();
         g.gen = 2;
-        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, true, false, 7);
+        let out = apply_evaluation(
+            &mut g, 111, &None, &None, None, false, None, false, true, false, 7,
+        );
         assert_eq!(out, ApplyOutcome::NoChange);
         assert_eq!(g.gen, 7);
     }
@@ -510,6 +560,7 @@ mod tests {
             Some(MailKind::AppleMail),
             true,
             Some(frame(0.0, 0.0, 100.0, 100.0)),
+            false,
             true,
             false,
             4,
@@ -538,6 +589,7 @@ mod tests {
                 Some(MailKind::AppleMail),
                 true,
                 Some(frame(1.0, 2.0, 3.0, 4.0)),
+                false,
                 ax_ok,
                 false,
                 1,
@@ -573,6 +625,7 @@ mod tests {
             Some(MailKind::AppleMail),
             true,
             Some(frame(1.0, 2.0, 3.0, 4.0)),
+            false,
             true,
             false,
             1,
@@ -594,6 +647,7 @@ mod tests {
             Some(MailKind::GmailBrowser),
             true,
             Some(frame(10.0, 20.0, 30.0, 40.0)),
+            false,
             true,
             false,
             2,
@@ -615,7 +669,9 @@ mod tests {
         let mut g = s.0.lock().unwrap();
         g.phase = DetectPhase::Watching;
         g.gen = 9;
-        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 9);
+        let out = apply_evaluation(
+            &mut g, 111, &None, &None, None, false, None, false, false, true, 9,
+        );
         assert_eq!(out, ApplyOutcome::DemotedTrust);
         assert_eq!(g.phase, DetectPhase::NeedsPermission);
         // Trust path touches nothing else — no gen update, no pid refresh.
@@ -628,9 +684,92 @@ mod tests {
         let s = server();
         let mut g = s.0.lock().unwrap();
         g.phase = DetectPhase::Off;
-        let out = apply_evaluation(&mut g, 111, &None, &None, None, false, None, false, true, 5);
+        let out = apply_evaluation(
+            &mut g, 111, &None, &None, None, false, None, false, false, true, 5,
+        );
         assert_eq!(out, ApplyOutcome::NoChange);
         assert_eq!(g.phase, DetectPhase::Off);
         assert_eq!(g.gen, 0);
+    }
+
+    // ---- apply_evaluation: fullscreen (story #31) ----
+
+    #[test]
+    fn apply_fullscreen_flip_with_identical_frame_is_updated() {
+        // The fullscreen transition lands through the stability-exit full
+        // evaluation with the SAME settled frame (screen-bounds frame read
+        // identically before the attribute flips) — the flip itself must
+        // produce Updated so the feed re-emits and the overlay toggles
+        // canJoinAllSpaces.
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 2;
+        g.detected = true;
+        g.kind = Some(MailKind::AppleMail);
+        g.app_name = Some("Mail".into());
+        g.bundle_id = Some("com.apple.mail".into());
+        g.frame = Some(frame(0.0, 0.0, 1920.0, 1080.0));
+        g.last_pid = Some(111);
+        let out = apply_evaluation(
+            &mut g,
+            111,
+            &Some("com.apple.mail".into()),
+            &Some("Mail".into()),
+            Some(MailKind::AppleMail),
+            true,
+            Some(frame(0.0, 0.0, 1920.0, 1080.0)),
+            true,
+            true,
+            false,
+            2,
+        );
+        assert_eq!(out, ApplyOutcome::Updated);
+        assert!(g.target_fullscreen);
+    }
+
+    #[test]
+    fn apply_fullscreen_false_resets_and_cleared_failures_wipes_it() {
+        let s = server();
+        let mut g = s.0.lock().unwrap();
+        g.gen = 1;
+        g.target_fullscreen = true;
+        g.detected = true;
+        g.kind = Some(MailKind::AppleMail);
+        g.app_name = Some("Mail".into());
+        g.bundle_id = Some("com.apple.mail".into());
+        g.frame = Some(frame(0.0, 0.0, 100.0, 100.0));
+        // Normal exit-fullscreen fold: detected, fullscreen now false.
+        let out = apply_evaluation(
+            &mut g,
+            111,
+            &Some("com.apple.mail".into()),
+            &Some("Mail".into()),
+            Some(MailKind::AppleMail),
+            true,
+            Some(frame(5.0, 5.0, 800.0, 600.0)),
+            false,
+            true,
+            false,
+            1,
+        );
+        assert_eq!(out, ApplyOutcome::Updated);
+        assert!(!g.target_fullscreen);
+        // And the fail-limit wipe must not leave a stale fullscreen flag.
+        g.fail_streak = AX_FAIL_LIMIT - 1;
+        let out = apply_evaluation(
+            &mut g,
+            111,
+            &Some("com.apple.mail".into()),
+            &Some("Mail".into()),
+            Some(MailKind::AppleMail),
+            true,
+            Some(frame(5.0, 5.0, 800.0, 600.0)),
+            true,
+            false,
+            false,
+            1,
+        );
+        assert_eq!(out, ApplyOutcome::ClearedAfterFailures);
+        assert!(!g.target_fullscreen);
     }
 }

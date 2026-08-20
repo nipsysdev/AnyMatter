@@ -18,10 +18,16 @@
 //! Click-through is static and whole-window for now; making only chosen
 //! regions of the overlay interactive is future work.
 //!
-//! Positioning anchors the overlay bottom-right inside the detected
-//! mail client's window frame, with a configurable margin (story #8).
-//! The same detect events that drive visibility carry the frame, so the
-//! overlay follows window moves/resizes at push-event cadence — story
+//! Positioning anchors the rail OUTSIDE the detected mail client's
+//! window frame (story #34, replacing story #8's in-window card): a
+//! slim vertical bar beside the window, vertically centered on it —
+//! RIGHT when the containing display has room, else LEFT, else hidden
+//! ("no space beside, no rail": maximized and fullscreen windows read
+//! as expected absence, not breakage). The display layout is read on
+//! the main thread (multi-display correct: the display CONTAINING the
+//! window, not just the primary). The same detect events that drive
+//! visibility carry the frame, so the rail follows window
+//! moves/resizes at push-event cadence — story
 //! #29's AXObserver notifications, 16ms-coalesced (the 750ms watchdog
 //! is only the safety net). One
 //! accepted edge: dismissing the popover calls `app.hide()`, which
@@ -49,13 +55,15 @@ const ENABLED_FLAG: &str = "overlay.enabled";
 /// No UI writes it yet; missing/unparseable means the default.
 const MARGIN_FILE: &str = "overlay.margin";
 
-/// Overlay window size in logical points — must mirror the `overlay`
-/// window entry in tauri.conf.json (width 320, height 160).
-const OVERLAY_WIDTH: f64 = 320.0;
-const OVERLAY_HEIGHT: f64 = 160.0;
+/// Rail window size in logical points (story #34) — must mirror the
+/// `overlay` window entry in tauri.conf.json (width 48, height 240).
+/// ~48pt is the spike-agreed rail width; the height fits a handful of
+/// 32pt icon slots with gaps, centered by the frontend.
+const RAIL_WIDTH: f64 = 48.0;
+const RAIL_HEIGHT: f64 = 240.0;
 
-/// Default bottom-right margin in points.
-const DEFAULT_MARGIN: f64 = 20.0;
+/// Default gap between the mail window's edge and the rail, in points.
+const DEFAULT_MARGIN: f64 = 12.0;
 
 // ---- enable flag file (mirrors detect's consent flag) ----
 
@@ -81,10 +89,9 @@ pub(crate) fn save_enabled(dir: &Path, enabled: bool) {
 /// Load the margin config. Hand-edited file, so every failure mode
 /// (missing, unparseable) falls back to the default rather than erroring.
 /// `f64::from_str` happily parses "inf"/"NaN", so non-finite values are
-/// treated as garbage too — inf would pin the overlay to the mail
-/// window's top-left through the clamp. Negatives clamp to 0 — the
-/// overlay is always clamped inside the mail window anyway, so a
-/// negative margin has no meaning.
+/// treated as garbage too — inf would wedge the side-selection test
+/// (never satisfiable) and hide the rail. Negatives clamp to 0 — the
+/// rail gap has no meaning below zero.
 pub(crate) fn load_margin(dir: &Path) -> f64 {
     std::fs::read_to_string(dir.join(MARGIN_FILE))
         .ok()
@@ -105,6 +112,10 @@ pub(crate) fn load_margin(dir: &Path) -> f64 {
 pub(crate) struct OverlayInner {
     /// Enable gate from the flag file; changed only by the menu toggle.
     pub(crate) enabled: bool,
+    /// Last applied canJoinAllSpaces state (story #31): change-only —
+    /// the NSWindow toggle is dispatched only on target-fullscreen
+    /// transitions, not per feed event.
+    pub(crate) all_spaces: bool,
 }
 
 /// Visibility intent, derived from the two live inputs.
@@ -112,51 +123,206 @@ fn shown(enabled: bool, detected: bool) -> bool {
     enabled && detected
 }
 
-// ---- pure positioning ----
-
-/// Clamp one axis of the overlay's top-left position into the mail
-/// window's bounds along that axis. Real frames go negative (windows
-/// partly off-screen) and windows can be smaller than the overlay, so
-/// the range is `[origin, origin + max(0, size - overlay)]` — never an
-/// inverted range, never a panic.
-fn clamp_axis(origin: f64, size: f64, overlay: f64, margin: f64) -> f64 {
-    let min = origin;
-    let max = origin + (size - overlay).max(0.0);
-    (origin + size - overlay - margin).clamp(min, max)
+/// Pure visibility gate from live detect status (story #29 motion,
+/// story #31 space_hidden): the overlay shows only while a mail client
+/// is detected, its window is at rest, and its space is the active one.
+fn gate(detected: bool, motion_active: bool, space_hidden: bool) -> bool {
+    detected && !motion_active && !space_hidden
 }
 
-/// Top-left position anchoring the overlay bottom-right inside `frame`
-/// with `margin` points of breathing room, clamped to the window's
-/// bounds. Pure: no window I/O, unit-testable.
-pub(crate) fn bottom_right(frame: &detect::Frame, margin: f64) -> (f64, f64) {
-    (
-        clamp_axis(frame.x, frame.width, OVERLAY_WIDTH, margin),
-        clamp_axis(frame.y, frame.height, OVERLAY_HEIGHT, margin),
-    )
+// ---- pure rail geometry (story #34) ----
+
+/// Logical bounds of one display: top-left origin, points — the same
+/// coordinate space as `detect::Frame` (AX top-left points == Tauri
+/// logical), so window-in-display math needs no flipping or scaling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DisplayBounds {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+impl DisplayBounds {
+    fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+
+    /// Intersection area with a window frame (0.0 when disjoint).
+    fn intersection_area(&self, f: &detect::Frame) -> f64 {
+        let w = (self.right().min(f.x + f.width) - self.x.max(f.x)).max(0.0);
+        let h = (self.bottom().min(f.y + f.height) - self.y.max(f.y)).max(0.0);
+        w * h
+    }
+}
+
+/// The display containing `frame`: the one with the largest intersection
+/// area (windows legitimately span displays; the dominant one owns the
+/// rail — never "just the primary"). `None` when `displays` is empty or
+/// the frame is disjoint from all of them (fail closed: no display
+/// knowledge → no anchor → no rail). Pure — fed from
+/// `available_monitors` at call time on the main thread.
+pub(crate) fn containing_display(
+    frame: &detect::Frame,
+    displays: &[DisplayBounds],
+) -> Option<DisplayBounds> {
+    displays
+        .iter()
+        .copied()
+        .max_by(|a, b| {
+            a.intersection_area(frame)
+                .total_cmp(&b.intersection_area(frame))
+        })
+        .filter(|d| d.intersection_area(frame) > 0.0)
+}
+
+/// Rail anchor (story #34): the rail window's top-left position, or
+/// `None` when NEITHER side of the window has `rail_width + margin` of
+/// room inside `display` — maximized/fullscreen windows (PO-approved
+/// semantics: "no space beside, no rail"; the fullscreen case is the
+/// same rule, not a special case). On a fit the rail sits fully OUTSIDE
+/// the window: its near edge `margin` from the window's edge, RIGHT
+/// preferred, LEFT fallback. Vertically centered on the window's
+/// center, clamped within the display. Pure: no window/monitor IO.
+pub(crate) fn rail_anchor(
+    frame: &detect::Frame,
+    display: &DisplayBounds,
+    rail_width: f64,
+    rail_height: f64,
+    margin: f64,
+) -> Option<(f64, f64)> {
+    let room_right = display.right() - (frame.x + frame.width);
+    let room_left = frame.x - display.x;
+    let x = if room_right >= rail_width + margin {
+        frame.x + frame.width + margin
+    } else if room_left >= rail_width + margin {
+        frame.x - margin - rail_width
+    } else {
+        return None;
+    };
+    // Centered on the window's center, clamped to the display. A
+    // display shorter than the rail pins to its top edge — the
+    // `max(0.0)` keeps the clamp range valid (never inverted, never a
+    // panic).
+    let y_max = display.y + (display.height - rail_height).max(0.0);
+    let y = (frame.y + frame.height / 2.0 - rail_height / 2.0).clamp(display.y, y_max);
+    Some((x, y))
 }
 
 pub(crate) struct OverlayState {
     pub(crate) inner: Mutex<OverlayInner>,
     pub(crate) data_dir: PathBuf,
-    /// Bottom-right margin in points, loaded once at setup from
-    /// `overlay.margin` (hand-edited; disk IO stays out of the event path).
+    /// Gap between the mail window's edge and the rail, in points,
+    /// loaded once at setup from `overlay.margin` (hand-edited; disk IO
+    /// stays out of the event path).
     pub(crate) margin: f64,
 }
 
 // ---- tauri-facing drivers ----
 
 pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
+    // Rail shape (story #34): assert the exact logical size at creation.
+    // tauri.conf.json carries the same logical 48×240, but an explicit
+    // set_size pins it even if a config-derived size could ever land
+    // physical on a scaled display.
+    if let Err(e) = window.set_size(tauri::LogicalSize::new(RAIL_WIDTH, RAIL_HEIGHT)) {
+        eprintln!("[anymatter:overlay] set_size failed: {e:?}");
+    }
     #[cfg(target_os = "macos")]
     {
         if let Ok(ptr) = window.ns_window() {
             let nswin: &objc2_app_kit::NSWindow =
                 unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
             nswin.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+            // Fullscreen support (story #31): FullScreenAuxiliary is set
+            // PERMANENTLY at creation — it is inert on normal spaces and
+            // required (with CanJoinAllSpaces) for the overlay to draw
+            // above another app's fullscreen space. CanJoinAllSpaces is
+            // NOT set here: it would pin the overlay over every space;
+            // it's toggled dynamically from the detect feed instead (see
+            // set_all_spaces). Set-before-orderFront timing rule (winit
+            // PR#4614): behaviors are configured while the window is
+            // still hidden so showing can never yank macOS out of a
+            // fullscreen space or tile Split View.
+            let behavior = nswin.collectionBehavior()
+                | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
+            nswin.setCollectionBehavior(behavior);
         }
 
         if let Err(e) = window.set_ignore_cursor_events(true) {
             eprintln!("[anymatter] set_ignore_cursor_events failed: {e:?}");
         }
+    }
+}
+
+/// Dynamically toggle the overlay's every-space membership (story #31).
+/// Called from the detect feed listener with `on = target fullscreen`:
+/// joining all spaces is what lets the overlay follow the mail window
+/// INTO its fullscreen space, and it is also what would pin it over
+/// every unrelated desktop — so it stays on exactly while the target is
+/// fullscreen and is cleared the moment that ends (the space-hidden
+/// guard covers the swipe-away case in between). FullScreenAuxiliary
+/// stays regardless (set at creation, inert on normal spaces). Main
+/// thread only (NSWindow).
+#[cfg(target_os = "macos")]
+fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    let join = NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary;
+    // The popover needs the same space-membership treatment as the
+    // overlay (story #31): without it, clicking the tray icon while a
+    // mail window is fullscreen shows a window that still lives on its
+    // original space — the panel simply never appears. Its own level
+    // (status) and show/hide lifecycle are untouched; the behavior only
+    // makes it EXIST on the active space when opened.
+    for label in ["overlay", "popover"] {
+        let Some(win) = app.get_webview_window(label) else {
+            continue;
+        };
+        let Ok(ptr) = win.ns_window() else {
+            continue;
+        };
+        let nswin: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+        let behavior = if on {
+            nswin.collectionBehavior() | join
+        } else {
+            objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
+                nswin.collectionBehavior().bits() & !join.bits(),
+            )
+        };
+        nswin.setCollectionBehavior(behavior);
+        if label == "overlay" {
+            // Level ride-along (story #31): floating(3) proved
+            // insufficient to stack above the fullscreen space's content
+            // (live-failed 2026-08-20) — mainMenu+1 is the canonical
+            // "above fullscreen incl. its auto-hiding menu bar" level.
+            // Restore floating when leaving so the normal-space overlay
+            // stays below the popover.
+            let level = if on {
+                objc2_app_kit::NSMainMenuWindowLevel + 1
+            } else {
+                objc2_app_kit::NSFloatingWindowLevel
+            };
+            nswin.setLevel(level);
+            if on {
+                // Space membership updates LAZILY: a window already
+                // ordered-in keeps its original space assignment until
+                // the next ordering (live-verified 2026-08-20: behaviors
+                // 0x101 set, yet the overlay never appeared in the
+                // fullscreen space's on-screen list). The canonical
+                // pattern (SO 36205834) forces the re-order. Non-
+                // activating: no focus steal from the mail app.
+                nswin.orderFrontRegardless();
+            }
+        }
+        eprintln!(
+            "[anymatter:overlay] all_spaces={on} window={label} behavior_bits={:#x}",
+            behavior.bits()
+        );
     }
 }
 
@@ -369,42 +535,85 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
-        // Motion gate: while the mail window is being dragged, resized,
-        // or minimizing (detect's `motion` flag — hidden-while-moving is
-        // the tracking UX), the overlay must not fight the manipulation;
-        // the clearing transition re-anchors and reshows it.
+        // Rail anchoring (story #34): re-anchor on EVERY frame-bearing
+        // event, in the same main-thread closure as the show below —
+        // strictly ordered, so a shown window can never flash at a
+        // stale spot (launch autostart, detect flip, and the follow
+        // path all land here). A window with no side room anchors
+        // nowhere; `anchored` therefore doubles as a visibility gate
+        // (maximized/fullscreen → "no space beside, no rail").
+        let anchored = status
+            .as_ref()
+            .and_then(|s| s.frame.as_ref())
+            .map(|frame| position_overlay(&cb_app, frame, margin))
+            .unwrap_or(false);
+        // Visibility gate (pure — see `gate`): motion = window being
+        // manipulated (hidden-while-moving tracking UX); space_hidden =
+        // target fullscreen on a non-active space (canJoinAllSpaces must
+        // not pin the overlay over unrelated desktops). `anchored` adds
+        // the story #34 side-space rule.
         let detected = status
             .as_ref()
-            .map(|s| s.detected && !s.motion_active)
+            .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && anchored)
             .unwrap_or(false);
         match (shown(enabled, detected), overlay_visible(&cb_app)) {
-            (true, false) => {
-                // Anchor before show so a newly shown window never
-                // flashes at a stale spot (launch autostart, detect
-                // flip, or enable-while-detected all land here).
-                if let Some(frame) = status.as_ref().and_then(|s| s.frame.as_ref()) {
-                    position_overlay(&cb_app, frame, margin);
-                }
-                show_overlay(&cb_app, "mail frontmost");
-            }
-            (false, true) => hide_overlay(&cb_app, "disabled or no mail frontmost"),
+            (true, false) => show_overlay(&cb_app, "mail frontmost, rail anchored"),
+            (false, true) => hide_overlay(
+                &cb_app,
+                "disabled, no mail frontmost, moving, or no side room",
+            ),
             _ => {}
         }
     });
 }
 
-/// Move the overlay window to its bottom-right anchor inside `frame`.
+/// Display layout, live from `available_monitors` (physical px per
+/// monitor), converted into the shared logical point space by each
+/// monitor's own scale factor — the same space the AX frame arrives in.
+/// MAIN THREAD ONLY: this is an event-loop query, and blocking on it
+/// from the detect worker (inside the detect-server lock) could
+/// deadlock against a reconcile already holding that lock.
+fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
+    app.available_monitors()
+        .map(|monitors| {
+            monitors
+                .iter()
+                .map(|m| {
+                    let sf = m.scale_factor();
+                    DisplayBounds {
+                        x: m.position().x as f64 / sf,
+                        y: m.position().y as f64 / sf,
+                        width: m.size().width as f64 / sf,
+                        height: m.size().height as f64 / sf,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Move the overlay window to its rail anchor beside `frame` (story
+/// #34). Returns whether a side fit: `false` means there is no
+/// out-of-bounds room beside the window and the caller must hide the
+/// rail. MAIN THREAD ONLY (monitor query; see `display_bounds`).
 /// Logical points, top-left origin — the same space the AX frame
 /// arrives in (verified in story #6), so no Y flip, no physical
 /// conversion. Deliberately does NOT show the window: positioning a
 /// hidden window is harmless, and re-showing is visibility's job (the
 /// accepted popover-`app.hide()` edge must keep its current behavior).
-fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) {
-    if let Some(win) = app.get_webview_window("overlay") {
-        let (x, y) = bottom_right(frame, margin);
-        if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
-            eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) -> bool {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return false;
+    };
+    let display = containing_display(frame, &display_bounds(app));
+    match display.and_then(|d| rail_anchor(frame, &d, RAIL_WIDTH, RAIL_HEIGHT, margin)) {
+        Some((x, y)) => {
+            if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+                eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+            }
+            true
         }
+        None => false,
     }
 }
 
@@ -422,17 +631,37 @@ pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
     };
     // No state fold here (story #33): visibility is derived live in
     // reconcile_visibility from the detect server + enable gate, so the
-    // event only needs to carry the repositioning forward.
-    // Reposition on every frame-bearing event while detected — including
-    // (especially) ones with no visibility transition — before any show
-    // drains, so a newly shown window never flashes at its old spot.
-    // Dispatch is a non-blocking event-loop send, safe under the detect
-    // server lock this listener runs inside.
-    if feed.detected {
-        if let Some(frame) = feed.frame.as_ref() {
-            position_overlay(app, frame, state.margin);
+    // event only needs to carry the space-membership toggle forward.
+    //
+    // Space-membership toggle (story #31), change-only: joining all
+    // spaces while the target is fullscreen is what keeps the overlay
+    // visible above it; leaving it on anywhere else would pin the
+    // overlay over every desktop. Dispatched BEFORE the reconcile's
+    // main-thread block — the main queue is FIFO, so the behavior is
+    // always configured before any show drains (the set-before-
+    // orderFront discipline, enforced by ordering).
+    {
+        let Ok(mut inner) = state.inner.lock() else {
+            return;
+        };
+        if inner.all_spaces != feed.target_fullscreen {
+            inner.all_spaces = feed.target_fullscreen;
+            #[cfg(target_os = "macos")]
+            {
+                let on = inner.all_spaces;
+                let sp_app = app.clone();
+                let _ = app.run_on_main_thread(move || set_all_spaces(&sp_app, on));
+            }
         }
     }
+    // Repositioning and visibility land together in the ONE main-thread
+    // reconcile closure (story #34): the rail geometry needs the monitor
+    // layout, and `available_monitors` is an event-loop query — blocking
+    // on it from this worker thread, under the detect-server lock the
+    // emit chain holds, could deadlock against a reconcile already
+    // waiting for that lock. The closure re-reads frame + detection
+    // LIVE from the detect server (level-triggered), so nothing needs
+    // forwarding from the emitted payload.
     reconcile_visibility(app);
 }
 
@@ -475,12 +704,20 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
 
 /// Minimal slice of the detect status payload: `DetectStatus` itself is
 /// Serialize-only (frontend-facing), so the listener deserializes just
-/// the fields it needs; unknown fields are ignored. `frame` rides the
-/// same feed (present exactly while a mail client is detected).
+/// the fields it needs; unknown fields are ignored. Story #34 slimmed
+/// this to the space-membership driver only — everything else (frame,
+/// motion, detection) is re-read LIVE from the detect server inside the
+/// main-thread reconcile, so forwarding it through the payload would
+/// only invite staleness.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DetectFeed {
-    detected: bool,
-    frame: Option<detect::Frame>,
+    /// Target is in native fullscreen (story #31) — drives the dynamic
+    /// canJoinAllSpaces toggle before any show reconciles. Defaulted:
+    /// an older/odd payload without it reads as "not fullscreen" (the
+    /// safe no-toggle state), and the guard + next emit self-heal.
+    #[serde(default)]
+    target_fullscreen: bool,
 }
 
 /// Register the `detect://status` listener at setup. Detect emits an
@@ -529,6 +766,21 @@ mod tests {
         // target — a caller asking for an instant transition gets one.
         assert_eq!(fade_step(0.3, 0.9, 0, 0), 0.9);
         assert_eq!(fade_step(0.9, 0.3, 7, 0), 0.3);
+    }
+
+    // ---- visibility gate (story #29 motion, story #31 space_hidden) ----
+
+    #[test]
+    fn gate_requires_detected_at_rest_on_active_space() {
+        assert!(gate(true, false, false));
+    }
+
+    #[test]
+    fn gate_blocks_on_motion_or_space_hidden_or_undetected() {
+        assert!(!gate(false, false, false));
+        assert!(!gate(true, true, false));
+        assert!(!gate(true, false, true));
+        assert!(!gate(true, true, true));
     }
 
     // ---- enable flag file ----
@@ -606,7 +858,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ---- bottom_right positioning ----
+    // ---- rail geometry (story #34) ----
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> detect::Frame {
         detect::Frame {
@@ -617,163 +869,308 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bottom_right_standard_window() {
-        // Mail window at (100, 50), 1200×800, margin 20: literals pin
-        // the formula against constant/mutation swaps.
-        let (x, y) = bottom_right(&frame(100.0, 50.0, 1200.0, 800.0), 20.0);
-        assert_eq!((x, y), (960.0, 670.0));
-    }
-
-    #[test]
-    fn bottom_right_zero_margin_flush_corner() {
-        let (x, y) = bottom_right(&frame(0.0, 0.0, 1000.0, 700.0), 0.0);
-        assert_eq!(x, 1000.0 - OVERLAY_WIDTH);
-        assert_eq!(y, 700.0 - OVERLAY_HEIGHT);
-    }
-
-    #[test]
-    fn bottom_right_negative_origin_window() {
-        // Partly off-screen top-left: frame coords go negative, the math
-        // must not (same space, no flipping).
-        let (x, y) = bottom_right(&frame(-200.0, -100.0, 1200.0, 800.0), 20.0);
-        assert_eq!(x, -200.0 + 1200.0 - OVERLAY_WIDTH - 20.0);
-        assert_eq!(y, -100.0 + 800.0 - OVERLAY_HEIGHT - 20.0);
-        // Still inside the window.
-        assert!(x >= -200.0 && x + OVERLAY_WIDTH <= -200.0 + 1200.0);
-        assert!(y >= -100.0 && y + OVERLAY_HEIGHT <= -100.0 + 800.0);
-    }
-
-    #[test]
-    fn bottom_right_clamps_when_margin_overflows_window() {
-        // Window barely bigger than the overlay: the raw anchor lands
-        // above/left of the window origin and clamps to it.
-        let (x, y) = bottom_right(
-            &frame(0.0, 0.0, OVERLAY_WIDTH + 10.0, OVERLAY_HEIGHT + 10.0),
-            20.0,
-        );
-        assert_eq!((x, y), (0.0, 0.0));
-    }
-
-    #[test]
-    fn bottom_right_clamps_window_smaller_than_overlay() {
-        // Tiny window: overlay pins to the window origin (max == min,
-        // never an inverted clamp range).
-        let (x, y) = bottom_right(&frame(40.0, 60.0, 100.0, 80.0), 20.0);
-        assert_eq!((x, y), (40.0, 60.0));
-    }
-
-    #[test]
-    fn bottom_right_margin_is_honored_per_axis() {
-        let base = bottom_right(&frame(0.0, 0.0, 2000.0, 2000.0), 0.0);
-        let margined = bottom_right(&frame(0.0, 0.0, 2000.0, 2000.0), 64.0);
-        assert_eq!(base.0 - margined.0, 64.0);
-        assert_eq!(base.1 - margined.1, 64.0);
-    }
-
-    #[test]
-    fn bottom_right_negative_margin_stays_inside_window() {
-        // Only a negative margin can push the raw anchor past the UPPER
-        // bound; the clamp must keep the overlay inside the window.
-        let (x, y) = bottom_right(&frame(0.0, 0.0, 1000.0, 700.0), -50.0);
-        assert_eq!((x, y), (1000.0 - OVERLAY_WIDTH, 700.0 - OVERLAY_HEIGHT));
-    }
-
-    #[test]
-    fn bottom_right_exact_size_and_boundary_margins() {
-        // Frame exactly overlay-sized: the only valid position is the
-        // origin, with or without margin.
-        let f = frame(5.0, 7.0, OVERLAY_WIDTH, OVERLAY_HEIGHT);
-        assert_eq!(bottom_right(&f, 0.0), (5.0, 7.0));
-        assert_eq!(bottom_right(&f, 1.0), (5.0, 7.0));
-        // Margin exactly consumes the horizontal slack: raw == min, no
-        // clamp needed.
-        let (x, _) = bottom_right(&frame(0.0, 0.0, 1000.0, 2000.0), 1000.0 - OVERLAY_WIDTH);
-        assert_eq!(x, 0.0);
-        // Zero-area frame: degenerate, must not panic, pins to origin.
-        assert_eq!(bottom_right(&frame(9.0, 11.0, 0.0, 0.0), 20.0), (9.0, 11.0));
-    }
-
-    #[test]
-    fn bottom_right_always_inside_and_anchored() {
-        // Invariant form of the acceptance criteria: for any frame and
-        // margin, the result is inside the window AND as bottom-right
-        // as the margin allows.
-        let frames = [
-            (100.0, 50.0, 1200.0, 800.0),
-            (-200.0, -100.0, 1200.0, 800.0),
-            (0.0, 0.0, OVERLAY_WIDTH, OVERLAY_HEIGHT),
-            (40.0, 60.0, 100.0, 80.0),
-            (0.0, 0.0, 0.0, 0.0),
-            (12.5, -7.5, 333.0, 161.0),
-        ];
-        for (fx, fy, fw, fh) in frames {
-            for m in [0.0, 1.0, 20.0, 680.0, 10_000.0] {
-                let f = frame(fx, fy, fw, fh);
-                let (x, y) = bottom_right(&f, m);
-                assert!(
-                    x >= fx && y >= fy,
-                    "before origin: ({x},{y}) vs ({fx},{fy}) m={m}"
-                );
-                // Containment is only achievable when the window is at
-                // least overlay-sized; smaller windows pin to origin
-                // (pinned separately below).
-                if fw >= OVERLAY_WIDTH && fh >= OVERLAY_HEIGHT {
-                    assert!(
-                        x + OVERLAY_WIDTH <= fx + fw && y + OVERLAY_HEIGHT <= fy + fh,
-                        "overflow: ({x},{y}) m={m}"
-                    );
-                } else {
-                    assert_eq!(
-                        (x, y),
-                        (fx, fy),
-                        "smaller-than-overlay frame must pin to origin, m={m}"
-                    );
-                }
-                assert!(
-                    x >= fx + fw - OVERLAY_WIDTH - m && y >= fy + fh - OVERLAY_HEIGHT - m,
-                    "not bottom-right-anchored: ({x},{y}) m={m}"
-                );
-            }
+    fn display(x: f64, y: f64, width: f64, height: f64) -> DisplayBounds {
+        DisplayBounds {
+            x,
+            y,
+            width,
+            height,
         }
     }
 
-    // ---- DetectFeed DTO ----
+    #[test]
+    fn rail_anchors_right_when_room_fits() {
+        // Mail window at (100,50) 1200×800 on a 1920×1080 display,
+        // margin 12: right room 620 ≥ 60 → RIGHT; near edge 12 from the
+        // window's right edge; centered on the window's center (450) →
+        // y = 450 − 120. Literals pin the formula against constant and
+        // mutation swaps.
+        let (x, y) = rail_anchor(
+            &frame(100.0, 50.0, 1200.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("right room fits");
+        assert_eq!((x, y), (1312.0, 330.0));
+    }
 
     #[test]
-    fn feed_parses_detected_with_frame() {
+    fn rail_prefers_right_when_both_sides_fit() {
+        let (x, _) = rail_anchor(
+            &frame(560.0, 50.0, 800.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("both sides fit");
+        assert_eq!(x, 560.0 + 800.0 + 12.0);
+    }
+
+    #[test]
+    fn rail_flips_left_when_right_is_blocked() {
+        // Window pinned to the display's right edge (20pt room < 60):
+        // the rail mirrors to the left side, its near edge 12 from the
+        // window's left edge.
+        let (x, y) = rail_anchor(
+            &frame(1860.0, 50.0, 40.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("left room fits");
+        assert_eq!(x, 1860.0 - 12.0 - 48.0);
+        assert_eq!(y, 330.0);
+    }
+
+    #[test]
+    fn rail_hidden_when_neither_side_fits() {
+        // Maximized window: fills the display → no room anywhere.
+        // Fullscreen is the same rule, not a special case.
+        assert!(rail_anchor(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .is_none());
+        // Near-maximized: slivers on both sides, each < rail+margin.
+        assert!(rail_anchor(
+            &frame(30.0, 0.0, 1860.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn rail_boundary_room_is_inclusive() {
+        // Exactly rail_width + margin on the right: fits, flush to the
+        // display edge (window right edge 1860, +margin 12, +width 48
+        // = 1920).
+        let (x, _) = rail_anchor(
+            &frame(0.0, 50.0, 1860.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("exact fit must fit");
+        assert_eq!(x, 1872.0);
+        // One point short on BOTH sides (59/59): hidden.
+        assert!(rail_anchor(
+            &frame(59.0, 50.0, 1802.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .is_none());
+        // Exactly 60 on the left (right has 58): LEFT, flush to the
+        // display's left edge.
+        let (x, _) = rail_anchor(
+            &frame(60.0, 50.0, 1802.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("exact left fit must fit");
+        assert_eq!(x, 0.0);
+    }
+
+    #[test]
+    fn rail_vertical_clamp_at_display_top() {
+        // Window mostly above a display offset down the screen: the
+        // centered position would start above the display → clamped.
+        let (_, y) = rail_anchor(
+            &frame(100.0, 0.0, 800.0, 100.0),
+            &display(0.0, 200.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("room fits");
+        assert_eq!(y, 200.0);
+    }
+
+    #[test]
+    fn rail_vertical_clamp_at_display_bottom() {
+        // Window centered near the display's bottom: y would overflow
+        // (1040 − 120 = 920 > 1080 − 240) → clamped to 840.
+        let (_, y) = rail_anchor(
+            &frame(100.0, 640.0, 800.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("room fits");
+        assert_eq!(y, 840.0);
+    }
+
+    #[test]
+    fn rail_display_shorter_than_rail_pins_to_top() {
+        // Degenerate display (100pt tall < 240pt rail): the clamp range
+        // stays valid — pin to the display top, never a panic.
+        let (_, y) = rail_anchor(
+            &frame(50.0, 0.0, 400.0, 100.0),
+            &display(0.0, 0.0, 800.0, 100.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("room fits");
+        assert_eq!(y, 0.0);
+    }
+
+    #[test]
+    fn rail_zero_margin_sits_flush_against_window() {
+        let (x, _) = rail_anchor(
+            &frame(100.0, 50.0, 1200.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            0.0,
+        )
+        .expect("room fits");
+        assert_eq!(x, 1300.0);
+        // Mirrored: pinned to the display's right edge with 0 room
+        // there → LEFT flush against the window's left edge.
+        let (x, _) = rail_anchor(
+            &frame(1872.0, 50.0, 48.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            0.0,
+        )
+        .expect("left room fits");
+        assert_eq!(x, 1872.0 - 48.0);
+    }
+
+    #[test]
+    fn rail_zero_size_frame_anchors_on_center_point() {
+        // Degenerate zero-area frame: center is the point itself; the
+        // side test reads it as a zero-width window edge. No panic.
+        let (x, y) = rail_anchor(
+            &frame(500.0, 300.0, 0.0, 0.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+        )
+        .expect("room fits");
+        assert_eq!(x, 512.0);
+        assert_eq!(y, 300.0 - 120.0);
+    }
+
+    #[test]
+    fn rail_never_overlaps_window_and_stays_within_display() {
+        // Invariant form of the acceptance criteria: whenever a rail is
+        // placed, it sits fully beside the window (≥ margin gap on one
+        // side) AND fully inside the containing display — across both
+        // displays of a two-screen layout, including negative origins.
+        let displays = [
+            display(0.0, 0.0, 1920.0, 1080.0),
+            display(-1000.0, 0.0, 1000.0, 1080.0),
+        ];
+        let frames = [
+            (100.0, 50.0, 1200.0, 800.0),
+            (1860.0, 50.0, 40.0, 800.0),   // right-blocked → left
+            (-950.0, 100.0, 600.0, 600.0), // second display
+            (0.0, 25.0, 1400.0, 1000.0),
+            (500.0, 300.0, 1.0, 1.0), // tiny but non-degenerate
+        ];
+        for (fx, fy, fw, fh) in frames {
+            let f = frame(fx, fy, fw, fh);
+            let d = containing_display(&f, &displays).expect("one display intersects");
+            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0).expect("room on some side");
+            let gap_right = x - (fx + fw);
+            let gap_left = fx - (x + 48.0);
+            assert!(
+                gap_right >= 12.0 || gap_left >= 12.0,
+                "rail overlaps window: x={x} frame=({fx},{fw})"
+            );
+            assert!(x >= d.x && x + 48.0 <= d.x + d.width, "x outside display");
+            assert!(y >= d.y && y + 240.0 <= d.y + d.height, "y outside display");
+        }
+    }
+
+    #[test]
+    fn rail_uses_containing_display_not_primary() {
+        // Window wholly on the left display, hugging its right edge (the
+        // primary display is immediately right of it): the side test
+        // must use the CONTAINING display's bounds — right room 20 and
+        // left room 40 both < 60 → hidden, even though the union of
+        // screens has plenty of space next to the window.
+        let displays = [
+            display(0.0, 0.0, 1920.0, 1080.0),
+            display(-1000.0, 0.0, 1000.0, 1080.0),
+        ];
+        let f = frame(-960.0, 100.0, 940.0, 800.0); // spans -960..-20
+        let d = containing_display(&f, &displays).expect("display 2 dominates");
+        assert_eq!(d, displays[1]);
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0).is_none());
+    }
+
+    #[test]
+    fn containing_display_picks_largest_intersection() {
+        let displays = [
+            display(0.0, 0.0, 1920.0, 1080.0),
+            display(1920.0, 0.0, 1920.0, 1080.0),
+        ];
+        // Straddling the boundary: 700 on display 1, 300 on display 2.
+        assert_eq!(
+            containing_display(&frame(1220.0, 100.0, 1000.0, 800.0), &displays),
+            Some(displays[0])
+        );
+        // Slid right: 300 vs 700 → display 2 owns it.
+        assert_eq!(
+            containing_display(&frame(1620.0, 100.0, 1000.0, 800.0), &displays),
+            Some(displays[1])
+        );
+    }
+
+    #[test]
+    fn containing_display_fails_closed() {
+        // Frame disjoint from every display (dragged off-screen edge
+        // case) or no displays at all: no anchor → no rail.
+        let displays = [display(0.0, 0.0, 1920.0, 1080.0)];
+        assert_eq!(
+            containing_display(&frame(5000.0, 5000.0, 100.0, 100.0), &displays),
+            None
+        );
+        assert_eq!(
+            containing_display(&frame(100.0, 100.0, 100.0, 100.0), &[]),
+            None
+        );
+    }
+
+    // ---- DetectFeed DTO (slimmed in story #34) ----
+
+    #[test]
+    fn feed_parses_target_fullscreen_and_ignores_the_rest() {
+        // The payload is the full DetectStatus; the listener needs only
+        // the space-membership driver, and every other field must be
+        // ignored (frame included — anchoring re-reads it live on the
+        // main thread).
         let feed: DetectFeed = serde_json::from_str(
-            r#"{"detected":true,"frame":{"x":10,"y":20,"width":30,"height":40}}"#,
+            r#"{"phase":"watching","detected":true,"motionActive":false,"targetFullscreen":true,"frame":{"x":10,"y":20,"width":30,"height":40}}"#,
         )
-        .expect("payload with frame must parse");
-        assert!(feed.detected);
-        let f = feed.frame.expect("frame present");
-        assert_eq!((f.x, f.y, f.width, f.height), (10.0, 20.0, 30.0, 40.0));
+        .expect("full payload must parse");
+        assert!(feed.target_fullscreen);
     }
 
     #[test]
-    fn feed_parses_without_frame_and_ignores_unknown_fields() {
-        let feed: DetectFeed =
-            serde_json::from_str(r#"{"detected":false,"phase":"watching","appName":"Mail"}"#)
-                .expect("payload without frame must parse");
-        assert!(!feed.detected);
-        assert!(feed.frame.is_none());
-    }
-
-    #[test]
-    fn feed_rejects_missing_detected() {
-        // `detected` is the load-bearing field; a payload without it
-        // must fail loudly, not default.
-        assert!(serde_json::from_str::<DetectFeed>(
-            r#"{"frame":{"x":0,"y":0,"width":1,"height":1}}"#
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn feed_explicit_frame_null_is_none() {
-        let feed: DetectFeed = serde_json::from_str(r#"{"detected":true,"frame":null}"#).unwrap();
-        assert!(feed.detected);
-        assert!(feed.frame.is_none());
+    fn feed_defaults_target_fullscreen_false_when_absent() {
+        let feed: DetectFeed = serde_json::from_str(r#"{"detected":false,"phase":"watching"}"#)
+            .expect("payload without targetFullscreen must parse");
+        assert!(!feed.target_fullscreen);
     }
 }
