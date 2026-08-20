@@ -49,8 +49,9 @@ const AX_FAIL_LIMIT: u32 = 3;
 
 /// Window frame in points with a top-left origin — the same coordinate space
 /// as Tauri logical coordinates, so the overlay can use it without a Y flip.
-/// Deserialized too: the overlay's status listener reads the frame back out
-/// of the emitted payload to position itself (story #8).
+/// Serialized to the frontend's detect store; the overlay's rail anchoring
+/// (story #34) re-reads it LIVE from the server snapshot on the main thread
+/// instead of deserializing it out of the emitted payload.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {

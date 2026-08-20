@@ -1,17 +1,15 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import OverlayPanel from "../modules/overlay/OverlayPanel";
-import { initDetect } from "../modules/detect/store";
+import OverlayRail from "../modules/overlay/OverlayRail";
 
-// Subscriptions live for the app lifetime: initialize before rendering so
-// StrictMode's double render cannot double-subscribe. Each Tauri window
-// runs its own JS runtime, so this call is independent of the popover's
-// (windows/popover.tsx); it is also idempotent per runtime, guarded by
-// event name in ipc.ts.
-initDetect();
+// The rail (story #34) is pure Rust-driven chrome for now: visibility
+// and anchoring come from the detect feed on the native side, and the
+// placeholder slots consume no state — so this window starts no stores
+// and no IPC subscriptions. Real icon content reintroduces them with
+// the #10 re-scope.
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <OverlayPanel />
+    <OverlayRail />
   </React.StrictMode>,
 );

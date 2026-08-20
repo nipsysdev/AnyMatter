@@ -1,0 +1,53 @@
+/* OverlayRail: vertical icon rail in the transparent overlay window
+   (story #34). The window is a slim 48×240pt strip anchored BESIDE the
+   mail window by the Rust side; this stylesheet only lays out the
+   placeholder slots. Frosted-glass treatment and branding are story
+   #11; interaction is the #10 re-scope. */
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+}
+
+.rail {
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 12px 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(120, 120, 128, 0.33);
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.rail-slot {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+  background: rgba(120, 120, 128, 0.28);
+}
+
+.rail-slot[data-accent="true"] {
+  background: rgba(0, 122, 255, 0.55);
+}
+
+/* Dark mode (the rail floats beside windows over dark desktops) */
+@media (prefers-color-scheme: dark) {
+  .rail-slot {
+    background: rgba(188, 188, 192, 0.24);
+  }
+
+  .rail-slot[data-accent="true"] {
+    background: rgba(10, 132, 255, 0.6);
+  }
+}
