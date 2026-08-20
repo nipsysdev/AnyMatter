@@ -106,7 +106,6 @@ pub fn run() {
             app.manage(ui::overlay::OverlayState {
                 inner: Mutex::new(ui::overlay::OverlayInner {
                     enabled: overlay_enabled,
-                    detected: false,
                 }),
                 data_dir: data_dir.clone(),
                 margin: overlay_margin,
