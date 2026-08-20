@@ -8,9 +8,10 @@
 //! window shows exactly while the detect feed reports a mail client
 //! frontmost (so a launch with the flag enabled surfaces the overlay on
 //! its own — the detect module emits an initial status on watch
-//! registration). Show and hide are both immediate: the overlay mirrors
-//! the frontmost app exactly, with no grace window (a rapid cmd-tab
-//! through a mail client briefly blinks it — accepted trade-off).
+//! registration). Show and hide run a quick ~120ms alpha fade (NSWindow
+//! setAlphaValue, epoch-canceled): state transitions stay edge-exact
+//! while the presentation softens — a rapid cmd-tab through a mail
+//! client fades through instead of hard-blinking.
 //!
 //! It sits one window level below the tray popover (floating vs status
 //! level) so an open popover always layers above the overlay.
@@ -20,8 +21,9 @@
 //! Positioning anchors the overlay bottom-right inside the detected
 //! mail client's window frame, with a configurable margin (story #8).
 //! The same detect events that drive visibility carry the frame, so the
-//! overlay follows window moves/resizes with the watchdog's ~200ms
-//! lag (story #9's AXObserver will upgrade that to instant). One
+//! overlay follows window moves/resizes at push-event cadence — story
+//! #29's AXObserver notifications, 16ms-coalesced (the 750ms watchdog
+//! is only the safety net). One
 //! accepted edge: dismissing the popover calls `app.hide()`, which
 //! hides the overlay too while detected — repositioning deliberately
 //! does NOT re-show the window; the next detect flip does.
@@ -197,19 +199,153 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
     }
 }
 
+// ---- faded show/hide (story #29 polish) ----
+
+/// Fade duration target. "Quick": long enough to read as intentional
+/// softness, short enough to never lag a re-show after a fast
+/// cmd-tab flip (~2 display frames at 60Hz).
+const FADE_DURATION_MS: u64 = 120;
+
+/// Step cadence — one alpha write per display frame's worth of time.
+const FADE_STEP_MS: u64 = 15;
+
+/// Fade bookkeeping (UI-thread touched via run_on_main; the atomics
+/// only gate duplicate requests racing in from level-triggered
+/// reconciles). `epoch` != 0 means a fade stepper is in flight; each
+/// stepper stores 0 back when done. `toward_show` is its direction —
+/// a same-direction request while fading is a no-op, an opposite one
+/// supersedes (epoch bump) and the old stepper aborts on its next
+/// step check.
+static FADE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Linear interpolation for one fade step — pure for testability.
+fn fade_step(from: f64, to: f64, i: u32, n: u32) -> f64 {
+    if n == 0 {
+        return to;
+    }
+    from + (to - from) * f64::from(i) / f64::from(n)
+}
+
+/// Read the overlay window's current alpha (1.0 when unreachable —
+/// the sane default for a window nobody faded yet).
+#[cfg(target_os = "macos")]
+fn overlay_alpha(win: &tauri::WebviewWindow) -> f64 {
+    win.ns_window()
+        .map(|ptr| {
+            let nswin: &objc2_app_kit::NSWindow =
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+            nswin.alphaValue()
+        })
+        .unwrap_or(1.0)
+}
+
+/// One alpha write on the main thread (NSWindow is main-thread-only).
+#[cfg(target_os = "macos")]
+fn set_overlay_alpha(app: &tauri::AppHandle, alpha: f64) {
+    if let Some(win) = app.get_webview_window("overlay") {
+        if let Ok(ptr) = win.ns_window() {
+            let nswin: &objc2_app_kit::NSWindow =
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+            nswin.setAlphaValue(alpha);
+        }
+    }
+}
+
+/// Animate the overlay window's alpha from its current value toward
+/// `to`, then run `done` on the main thread. A stepper thread (one per
+/// fade; fades are rare visibility transitions) ticks at FADE_STEP_MS
+/// and aborts as soon as its epoch is superseded by an opposite
+/// direction request, which simply starts its own fade from wherever
+/// the alpha currently sits — so rapid show/hide flapping converges
+/// visually instead of fighting.
+fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() + Send>>) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, to, done);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::Ordering;
+        let my_epoch = FADE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        let from = app
+            .get_webview_window("overlay")
+            .map(|w| overlay_alpha(&w))
+            .unwrap_or(1.0);
+        let steps = (FADE_DURATION_MS / FADE_STEP_MS).max(1) as u32;
+        let app = app.clone();
+        std::thread::spawn(move || {
+            for i in 1..=steps {
+                if FADE_EPOCH.load(Ordering::Acquire) != my_epoch {
+                    return; // superseded — the newer fade owns the window
+                }
+                let alpha = fade_step(from, to, i, steps);
+                let step_app = app.clone();
+                let _ = app.run_on_main_thread(move || set_overlay_alpha(&step_app, alpha));
+                std::thread::sleep(std::time::Duration::from_millis(FADE_STEP_MS));
+            }
+            if let Some(done) = done {
+                let _ = app.run_on_main_thread(done);
+            }
+            // Release the fade slot ONLY if still the owner; a newer
+            // fade has already replaced the epoch value.
+            FADE_EPOCH
+                .compare_exchange(my_epoch, 0, Ordering::AcqRel, Ordering::Acquire)
+                .ok();
+        });
+    }
+}
+
 fn show_overlay(app: &tauri::AppHandle, why: &str) {
+    use std::sync::atomic::Ordering;
     if let Some(win) = app.get_webview_window("overlay") {
         // No set_focus: the overlay must never steal focus from the
         // app it floats over.
+        let already_fading_in =
+            FADE_EPOCH.load(Ordering::Acquire) != 0 && FADE_TOWARD_SHOW.load(Ordering::Acquire);
         let _ = win.show();
+        if already_fading_in {
+            return; // an in-flight fade-in owns the animation
+        }
+        FADE_TOWARD_SHOW.store(true, Ordering::Release);
         eprintln!("[anymatter:overlay] shown ({why})");
+        // Start from fully transparent: show() itself is instantaneous,
+        // so seeding alpha 0 on the main thread before the first step
+        // avoids a one-frame flash at full opacity.
+        #[cfg(target_os = "macos")]
+        set_overlay_alpha(app, 0.0);
+        fade_overlay(app, 1.0, None);
     }
 }
 
 fn hide_overlay(app: &tauri::AppHandle, why: &str) {
-    if let Some(win) = app.get_webview_window("overlay") {
-        let _ = win.hide();
+    use std::sync::atomic::Ordering;
+    if app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+    {
+        let already_fading_out =
+            FADE_EPOCH.load(Ordering::Acquire) != 0 && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
+        if already_fading_out {
+            return;
+        }
+        FADE_TOWARD_SHOW.store(false, Ordering::Release);
         eprintln!("[anymatter:overlay] hidden ({why})");
+        let hide_app = app.clone();
+        fade_overlay(
+            app,
+            0.0,
+            Some(Box::new(move || {
+                if let Some(win) = hide_app.get_webview_window("overlay") {
+                    let _ = win.hide();
+                }
+                // Reset so the window is never rediscovered at alpha 0
+                // by a plain show() that bypasses this module.
+                #[cfg(target_os = "macos")]
+                set_overlay_alpha(&hide_app, 1.0);
+            })),
+        );
     }
 }
 
@@ -247,7 +383,14 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
-        let detected = status.as_ref().map(|s| s.detected).unwrap_or(false);
+        // Motion gate: while the mail window is being dragged, resized,
+        // or minimizing (detect's `motion` flag — hidden-while-moving is
+        // the tracking UX), the overlay must not fight the manipulation;
+        // the clearing transition re-anchors and reshows it.
+        let detected = status
+            .as_ref()
+            .map(|s| s.detected && !s.motion_active)
+            .unwrap_or(false);
         match (shown(enabled, detected), overlay_visible(&cb_app)) {
             (true, false) => {
                 // Anchor before show so a newly shown window never
@@ -282,7 +425,8 @@ fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) 
 /// Detect-feed input: the status listener calls this for every event.
 /// Folds visibility AND follows the mail window: detect emits on every
 /// ≥0.5pt frame change, so this is the reposition path for moves and
-/// resizes alike (watchdog cadence, ~200ms lag). Runs inline on the
+/// resizes alike (push-event cadence, 16ms-coalesced — story #29's
+/// AXObserver; the 750ms watchdog is the safety net). Runs inline on the
 /// detect worker thread (Tauri delivers listeners synchronously on the
 /// emitting thread), which holds `DetectServer` throughout — hence no
 /// nested lock acquisition here and only non-blocking dispatches.
@@ -387,6 +531,28 @@ mod tests {
 
     fn inner(enabled: bool, detected: bool) -> OverlayInner {
         OverlayInner { enabled, detected }
+    }
+
+    // ---- fade_step (alpha lerp) ----
+
+    #[test]
+    fn fade_step_endpoints_and_midpoints() {
+        // Fade in 0→1 over 4 steps: endpoints exact, interior linear.
+        assert_eq!(fade_step(0.0, 1.0, 0, 4), 0.0);
+        assert!((fade_step(0.0, 1.0, 1, 4) - 0.25).abs() < 1e-9);
+        assert!((fade_step(0.0, 1.0, 2, 4) - 0.5).abs() < 1e-9);
+        assert_eq!(fade_step(0.0, 1.0, 4, 4), 1.0);
+        // Fade out 1→0 mirrors it.
+        assert_eq!(fade_step(1.0, 0.0, 4, 4), 0.0);
+        assert!((fade_step(1.0, 0.0, 1, 4) - 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fade_step_zero_steps_lands_on_target() {
+        // Degenerate n=0 must not divide by zero and must land at the
+        // target — a caller asking for an instant transition gets one.
+        assert_eq!(fade_step(0.3, 0.9, 0, 0), 0.9);
+        assert_eq!(fade_step(0.9, 0.3, 7, 0), 0.3);
     }
 
     // ---- apply_detect ----
