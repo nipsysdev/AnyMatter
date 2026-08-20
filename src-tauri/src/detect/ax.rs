@@ -307,11 +307,20 @@ pub(super) fn is_trusted() -> bool {
 /// genie-animation END (AXMinimized flips ~594ms after the trigger and
 /// the AX frame never moves during the animation — live-verified
 /// 2026-08-19), the CGWindowList bounds animate from the genie's FIRST
-/// frame, so a departure from the static AX frame is onset. First
-/// matching window only: fine for the frontmost-detected single-window
-/// case; None when the pid has no on-screen layer-0 window (minimized
-/// away or quit) — callers treat that as "no signal", not an error.
-pub(super) unsafe fn cg_front_bounds(pid: i32) -> Option<(f64, f64, f64, f64)> {
+/// frame, so a departure from the static AX frame is onset.
+///
+/// When the pid has SEVERAL layer-0 windows (Mail main + compose, note
+/// panels), the one CLOSEST (center distance) to `near` — the current
+/// AX frame — is returned, NOT the frontmost: CG front-to-back order
+/// can disagree with the AX-focused window for long stretches, and a
+/// persistent wrong pick would hold the guard's departure signal true
+/// forever (motion wedged, watchdog stood down). Closest-to-AX is
+/// stable while the tracked window animates toward or at the AX frame,
+/// and any other window of the same pid being manipulated still
+/// departs from `near` visibly. None when the pid has no on-screen
+/// layer-0 window (minimized away or quit) — callers treat that as
+/// "no signal", not an error.
+pub(super) unsafe fn cg_front_bounds(pid: i32, near: &Frame) -> Option<(f64, f64, f64, f64)> {
     let list = CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
         kCGNullWindowID,
@@ -322,13 +331,22 @@ pub(super) unsafe fn cg_front_bounds(pid: i32) -> Option<(f64, f64, f64, f64)> {
     let arr: CFArray<*const c_void> = CFArray::wrap_under_create_rule(list);
     // Dictionary reads are get-rule (borrowed) — the array owns the
     // entries for this scope, mirroring the AXWindows borrow discipline.
+    // Every numeric read is TYPE-VALIDATED first (CFGetTypeID vs
+    // CFNumber::type_id) — the module's standing rule against a lying
+    // dictionary turning into C-level type confusion.
     let num = |d: &CFDictionary<CFString, CFType>, k: &str| -> Option<f64> {
         d.find(CFString::new(k).as_concrete_TypeRef())
             .and_then(|v| {
+                if CFGetTypeID(v.as_CFTypeRef()) != CFNumber::type_id() {
+                    return None;
+                }
                 let n = CFNumber::wrap_under_get_rule(v.as_CFTypeRef() as CFNumberRef);
                 n.to_f64()
             })
     };
+    let near_cx = near.x + near.width / 2.0;
+    let near_cy = near.y + near.height / 2.0;
+    let mut best: Option<((f64, f64, f64, f64), f64)> = None;
     for i in 0..arr.len() {
         let raw = *arr.get(i)?;
         if raw.is_null() {
@@ -354,9 +372,13 @@ pub(super) unsafe fn cg_front_bounds(pid: i32) -> Option<(f64, f64, f64, f64)> {
                     num(&b, "Height")?,
                 ))
             });
-        return bounds;
+        let Some(b) = bounds else { continue };
+        let dist = (b.0 + b.2 / 2.0 - near_cx).powi(2) + (b.1 + b.3 / 2.0 - near_cy).powi(2);
+        if best.is_none_or(|(_, d)| dist < d) {
+            best = Some((b, dist));
+        }
     }
-    None
+    best.map(|(b, _)| b)
 }
 
 /// One-shot: let macOS show the Accessibility trust prompt for this app.
