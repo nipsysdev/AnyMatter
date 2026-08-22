@@ -37,7 +37,7 @@
         "resizable": false,
         "decorations": false,
         "transparent": true,
-        "shadow": false,
+        "shadow": true,
         "visible": false,
         "focus": false,
         "alwaysOnTop": true,

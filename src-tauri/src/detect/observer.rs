@@ -87,7 +87,7 @@ pub(super) enum FrameOutcome {
 /// switch from resurrecting the old detection (verbatim-gens discipline
 /// — never clamp). `emit` is false once motion is armed: the overlay is
 /// hidden for the duration, so per-poll emits are pure churn — the
-/// arming/clearing `set_motion` transitions carry the two events the UI
+/// arming/clearing `set_motion_owned` transitions carry the two events the UI
 /// actually needs.
 pub(super) fn evaluate_frame(
     app: &AppHandle,

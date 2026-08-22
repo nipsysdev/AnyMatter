@@ -1,8 +1,11 @@
-/* OverlayRail: vertical icon rail in the transparent overlay window
-   (story #34). The window is a slim 48×240pt strip anchored BESIDE the
-   mail window by the Rust side; this stylesheet only lays out the
-   placeholder slots. Frosted-glass treatment and branding are story
-   #11; interaction is the #10 re-scope. */
+/* OverlayRail: vertical icon rail in the overlay NSPanel (story #34
+   placement, #10 interaction, #11 slice: native material). The panel
+   chrome — frosted blur, adaptive light/dark tint, 12pt rounded
+   corners — is the NATIVE NSVisualEffectView applied in
+   ui/overlay.rs (same Popover material as the tray popover); this CSS
+   stays fully transparent and styles only the slots. CSS cannot
+   reproduce the material: backdrop-filter inside WKWebView cannot see
+   other apps' windows behind it. */
 
 html,
 body,
@@ -19,35 +22,92 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  padding: 12px 6px;
-  border-radius: 14px;
-  border: 1px solid rgba(120, 120, 128, 0.33);
+  gap: 12px;
+  padding: 10px 8px; /* 48pt window − 2×8 = 32pt slot track */
   background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
     sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Slots styled as macOS toolbar icon buttons: quiet at rest (the
+   frosted material IS the panel), subtle fill on hover, darker fill
+   while pressed, accent-tinted fill when selected (aria-pressed).
+   Placeholder squares until real icons land with story #11. */
 .rail-slot {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: 8px;
   flex: 0 0 auto;
-  background: rgba(120, 120, 128, 0.28);
+  padding: 0;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  /* systemQuaternaryLabel-ish alpha over the material */
+  background: rgba(124, 124, 128, 0.18);
+  transition: background 120ms ease;
 }
 
-.rail-slot[data-accent="true"] {
-  background: rgba(0, 122, 255, 0.55);
+.rail-slot:hover {
+  background: rgba(124, 124, 128, 0.32);
 }
 
-/* Dark mode (the rail floats beside windows over dark desktops) */
+/* macOS buttons darken while held — no scale transforms */
+.rail-slot:active {
+  background: rgba(124, 124, 128, 0.44);
+}
+
+.rail-slot:focus-visible {
+  outline: 2px solid rgba(0, 122, 255, 0.7);
+  outline-offset: 2px;
+}
+
+/* Selection = accent fill, sidebar/segmented-control style */
+.rail-slot[aria-pressed="true"] {
+  background: rgba(0, 122, 255, 0.42);
+}
+
+.rail-slot[aria-pressed="true"]:hover {
+  background: rgba(0, 122, 255, 0.52);
+}
+
+.rail-slot[aria-pressed="true"]:active {
+  background: rgba(0, 122, 255, 0.6);
+}
+
+/* Respect reduced-motion preferences (color fades are generally
+   exempt, but this is free). */
+@media (prefers-reduced-motion: reduce) {
+  .rail-slot {
+    transition: none;
+  }
+}
+
+/* Dark mode: lighter grays over the dark-tinted material, system blue
+   (10,132,255) accent — macOS dark-mode convention. */
 @media (prefers-color-scheme: dark) {
   .rail-slot {
-    background: rgba(188, 188, 192, 0.24);
+    background: rgba(188, 188, 192, 0.16);
   }
 
-  .rail-slot[data-accent="true"] {
+  .rail-slot:hover {
+    background: rgba(188, 188, 192, 0.3);
+  }
+
+  .rail-slot:active {
+    background: rgba(188, 188, 192, 0.4);
+  }
+
+  .rail-slot[aria-pressed="true"] {
+    background: rgba(10, 132, 255, 0.5);
+  }
+
+  .rail-slot[aria-pressed="true"]:hover {
     background: rgba(10, 132, 255, 0.6);
+  }
+
+  .rail-slot[aria-pressed="true"]:active {
+    background: rgba(10, 132, 255, 0.68);
   }
 }
