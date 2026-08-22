@@ -1,0 +1,157 @@
+#!/bin/zsh
+# Overlay smoke suite v1 (story #40): dev-machine regression checks for
+# the rail behaviors manually verified during #10. Probes are the app's
+# why-tagged stderr transition log + System Events AX geometry ONLY —
+# never window/tab titles (PII). No GUI E2E framework; runs local-only
+# (the app-under-test cannot get TCC grants on CI).
+#
+# Scenarios (v1): S1 anchoring (predict-then-measure: right anchor,
+#   left-flip, maximized-by-geometry → hidden), S2 rail click
+#   non-activation, S4 press-time hide/release, S5 fast-click strand
+#   (release inside the 120ms hide fade). S3/S6–S8 land in the next
+#   batch.
+#
+# Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
+# missing: locked screen, no swift, no debug binary, flags off, no
+# Gmail-in-Safari detection within 10s). Every behavioral wait is
+# capped ≤5s so a wedged rail FAILS long before the app's 30s
+# failsafes could mask it.
+
+SMOKE_DIR="${0:A:h}"
+cd "${SMOKE_DIR:h:h}" || { print -u2 "smoke: cannot cd to repo root"; exit 1 }
+source "$SMOKE_DIR/helpers.sh"
+trap teardown EXIT
+
+# ---- preconditions (skip, never fail) ------------------------------------
+
+[[ -n "$(frontmost_name)" ]] || skip "System Events AX unavailable (locked screen, or no Accessibility for this shell)"
+command -v swift >/dev/null 2>&1 || skip "swift not on PATH"
+read_displays || skip "could not enumerate displays (events.swift --displays)"
+[[ -x "$APP_BIN" ]] || skip "debug binary missing ($APP_BIN — run cargo build)"
+[[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the popover first)"
+[[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
+read_margin
+note "margin=${MARGIN}pt (from overlay.margin)"
+SWC="$(safari_window_count)"
+[[ "$SWC" == <-> && "$SWC" -ge 1 ]] || skip "Safari not running or has no open window (need a Gmail tab)"
+
+snapshot_flags
+SAVED_CURSOR="$(events --location)"
+note "preconditions ok ($(frontmost_name) frontmost; displays: ${#DISPLAYS[@]})"
+
+# ---- launch the stack under test -----------------------------------------
+
+start_stack
+activate_safari
+log_mark
+wait_for_log 'window observer attached' 10 'Gmail-in-Safari detection' \
+    || skip "no Gmail-in-Safari detection within 10s (Safari frontmost with a Gmail tab active?)"
+
+# Safari geometry is user state — save now, restored by the trap.
+SAFARI_FRAME_SAVED="$(safari_frame)"
+SAFARI_FS_SAVED="$(safari_fullscreen)"
+[[ "$SAFARI_FS_SAVED" == "true" ]] && set_safari_fullscreen false
+
+# Main display (CG origin 0,0) and the scenario frames. Even heights
+# keep the predicted rail y an integer.
+main_display=""
+for d in "${DISPLAYS[@]}"; do
+    read -r dx dy dw dh <<< "$d"
+    if (( dx == 0 && dy == 0 )); then main_display="$d"; break; fi
+done
+[[ -n "$main_display" ]] || skip "no main display at origin (0,0)"
+read -r MDX MDY MDW MDH <<< "$main_display"
+
+FW=$(( MDW > 1660 ? 1200 : MDW - 460 ))   # frame A/B width
+FH=$(( MDH > 1000 ? 700 : MDH - 300 ))    # frame A/B height (even)
+(( FW >= 600 && FH >= 400 )) || skip "main display too small for anchoring scenarios (${MDW}x${MDH})"
+AX=$(( MDX + 200 ))
+AY=$(( MDY + 120 ))
+BX=$(( MDX + MDW - 400 ))                 # window hugs the right edge → left-flip
+# Keep frame B narrow enough that the MAIN display always wins
+# containing_display even when a second display sits to the right —
+# otherwise the scenario exercises a right anchor there instead of the
+# intended left-flip.
+FW_B=$(( FW > 700 ? 700 : FW ))
+
+# ---- S1: anchoring, predict-then-measure ----------------------------------
+
+step "S1a: right-side anchor at exact predicted point"
+set_safari_frame "$AX" "$AY" "$FW" "$FH"
+PRED_A="$(rail_anchor_for_frame "$AX" "$AY" "$FW" "$FH")"
+wait_for_rail_at "$PRED_A" 5 || fail "S1a: rail not at predicted right anchor $PRED_A (got '$(rail_position)')"
+assert_eq "$(rail_position)" "$PRED_A" "S1a right anchor"
+
+step "S1b: left-flip when no room on the right"
+set_safari_frame "$BX" "$AY" "$FW_B" "$FH"
+PRED_B="$(rail_anchor_for_frame "$BX" "$AY" "$FW_B" "$FH")"
+wait_for_rail_at "$PRED_B" 5 || fail "S1b: rail not at predicted left-flip anchor $PRED_B (got '$(rail_position)')"
+assert_eq "$(rail_position)" "$PRED_B" "S1b left-flip anchor"
+
+step "S1c: maximized-by-geometry (display fill) → hidden"
+set_safari_frame "$MDX" "$MDY" "$MDW" "$MDH"
+assert_hidden_within 5
+
+step "S1d: restore window frame → rail re-anchors"
+set_safari_frame "$AX" "$AY" "$FW" "$FH"
+wait_for_rail_at "$PRED_A" 5 || fail "S1d: rail did not re-anchor to $PRED_A (got '$(rail_position)')"
+heartbeat
+
+# ---- S2: rail click does not activate -------------------------------------
+
+step "S2: slot-2 click logs and leaves frontmost unchanged"
+RAIL="$(rail_position)"
+assert_eq "$RAIL" "$PRED_A" "S2 precondition rail position"
+RX="${RAIL%,*}"; RY="${RAIL#*,}"
+SLOT2_X=$(( RX + 24 )); SLOT2_Y=$(( RY + 98 ))
+FM_BEFORE="$(frontmost_name)"
+log_mark
+click_at "$SLOT2_X" "$SLOT2_Y" || fail "S2: click at slot-2 failed (persistent AX -25204?)"
+wait_for_log 'rail icon clicked: slot=2' 5 'slot click log' || fail "S2: no 'rail icon clicked: slot=2' within 5s"
+FM_AFTER="$(frontmost_name)"
+assert_eq "$FM_AFTER" "$FM_BEFORE" "S2 frontmost unchanged after slot click"
+assert_visible_within 5
+heartbeat
+
+# ---- S4: press-time hide / release ----------------------------------------
+
+step "S4: title-band press hides; release re-shows"
+FF=("${(@s:,:)$(safari_frame)}")
+TX=$(( FF[1] + FF[3] / 2 ))
+TY=$(( FF[2] + 14 ))
+log_mark
+events --down "$TX" "$TY"
+wait_for_log 'motion -> true (title-bar press)' 5 'press arm' || fail "S4: press did not arm (no title-bar press transition)"
+assert_hidden_within 5
+log_mark
+events --up "$TX" "$TY"
+wait_for_log 'motion -> false (press release)' 5 'press release' || fail "S4: press did not release"
+assert_visible_within 5
+heartbeat
+
+# ---- S5: fast-click strand (release inside the 120ms hide fade) ------------
+
+step "S5: 60ms press+release — hide is superseded, window never vanishes"
+rm -f "$COUNTS_FILE"
+start_sampler
+log_mark
+events --fastclick "$TX" "$TY"
+wait_for_log 'motion -> false (press release)' 5 'fast-click strand release' \
+    || fail "S5: strand did not complete (no press release within 5s)"
+sleep 0.5
+assert_visible_within 5
+# Sample through the release + fade window: a superseded fade-out must
+# never reach win.hide(), i.e. the count must never hit 0.
+stop_sampler
+if grep -q '^0$' "$COUNTS_FILE" 2>/dev/null; then
+    fail "S5: overlay window count hit 0 during fast click (fade-out not superseded)"
+fi
+note "S5 sampler: $(wc -l < "$COUNTS_FILE" 2>/dev/null) count samples, none zero"
+
+# The S4/S5 title-band clicks focus Gmail's in-page search field (the
+# band overlaps web content on macOS 26 Safari) — exit that focus so
+# the user's mailbox is left as found. ESC in Gmail is non-navigating.
+osascript -e 'tell application "System Events" to keystroke character id 27' 2>/dev/null
+
+note "all scenarios passed"
+exit 0
