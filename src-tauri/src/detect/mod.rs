@@ -119,6 +119,22 @@ pub struct DetectStatus {
     pub frame: Option<Frame>,
 }
 
+/// Who currently owns the `motion` flag (2026-08-21): three writers
+/// (press watcher, follow loop, minimize guard) converged on one
+/// boolean with change-only emits — and the minimize guard's
+/// "animation ended, reshow" rest-clear was clobbering motions the
+/// PRESS WATCHER armed (live-found: a title-bar press hid the rail,
+/// the guard cleared the flag 8ms later, and the release-side clear
+/// then no-op'd — rail stuck hidden). Every arm records its owner;
+/// every clear is owner-checked (force is for failsafes only).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum MotionOwner {
+    None,
+    Press,
+    Follow,
+    Guard,
+}
+
 struct DetectInner {
     started: bool,
     phase: DetectPhase,
@@ -130,13 +146,19 @@ struct DetectInner {
     /// Last non-self frontmost app — the watchdog poller re-evaluates it.
     last_pid: Option<i32>,
     /// The detected window is in interactive motion (drag/resize/minimize
-    /// animation). Written ONLY through `set_motion` (change-only, emits
-    /// under the lock) by the follow loop and the minimize guard — never
-    /// by `apply_evaluation`, so the two writers converge instead of
-    /// fighting the fold. While true: frame-update emits are suppressed,
-    /// the overlay's visibility gate closes, and the watchdog stands down
-    /// (the manipulator owns updates until rest).
+    /// animation). Written ONLY through `set_motion_owned` (change-only,
+    /// emits under the lock) by the follow loop, the minimize guard, and
+    /// the title-bar press watcher — never by `apply_evaluation`, so the
+    /// writers converge instead of fighting the fold. Arming is
+    /// first-writer-wins (`motion_transition`): a press-initiated drag
+    /// STAYS Press-owned through the whole drag (follow's arm and
+    /// rest-exit clear are owner-declined; the press watcher clears on
+    /// release once follow is done). While true: frame-update emits are
+    /// suppressed, the overlay's visibility gate closes, and the
+    /// watchdog stands down (the manipulator owns updates until rest).
     motion: bool,
+    /// Owner of the current motion episode (see MotionOwner).
+    motion_owner: MotionOwner,
     /// The detected window is in native fullscreen (from the AXFullScreen
     /// attribute, folded by `apply_evaluation` like other detection
     /// state — unlike `motion` it IS detection-derived).
@@ -165,6 +187,7 @@ impl DetectServer {
             phase: DetectPhase::Off,
             detected: false,
             motion: false,
+            motion_owner: MotionOwner::None,
             target_fullscreen: false,
             space_hidden: false,
             app_name: None,
@@ -207,19 +230,65 @@ fn status_of(g: &DetectInner) -> DetectStatus {
 /// serialization discipline as every other emit) so the overlay hides on
 /// the arming transition and re-anchors + reshows on the clearing one —
 /// the clearing emit carries the freshest settled frame.
-pub(super) fn set_motion(app: &AppHandle, on: bool) {
+/// Pure motion-transition decision (unit-tested): a successful arm
+/// stamps the caller as owner — arming while already armed is DECLINED
+/// (first owner wins); clearing succeeds only
+/// when the caller owns the episode (or forces — failsafes only), so
+/// no writer can strand another's hide. Returns the new (motion,
+/// owner) when a transition happens, None when it is declined/no-op.
+fn motion_transition(
+    motion: bool,
+    owner: MotionOwner,
+    on: bool,
+    caller: MotionOwner,
+    force: bool,
+) -> Option<(bool, MotionOwner)> {
+    if on {
+        if motion {
+            return None; // already hidden; owner stays with the first armer
+        }
+        return Some((true, caller));
+    }
+    if motion && (force || owner == caller) {
+        return Some((false, MotionOwner::None));
+    }
+    None
+}
+
+/// Ownership-aware motion writer: the ONLY path that flips `motion`.
+/// Arms stamp the caller as owner; clears are owner-checked (force is
+/// for failsafes only). Change-only: emits under the lock so events
+/// serialize with writes. Transitions log their `why` (static strings,
+/// no PII).
+pub(super) fn set_motion_owned(
+    app: &AppHandle,
+    on: bool,
+    caller: MotionOwner,
+    force: bool,
+    why: &str,
+) {
     if let Some(s) = app.try_state::<DetectServer>() {
         let mut g = s.0.lock().unwrap();
-        if g.motion == on {
+        let Some(transition) = motion_transition(g.motion, g.motion_owner, on, caller, force)
+        else {
             return;
-        }
-        g.motion = on;
+        };
+        (g.motion, g.motion_owner) = transition;
+        eprintln!("[anymatter:detect] motion -> {} ({why})", g.motion);
         let _ = app.emit(DETECT_EVENT, status_of(&g));
     }
 }
 
+/// Current motion owner (None when motion is clear) — lets the press
+/// watcher scavenge ONLY dead-follow orphans (see press_watch).
+pub(super) fn motion_owner(app: &AppHandle) -> MotionOwner {
+    app.try_state::<DetectServer>()
+        .map(|s| s.0.lock().unwrap().motion_owner)
+        .unwrap_or(MotionOwner::None)
+}
+
 /// Flip the target-space-not-active flag (story #31): sibling of
-/// `set_motion`, owned by the minimize guard thread (the CG-bounds
+/// `set_motion_owned`'s sibling, owned by the minimize guard thread (the CG-bounds
 /// poller is the only component that can see the target's space come
 /// and go). Change-only, emits under the lock — the overlay's gate
 /// reads `space_hidden` live from the snapshot.
@@ -431,6 +500,49 @@ pub fn open_accessibility_settings() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+
+    // ---- motion_transition (ownership discipline) ----
+
+    #[test]
+    fn motion_arm_stamps_the_caller_as_owner() {
+        assert_eq!(
+            motion_transition(false, MotionOwner::None, true, MotionOwner::Press, false),
+            Some((true, MotionOwner::Press))
+        );
+        // Arming while already armed is a no-op: the first owner keeps it.
+        assert_eq!(
+            motion_transition(true, MotionOwner::Press, true, MotionOwner::Guard, false),
+            None
+        );
+    }
+
+    #[test]
+    fn motion_clear_requires_ownership() {
+        // THE BUG THIS PREVENTS (live 2026-08-21): the minimize guard's
+        // rest-clear wiping a press watcher's arm 8ms in.
+        assert_eq!(
+            motion_transition(true, MotionOwner::Press, false, MotionOwner::Guard, false),
+            None
+        );
+        // Rightful owner clears fine.
+        assert_eq!(
+            motion_transition(true, MotionOwner::Press, false, MotionOwner::Press, false),
+            Some((false, MotionOwner::None))
+        );
+    }
+
+    #[test]
+    fn motion_force_clear_bypasses_ownership_for_failsafes() {
+        assert_eq!(
+            motion_transition(true, MotionOwner::Follow, false, MotionOwner::Press, true),
+            Some((false, MotionOwner::None))
+        );
+        // Clearing an already-clear flag is a no-op.
+        assert_eq!(
+            motion_transition(false, MotionOwner::None, false, MotionOwner::Guard, false),
+            None
+        );
+    }
     use super::*;
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {

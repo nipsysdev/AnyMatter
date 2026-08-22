@@ -20,6 +20,19 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Story #10 spike action: the rail frontend reports icon clicks so the
+/// panel interaction path is observable from logs. The payload is the
+/// slot NUMBER only — never message-derived content (PII rule). Clicks
+/// take window key status from the mail client (accepted trade, see
+/// ui/overlay.rs) — the app itself still never activates.
+#[tauri::command]
+fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
+    eprintln!(
+        "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
+        window.label()
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -128,6 +141,7 @@ pub fn run() {
         .on_window_event(ui::popover::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             quit,
+            rail_icon_clicked,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,
