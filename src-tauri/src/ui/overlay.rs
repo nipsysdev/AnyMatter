@@ -732,6 +732,44 @@ mod tests {
         assert_eq!(fade_step(0.9, 0.3, 7, 0), 0.3);
     }
 
+    #[test]
+    fn fade_step_sweep_monotone_and_lands_exact() {
+        // Deterministic sweep (story #36 item 3; randomized seeds join
+        // the Tier-2 proptest batch): every step stays monotone between
+        // the endpoints, i=0 is exactly `from`, i=n lands on `to` (f64
+        // lerp accumulates, so landing gets a tight tolerance), and
+        // degenerate n=0 always yields the target.
+        for from in [-0.2, 0.0, 0.3, 1.0, 1.7] {
+            for to in [-0.2, 0.0, 0.3, 1.0, 1.7] {
+                for n in [0u32, 1, 8] {
+                    for i in 0..=n {
+                        let v = fade_step(from, to, i, n);
+                        if n == 0 {
+                            assert_eq!(v, to);
+                            continue;
+                        }
+                        if i == 0 {
+                            assert_eq!(v, from);
+                        }
+                        if i == n {
+                            assert!((v - to).abs() < 1e-12);
+                        }
+                        if i > 0 {
+                            let prev = fade_step(from, to, i - 1, n);
+                            if to > from {
+                                assert!(v >= prev);
+                            } else if to < from {
+                                assert!(v <= prev);
+                            } else {
+                                assert_eq!(v, prev);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---- visibility gate (story #29 motion, story #31 space_hidden) ----
 
     // ---- vis_action (reconcile decision incl. mid-hide reversal) ----
