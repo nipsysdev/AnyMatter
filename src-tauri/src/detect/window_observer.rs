@@ -362,7 +362,14 @@ pub(super) fn start(app: &AppHandle) {
     thread::spawn(move || eval_worker(worker_app, eval_rx));
     thread::spawn(move || minimize_guard(guard_app));
     let press_app = app.clone();
-    thread::spawn(move || press_watch(press_app));
+    // Press band from the overlay.titlebar config file (default
+    // 28pt) — read once here; it's a hand-edited knob, not live state.
+    let band = app
+        .path()
+        .app_data_dir()
+        .map(|dir| crate::ui::overlay::load_title_band(&dir))
+        .unwrap_or(crate::ui::overlay::DEFAULT_TITLE_BAND);
+    thread::spawn(move || press_watch(press_app, band));
     *hub().eval_tx.lock().unwrap() = Some(eval_tx);
     *cmd_slot = Some(cmd_tx);
     eprintln!("[anymatter:detect] window observer started");
@@ -691,20 +698,21 @@ fn mouse_position() -> (f64, f64) {
     (p.x, p.y)
 }
 
-/// Title-bar height in points — the press watcher's grab band. A
-/// config knob can follow if Safari's taller tab strip proves worth
-/// covering.
-const TITLE_BAR_BAND: f64 = 28.0;
-
 /// Pure hit test: a press counts when the cursor is inside the
-/// window's top band. Half-open ranges so adjacent pixels never
-/// double-hit.
-fn title_bar_pressed(frame: &super::Frame, cursor: (f64, f64), button_down: bool) -> bool {
+/// window's top band (`band` points — see `overlay.titlebar`, default
+/// `ui::overlay::DEFAULT_TITLE_BAND`). Half-open ranges so adjacent
+/// pixels never double-hit.
+fn title_bar_pressed(
+    frame: &super::Frame,
+    cursor: (f64, f64),
+    button_down: bool,
+    band: f64,
+) -> bool {
     button_down
         && cursor.0 >= frame.x
         && cursor.0 < frame.x + frame.width
         && cursor.1 >= frame.y
-        && cursor.1 < frame.y + TITLE_BAR_BAND
+        && cursor.1 < frame.y + band
 }
 
 /// Press-watch poll cadence (one display frame). Each tick: one state
@@ -809,7 +817,7 @@ pub(super) fn press_step(
 /// (`scavenge_orphan`) and caps held episodes at PRESS_MAX_HOLD. All
 /// decisions live in `press_step`; this loop only samples inputs and
 /// applies actions.
-fn press_watch(app: AppHandle) {
+fn press_watch(app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
     loop {
@@ -827,7 +835,7 @@ fn press_watch(app: AppHandle) {
         let button_down = left_mouse_down();
         let cursor_in_band = frame
             .as_ref()
-            .is_some_and(|f| title_bar_pressed(f, mouse_position(), button_down));
+            .is_some_and(|f| title_bar_pressed(f, mouse_position(), button_down, band));
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
@@ -1460,29 +1468,42 @@ mod tests {
     fn title_bar_press_inside_band_hits() {
         let f = win_frame();
         // Top-left corner of the window and mid-title-bar both count.
-        assert!(title_bar_pressed(&f, (100.0, 200.0), true));
-        assert!(title_bar_pressed(&f, (500.0, 214.0), true));
+        assert!(title_bar_pressed(&f, (100.0, 200.0), true, 28.0));
+        assert!(title_bar_pressed(&f, (500.0, 214.0), true, 28.0));
         // The last pixel of the band is in; the first pixel below it is
         // page content (half-open range).
-        assert!(title_bar_pressed(&f, (500.0, 227.99), true));
-        assert!(!title_bar_pressed(&f, (500.0, 228.0), true));
+        assert!(title_bar_pressed(&f, (500.0, 227.99), true, 28.0));
+        assert!(!title_bar_pressed(&f, (500.0, 228.0), true, 28.0));
     }
 
     #[test]
     fn title_bar_press_outside_window_misses() {
         let f = win_frame();
         // Page body well below the band, above/left/right of the frame.
-        assert!(!title_bar_pressed(&f, (500.0, 400.0), true));
-        assert!(!title_bar_pressed(&f, (500.0, 150.0), true));
-        assert!(!title_bar_pressed(&f, (50.0, 210.0), true));
-        assert!(!title_bar_pressed(&f, (950.0, 210.0), true));
+        assert!(!title_bar_pressed(&f, (500.0, 400.0), true, 28.0));
+        assert!(!title_bar_pressed(&f, (500.0, 150.0), true, 28.0));
+        assert!(!title_bar_pressed(&f, (50.0, 210.0), true, 28.0));
+        assert!(!title_bar_pressed(&f, (950.0, 210.0), true, 28.0));
     }
 
     #[test]
     fn title_bar_press_requires_button_down() {
         let f = win_frame();
         // Cursor hovering the title bar with no button: no hide.
-        assert!(!title_bar_pressed(&f, (500.0, 210.0), false));
+        assert!(!title_bar_pressed(&f, (500.0, 210.0), false, 28.0));
+    }
+
+    #[test]
+    fn title_bar_band_is_parameterized() {
+        // The overlay.titlebar knob (story #36 item 5): a taller band
+        // (e.g. covering Safari's tab strip) moves the half-open
+        // boundary with it; 0 disables the press hide entirely.
+        let f = win_frame();
+        assert!(!title_bar_pressed(&f, (500.0, 228.0), true, 28.0));
+        assert!(title_bar_pressed(&f, (500.0, 228.0), true, 44.0));
+        assert!(title_bar_pressed(&f, (500.0, 243.99), true, 44.0));
+        assert!(!title_bar_pressed(&f, (500.0, 244.0), true, 44.0));
+        assert!(!title_bar_pressed(&f, (500.0, 200.0), true, 0.0));
     }
 
     // ---- scavenge_orphan (dead-follow heal) ----

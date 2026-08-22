@@ -32,7 +32,8 @@ read_displays || skip "could not enumerate displays (events.swift --displays)"
 [[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the popover first)"
 [[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
 read_margin
-note "margin=${MARGIN}pt (from overlay.margin)"
+read_titleband
+note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (config files)"
 
 snapshot_flags
 SAVED_CURSOR="$(events --location)"
@@ -140,7 +141,7 @@ FF=("${(@s:,:)$(mail_frame)}")
 TX="$(pick_press_x "$FF[1]" "$FF[2]" "$FF[3]")"
 [[ -n "$TX" && "$TX" == <-> ]] \
     || fail "S4: no inert press point in Mail's title band (toolbar elements cover it)"
-TY=$(( FF[2] + 14 ))
+TY=$(( FF[2] + TITLE_BAND / 2 ))
 log_mark
 events --down "$TX" "$TY"
 wait_for_log 'motion -> true (title-bar press)' 5 'press arm' || fail "S4: press did not arm (no title-bar press transition)"
