@@ -742,7 +742,7 @@ fn scavenge_orphan(
 /// the failsafe; motion scavenge beats arming; detection/visibility/
 /// frame gates beat the hit test.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PressAction {
+pub(super) enum PressAction {
     /// Arm a press episode: motion on, owner Press.
     ArmPress,
     /// Plain-click release: motion off, owner Press.
@@ -755,8 +755,10 @@ enum PressAction {
     Nop,
 }
 
+// pub(super): the detect::motion_sim test module is the only consumer
+// outside this file's own tests.
 #[allow(clippy::too_many_arguments)] // the tick's full input tuple — story #36
-fn press_step(
+pub(super) fn press_step(
     held: bool,
     held_elapsed: Duration,
     follow_active: bool,
@@ -1079,7 +1081,12 @@ fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
 /// bounds rest (a false positive can't wedge the overlay hidden;
 /// residual risk: a persistently-departing wrong CG pick would defer
 /// the rest-clear — bounded by detection folding on app switch, never
-/// seen live). Also owns the space-hidden flag (see `space_step`).
+/// seen live). No 30s episode cap either (unlike press/follow): a
+/// wedged guard episode holds the rail hidden until the next bounds
+/// rest or app switch — ACCEPTED RISK (story #36 item 5): guard
+/// episodes are poll-driven and self-clearing, so the notification-loss
+/// fault classes that justified the press/follow caps don't apply.
+/// Also owns the space-hidden flag (see `space_step`).
 fn minimize_guard(app: AppHandle) {
     let mut confirm: u32 = 0;
     let mut space_confirm: u32 = 0;

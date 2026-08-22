@@ -32,6 +32,8 @@
 
 mod ax;
 mod classify;
+#[cfg(test)]
+mod motion_sim;
 mod observer;
 mod window_observer;
 
