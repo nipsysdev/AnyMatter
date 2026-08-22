@@ -11,7 +11,7 @@
     "build:swift": "bash scripts/build-swift.sh",
     "test": "vitest run",
     "smoke": "zsh scripts/smoke/smoke.sh",
-    "check-local": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml && deno task test && deno task smoke; rc=$?; if [ $rc -eq 2 ]; then echo 'smoke skipped (preconditions missing)'; exit 0; fi; exit $rc"
+    "check-local": "zsh scripts/check-local.sh"
   },
   "dependencies": {
     "react": "^19.2.8",
