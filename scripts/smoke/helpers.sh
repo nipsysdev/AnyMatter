@@ -66,6 +66,19 @@ read_margin() {
     return 0
 }
 
+read_titleband() {
+    # Mirrors the app's overlay.titlebar load (story #36 item 5):
+    # same parse rules, default 28pt.
+    local b
+    b="$(command cat "$APP_DATA_DIR/overlay.titlebar" 2>/dev/null)" || b=""
+    TITLE_BAND="$(print -r -- "$b" | awk '{
+        if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
+            v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
+        }
+    } END { if (!ok) exit 1 }')" || TITLE_BAND=28
+    return 0
+}
+
 # ---- System Events AX probes (stderr discarded: error text may leak titles)
 
 ax() { osascript "$@" 2>/dev/null }
@@ -343,7 +356,7 @@ pick_press_x() { # fx fy fw -> inert x inside the title band, or empty
         cands+=( $(( (prev_end + fx + fw - 20) / 2 )) )
     fi
     for cx in "${cands[@]}"; do
-        (( $(toolbar_hits "$cx" $(( fy + 14 ))) == 0 )) && { print -r -- "$cx"; return; }
+        (( $(toolbar_hits "$cx" $(( fy + TITLE_BAND / 2 ))) == 0 )) && { print -r -- "$cx"; return; }
     done
     return 1
 }
@@ -502,7 +515,7 @@ start_stack() {
 snapshot_flags() {
     local f
     mkdir -p "$WORK_DIR/flags"
-    for f in detection.enabled overlay.enabled overlay.margin; do
+    for f in detection.enabled overlay.enabled overlay.margin overlay.titlebar; do
         if [[ -f "$APP_DATA_DIR/$f" ]]; then
             cp -p "$APP_DATA_DIR/$f" "$WORK_DIR/flags/$f"
             SNAPSHOT_FLAGS+=("$f")
