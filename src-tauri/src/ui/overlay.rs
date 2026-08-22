@@ -41,6 +41,11 @@ const ENABLED_FLAG: &str = "overlay.enabled";
 /// No UI writes it yet; missing/unparseable means the default.
 const MARGIN_FILE: &str = "overlay.margin";
 
+/// Hand-edited title-bar band height (points) — the top strip of the
+/// mail window where a left press hides the rail (story #36 item 5).
+/// Consumed by detect's press watcher; same rules as the margin file.
+const TITLEBAR_FILE: &str = "overlay.titlebar";
+
 /// Rail window size in logical points — must mirror the `overlay`
 /// window entry in tauri.conf.json.
 const RAIL_WIDTH: f64 = 48.0;
@@ -48,6 +53,10 @@ const RAIL_HEIGHT: f64 = 240.0;
 
 /// Default gap between the mail window's edge and the rail, in points.
 const DEFAULT_MARGIN: f64 = 12.0;
+
+/// Default press-band height: the macOS title bar. A taller value can
+/// cover Safari's tab strip if it proves worth it.
+pub(crate) const DEFAULT_TITLE_BAND: f64 = 28.0;
 
 // ---- enable flag file (mirrors detect's consent flag) ----
 
@@ -79,6 +88,16 @@ pub(crate) fn load_margin(dir: &Path) -> f64 {
         .and_then(|raw| raw.trim().parse::<f64>().ok())
         .filter(|m| m.is_finite())
         .unwrap_or(DEFAULT_MARGIN)
+        .max(0.0)
+}
+
+/// Same contract as `load_margin`, for the press band.
+pub(crate) fn load_title_band(dir: &Path) -> f64 {
+    std::fs::read_to_string(dir.join(TITLEBAR_FILE))
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|b| b.is_finite())
+        .unwrap_or(DEFAULT_TITLE_BAND)
         .max(0.0)
 }
 
@@ -887,6 +906,36 @@ mod tests {
             std::fs::write(dir.join(MARGIN_FILE), raw).unwrap();
             assert_eq!(load_margin(&dir), DEFAULT_MARGIN, "raw = {raw}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- titlebar band file (story #36 item 5) ----
+
+    #[test]
+    fn title_band_missing_or_garbage_falls_back_to_default() {
+        let dir = temp_data_dir();
+        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(TITLEBAR_FILE), "nope").unwrap();
+        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
+        for raw in ["inf", "NaN", "1e999"] {
+            std::fs::write(dir.join(TITLEBAR_FILE), raw).unwrap();
+            assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND, "raw = {raw}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn title_band_round_trips_and_clamps() {
+        let dir = temp_data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(TITLEBAR_FILE), "44").unwrap();
+        assert_eq!(load_title_band(&dir), 44.0);
+        std::fs::write(dir.join(TITLEBAR_FILE), "  36.5\n").unwrap();
+        assert_eq!(load_title_band(&dir), 36.5);
+        // 0 is legal (disables the press hide); negatives clamp to it.
+        std::fs::write(dir.join(TITLEBAR_FILE), "-5").unwrap();
+        assert_eq!(load_title_band(&dir), 0.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
