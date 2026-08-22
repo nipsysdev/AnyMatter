@@ -2,16 +2,12 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./OverlayRail.css";
 
-// Icon slots for the spike rail: story #34 placed the window, story
-// #10 makes it interactive. The window is a non-activating NSPanel:
-// clicking a slot never ACTIVATES AnyMatter (menu bar and cmd-tab stay
-// with the mail client), though a click does take window key status
-// from the mail client — an accepted trade (2026-08-20) that keeps the
-// UI simple: normal buttons, normal focus semantics, no forwarding.
-// Spike behavior: each icon toggles its own active state and reports
-// the click over IPC (logged by the Rust side) — real inbox content is
-// later stories. Text input stays out of this window entirely (system
-// IME layering at high window levels; see the #10 spec) — icons only.
+// Rail icon slots: story #34 placed the window, #10 made it
+// interactive. The window is a non-activating NSPanel — clicking never
+// activates AnyMatter (a click does take window key status; accepted,
+// see ui/overlay.rs). Spike behavior: toggle the active state and
+// report the slot over IPC. No text input in this window (IME layers
+// behind high-level windows).
 const SLOTS = 4;
 
 function OverlayRail() {
