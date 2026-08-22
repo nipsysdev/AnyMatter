@@ -137,7 +137,9 @@ heartbeat
 
 step "S4: title-band press hides; release re-shows"
 FF=("${(@s:,:)$(mail_frame)}")
-TX=$(( FF[1] + FF[3] / 2 ))
+TX="$(pick_press_x "$FF[1]" "$FF[2]" "$FF[3]")"
+[[ -n "$TX" && "$TX" == <-> ]] \
+    || fail "S4: no inert press point in Mail's title band (toolbar elements cover it)"
 TY=$(( FF[2] + 14 ))
 log_mark
 events --down "$TX" "$TY"
@@ -147,6 +149,10 @@ log_mark
 events --up "$TX" "$TY"
 wait_for_log 'motion -> false (press release)' 5 'press release' || fail "S4: press did not release"
 assert_visible_within 5
+# Collateral guard: the synthesized press is also a real click into
+# Mail — if it opened a window, everything after this is invalid.
+assert_eq "$(mail_window_count)" "$MAIL_WINS_BASELINE" \
+    "S4 window count stable (the press click opened a Mail window — press point not inert?)"
 heartbeat
 
 # ---- S5: fast-click strand (release inside the 120ms hide fade) ------------
@@ -157,7 +163,7 @@ start_sampler
 log_mark
 events --fastclick "$TX" "$TY"
 wait_for_log 'motion -> false (press release)' 5 'fast-click strand release' \
-    || fail "S5: strand did not complete (no press release within 5s)"
+    || fail "S5: strand did not complete (no press release within 5s; Mail windows: $(mail_window_count) vs baseline $MAIL_WINS_BASELINE — a click may have hit live Mail UI)"
 sleep 0.5
 assert_visible_within 5
 # Sample through the release + fade window: a superseded fade-out must
