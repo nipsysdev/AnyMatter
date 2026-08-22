@@ -193,7 +193,8 @@ prepare_mail() {
     fi
     activate_mail || skip "cannot bring Mail frontmost"
     sleep 0.8
-    note "prepare: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)]"
+    MAIL_WINS_BASELINE="$(mail_window_count)"
+    note "prepare: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)] windows=[$MAIL_WINS_BASELINE]"
 }
 
 bump_mail_activation() {
@@ -233,8 +234,25 @@ reminimize_mail() {
 
 teardown_mail() {
     # Restore Mail to as-found state, reverse normalization order:
-    # geometry → fullscreen → minimized → close/quit what we opened.
+    # collateral windows → geometry → fullscreen → minimized → close/
+    # quit what we opened.
     mail_is_running || return 0
+    # Close windows our clicks may have opened (message/compose): any
+    # window above the as-found baseline is suite collateral. Runs
+    # FIRST so window 1 is the viewer again for the restores below.
+    if [[ -n "$MAIL_WINS_BASELINE" ]]; then
+        local -i n=0 guard=0
+        n="$(mail_window_count)"
+        [[ "$n" == <-> ]] || n=$MAIL_WINS_BASELINE
+        while (( n > MAIL_WINS_BASELINE && guard++ < 3 )); do
+            activate_mail
+            sleep 0.6
+            ax -e 'tell application "System Events" to keystroke "w" using {command down}'
+            sleep 0.8
+            n="$(mail_window_count)"
+            [[ "$n" == <-> ]] || break
+        done
+    fi
     if mail_has_window; then
         if [[ -n "$MAIL_FRAME_SAVED" && "$MAIL_FS_SAVED" != "true" ]]; then
             local -a f
@@ -260,6 +278,74 @@ teardown_mail() {
         sleep 0.5
     fi
     return 0
+}
+
+# ---- press-point safety (S4/S5) ------------------------------------------
+# Toolbar elements span the title band's full height from the window's
+# top pixel — a blind band click can land on live Mail UI (seen live
+# 2026-08-22: a click at the toolbar center opened a message window,
+# detection re-targeted to it, and S5 wedged). Press X must come from a
+# verified gap between toolbar elements; geometry only, never titles.
+
+mail_toolbar_rects() {
+    # One "x,y,w,h" line per toolbar element of Mail window 1.
+    ax -e 'tell application "System Events" to tell process "Mail"
+set out to ""
+repeat with el in UI elements of toolbar 1 of window 1
+    try
+        set p to position of el
+        set s to size of el
+        if out is not "" then set out to out & linefeed
+        set out to out & ((item 1 of p) as string) & "," & ((item 2 of p) as string) & "," & ((item 1 of s) as string) & "," & ((item 2 of s) as string)
+    end try
+end repeat
+return out
+end tell'
+}
+
+toolbar_hits() { # x y -> count of toolbar elements containing the point
+    local x=$1 y=$2 hits=0 line rx ry rw rh
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        IFS=, read -r rx ry rw rh <<< "$line"
+        if (( x >= rx && x < rx + rw && y >= ry && y < ry + rh )); then
+            hits=$(( hits + 1 ))
+        fi
+    done <<< "$(mail_toolbar_rects)"
+    print -r -- "$hits"
+}
+
+pick_press_x() { # fx fy fw -> inert x inside the title band, or empty
+    local fx=$1 fy=$2 fw=$3
+    local -a spans=() sorted=() cands=()
+    local line rx rw tok s e prev_end cx
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        IFS=, read -r rx _ rw _ <<< "$line"
+        spans+=("$rx $(( rx + rw ))")
+    done <<< "$(mail_toolbar_rects)"
+    if (( ${#spans[@]} == 0 )); then
+        print $(( fx + fw / 2 ))
+        return
+    fi
+    sorted=("${(@f)$(print -l -- "${spans[@]}" | sort -n)}")
+    # Start 100pt clear of the left edge: the traffic lights are not in
+    # the toolbar element list.
+    prev_end=$(( fx + 100 ))
+    for tok in "${sorted[@]}"; do
+        read -r s e <<< "$tok"
+        if (( s - prev_end >= 24 )); then
+            cands+=( $(( (prev_end + s) / 2 )) )
+        fi
+        (( e > prev_end )) && prev_end=$e
+    done
+    if (( fx + fw - 20 - prev_end >= 24 )); then
+        cands+=( $(( (prev_end + fx + fw - 20) / 2 )) )
+    fi
+    for cx in "${cands[@]}"; do
+        (( $(toolbar_hits "$cx" $(( fy + 14 ))) == 0 )) && { print -r -- "$cx"; return; }
+    done
+    return 1
 }
 
 # ---- events.swift bridge ------------------------------------------------
