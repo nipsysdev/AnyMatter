@@ -20,6 +20,17 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Spike action for rail icon clicks: log the slot (number only —
+/// PII rule). Clicks take window key status; the app never
+/// activates.
+#[tauri::command]
+fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
+    eprintln!(
+        "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
+        window.label()
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -128,6 +139,7 @@ pub fn run() {
         .on_window_event(ui::popover::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             quit,
+            rail_icon_clicked,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,

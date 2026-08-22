@@ -2,11 +2,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import OverlayRail from "../modules/overlay/OverlayRail";
 
-// The rail (story #34) is pure Rust-driven chrome for now: visibility
-// and anchoring come from the detect feed on the native side, and the
-// placeholder slots consume no state — so this window starts no stores
-// and no IPC subscriptions. Real icon content reintroduces them with
-// the #10 re-scope.
+// Rail window entry: visibility and anchoring are Rust-driven from
+// the detect feed; the slots use fire-and-forget IPC
+// (rail_icon_clicked). No stores yet — real icon content arrives with
+// later stories.
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
