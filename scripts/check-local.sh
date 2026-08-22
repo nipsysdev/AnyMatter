@@ -1,0 +1,19 @@
+#!/bin/zsh
+# Full local verification bar (entry: `deno task check-local`): fmt +
+# clippy + cargo test + vitest + the overlay smoke suite. Deno's task
+# shell doesn't support if-control-flow, so the chain lives here
+# instead of package.json. Smoke's exit 2 (SKIP — preconditions
+# missing) is tolerated; every other failure fails the check.
+cd "${0:A:h:h}" || exit 1
+
+cargo fmt --manifest-path src-tauri/Cargo.toml --check || exit 1
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings || exit 1
+cargo test --manifest-path src-tauri/Cargo.toml || exit 1
+deno task test || exit 1
+deno task smoke
+rc=$?
+if [ $rc -eq 2 ]; then
+    print -u2 "check-local: smoke skipped (preconditions missing)"
+    exit 0
+fi
+exit $rc
