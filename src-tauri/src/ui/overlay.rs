@@ -1,48 +1,25 @@
-//! The overlay is the transparent, always-on-top pane that floats above
-//! other apps: it presents inbox intelligence without replacing or
-//! modifying the app underneath, so it never takes focus and stays
-//! visually passive.
+//! Overlay window driver: a slim 48×240 rail floating beside the
+//! detected mail client's window (story #34), presenting inbox
+//! intelligence without replacing the app underneath.
 //!
-//! Visibility is detection-driven, not a manual toggle: the tray
-//! checkbox is an enable gate persisted to `overlay.enabled`, and the
-//! window shows exactly while the detect feed reports a mail client
-//! frontmost (so a launch with the flag enabled surfaces the overlay on
-//! its own — the detect module emits an initial status on watch
-//! registration). Show and hide run a quick ~120ms alpha fade (NSWindow
-//! setAlphaValue, epoch-canceled): state transitions stay edge-exact
-//! while the presentation softens — a rapid cmd-tab through a mail
-//! client fades through instead of hard-blinking.
+//! Visibility is level-triggered: the tray checkbox is an enable gate
+//! (`overlay.enabled`), and `reconcile_visibility` shows the window
+//! exactly while a mail client is frontmost, its window is at rest on
+//! the active space, and the rail has room beside it ("no space
+//! beside, no rail" — maximized/fullscreen read as expected absence).
+//! Show/hide run a ~120ms epoch-canceled alpha fade. The rail sits one
+//! level below the tray popover, so an open popover layers above it.
 //!
-//! It sits one window level below the tray popover (floating vs status
-//! level) so an open popover always layers above the overlay.
-//! Interaction (story #10): the rail window is a NONACTIVATING NSPanel
-//! — clicks are delivered and handled while AnyMatter never ACTIVATES
-//! (menu bar and cmd-tab order stay with the mail client). A click on
-//! the rail DOES take window key status from the mail client (product
-//! decision 2026-08-20: accepted trade — it lets the webview host
-//! complex UI with normal focus/key semantics, no forwarding hacks).
-//! Because the rail lives OUTSIDE the mail window (#34 geometry), the
-//! whole rail window is the interactive region; text input stays out
-//! of it entirely (high window levels layer the system IME behind us)
-//! and belongs to normal-level panel windows in later stories.
+//! The rail is a NONACTIVATING NSPanel: clicks are handled while
+//! AnyMatter never activates. A click takes window key status from the
+//! mail client — accepted trade for normal focus semantics in the
+//! webview. Text input stays out of this window entirely (high levels
+//! layer the system IME behind us); it gets normal-level panels in a
+//! later story.
 //!
-//! Positioning anchors the rail OUTSIDE the detected mail client's
-//! window frame (story #34, replacing story #8's in-window card): a
-//! slim vertical bar beside the window, vertically centered on it —
-//! RIGHT when the containing display has room, else LEFT, else hidden
-//! ("no space beside, no rail": maximized and fullscreen windows read
-//! as expected absence, not breakage). The display layout is read on
-//! the main thread (multi-display correct: the display CONTAINING the
-//! window, not just the primary). The same detect events that drive
-//! visibility carry the frame; interactive moves/resizes go through
-//! the motion protocol instead — hidden while dragged (story #29's
-//! AXObserver + follow fast path), re-anchored and re-shown at rest
-//! with the drag button released (the 750ms watchdog is only the
-//! safety net). One
-//! accepted edge: dismissing the popover calls `app.hide()`, which
-//! hides the overlay too while detected — repositioning deliberately
-//! does NOT re-show the window; any subsequent detect event does (the
-//! reconcile is level-triggered, so every emit re-converges).
+//! Window ops run on the main thread only, in logical points.
+//! Accepted edge: dismissing the popover calls `app.hide()` and hides
+//! the rail too; the next detect event re-shows it.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -64,10 +41,8 @@ const ENABLED_FLAG: &str = "overlay.enabled";
 /// No UI writes it yet; missing/unparseable means the default.
 const MARGIN_FILE: &str = "overlay.margin";
 
-/// Rail window size in logical points (story #34) — must mirror the
-/// `overlay` window entry in tauri.conf.json (width 48, height 240).
-/// ~48pt is the spike-agreed rail width; the height fits a handful of
-/// 32pt icon slots with gaps, centered by the frontend.
+/// Rail window size in logical points — must mirror the `overlay`
+/// window entry in tauri.conf.json.
 const RAIL_WIDTH: f64 = 48.0;
 const RAIL_HEIGHT: f64 = 240.0;
 
@@ -95,12 +70,9 @@ pub(crate) fn save_enabled(dir: &Path, enabled: bool) {
         .and_then(|mut f| f.write_all(if enabled { b"1" } else { b"0" }));
 }
 
-/// Load the margin config. Hand-edited file, so every failure mode
-/// (missing, unparseable) falls back to the default rather than erroring.
-/// `f64::from_str` happily parses "inf"/"NaN", so non-finite values are
-/// treated as garbage too — inf would wedge the side-selection test
-/// (never satisfiable) and hide the rail. Negatives clamp to 0 — the
-/// rail gap has no meaning below zero.
+/// Load the hand-edited margin config; every failure mode (missing,
+/// unparseable, non-finite) falls back to the default. Negatives
+/// clamp to 0.
 pub(crate) fn load_margin(dir: &Path) -> f64 {
     std::fs::read_to_string(dir.join(MARGIN_FILE))
         .ok()
@@ -112,18 +84,12 @@ pub(crate) fn load_margin(dir: &Path) -> f64 {
 
 // ---- visibility state ----
 
-/// The overlay's ONLY stored state: the enable gate. Detection is never
-/// stored — `reconcile_visibility` reads it live from the detect
-/// server on every input (level-triggered), so a stale snapshot can
-/// never decide visibility. (The pre-#29 edge-triggered fold machine —
-/// `apply_detect`/`apply_enable`/`OverlayAction` — was removed in story
-/// #33 after the review showed the reconcile made it vestigial.)
+/// The overlay's only stored state. Detection is read live by
+/// `reconcile_visibility`, never snapshotted here.
 pub(crate) struct OverlayInner {
     /// Enable gate from the flag file; changed only by the menu toggle.
     pub(crate) enabled: bool,
-    /// Last applied canJoinAllSpaces state (story #31): change-only —
-    /// the NSWindow toggle is dispatched only on target-fullscreen
-    /// transitions, not per feed event.
+    /// Last applied canJoinAllSpaces state (change-only dispatch).
     pub(crate) all_spaces: bool,
 }
 
@@ -169,12 +135,9 @@ impl DisplayBounds {
     }
 }
 
-/// The display containing `frame`: the one with the largest intersection
-/// area (windows legitimately span displays; the dominant one owns the
-/// rail — never "just the primary"). `None` when `displays` is empty or
-/// the frame is disjoint from all of them (fail closed: no display
-/// knowledge → no anchor → no rail). Pure — fed from
-/// `available_monitors` at call time on the main thread.
+/// The display with the largest intersection with `frame` (the
+/// dominant one owns the rail — never "just the primary"). `None`
+/// when disjoint from all displays: fail closed. Pure.
 pub(crate) fn containing_display(
     frame: &detect::Frame,
     displays: &[DisplayBounds],
@@ -189,14 +152,10 @@ pub(crate) fn containing_display(
         .filter(|d| d.intersection_area(frame) > 0.0)
 }
 
-/// Rail anchor (story #34): the rail window's top-left position, or
-/// `None` when NEITHER side of the window has `rail_width + margin` of
-/// room inside `display` — maximized/fullscreen windows (PO-approved
-/// semantics: "no space beside, no rail"; the fullscreen case is the
-/// same rule, not a special case). On a fit the rail sits fully OUTSIDE
-/// the window: its near edge `margin` from the window's edge, RIGHT
-/// preferred, LEFT fallback. Vertically centered on the window's
-/// center, clamped within the display. Pure: no window/monitor IO.
+/// Rail top-left beside `frame` inside `display`: fully outside the
+/// window, near edge `margin` away, RIGHT preferred, LEFT fallback —
+/// `None` when neither side fits. Vertically centered on the window,
+/// clamped to the display. Pure.
 pub(crate) fn rail_anchor(
     frame: &detect::Frame,
     display: &DisplayBounds,
@@ -213,10 +172,8 @@ pub(crate) fn rail_anchor(
     } else {
         return None;
     };
-    // Centered on the window's center, clamped to the display. A
-    // display shorter than the rail pins to its top edge — the
-    // `max(0.0)` keeps the clamp range valid (never inverted, never a
-    // panic).
+    // A display shorter than the rail pins to its top edge; max(0.0)
+    // keeps the clamp range valid.
     let y_max = display.y + (display.height - rail_height).max(0.0);
     let y = (frame.y + frame.height / 2.0 - rail_height / 2.0).clamp(display.y, y_max);
     Some((x, y))
@@ -243,20 +200,12 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
     }
     #[cfg(target_os = "macos")]
     {
-        // Native frosted material (story #11 slice): same Popover
-        // material + Active state as the tray popover (ui/popover.rs)
-        // so both AnyMatter surfaces read as one family. Active (not
-        // FollowWindow) because the rail is usually NOT key —
-        // FollowWindow would flatten the blur whenever the mail client
-        // holds focus. CSS can't reproduce this: backdrop-filter inside
-        // WKWebView cannot see other apps' windows behind it. Applied
-        // BEFORE the panel swizzle, mirroring the popover's
-        // vibrancy-then-window-config order; the corner radius comes
-        // from the effect view (12pt, popover-identical). Pairs with
-        // the overlay window's `shadow: true` (tauri.conf.json) for
-        // the native floating-panel shadow — the opaque content the
-        // shadow composites from IS the effect view, so the CSS must
-        // stay transparent outside its 12pt radius.
+        // Frosted material, same as the tray popover. Active state:
+        // the rail is rarely key, and FollowWindow would flatten the
+        // blur. CSS can't reproduce this (backdrop-filter in WKWebView
+        // can't see other apps' windows) — keep the page transparent
+        // outside the effect view's 12pt radius so the window shadow
+        // (`shadow: true`) matches the visible corners.
         use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
         if let Err(e) = apply_vibrancy(
             window,
@@ -269,103 +218,57 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
 
         use objc2::ClassType;
         if let Ok(ptr) = window.ns_window() {
-            // Clicks without activating (story #10): the rail window
-            // becomes an NSPanel wearing the NonactivatingPanel style
-            // mask — mouse events are delivered and handled while the
-            // owning app never activates (menu bar and cmd-tab stay
-            // with the mail client). The isa-swizzle (object_setClass)
-            // is the same technique tauri-nspanel's to_panel() ships
-            // (EcoPaste, lume): NSPanel is a style-mask-driven NSWindow
-            // subclass with the same instance layout. FOCUS NOTE
-            // (product decision 2026-08-20): a click on the rail DOES
-            // take window key status from the mail client — accepted
-            // trade so the webview can host arbitrarily complex UI
-            // with normal focus/key semantics and no forwarding hacks
-            // (an earlier sendEvent + CGEventPostToPid keystroke
-            // forwarding experiment worked but kept the panel key
-            // while mail typed — inconsistent state, residual-key
-            // side effects; rejected). Runs ONCE here, at creation,
-            // before any orderFront — the set-before-orderFront rule.
-            // SAFETY: ptr is the app-owned NSWindow raw handle from
-            // ns_window(); the deref borrows it for this main-thread
-            // setup block only.
+            // Clicks without activation: swizzle to an NSPanel wearing
+            // NonactivatingPanel. A click takes window key status from
+            // the mail client (accepted trade — see module doc); the
+            // app itself never activates. All panel config runs here,
+            // once at creation, before the first orderFront.
+            // SAFETY: ptr is the app-owned NSWindow handle; borrowed
+            // for this main-thread setup block only.
             let obj: &objc2::runtime::AnyObject =
                 unsafe { &*(ptr as *const objc2::runtime::AnyObject) };
-            // SAFETY: object_setClass to NSPanel — a style-mask-driven
-            // NSWindow subclass that adds no ivars (same instance
-            // layout; the tauri-nspanel/EcoPaste precedent; the
-            // objc2 debug assert on instance size would fire
-            // otherwise). Runs once at creation, main thread.
+            // SAFETY: object_setClass to NSPanel — adds no ivars over
+            // NSWindow (same instance layout; tauri-nspanel
+            // precedent).
             unsafe { objc2::runtime::AnyObject::set_class(obj, objc2_app_kit::NSPanel::class()) };
-            // SAFETY: the isa now IS NSPanel (swizzle above), so the
-            // reference cast is sound; same main-thread scope.
+            // SAFETY: the isa is NSPanel now; same scope.
             let panel: &objc2_app_kit::NSPanel =
                 unsafe { &*(ptr as *const objc2_app_kit::NSPanel) };
             panel.setStyleMask(
                 panel.styleMask() | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel,
             );
-            // Key status only when a clicked control needs it — keeps
-            // gratuitous key-taking low without fighting the window
-            // server (which reroutes keyboard to the clicked panel
-            // regardless; see the FOCUS NOTE above).
             panel.setBecomesKeyOnlyIfNeeded(true);
-            // NSPanel auto-hide semantics would vanish the rail on app
-            // DEACTIVATION (i.e. whenever the mail app is frontmost,
-            // which is the only time the rail shows) — assert OFF via
-            // the typed binding (generated/NSWindow.rs under the
-            // NSWindow feature; an earlier claim here that it was
-            // absent was wrong — it lives on NSWindow, not NSPanel).
+            // The NSPanel default would hide the rail whenever another
+            // app is active — the only time the rail shows.
             panel.setHidesOnDeactivate(false);
-            // Pin NSWindow hide semantics EXPLICITLY: the popover's
-            // blur path dismisses via app.hide(), which hides exactly
-            // the windows whose canHide is set — NSPanel defaults
-            // differ, so keep the existing (accepted-edge) behavior of
-            // the rail hiding along with the app.
+            // Keep app.hide() (popover dismiss) hiding the rail too.
             panel.setCanHide(true);
             panel.setLevel(objc2_app_kit::NSFloatingWindowLevel);
-            // Fullscreen support (story #31): FullScreenAuxiliary is set
-            // PERMANENTLY at creation — it is inert on normal spaces and
-            // required (with CanJoinAllSpaces) for the overlay to draw
-            // above another app's fullscreen space. CanJoinAllSpaces is
-            // NOT set here: it would pin the overlay over every space;
-            // it's toggled dynamically from the detect feed instead (see
-            // set_all_spaces). Set-before-orderFront timing rule (winit
-            // PR#4614): behaviors are configured while the window is
-            // still hidden so showing can never yank macOS out of a
-            // fullscreen space or tile Split View.
+            // FullScreenAuxiliary: inert alone, required with
+            // CanJoinAllSpaces to draw above another app's fullscreen
+            // space. CanJoinAllSpaces itself is toggled dynamically
+            // (see set_all_spaces). Configured while hidden so the
+            // first show can't yank macOS out of a fullscreen space.
             let behavior = panel.collectionBehavior()
                 | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
             panel.setCollectionBehavior(behavior);
         }
 
-        // Story #10: whole-window click-through is GONE. The rail is
-        // anchored OUTSIDE the mail window (#34), so the entire rail
-        // window is the interactive region — no per-region
-        // hit-testing for this cut (that machinery becomes relevant
-        // only if a future overlay ever overlaps mail content).
+        // The whole rail window is interactive (it never overlaps
+        // mail content — see rail_anchor).
     }
 }
 
-/// Dynamically toggle the overlay's every-space membership (story #31).
-/// Called from the detect feed listener with `on = target fullscreen`:
-/// joining all spaces is what lets the overlay follow the mail window
-/// INTO its fullscreen space, and it is also what would pin it over
-/// every unrelated desktop — so it stays on exactly while the target is
-/// fullscreen and is cleared the moment that ends (the space-hidden
-/// guard covers the swipe-away case in between). FullScreenAuxiliary
-/// stays regardless (set at creation, inert on normal spaces). Main
-/// thread only (NSWindow).
+/// Toggle every-space membership while the target is fullscreen (what
+/// lets the rail follow it INTO the fullscreen space — and what would
+/// pin it over every desktop if left on). Main thread only.
 #[cfg(target_os = "macos")]
 fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     use objc2_app_kit::NSWindowCollectionBehavior;
     let join = NSWindowCollectionBehavior::CanJoinAllSpaces
         | NSWindowCollectionBehavior::FullScreenAuxiliary;
-    // The popover needs the same space-membership treatment as the
-    // overlay (story #31): without it, clicking the tray icon while a
-    // mail window is fullscreen shows a window that still lives on its
-    // original space — the panel simply never appears. Its own level
-    // (status) and show/hide lifecycle are untouched; the behavior only
-    // makes it EXIST on the active space when opened.
+    // The popover needs the same membership, or it can't appear over
+    // a fullscreen space either.
     for label in ["overlay", "popover"] {
         let Some(win) = app.get_webview_window(label) else {
             continue;
@@ -383,12 +286,9 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
         };
         nswin.setCollectionBehavior(behavior);
         if label == "overlay" {
-            // Level ride-along (story #31): floating(3) proved
-            // insufficient to stack above the fullscreen space's content
-            // (live-failed 2026-08-20) — mainMenu+1 is the canonical
-            // "above fullscreen incl. its auto-hiding menu bar" level.
-            // Restore floating when leaving so the normal-space overlay
-            // stays below the popover.
+            // floating(3) doesn't clear the fullscreen space's
+            // auto-hiding menu bar; mainMenu+1 does. Restore floating
+            // off-fullscreen so the popover stays above the rail.
             let level = if on {
                 objc2_app_kit::NSMainMenuWindowLevel + 1
             } else {
@@ -396,13 +296,8 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
             };
             nswin.setLevel(level);
             if on {
-                // Space membership updates LAZILY: a window already
-                // ordered-in keeps its original space assignment until
-                // the next ordering (live-verified 2026-08-20: behaviors
-                // 0x101 set, yet the overlay never appeared in the
-                // fullscreen space's on-screen list). The canonical
-                // pattern (SO 36205834) forces the re-order. Non-
-                // activating: no focus steal from the mail app.
+                // Space membership applies lazily; a re-order forces
+                // it. Non-activating, so no focus steal.
                 nswin.orderFrontRegardless();
             }
         }
@@ -423,16 +318,11 @@ const FADE_DURATION_MS: u64 = 120;
 /// Step cadence — one alpha write per display frame's worth of time.
 const FADE_STEP_MS: u64 = 15;
 
-/// Fade bookkeeping. `epoch` is STRICTLY MONOTONIC — issued by
-/// `fade_overlay`, never reset — so a preempted stepper can never see
-/// its own value recur (no ABA) and aborts unconditionally once
-/// superseded. `active` marks a fade in flight (cleared ONLY by the
-/// completing owner; aborting steppers leave it — their superseder
-/// owns it), gating duplicate same-direction requests from
-/// level-triggered reconciles. `toward_show` is the in-flight fade's
-/// direction: same-direction requests no-op; opposite-direction
-/// requests supersede (epoch bump) and the old stepper aborts on its
-/// next check.
+/// Fade bookkeeping. `epoch` is strictly monotonic: a superseded
+/// stepper sees a mismatch and aborts. `active` marks a fade in flight
+/// (cleared only by its completing owner) and dedupes same-direction
+/// requests; `toward_show` is its direction — an opposite-direction
+/// request supersedes and continues from the current alpha.
 static FADE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FADE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -445,10 +335,8 @@ fn fade_step(from: f64, to: f64, i: u32, n: u32) -> f64 {
     from + (to - from) * f64::from(i) / f64::from(n)
 }
 
-/// Read the overlay window's current alpha (1.0 when unreachable —
-/// the sane default for a window nobody faded yet). Main thread only
-/// (NSWindow property read — same discipline as `set_overlay_alpha`;
-/// every current caller runs inside a run_on_main_thread closure).
+/// Current window alpha (1.0 when unreachable). Main thread only,
+/// like `set_overlay_alpha`.
 #[cfg(target_os = "macos")]
 fn overlay_alpha(win: &tauri::WebviewWindow) -> f64 {
     win.ns_window()
@@ -472,13 +360,9 @@ fn set_overlay_alpha(app: &tauri::AppHandle, alpha: f64) {
     }
 }
 
-/// Animate the overlay window's alpha from its current value toward
-/// `to`, then run `done` on the main thread. A stepper thread (one per
-/// fade; fades are rare visibility transitions) ticks at FADE_STEP_MS
-/// and aborts as soon as its epoch is superseded by an opposite
-/// direction request, which simply starts its own fade from wherever
-/// the alpha currently sits — so rapid show/hide flapping converges
-/// visually instead of fighting.
+/// Animate alpha toward `to`, then run `done` on the main thread.
+/// The stepper aborts once superseded; a superseding fade continues
+/// from the current alpha, so rapid flapping converges.
 fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() + Send>>) {
     #[cfg(not(target_os = "macos"))]
     {
@@ -509,13 +393,10 @@ fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() +
             }
             match done {
                 Some(done) => {
-                    // Ownership re-check AT EXECUTION time on the main
-                    // thread: without it, a re-show racing the final
-                    // ~15ms of a fade-out lets this zombie `done` run
-                    // win.hide() + alpha reset AFTER the new fade-in
-                    // seeded alpha 0 — stranding the overlay hidden
-                    // under stable detection (change-only emits mean
-                    // nothing would reconcile it). Skip if superseded.
+                    // Re-check the epoch ON the main thread before
+                    // running `done`: a re-show racing the final steps
+                    // of this fade-out would otherwise hide() after the
+                    // new fade-in seeded alpha 0.
                     let rc_app = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         if FADE_EPOCH.load(Ordering::Acquire) != my_epoch {
@@ -524,31 +405,18 @@ fn fade_overlay(app: &tauri::AppHandle, to: f64, done: Option<Box<dyn FnOnce() +
                         done();
                         if FADE_EPOCH.load(Ordering::Acquire) == my_epoch {
                             FADE_ACTIVE.store(false, Ordering::Release);
-                            // Self-heal (2026-08-22): reconciles fire
-                            // only on change-only emits, so any
-                            // reconcile lost to a silent path strands
-                            // the overlay until the next emit. One
-                            // level-triggered re-reconcile after every
-                            // completing fade bounds that class of bug
-                            // at one fade duration instead of forever.
-                            // (Terminates: in a stable state the
-                            // reconcile is a no-op and starts no fade.)
+                            // Re-reconcile after completion: reconciles
+                            // are edge-triggered, so a lost one must not
+                            // strand the overlay (no-op in steady
+                            // state).
                             reconcile_visibility(&rc_app);
                         }
                     });
                 }
                 None => {
-                    // Same epoch ownership as the Some branch — the
-                    // stepper thread's tail previously cleared ACTIVE
-                    // UNCONDITIONALLY: a superseded fade-in could
-                    // clear the flag out from under the live fade-out
-                    // (bookkeeping-only race, but wrong). The check AND
-                    // the clear run on the main thread (2026-08-22
-                    // review): a stepper-thread check-then-act could
-                    // interleave with a new fade's epoch bump +
-                    // ACTIVE=true between the two, leaving ACTIVE
-                    // falsely false mid-fade; main-thread serialization
-                    // closes the window (all other writers are main).
+                    // Same ownership rules, on the main thread (a
+                    // stepper-thread clear could race a new fade's
+                    // ACTIVE=true).
                     let rh_app = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         if FADE_EPOCH.load(Ordering::Acquire) != my_epoch {
@@ -576,12 +444,9 @@ fn show_overlay(app: &tauri::AppHandle, why: &str) {
         }
         FADE_TOWARD_SHOW.store(true, Ordering::Release);
         eprintln!("[anymatter:overlay] shown ({why})");
-        // Start from fully transparent ONLY for a fresh show: show()
-        // itself is instantaneous, so seeding alpha 0 before the first
-        // step avoids a one-frame flash at full opacity. When reversing
-        // an in-flight fade-out, keep the current alpha — the fade-in
-        // continues from wherever the fade-out got to (symmetric with
-        // the hide path's reverse-from-current).
+        // Seed alpha 0 only for a fresh show (avoids a one-frame flash
+        // at full opacity); reversing a fade-out continues from the
+        // current alpha.
         if !fading_out {
             #[cfg(target_os = "macos")]
             set_overlay_alpha(app, 0.0);
@@ -627,12 +492,9 @@ fn overlay_visible(app: &tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-// Pure reconcile decision (unit-tested): given the gate wants show,
-// the window's current visibility, and whether a fade-out is
-// mid-flight, decide the action. The (true, true) case is NOT always
-// a no-op — a window mid-fade-OUT is still is_visible, and leaving it
-// alone strands the overlay hidden when the fade completes (the
-// menu-dismiss strand, 2026-08-22).
+// Pure reconcile decision. (true, true) is not always a no-op: a
+// window mid-fade-OUT is still is_visible, and letting the fade
+// finish would strand it hidden.
 #[derive(PartialEq, Eq, Debug)]
 enum VisAction {
     Show,
@@ -669,35 +531,22 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
-        // Rail anchoring (story #34): re-anchor on EVERY frame-bearing
-        // event, in the same main-thread closure as the show below —
-        // strictly ordered, so a shown window can never flash at a
-        // stale spot (launch autostart, detect flip, and the follow
-        // path all land here). A window with no side room anchors
-        // nowhere; `anchored` therefore doubles as a visibility gate
-        // (maximized/fullscreen → "no space beside, no rail").
+        // Re-anchor on every frame-bearing event, ordered before the
+        // show below so the window can't flash at a stale spot. No
+        // side room → `anchored` false → also gates visibility.
         let anchored = status
             .as_ref()
             .and_then(|s| s.frame.as_ref())
             .map(|frame| position_overlay(&cb_app, frame, margin))
             .unwrap_or(false);
-        // Visibility gate (pure — see `gate`): motion = window being
-        // manipulated (hidden-while-moving tracking UX); space_hidden =
-        // target fullscreen on a non-active space (canJoinAllSpaces must
-        // not pin the overlay over unrelated desktops). `anchored` adds
-        // the story #34 side-space rule.
+        // Visibility gate (see `gate`): detected, at rest, space
+        // active — plus the side-room rule above.
         let detected = status
             .as_ref()
             .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && anchored)
             .unwrap_or(false);
-        // Mid-hide reversal (live-found 2026-08-22): a press/release
-        // FASTER than the 120ms fade-out (a context-menu dismiss click)
-        // released the gate while the window was still is_visible
-        // mid-fade — (true, true) read as "already shown" and the
-        // reconcile no-op'd; the fade then finished with win.hide() and
-        // nothing ever re-shows (reconciles fire only on change-only
-        // emits). Visible + fade-out-in-flight therefore means "dying,
-        // reverse it", not "shown".
+        // A mid-fade-out window is "dying", not "shown" (see
+        // vis_action).
         let fade_out_in_flight = {
             use std::sync::atomic::Ordering;
             FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire)
@@ -717,12 +566,10 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
     });
 }
 
-/// Display layout, live from `available_monitors` (physical px per
-/// monitor), converted into the shared logical point space by each
-/// monitor's own scale factor — the same space the AX frame arrives in.
-/// MAIN THREAD ONLY: this is an event-loop query, and blocking on it
-/// from the detect worker (inside the detect-server lock) could
-/// deadlock against a reconcile already holding that lock.
+/// Display layout in logical points (physical px / scale factor —
+/// the AX frame's space). MAIN THREAD ONLY: an event-loop query;
+/// blocking on it from the detect worker (inside the detect lock)
+/// could deadlock against a reconcile holding that lock.
 fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
     app.available_monitors()
         .map(|monitors| {
@@ -742,15 +589,9 @@ fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
         .unwrap_or_default()
 }
 
-/// Move the overlay window to its rail anchor beside `frame` (story
-/// #34). Returns whether a side fit: `false` means there is no
-/// out-of-bounds room beside the window and the caller must hide the
-/// rail. MAIN THREAD ONLY (monitor query; see `display_bounds`).
-/// Logical points, top-left origin — the same space the AX frame
-/// arrives in (verified in story #6), so no Y flip, no physical
-/// conversion. Deliberately does NOT show the window: positioning a
-/// hidden window is harmless, and re-showing is visibility's job (the
-/// accepted popover-`app.hide()` edge must keep its current behavior).
+/// Move the rail to its anchor beside `frame`; `false` = no side room
+/// (caller hides). Main thread only; logical points, no conversion.
+/// Does not show the window — that's visibility's job.
 fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) -> bool {
     let Some(win) = app.get_webview_window("overlay") else {
         return false;
@@ -767,29 +608,18 @@ fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) 
     }
 }
 
-/// Detect-feed input: the status listener calls this for every event.
-/// Folds visibility AND follows the mail window: detect emits on every
-/// ≥0.5pt frame change, so this is the reposition path for moves and
-/// resizes alike (push-event cadence, 16ms-coalesced — story #29's
-/// AXObserver; the 750ms watchdog is the safety net). Runs inline on the
-/// detect worker thread (Tauri delivers listeners synchronously on the
-/// emitting thread), which holds `DetectServer` throughout — hence no
-/// nested lock acquisition here and only non-blocking dispatches.
+/// Detect-feed input, called on the emitting (detect worker) thread
+/// under the DetectServer lock: only non-blocking dispatches here.
+/// Visibility and positioning are derived live in the main-thread
+/// reconcile.
 pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
     let Some(state) = app.try_state::<OverlayState>() else {
         return;
     };
-    // No state fold here (story #33): visibility is derived live in
-    // reconcile_visibility from the detect server + enable gate, so the
-    // event only needs to carry the space-membership toggle forward.
-    //
-    // Space-membership toggle (story #31), change-only: joining all
-    // spaces while the target is fullscreen is what keeps the overlay
-    // visible above it; leaving it on anywhere else would pin the
-    // overlay over every desktop. Dispatched BEFORE the reconcile's
-    // main-thread block — the main queue is FIFO, so the behavior is
-    // always configured before any show drains (the set-before-
-    // orderFront discipline, enforced by ordering).
+    // Space-membership toggle, change-only: on exactly while the
+    // target is fullscreen. Dispatched before the reconcile lands on
+    // the main queue (FIFO), so behavior is configured before any
+    // show drains.
     {
         let Ok(mut inner) = state.inner.lock() else {
             return;
@@ -804,14 +634,9 @@ pub(crate) fn on_detect_event(app: &tauri::AppHandle, feed: &DetectFeed) {
             }
         }
     }
-    // Repositioning and visibility land together in the ONE main-thread
-    // reconcile closure (story #34): the rail geometry needs the monitor
-    // layout, and `available_monitors` is an event-loop query — blocking
-    // on it from this worker thread, under the detect-server lock the
-    // emit chain holds, could deadlock against a reconcile already
-    // waiting for that lock. The closure re-reads frame + detection
-    // LIVE from the detect server (level-triggered), so nothing needs
-    // forwarding from the emitted payload.
+    // The rail geometry needs `available_monitors` (an event-loop
+    // query) — hence the main-thread reconcile rather than doing it
+    // here, under the detect lock.
     reconcile_visibility(app);
 }
 
@@ -823,10 +648,8 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<OverlayState>() else {
         return;
     };
-    // Flip ONLY the enable gate — detection is never stored (a snapshot
-    // taken here can be stale by the time the reconcile runs; detect
-    // transitions land on the worker thread mid-menu-handler).
-    // reconcile_visibility reads detection live instead.
+    // Flip only the enable gate — detection is read live by the
+    // reconcile.
     let enabled = match state.inner.lock() {
         Ok(mut inner) => {
             inner.enabled = !inner.enabled;
@@ -840,8 +663,7 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
 
     reconcile_visibility(app);
 
-    // Keep the tray check item in sync with the enable gate; the item
-    // is managed during setup so it stays reachable here.
+    // Keep the tray check item in sync.
     match app.try_state::<tauri::menu::CheckMenuItem<tauri::Wry>>() {
         Some(item) => {
             if let Err(e) = item.set_checked(enabled) {
@@ -852,20 +674,14 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     }
 }
 
-/// Minimal slice of the detect status payload: `DetectStatus` itself is
-/// Serialize-only (frontend-facing), so the listener deserializes just
-/// the fields it needs; unknown fields are ignored. Story #34 slimmed
-/// this to the space-membership driver only — everything else (frame,
-/// motion, detection) is re-read LIVE from the detect server inside the
-/// main-thread reconcile, so forwarding it through the payload would
-/// only invite staleness.
+/// Minimal detect-status payload: only the field the listener must
+/// forward. Everything else (frame, motion, detection) is re-read live
+/// in the reconcile, so forwarding it would invite staleness.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DetectFeed {
-    /// Target is in native fullscreen (story #31) — drives the dynamic
-    /// canJoinAllSpaces toggle before any show reconciles. Defaulted:
-    /// an older/odd payload without it reads as "not fullscreen" (the
-    /// safe no-toggle state), and the guard + next emit self-heal.
+    /// Drives the dynamic canJoinAllSpaces toggle. Defaulted: a
+    /// payload without it reads as "not fullscreen" (safe no-op).
     #[serde(default)]
     target_fullscreen: bool,
 }
@@ -876,10 +692,8 @@ pub(crate) struct DetectFeed {
 pub(crate) fn spawn_detect_listener(app: &tauri::AppHandle) {
     let app = app.clone();
     let handler_app = app.clone();
-    // The id is deliberately dropped without unlistening: tauri's ids
-    // are not RAII guards and the listener must live for the app's
-    // lifetime (same intent as detect's deliberately leaked observer
-    // token).
+    // The id is deliberately dropped: the listener lives for the
+    // app's lifetime.
     let _ = app.listen(
         DETECT_STATUS_EVENT,
         move |event| match serde_json::from_str::<DetectFeed>(event.payload()) {

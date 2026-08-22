@@ -20,11 +20,9 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// Story #10 spike action: the rail frontend reports icon clicks so the
-/// panel interaction path is observable from logs. The payload is the
-/// slot NUMBER only — never message-derived content (PII rule). Clicks
-/// take window key status from the mail client (accepted trade, see
-/// ui/overlay.rs) — the app itself still never activates.
+/// Spike action for rail icon clicks: log the slot (number only —
+/// PII rule). Clicks take window key status; the app never
+/// activates.
 #[tauri::command]
 fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
     eprintln!(

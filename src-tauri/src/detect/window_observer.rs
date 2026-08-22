@@ -1,26 +1,19 @@
-//! Push-based window tracking (story #29): an AXObserver registered on
-//! the detected mail app's window and app elements turns title flips,
-//! minimize/unminimize, and focus changes into immediate re-evaluations
-//! of the EXISTING pipeline (evaluate → apply_evaluation → emit →
-//! overlay reposition), while MOVES/RESIZES arm the frame-only follow
-//! fast path below (no pick chain, no classification) — together
-//! replacing the 200ms poll feel; the watchdog stays as a 750ms safety
-//! net.
+//! Push-based window tracking (story #29): an AXObserver on the
+//! detected mail app turns title flips, minimize/unminimize, and focus
+//! changes into immediate re-evaluations of the standard pipeline;
+//! moves/resizes arm the frame-only follow fast path below. The 750ms
+//! watchdog is the safety net.
 //!
-//! Threading shape (four participants, two channels):
-//! - a dedicated runloop thread owns the observer lifecycle: it services
-//!   Retarget/Clear commands between timed runloop slices and parks in
-//!   `CFRunLoop::run_in_mode`, where AX delivers the notification
-//!   callbacks;
-//! - the callback itself is lock-free and panic-free (an epoch check plus
-//!   one non-blocking unbounded channel send), so it can never stall the
-//!   target app's AX server thread or unwind through FFI;
-//! - an eval worker coalesces requests latest-wins at a 16ms floor
-//!   (≈60fps): Change requests arm the follow fast path, FocusPick
-//!   requests run `observer::evaluate` (the standard pipeline);
-//! - a minimize guard + a title-bar press watcher poll CG/HIToolbox
-//!   state at 8/16ms (see below) and share the motion-flag ownership
-//!   protocol with follow (detect/mod.rs MotionOwner).
+//! Threading shape:
+//! - a runloop thread owns the observer lifecycle and parks in
+//!   `CFRunLoop::run_in_mode`, where AX delivers the callbacks;
+//! - the callback is lock-free and panic-free (epoch check + one
+//!   non-blocking send) — it must never stall the target app's AX
+//!   server thread or unwind through FFI;
+//! - an eval worker coalesces requests latest-wins at a 16ms floor:
+//!   Changes arm follow, FocusPicks run the standard pipeline;
+//! - the minimize guard and title-bar press watcher poll CG/HIToolbox
+//!   state and share the motion-ownership protocol (MotionOwner).
 //!
 //! PRIVACY: logs carry the target pid only — never window/tab titles.
 
@@ -90,11 +83,9 @@ struct Hub {
     current_epoch: AtomicU64,
     last_attach_pid: AtomicI32,
     attached_gen: AtomicU64,
-    /// True while the follow loop is armed; the minimize guard AND the
-    /// press watcher both defer to it — the guard because drag/resize
-    /// handling subsumes any bounds-departure it would react to, the
-    /// press watcher because a live follow owns the re-show
-    /// (`press_should_reconcile` / `scavenge_orphan` both read it).
+    /// True while the follow loop runs; the minimize guard and press
+    /// watcher both defer to it (see `press_should_reconcile`,
+    /// `scavenge_orphan`).
     follow_active: AtomicBool,
     cmd_tx: Mutex<Option<mpsc::Sender<Cmd>>>,
     eval_tx: Mutex<Option<mpsc::Sender<ReEval>>>,
@@ -665,9 +656,8 @@ fn left_mouse_down() -> bool {
     unsafe { CGEventSourceButtonState(KCG_STATE_COMBINED_SESSION, KCG_MOUSE_BUTTON_LEFT) }
 }
 
-/// kHICoordSpace72DPIGlobal (HIGeometry.h): the global POINTS space —
-/// same as AX frames and Tauri logical points even on scaled displays
-/// (the pixel space is kHICoordSpaceScreenPixel = 2).
+/// kHICoordSpace72DPIGlobal: the global points space — same as AX
+/// frames and Tauri logical points, even on scaled displays.
 const KHI_COORD_SPACE_72DPI_GLOBAL: u32 = 1;
 
 /// CGPoint for FFI (avoids a core-graphics-types dependency).
@@ -678,17 +668,11 @@ struct CGPointFfi {
     y: f64,
 }
 
-/// Current mouse position in the 72-DPI global points space (top-left
-/// origin) — the SAME space as AX frames, no flipping. Modern
-/// signature (10.5+): HIGetMousePosition(space, object, out); object
-/// must be NULL for global spaces. kHICoordSpace72DPIGlobal = 1
-/// (HIGeometry.h). Thread-safety note: the header marks the whole
-/// HIEventSystem family "not thread safe", but with a GLOBAL space and
-/// NULL object this reads only the session's global mouse position
-/// (event-system state, like the CG queries beside it — NOT per-window
-/// HIObject/runloop state); worst case off-main is a torn x/y read,
-/// bounded to one wrong 16ms poll of a hide heuristic that the next
-/// poll corrects. Live-verified from the poller thread 2026-08-21.
+/// Current mouse position in the global points space (top-left
+/// origin) — the same space as AX frames. The header marks
+/// HIGetMousePosition "not thread safe", but a global-space query with
+/// NULL object reads only session mouse state; worst case off-main is
+/// a torn x/y read, corrected by the next poll.
 fn mouse_position() -> (f64, f64) {
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
@@ -698,9 +682,8 @@ fn mouse_position() -> (f64, f64) {
             out: *mut CGPointFfi,
         ) -> *mut CGPointFfi;
     }
-    // SAFETY: plain HIToolbox query; NULL object is required for
-    // global spaces, out is our stack slot, and the constant is
-    // header-verified (HIGeometry.h kHICoordSpace72DPIGlobal = 1).
+    // SAFETY: NULL object is required for global spaces; out is our
+    // stack slot.
     let mut p = CGPointFfi { x: 0.0, y: 0.0 };
     unsafe {
         HIGetMousePosition(KHI_COORD_SPACE_72DPI_GLOBAL, std::ptr::null_mut(), &mut p);
@@ -708,18 +691,14 @@ fn mouse_position() -> (f64, f64) {
     (p.x, p.y)
 }
 
-/// Height of the standard macOS title bar (points). The press watcher's
-/// grab band: any left-press in the window's top strip is treated as a
-/// probable drag start. Constant for the spike; a config knob
-/// (overlay.titlebar, like overlay.margin) can follow if Safari's
-/// taller tab-strip grab region proves worth covering.
+/// Title-bar height in points — the press watcher's grab band. A
+/// config knob can follow if Safari's taller tab strip proves worth
+/// covering.
 const TITLE_BAR_BAND: f64 = 28.0;
 
-/// Pure title-bar hit test for the press watcher: a left press counts
-/// when the cursor sits inside the window's top band. Half-open ranges
-/// (`>= x`, `< x+w`, `< y+band`) so adjacent pixels never double-hit.
-/// Frame is in AX/CG global display coordinates (top-left origin), same
-/// space as `mouse_position()`.
+/// Pure hit test: a press counts when the cursor is inside the
+/// window's top band. Half-open ranges so adjacent pixels never
+/// double-hit.
 fn title_bar_pressed(frame: &super::Frame, cursor: (f64, f64), button_down: bool) -> bool {
     button_down
         && cursor.0 >= frame.x
@@ -728,43 +707,25 @@ fn title_bar_pressed(frame: &super::Frame, cursor: (f64, f64), button_down: bool
         && cursor.1 < frame.y + TITLE_BAR_BAND
 }
 
-/// Press-watch poll cadence: 16ms ≈ one display frame. Every tick
-/// takes one mutex-guarded state read (snapshot clone); CoreGraphics is
-/// touched only on the un-held path — two queries while the gate is
-/// open (button + cursor), one while an episode is merely being waited
-/// out. Gate closed (rail hidden, mail not frontmost) ⇒ no CG calls.
+/// Press-watch poll cadence (one display frame). Each tick: one state
+/// read; CG queries run only on the un-held path.
 const PRESS_POLL: Duration = Duration::from_millis(16);
 
-/// Phantom-button failsafe cap for a press episode (2026-08-22 review):
-/// a stuck `CGEventSourceButtonState` (event taps, remote-control
-/// tools, broken HID) would otherwise hold an owner=Press episode —
-/// which no other component heals — forever. At the cap the episode is
-/// force-cleared loudly; if the button really is still down, the hunt
-/// re-arms and the cycle repeats every 30s (acceptable for a failsafe).
+/// Failsafe cap: a stuck button state (event taps, broken HID) would
+/// hold an owner=Press episode forever — nothing else heals it.
 const PRESS_MAX_HOLD: Duration = Duration::from_secs(30);
 
-/// Pure ownership decision for press_watch's held branch: reconcile
-/// (clear motion) only once follow is NOT active AND the button is up.
-/// Ownership is NEVER dropped on a follow blip alone — waiting for BOTH
-/// conditions makes press_watch the safety net for any follow exit that
-/// strands motion armed (the live-found stuck rail, 2026-08-21, came
-/// from permanently dropping ownership the moment follow_active
-/// flickered true, leaving motion=true with no owner and the hunt gate
-/// wedged shut).
+/// Clear a held press only once follow is gone AND the button is up —
+/// waiting for both keeps press_watch the safety net for follow exits
+/// that strand motion armed.
 fn press_should_reconcile(follow_active: bool, button_down: bool) -> bool {
     !follow_active && !button_down
 }
 
-/// Pure orphan-scavenge decision (2026-08-22): motion armed by FOLLOW
-/// whose thread is gone (follow_active false) while no button is held
-/// is a dead episode — every follow exit is supposed to clear its own
-/// motion, and follow_active is RAII-true for the whole follow span,
-/// so owner=Follow + not active can only mean an exit path failed to
-/// clear (a live-found regression: a debugging surgery dropped the
-/// rest-exit clear and every drag-then-rest wedged the rail hidden).
-/// Press/Guard owners are NOT scavenged: press clears itself on
-/// release, and the guard's episodes are sub-second with their own
-/// rest-clear.
+/// True when motion is a dead FOLLOW episode: follow_active is
+/// RAII-true for follow's whole span, so owner=Follow with no live
+/// follow means an exit path failed to clear. Only Follow is
+/// scavenged — press and guard clear on their own.
 fn scavenge_orphan(
     motion: bool,
     owner: MotionOwner,
@@ -774,35 +735,14 @@ fn scavenge_orphan(
     motion && owner == MotionOwner::Follow && !follow_active && !button_down
 }
 
-/// Title-bar press watcher (2026-08-21): hides the rail the INSTANT a
-/// left press lands on the mail window's title bar, instead of waiting
-/// for the follow loop's first confirmed frame change — by which point
-/// a slow drag-start has already painted the rail over a moving window
-/// for several frames. Ownership protocol with the follow loop:
-///
-/// - Press edge in the band (gate open, motion clear) → arm here
-///   (owner=Press); the overlay's gate hides the rail. Arming is
-///   first-writer-wins: if Guard/Follow already owns an episode, our
-///   arm no-ops and `held` merely tracks the press until release.
-/// - If a real drag follows and NO press owns the episode, follow arms
-///   (owner=Follow) and owns the release-gated re-show
-///   (`show_at_rest`). For a PRESS-INITIATED drag (the common title-bar
-///   case) the press watcher keeps ownership: follow's arm AND its
-///   rest-exit clear are both owner-declined, and the re-show clear is
-///   the press watcher's — the first poll after follow deactivates
-///   with the button up. There is no hand-off; the first owner clears.
-/// - A plain click (button releases, follow never armed or already
-///   gone) → we clear motion → the rail fades back in. Quick clicks
-///   read as a brief hide-flash — the accepted cost of press-time
-///   hiding.
-/// - Scavenger: motion armed by FOLLOW whose loop is gone
-///   (follow_active false, no button held) is a dead episode →
-///   force-heal it (the only sanctioned force use). Press/Guard owners
-///   are NOT scavenged — press clears on release (with the 30s
-///   phantom-button failsafe below), the guard clears at bounds-rest.
-///
-/// Runs beside the minimize guard for the process lifetime once
-/// detection starts.
+/// Title-bar press watcher: hides the rail the instant a left press
+/// lands on the mail window's title bar (follow's first frame change
+/// would already be several frames late). Arming is first-writer-wins:
+/// for a press-initiated drag the press watcher owns the whole episode
+/// and clears on release once follow is done; a plain click clears on
+/// release (quick clicks read as a brief hide-flash — accepted). Also
+/// force-heals dead follow episodes (`scavenge_orphan`) and caps held
+/// episodes at PRESS_MAX_HOLD.
 fn press_watch(app: AppHandle) {
     let mut held = false;
     let mut held_since = Instant::now();
@@ -819,17 +759,14 @@ fn press_watch(app: AppHandle) {
             (g.detected, g.motion, g.space_hidden, g.frame.clone())
         };
         if held {
-            // Wait out any follow episode (it owns the re-show), then
-            // clear OUR OWN motion on release — the ownership check
-            // makes clears by the wrong writer impossible, so the
-            // press episode survives until its release edge.
+            // Wait out any live follow, then clear our own episode on
+            // release.
             if press_should_reconcile(follow, left_mouse_down()) {
                 held = false;
                 set_motion_owned(&app, false, MotionOwner::Press, false, "press release");
                 continue;
             }
-            // Phantom-button failsafe (see PRESS_MAX_HOLD): a stuck
-            // button state would wedge owner=Press forever.
+            // Phantom-button failsafe (PRESS_MAX_HOLD).
             if held_since.elapsed() > PRESS_MAX_HOLD {
                 eprintln!(
                     "[anymatter:detect] press episode exceeded 30s — phantom button? force-clearing"
@@ -840,9 +777,7 @@ fn press_watch(app: AppHandle) {
             continue;
         }
         if motion {
-            // Orphaned follow episode (thread gone, never cleared)?
-            // Force-heal so the hunt gate can never wedge shut. The
-            // ownership force path is reserved for exactly this.
+            // Dead follow episode → force-heal.
             if scavenge_orphan(motion, motion_owner(&app), follow, left_mouse_down()) {
                 set_motion_owned(
                     &app,
@@ -868,34 +803,23 @@ fn press_watch(app: AppHandle) {
     }
 }
 
-/// Pure rest-exit gate for the follow loop (2026-08-20): the rail
-/// re-shows only when stillness is confirmed AND the drag button has
-/// been released. A mid-drag pause (still frame, button still held)
-/// must STAY hidden — otherwise the rail pops in under a window that
-/// immediately moves again and flickers. Programmatic window moves
-/// (AppleScript, no button) are unaffected: button_up at rest shows.
+/// Pure rest-exit gate: stillness AND button release. A mid-drag
+/// pause must stay hidden or the rail pops in under a window that
+/// moves again. Programmatic moves (no button) are unaffected.
 fn show_at_rest(stable_reached: bool, drag_button_down: bool) -> bool {
     stable_reached && !drag_button_down
 }
 
 /// Follow mode — the drag fast path (story #29). Armed by the first
-/// move/resize notification, it polls the attached window element's
-/// frame at 125Hz (two attribute copies per tick, no pick chain, no
-/// classification) and applies frame-only fast-path updates until the
-/// frame goes stable for ~160ms AND the drag button is released (a
-/// mid-drag pause stays hidden — see `show_at_rest`). UX: the FIRST
-/// confirmed motion arms `set_motion_owned(true, Follow)` — the overlay hides;
-/// end-to-end latency (AX read
-/// → emit → set_position → the next compositor frame) is a few display
-/// frames, which trails visibly when painted over a window the user is
-/// dragging, so hidden-while-moving reads as intentional instead — and
-/// every exit path clears it, so the overlay re-anchors on the last
-/// settled frame and reappears at rest. While armed, per-poll emits are
-/// suppressed (nothing visible needs them). A FocusPick carries window
-/// semantics the frame cannot show; a minimized read (attribute flips
-/// at genie-animation END on macOS — live-verified; the minimize guard
-/// below covers onset) and query errors also exit to a full evaluation.
-/// Idle cost is zero: polling runs only while armed.
+/// move/resize notification, it polls the attached element's frame at
+/// 125Hz (two attribute copies per tick, no pick chain, no
+/// classification) until the frame is stable for ~160ms AND the button
+/// is released (see `show_at_rest`). The first confirmed motion hides
+/// the overlay (trailing a live drag looks worse than hiding); every
+/// exit clears it and re-anchors on the settled frame. A FocusPick, a
+/// minimized read (the AX attribute flips at genie-animation END), or
+/// a query error exits to a full evaluation. Polling runs only while
+/// armed — zero idle cost.
 fn follow(
     app: &AppHandle,
     eval_rx: &mpsc::Receiver<ReEval>,
@@ -921,18 +845,12 @@ fn follow(
             false,
         )
     };
-    // RAII: keeps the minimize guard deferred for the whole armed span,
-    // cleared on every exit path below (including early returns).
+    // RAII: defers the minimize guard for the whole episode.
     let _flag = FollowFlag::arm();
     let mut armed = false;
     let mut stable: u32 = 0;
-    // Wedge failsafe (2026-08-21): cap the episode duration. If the
-    // frame stream never settles (pathological flapping keeps resetting
-    // the stability counter) or the rest-hold loop never sees the
-    // button release (phantom-held state), follow would own motion
-    // forever and the rail stays hidden. A human drag/hold is seconds;
-    // 30s means something is genuinely wedged — force the rest exit
-    // loudly (the log line is diagnostic gold if it ever fires).
+    // Episode cap: a stream that never settles, or a button that
+    // never releases, must not own motion forever.
     let episode_start = std::time::Instant::now();
     const FOLLOW_MAX_EPISODE: Duration = Duration::from_secs(30);
     loop {
@@ -945,11 +863,9 @@ fn follow(
                     false,
                     "follow focuspick exit",
                 );
-                // focus_pick=true is the point of this exit: the eval
-                // re-picks the focused window and handle_eval_outcome
-                // re-attaches the observer to the NEW element even for
-                // the same pid (full_eval's `false` would skip the
-                // retarget and leave the observer on the old window).
+                // focus_pick=true re-attaches the observer to the
+                // NEW focused window (full_eval's `false` would skip
+                // the retarget even for the same pid).
                 observer::evaluate(
                     app.clone(),
                     pid,
@@ -993,14 +909,10 @@ fn follow(
             return;
         }
         let outcome = observer::evaluate_frame(app, pid, gen, frame, !armed);
-        // Not gated on `armed` (2026-08-22 review): a follow entered on
-        // a Change whose frame never moves (e.g. a title-flip while the
-        // user click-holds the message list) never arms yet parks at
-        // the button-held rest-hold below forever, deferring the
-        // minimize guard and freezing space_hidden the whole time.
-        // Force ONLY what follow owns: force=armed keeps an unarmed
-        // episode's clear owner-checked, so a concurrent owner=Press
-        // episode is not wiped mid-hold.
+        // Not gated on `armed`: a follow whose frame never moves
+        // (e.g. a title flip during a click-hold) parks at the
+        // rest-hold forever. force=armed keeps an unarmed clear
+        // owner-checked, so a Press episode survives.
         if episode_start.elapsed() > FOLLOW_MAX_EPISODE {
             eprintln!(
                 "[anymatter:detect] follow episode exceeded 30s — forcing rest exit (wedged frame stream or held button?)"
@@ -1016,10 +928,8 @@ fn follow(
             return;
         }
         if outcome == FrameOutcome::Skipped {
-            // pid/detected/gen guards tripped (an app switch superseded
-            // the attach mid-drag) or a stale/trust fold edge: the full
-            // pipeline re-syncs state; the gen guard there discards
-            // anything old.
+            // Guards tripped (app switch superseded the attach, or a
+            // stale fold edge): the full pipeline re-syncs state.
             set_motion_owned(
                 app,
                 false,
@@ -1032,30 +942,17 @@ fn follow(
         }
         match stable_next(outcome, stable) {
             None => {
-                // Mid-drag pause gate (2026-08-20): stillness threshold
-                // reached, but if the drag button is still HELD the user
-                // has only paused — showing now pops the rail under a
-                // window that immediately moves again. Stay hidden and
-                // keep polling (frame reads above stay live, so resumed
-                // motion just resets the stability counter); the loop
-                // exits to re-anchor + re-show on release. The
-                // `show_at_rest` split keeps the decision unit-tested.
+                // Mid-drag pause: stay hidden while the button is held
+                // (see `show_at_rest`); frame reads above stay live, so
+                // resumed motion just resets the stability counter.
                 if !show_at_rest(true, left_mouse_down()) {
                     thread::sleep(FOLLOW_POLL);
                     continue;
                 }
-                // Stable at rest, button released: clear OUR motion —
-                // the emit re-anchors
-                // the overlay on this last settled frame and reshows it
-                // — then ONE full evaluation: follow polls frames only,
-                // so a title change that landed mid-drag (Gmail tab
-                // switch: same frame, different page) was swallowed; the
-                // full pipeline re-reads the title and re-classifies,
-                // keeping tab switches instant instead of
-                // watchdog-paced. (This clear was MISSING 2026-08-21→22
-                // — a debugging surgery dropped it, and every
-                // drag-then-rest orphaned motion with owner=Follow,
-                // wedging the rail hidden until process restart.)
+                // Stable at rest, button released: clear OUR motion
+                // (the emit re-anchors and reshows), then one full
+                // evaluation — follow polls frames only, so a
+                // mid-drag title change (tab switch) was swallowed.
                 set_motion_owned(app, false, MotionOwner::Follow, false, "follow rest exit");
                 full_eval(app);
                 return;
@@ -1109,27 +1006,16 @@ fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
     }
 }
 
-/// Minimize-onset guard (story #29, live-verified 2026-08-19): the AX
-/// tree reports minimize only at genie-animation END (`AXMinimized`
-/// flips ~594ms after the trigger; the AX frame never moves during the
-/// animation), but the WindowServer's CG window bounds animate from
-/// the genie's FIRST frame. Polling `CGWindowListCopyWindowInfo`
-/// (public API, ~0.3ms/tick, gated to run only while detected) and
-/// comparing the target's on-screen bounds against the AX frame
-/// detects onset within ~2-3 polls — the overlay hides as the window
-/// starts shrinking instead of floating through the whole animation.
-/// The end-of-animation AX notifications drive the not-detected
-/// transition and the re-show on restore, so this guard only ever
-/// fires the HIDE. It defers while the follow loop is armed
-/// (drag/resize subsume it — their onset also departs bounds until the
-/// AX frame catches up) and clears the flag itself when bounds return
-/// to rest, so a false positive can't wedge the overlay hidden
-/// (accepted residual risk, 2026-08-22 review: a PERSISTENTLY
-/// departing wrong-CG-pick while detected would defer the rest-clear
-/// indefinitely — bounded in practice by detection folding on app
-/// switch/minimize, and no live occurrence to date). Also
-/// owns the space-hidden flag (story #31) — same CG poll, see
-/// `space_step`. Runs for the process lifetime.
+/// Minimize-onset guard (story #29): AX reports minimize only at
+/// genie-animation END, but the CG window bounds animate from the
+/// first frame — polling them detects onset within ~2-3 polls, hiding
+/// the overlay as the window starts shrinking. End-of-animation AX
+/// notifications drive the re-show, so this guard only ever fires the
+/// HIDE. It defers while follow runs and clears its own flag when
+/// bounds rest (a false positive can't wedge the overlay hidden;
+/// residual risk: a persistently-departing wrong CG pick would defer
+/// the rest-clear — bounded by detection folding on app switch, never
+/// seen live). Also owns the space-hidden flag (see `space_step`).
 fn minimize_guard(app: AppHandle) {
     let mut confirm: u32 = 0;
     let mut space_confirm: u32 = 0;
