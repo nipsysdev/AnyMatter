@@ -735,14 +735,78 @@ fn scavenge_orphan(
     motion && owner == MotionOwner::Follow && !follow_active && !button_down
 }
 
-/// Title-bar press watcher: hides the rail the instant a left press
-/// lands on the mail window's title bar (follow's first frame change
-/// would already be several frames late). Arming is first-writer-wins:
-/// for a press-initiated drag the press watcher owns the whole episode
-/// and clears on release once follow is done; a plain click clears on
-/// release (quick clicks read as a brief hide-flash — accepted). Also
-/// force-heals dead follow episodes (`scavenge_orphan`) and caps held
-/// episodes at PRESS_MAX_HOLD.
+/// One step of the press watcher's decision logic, pure: returns the
+/// next `held` state plus the action the driver must take. `held` and
+/// `held_elapsed` are episode-local (tests pass symbolic durations —
+/// no real 30s waits). Branch order is load-bearing: reconcile beats
+/// the failsafe; motion scavenge beats arming; detection/visibility/
+/// frame gates beat the hit test.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PressAction {
+    /// Arm a press episode: motion on, owner Press.
+    ArmPress,
+    /// Plain-click release: motion off, owner Press.
+    ReleasePress,
+    /// Phantom-button cap exceeded: force-clear the held episode.
+    ForceReleaseFailsafe,
+    /// Dead follow episode: force-heal motion.
+    Scavenge,
+    /// Nothing to do this tick.
+    Nop,
+}
+
+#[allow(clippy::too_many_arguments)] // the tick's full input tuple — story #36
+fn press_step(
+    held: bool,
+    held_elapsed: Duration,
+    follow_active: bool,
+    button_down: bool,
+    motion: bool,
+    owner: MotionOwner,
+    detected: bool,
+    space_hidden: bool,
+    has_frame: bool,
+    cursor_in_band: bool,
+) -> (bool, PressAction) {
+    if held {
+        // Wait out any live follow, then clear our own episode on
+        // release.
+        if press_should_reconcile(follow_active, button_down) {
+            return (false, PressAction::ReleasePress);
+        }
+        // Phantom-button failsafe (PRESS_MAX_HOLD).
+        if held_elapsed > PRESS_MAX_HOLD {
+            return (false, PressAction::ForceReleaseFailsafe);
+        }
+        return (true, PressAction::Nop);
+    }
+    if motion {
+        if scavenge_orphan(motion, owner, follow_active, button_down) {
+            return (false, PressAction::Scavenge);
+        }
+        return (false, PressAction::Nop);
+    }
+    if !(detected && !space_hidden) || !has_frame {
+        return (false, PressAction::Nop);
+    }
+    // `cursor_in_band` is title_bar_pressed's full result (button-down
+    // included) — the driver only computes it when a frame exists.
+    if cursor_in_band {
+        return (true, PressAction::ArmPress);
+    }
+    (false, PressAction::Nop)
+}
+
+/// Title-bar press watcher driver: hides the rail the instant a left
+/// press lands on the mail window's title bar (follow's first frame
+/// change would already be several frames late). Arming is
+/// first-writer-wins: for a press-initiated drag the press watcher
+/// owns the whole episode and clears on release once follow is done; a
+/// plain click clears on release (quick clicks read as a brief
+/// hide-flash — accepted). Also force-heals dead follow episodes
+/// (`scavenge_orphan`) and caps held episodes at PRESS_MAX_HOLD. All
+/// decisions live in `press_step`; this loop only samples inputs and
+/// applies actions.
 fn press_watch(app: AppHandle) {
     let mut held = false;
     let mut held_since = Instant::now();
@@ -758,27 +822,33 @@ fn press_watch(app: AppHandle) {
             let g = state.0.lock().unwrap();
             (g.detected, g.motion, g.space_hidden, g.frame.clone())
         };
-        if held {
-            // Wait out any live follow, then clear our own episode on
-            // release.
-            if press_should_reconcile(follow, left_mouse_down()) {
-                held = false;
+        let button_down = left_mouse_down();
+        let cursor_in_band = frame
+            .as_ref()
+            .is_some_and(|f| title_bar_pressed(f, mouse_position(), button_down));
+        let (held_next, action) = press_step(
+            held,
+            held_since.elapsed(),
+            follow,
+            button_down,
+            motion,
+            motion_owner(&app),
+            detected,
+            space_hidden,
+            frame.is_some(),
+            cursor_in_band,
+        );
+        match action {
+            PressAction::ReleasePress => {
                 set_motion_owned(&app, false, MotionOwner::Press, false, "press release");
-                continue;
             }
-            // Phantom-button failsafe (PRESS_MAX_HOLD).
-            if held_since.elapsed() > PRESS_MAX_HOLD {
+            PressAction::ForceReleaseFailsafe => {
                 eprintln!(
                     "[anymatter:detect] press episode exceeded 30s — phantom button? force-clearing"
                 );
-                held = false;
                 set_motion_owned(&app, false, MotionOwner::Press, true, "press hold failsafe");
             }
-            continue;
-        }
-        if motion {
-            // Dead follow episode → force-heal.
-            if scavenge_orphan(motion, motion_owner(&app), follow, left_mouse_down()) {
+            PressAction::Scavenge => {
                 set_motion_owned(
                     &app,
                     false,
@@ -787,19 +857,13 @@ fn press_watch(app: AppHandle) {
                     "scavenge: dead follow episode",
                 );
             }
-            continue;
+            PressAction::ArmPress => {
+                held_since = Instant::now();
+                set_motion_owned(&app, true, MotionOwner::Press, false, "title-bar press");
+            }
+            PressAction::Nop => {}
         }
-        if !(detected && !space_hidden) {
-            continue;
-        }
-        let Some(frame) = frame else {
-            continue;
-        };
-        if title_bar_pressed(&frame, mouse_position(), left_mouse_down()) {
-            held = true;
-            held_since = Instant::now();
-            set_motion_owned(&app, true, MotionOwner::Press, false, "title-bar press");
-        }
+        held = held_next;
     }
 }
 
@@ -1445,6 +1509,245 @@ mod tests {
         // Still holding (mid-drag or mid-press) → hidden either way.
         assert!(!press_should_reconcile(false, true));
         assert!(!press_should_reconcile(true, true));
+    }
+
+    // ---- press_step (full tick matrix, symbolic durations) ----
+
+    use super::PressAction as PA;
+
+    /// Baseline arming conditions: idle, detected, visible, frame, and
+    /// a button-down press inside the title band.
+    fn armed_step(held: bool, elapsed: Duration) -> (bool, PA) {
+        press_step(
+            held,
+            elapsed,
+            false,
+            true,
+            false,
+            super::MotionOwner::None,
+            true,
+            false,
+            true,
+            true,
+        )
+    }
+
+    #[test]
+    fn press_step_arms_on_title_band_press() {
+        assert_eq!(armed_step(false, Duration::ZERO), (true, PA::ArmPress));
+    }
+
+    #[test]
+    fn press_step_holds_while_button_down_or_follow_active() {
+        // Press-then-drag: follow owns the re-show, press defers.
+        assert_eq!(armed_step(true, Duration::ZERO), (true, PA::Nop));
+        // Press-and-hold without motion yet.
+        assert_eq!(armed_step(true, Duration::from_secs(29)), (true, PA::Nop));
+        // Button up but follow still live: keep waiting (follow's rest
+        // exit clears first).
+        assert_eq!(
+            press_step(
+                true,
+                Duration::ZERO,
+                true,  // follow active
+                false, // button up
+                false,
+                super::MotionOwner::Follow,
+                true,
+                false,
+                true,
+                true
+            ),
+            (true, PA::Nop)
+        );
+    }
+
+    #[test]
+    fn press_step_plain_click_releases() {
+        assert_eq!(
+            press_step(
+                true,
+                Duration::from_millis(120),
+                false,
+                false,
+                true,
+                super::MotionOwner::Press,
+                true,
+                false,
+                true,
+                false
+            ),
+            (false, PA::ReleasePress)
+        );
+    }
+
+    #[test]
+    fn press_step_reconcile_beats_failsafe() {
+        // 31s held AND releasable: release wins — the failsafe must
+        // never fire when a normal exit is available (ordering row).
+        assert_eq!(
+            press_step(
+                true,
+                PRESS_MAX_HOLD + Duration::from_millis(1),
+                false,
+                false,
+                true,
+                super::MotionOwner::Press,
+                true,
+                false,
+                true,
+                false
+            ),
+            (false, PA::ReleasePress)
+        );
+    }
+
+    #[test]
+    fn press_step_phantom_button_failsafe() {
+        // Stuck button past the cap → force-clear (symbolic elapsed —
+        // no real 30s wait).
+        assert_eq!(
+            press_step(
+                true,
+                PRESS_MAX_HOLD + Duration::from_millis(1),
+                false,
+                true,
+                true,
+                super::MotionOwner::Press,
+                true,
+                false,
+                true,
+                false
+            ),
+            (false, PA::ForceReleaseFailsafe)
+        );
+        // Wedged follow past the cap → force-clear too.
+        assert_eq!(
+            press_step(
+                true,
+                PRESS_MAX_HOLD + Duration::from_millis(1),
+                true,
+                true,
+                true,
+                super::MotionOwner::Press,
+                true,
+                false,
+                true,
+                false
+            ),
+            (false, PA::ForceReleaseFailsafe)
+        );
+        // Exactly at the cap is NOT over it (strictly greater).
+        assert_eq!(
+            press_step(
+                true,
+                PRESS_MAX_HOLD,
+                false,
+                true,
+                true,
+                super::MotionOwner::Press,
+                true,
+                false,
+                true,
+                false
+            ),
+            (true, PA::Nop)
+        );
+    }
+
+    #[test]
+    fn press_step_scavenges_only_dead_follow() {
+        use super::MotionOwner as M;
+        // Dead follow (owner=Follow, no live follow, button up) → heal.
+        assert_eq!(
+            press_step(
+                false,
+                Duration::ZERO,
+                false,
+                false,
+                true,
+                M::Follow,
+                true,
+                false,
+                true,
+                false
+            ),
+            (false, PA::Scavenge)
+        );
+        // Live follow / held button / other owners → not ours to touch.
+        for (follow, down, owner) in [
+            (true, false, M::Follow),
+            (false, true, M::Follow),
+            (false, false, M::Press),
+            (false, false, M::Guard),
+            (false, false, M::None),
+        ] {
+            assert_eq!(
+                press_step(
+                    false,
+                    Duration::ZERO,
+                    follow,
+                    down,
+                    true,
+                    owner,
+                    true,
+                    false,
+                    true,
+                    false
+                ),
+                (false, PA::Nop),
+                "follow={follow} down={down} owner={owner:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn press_step_motion_blocks_arming() {
+        // Motion held by someone else, but the cursor just pressed
+        // into the title band: scavenge-or-nop, never a second arm.
+        assert_eq!(
+            press_step(
+                false,
+                Duration::ZERO,
+                true,
+                true,
+                true,
+                super::MotionOwner::Follow,
+                true,
+                false,
+                true,
+                true
+            ),
+            (false, PA::Nop)
+        );
+    }
+
+    #[test]
+    fn press_step_arming_requires_full_preconditions() {
+        for (detected, space_hidden, has_frame, in_band) in [
+            (false, false, true, true),
+            (true, true, true, true),
+            (true, false, false, true),
+            (true, false, true, false),
+            (false, true, false, false),
+        ] {
+            assert_eq!(
+                press_step(
+                    false,
+                    Duration::ZERO,
+                    false,
+                    true,
+                    false,
+                    super::MotionOwner::None,
+                    detected,
+                    space_hidden,
+                    has_frame,
+                    in_band
+                ),
+                (false, PA::Nop),
+                "detected={detected} hidden={space_hidden} frame={has_frame} band={in_band}"
+            );
+        }
     }
 
     // ---- bounds_depart (minimize-onset heuristic) ----
