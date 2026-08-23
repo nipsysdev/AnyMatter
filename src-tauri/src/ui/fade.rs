@@ -1,4 +1,4 @@
-use super::overlay::reconcile_visibility;
+use super::overlay::{overlay_visible, reconcile_visibility};
 use tauri::Manager;
 
 // ---- faded show/hide ----
@@ -21,6 +21,14 @@ pub(crate) static FADE_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 pub(crate) static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
+
+/// True while a fade-out owns the window. A mid-fade-out window is
+/// still is_visible but "dying", not "shown" — callers reverse it
+/// rather than treat it as settled.
+pub(crate) fn fading_out() -> bool {
+    use std::sync::atomic::Ordering;
+    FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire)
+}
 
 /// Linear interpolation for one fade step — pure for testability.
 fn fade_step(from: f64, to: f64, i: u32, n: u32) -> f64 {
@@ -131,8 +139,7 @@ pub(crate) fn show_overlay(app: &tauri::AppHandle, why: &str) {
     if let Some(win) = app.get_webview_window("overlay") {
         // No set_focus: the overlay must never steal focus from the
         // app it floats over.
-        let fading_out =
-            FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
+        let was_fading_out = fading_out();
         let _ = win.show();
         if FADE_ACTIVE.load(Ordering::Acquire) && FADE_TOWARD_SHOW.load(Ordering::Acquire) {
             return; // an in-flight fade-in owns the animation
@@ -142,7 +149,7 @@ pub(crate) fn show_overlay(app: &tauri::AppHandle, why: &str) {
         // Seed alpha 0 only for a fresh show (avoids a one-frame flash
         // at full opacity); reversing a fade-out continues from the
         // current alpha.
-        if !fading_out {
+        if !was_fading_out {
             #[cfg(target_os = "macos")]
             set_overlay_alpha(app, 0.0);
         }
@@ -152,13 +159,8 @@ pub(crate) fn show_overlay(app: &tauri::AppHandle, why: &str) {
 
 pub(crate) fn hide_overlay(app: &tauri::AppHandle, why: &str) {
     use std::sync::atomic::Ordering;
-    if app
-        .get_webview_window("overlay")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false)
-    {
-        let already_fading_out =
-            FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire);
+    if overlay_visible(app) {
+        let already_fading_out = fading_out();
         if already_fading_out {
             return;
         }
