@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Overlay smoke suite v1 (story #40): dev-machine regression checks for
+# Overlay smoke suite v2 (story #40): dev-machine regression checks for
 # the rail behaviors manually verified during #10. Substrate: Apple
 # Mail — native client, bundle-id detection (no title heuristic), real
 # chrome in the title band. Probes are the app's why-tagged stderr
@@ -7,11 +7,17 @@
 # titles (PII). No GUI E2E framework; runs local-only (the
 # app-under-test cannot get TCC grants on CI).
 #
-# Scenarios (v1): S1 anchoring (predict-then-measure: right anchor,
-#   left-flip, maximized-by-geometry → hidden), S2 rail click
-#   non-activation, S4 press-time hide/release, S5 fast-click strand
-#   (release inside the 120ms hide fade). S3/S6–S8 land in the next
-#   batch.
+# Scenarios (v2): S1 anchoring (right anchor / left-flip / maximized →
+#   hidden / re-anchor), S2 rail click non-activation, S4 press-time
+#   hide/release, S5 fast-click strand, S6 release-gated re-show
+#   (held-button programmatic drag), S7 minimize onset/restore, S8
+#   fullscreen toggle + all_spaces membership.
+# S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
+#   substrate: the compose window is WKWebView-backed (invisible to
+#   System Events AX — roles walk returns nothing) and the search
+#   field's AXValue reads hang while focused and auto-clear on blur
+#   (verified 2026-08-23). No stable readable native text target
+#   exists; the original address-bar recipe was Safari-specific.
 #
 # Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, flags off, no
@@ -134,6 +140,9 @@ assert_eq "$FM_AFTER" "$FM_BEFORE" "S2 frontmost unchanged after slot click"
 assert_visible_within 5
 heartbeat
 
+# S3 (key routing) is manual-forever on Mail — see header note.
+note "S3: manual-forever on this substrate (no AX-readable text target in Mail)"
+
 # ---- S4: press-time hide / release ----------------------------------------
 
 step "S4: title-band press hides; release re-shows"
@@ -174,6 +183,81 @@ if grep -q '^0$' "$COUNTS_FILE" 2>/dev/null; then
     fail "S5: overlay window count hit 0 during fast click (fade-out not superseded)"
 fi
 note "S5 sampler: $(wc -l < "$COUNTS_FILE" 2>/dev/null) count samples, none zero"
+
+# ---- S6: release-gated re-show (held-button programmatic drag) ------------
+
+step "S6: held-button drag composition — re-show is release-gated"
+F6=("${(@s:,:)$(mail_frame)}")
+DX="$TX"                     # S4's verified-inert toolbar gap x
+DY=$(( F6[2] + 40 ))         # below the press band, still inside the
+                             # toolbar's vertical span → follow owns
+(( $(toolbar_hits "$DX" "$DY") == 0 )) || fail "S6: down-point covered by toolbar UI"
+log_mark
+events --down "$DX" "$DY"
+sleep 0.3
+# Synthetic CGEvent drags do not move app windows (verified for Safari;
+# Mail is the same class), so the drag is composed synthetically: real
+# button-down + programmatic stepwise moves (the verified recipe that
+# arms follow).
+M0=("${(@s:,:)$(mail_frame)}")
+for i in 1 2 3 4 5 6 7 8; do
+    set_mail_position $(( M0[1] + 30 * i )) "$M0[2]"
+    sleep 0.12
+done
+wait_for_log 'motion -> true (follow arm)' 5 'follow arm during moves' \
+    || fail "S6: follow did not arm on stepwise moves (got '$(rail_position)')"
+assert_hidden_within 3
+# Stillness with the button STILL held: no re-show, no rest exit —
+# show_at_rest gates the re-show on release.
+sleep 0.7
+overlay_is_hidden || fail "S6: overlay re-showed while button held (release gating broken)"
+if print -r -- "$(log_new)" | grep -qF 'follow rest exit'; then
+    fail "S6: follow rest exit fired while button held"
+fi
+events --up "$DX" "$DY"
+wait_for_log 'motion -> false (follow rest exit)' 5 'release-gated re-show' \
+    || fail "S6: no follow rest exit after release"
+assert_visible_within 5
+assert_eq "$(mail_window_count)" "$MAIL_WINS_BASELINE" \
+    "S6 window count stable (drag down/up click was not inert)"
+settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
+heartbeat
+
+# ---- S7: minimize onset / Dock restore -------------------------------------
+
+step "S7: minimize onset hides; Dock restore re-shows"
+log_mark
+activate_mail
+sleep 0.6
+ax -e 'tell application "System Events" to keystroke "m" using {command down}'
+wait_for_log 'motion -> true (minimize departure)' 5 'minimize onset' \
+    || fail "S7: no minimize departure transition (guard missed genie onset?)"
+assert_hidden_within 3
+sleep 1.2   # genie settles; detection drops (minimized = not detected)
+dock_click_mail
+wait_for_log 'shown (mail frontmost, rail anchored)' 5 'restore show' \
+    || fail "S7: rail did not re-show after Dock restore"
+assert_visible_within 5
+assert_eq "$(mail_window_count)" "$MAIL_WINS_BASELINE" \
+    "S7 window count stable"
+heartbeat
+
+# ---- S8: fullscreen toggle + all_spaces membership -------------------------
+
+step "S8: fullscreen drives all_spaces membership + geometry hide"
+log_mark
+set_mail_fullscreen true
+wait_for_log 'all_spaces=true window=overlay' 5 'all_spaces on' \
+    || fail "S8: no all_spaces=true log after entering fullscreen"
+sleep 1.5   # fullscreen transition settles; display fill = no side room
+assert_hidden_within 3
+set_mail_fullscreen false
+wait_for_log 'all_spaces=false window=overlay' 5 'all_spaces off' \
+    || fail "S8: no all_spaces=false log after exiting fullscreen"
+wait_for_rail_at "$PRED_A" 5 \
+    || fail "S8: rail did not re-anchor after fullscreen exit (got '$(rail_position)')"
+assert_visible_within 5
+heartbeat
 
 note "all scenarios passed"
 exit 0
