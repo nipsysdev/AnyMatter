@@ -29,7 +29,7 @@ use super::{
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Watchdog cadence: a PURE safety net under the push-based window
-/// observer (story #29) — it only needs to catch what push events miss
+/// observer — it only needs to catch what push events miss
 /// (a minimized-window app whose lookups persistently fail, a dead pid,
 /// a notification the AX server dropped) and to re-assert state, so
 /// 750ms bounds worst-case staleness at near-zero cost while the
@@ -78,10 +78,10 @@ pub(super) enum FrameOutcome {
     Skipped,
 }
 
-/// Frame-only fast path for follow mode (story #29): apply a freshly
-/// polled frame to the CURRENT detection without re-classifying or
-/// re-picking the window — one attribute read per tick instead of the
-/// full pipeline. Valid only while the detection is still the one the
+/// Frame-only fast path for follow mode: apply a freshly polled frame
+/// to the CURRENT detection without re-classifying or re-picking the
+/// window — one attribute read per tick instead of the full pipeline.
+/// Valid only while the detection is still the one the
 /// follow loop armed against (same pid, still detected, gen not
 /// superseded); the gen guard keeps a follow poll that raced an app
 /// switch from resurrecting the old detection (verbatim-gens discipline
@@ -282,7 +282,7 @@ pub(super) fn evaluate(
     if matches!(outcome, ApplyOutcome::DemotedTrust) {
         spawn_trust_poller(app.clone());
     }
-    // Push-observer steering (story #29): fold this evaluation's outcome
+    // Push-observer steering: fold this evaluation's outcome
     // into the window-observer attach state — AFTER the state lock, so
     // observer bookkeeping never extends the detector's critical section.
     window_observer::handle_eval_outcome(
@@ -297,8 +297,8 @@ pub(super) fn evaluate(
 }
 
 /// Watchdog poller: a pure safety net under the push-based window
-/// observer (story #29) — re-evaluate the frontmost app when it is an
-/// email-client candidate (Mail/Outlook/browser) so minimized windows,
+/// observer — re-evaluate the frontmost app when it is an email-client
+/// candidate (Mail/Outlook/browser) so minimized windows,
 /// dead pids, and any push event the AX server dropped still surface
 /// within 750ms. Non-candidates idle at zero cost — nothing to detect
 /// while e.g. Finder is frontmost. Runs for app lifetime alongside the
@@ -429,8 +429,8 @@ fn watch(app: AppHandle) {
 
     spawn_watchdog(app.clone());
 
-    // Push tracking (story #29): AXObserver notifications on the detected
-    // app's window feed the same evaluation pipeline; the watchdog spawned
+    // Push tracking: AXObserver notifications on the detected app's
+    // window feed the same evaluation pipeline; the watchdog spawned
     // above becomes its safety net. Idempotent.
     window_observer::start(&app);
 

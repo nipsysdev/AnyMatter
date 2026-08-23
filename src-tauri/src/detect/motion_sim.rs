@@ -1,17 +1,16 @@
-//! MotionSim — deterministic ownership interleaving simulator (story
-//! #36 item 2). Test-only (declared `#[cfg(test)]` in detect/mod.rs).
+//! MotionSim — deterministic ownership interleaving simulator.
+//! Test-only (declared `#[cfg(test)]` in detect/mod.rs).
 //!
 //! Models the three motion writers — press_watch (via the real
 //! `press_step`), follow, and the minimize guard — all mutating
 //! (motion, owner) exclusively through the real `motion_transition`,
 //! under a fake clock that fires the 30s caps and a script of
-//! environment/writer events including the dropped-exit fault that
-//! wedged the rail on 2026-08-21.
+//! environment/writer events including the dropped-exit fault.
 //!
 //! Invariants after every event, and termination (button up, follow
 //! gone, caps elapsed ⇒ motion reaches false) at every script end:
 //! static table tests prove each writer's step in isolation; this
-//! module proves the interleavings — the sequences green tests missed.
+//! module proves the interleavings.
 
 use super::window_observer::{press_step, PressAction};
 use super::{motion_transition, MotionOwner};
@@ -40,8 +39,8 @@ enum Ev {
     FollowPark,
     /// Follow exited cleanly (rest/skipped/focus/frame-err/minimized).
     FollowExit,
-    /// FAULT: follow's episode ended WITHOUT clearing motion — the
-    /// 2026-08-21 wedge (lost exit, dead thread, dropped path).
+    /// FAULT: follow's episode ended WITHOUT clearing motion (lost
+    /// exit, dead thread, dropped path).
     FollowExitDropped,
     /// Minimize guard: sustained CG-bounds departure → hide.
     GuardDepart,
@@ -178,7 +177,7 @@ impl Sim {
         self.check_invariants();
     }
 
-    /// TERMINATION (the story's formal wedge check): with the button
+    /// TERMINATION (the formal wedge check): with the button
     /// up, follow gone, and the caps elapsed, press polls must drive
     /// motion to false. Guard episodes normalize first — the guard's
     /// rest-clear is a bounds-rest POLL, not a notification, so it
@@ -212,9 +211,9 @@ impl Sim {
 
 #[test]
 fn sim_dropped_follow_exit_is_scavenged() {
-    // The 2026-08-21 wedge, formalized: follow armed, its exit DROPPED
-    // — motion stays armed with a dead owner until a press poll
-    // scavenges it.
+    // The dropped-exit wedge, formalized: follow armed, its exit
+    // DROPPED — motion stays armed with a dead owner until a press
+    // poll scavenges it.
     let mut s = Sim::new();
     s.ev(Ev::ButtonDown);
     s.ev(Ev::FollowArm);
@@ -286,9 +285,9 @@ fn sim_follow_cap_force_depends_on_armed() {
         "armed follow's cap force-clears even a Press owner"
     );
     s.assert_quiesces();
-    // Press owns, follow UNARMED (parked: no confirmed frame change —
-    // the prod comment's "a Press episode survives" case): the cap is
-    // owner-checked and declines.
+    // Press owns, follow UNARMED (parked: no confirmed frame change):
+    // the cap is owner-checked and declines — a Press episode
+    // survives.
     let mut s = Sim::new();
     s.ev(Ev::ButtonDown);
     s.ev(Ev::PressPoll { in_band: true });
@@ -349,7 +348,7 @@ fn sim_button_hold_over_follow_exit_waits_for_release() {
     s.assert_quiesces();
 }
 
-// ---- deterministic enumeration (randomized seeds: Tier-2 proptest batch) ----
+// ---- deterministic enumeration ----
 
 #[test]
 fn sim_enumerated_sequences_hold_invariants_and_quiesce() {

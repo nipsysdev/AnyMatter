@@ -28,7 +28,7 @@ impl ClientKind {
 }
 
 /// macOS browsers whose window title reflects the active tab's page title
-/// (Chromium family inherits this; Firefox/Safari verified, DDG/Orion
+/// (Chromium family inherits this; Firefox/Safari confirmed, DDG/Orion
 /// WebKit-assumed). All are candidates for the Gmail title heuristic.
 const BROWSER_BUNDLE_IDS: &[&str] = &[
     "com.apple.Safari",
@@ -45,13 +45,11 @@ const BROWSER_BUNDLE_IDS: &[&str] = &[
     "com.kagi.kagimacOS", // Orion
 ];
 
-/// Third-party native mail clients (verified active 2026-08-18 via
-/// appcatalog.cloud + Apple's iTunes lookup; source table in the
-/// macos-ax-window-detection skill). Spark ships TWO ids (direct download +
-/// Mac App Store variant); Airmail never churned — v26.x still uses the
-/// original id; Outlook's "New Outlook" is a toggle inside the same bundle.
-/// Excluded as discontinued/stale: Newton, Postbox, Edison (desktop), Mail
-/// Pilot, Unibox, Airmail-for-Business.
+/// Third-party native mail clients. Spark ships TWO ids (direct
+/// download + Mac App Store variant); Airmail never churned — v26.x
+/// still uses the original id; Outlook's "New Outlook" is a toggle
+/// inside the same bundle. Excluded as discontinued/stale: Newton,
+/// Postbox, Edison (desktop), Mail Pilot, Unibox, Airmail-for-Business.
 const MAIL_CLIENT_BUNDLE_IDS: &[&str] = &[
     "com.emclient.mail.client",
     "com.freron.MailMate",
@@ -147,8 +145,8 @@ mod tests {
             "Gmail - user@gmail.com",
             "(3) Gmail",
             "Promotions (2) - user@gmail.com - Gmail",
-            // Logged-out landing page contains "Gmail" — accepted for now
-            // behavior (known false positive).
+            // Logged-out landing page contains "Gmail" — a known,
+            // accepted false positive.
             "Gmail - Email from Google",
             // Second disjunct: Inbox + local-part without the word Gmail.
             "Inbox (3) - user@corp.example.com",

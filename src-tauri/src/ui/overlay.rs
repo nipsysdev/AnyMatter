@@ -1,6 +1,6 @@
 //! Overlay window driver: a slim 48×240 rail floating beside the
-//! detected mail client's window (story #34), presenting inbox
-//! intelligence without replacing the app underneath.
+//! detected mail client's window, presenting inbox intelligence
+//! without replacing the app underneath.
 //!
 //! Visibility is level-triggered: the tray checkbox is an enable gate
 //! (`overlay.enabled`), and `reconcile_visibility` shows the window
@@ -14,8 +14,8 @@
 //! AnyMatter never activates. A click takes window key status from the
 //! mail client — accepted trade for normal focus semantics in the
 //! webview. Text input stays out of this window entirely (high levels
-//! layer the system IME behind us); it gets normal-level panels in a
-//! later story.
+//! layer the system IME behind us); text surfaces live in the
+//! normal-level reply panel instead.
 //!
 //! Window ops run on the main thread only, in logical points.
 //! Accepted edge: dismissing the popover calls `app.hide()` and hides
@@ -101,17 +101,15 @@ pub(crate) struct OverlayInner {
     pub(crate) drag: Option<RailDrag>,
     /// Drag generation — bumped by the double-click reset so an
     /// in-flight drag_tick holding a copied RailDrag cannot write its
-    /// stale slide back after the reset (16ms poll race, review
-    /// finding 2026-08-23).
+    /// stale slide back after the reset (16ms poll race).
     pub(crate) drag_gen: u64,
 }
 
-/// One armed grip drag: AXIS-LOCKED and clamped (2026-08-23 feedback).
-/// Vertical rail: moves vertically only, bounded by the mail window's
-/// top/bottom. Docked rail: moves horizontally only, bounded by the
-/// display edges. Driven by press_watch's cursor poll (16ms), NOT the
-/// system drag loop — which cannot be constrained and swallows DOM
-/// clicks.
+/// One armed grip drag: AXIS-LOCKED and clamped. Vertical rail: moves
+/// vertically only, bounded by the mail window's top/bottom. Docked
+/// rail: moves horizontally only, bounded by the display edges. Driven
+/// by press_watch's cursor poll (16ms), NOT the system drag loop —
+/// which cannot be constrained and swallows DOM clicks.
 #[derive(Clone, Copy)]
 pub(crate) struct RailDrag {
     /// Generation at arm time — invalidated by a reset (see drag_gen).
@@ -135,9 +133,9 @@ fn shown(enabled: bool, detected: bool) -> bool {
     enabled && detected
 }
 
-/// Pure visibility gate from live detect status (story #29 motion,
-/// story #31 space_hidden): the overlay shows only while a mail client
-/// is detected, its window is at rest, and its space is the active one.
+/// Pure visibility gate from live detect status: the overlay shows only
+/// while a mail client is detected, its window is at rest, and its
+/// space is the active one.
 fn gate(detected: bool, motion_active: bool, space_hidden: bool) -> bool {
     detected && !motion_active && !space_hidden
 }
@@ -150,10 +148,10 @@ pub(crate) struct OverlayState {
 // ---- tauri-facing drivers ----
 
 pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
-    // Rail shape (story #34): assert the exact logical size at creation.
-    // tauri.conf.json carries the same logical 48×240, but an explicit
-    // set_size pins it even if a config-derived size could ever land
-    // physical on a scaled display.
+    // Assert the exact logical rail size at creation: tauri.conf.json
+    // carries the same logical 48×240, but an explicit set_size pins it
+    // even if a config-derived size could ever land physical on a
+    // scaled display.
     if let Err(e) = window.set_size(tauri::LogicalSize::new(RAIL_WIDTH, RAIL_HEIGHT)) {
         eprintln!("[anymatter:overlay] set_size failed: {e:?}");
     }
@@ -267,7 +265,7 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     }
 }
 
-// ---- faded show/hide (story #29 polish) ----
+// ---- faded show/hide ----
 
 /// Fade duration target. "Quick": long enough to read as intentional
 /// softness, short enough to never lag a re-show after a fast
@@ -572,7 +570,7 @@ fn position_overlay(
     let win = app.get_webview_window("overlay")?;
     // An armed grip drag owns positioning: a reconcile landing mid-drag
     // would fight drag_tick's per-tick set_position with frozen-vs-new
-    // geometry (review race finding). Keep the last placement.
+    // geometry. Keep the last placement.
     if let Some(state) = app.try_state::<OverlayState>() {
         if let Ok(inner) = state.inner.lock() {
             if inner.drag.is_some() {
@@ -608,11 +606,11 @@ fn position_overlay(
                 (true, dx, dy)
             }
         };
-    // USER-SLID override (relative, 2026-08-23 fix): re-derive the
-    // placement from the CURRENT frame so the rail stays glued to the
-    // window/display through moves and resizes. A mode transition
-    // (slide axis vs where the rail now belongs) drops the slide and
-    // falls through to auto.
+    // USER-SLID override (relative): re-derive the placement from the
+    // CURRENT frame so the rail stays glued to the window/display
+    // through moves and resizes. A mode transition (slide axis vs
+    // where the rail now belongs) drops the slide and falls through to
+    // auto.
     let (docked, x, y) = {
         let slid = app
             .try_state::<OverlayState>()
@@ -679,7 +677,7 @@ fn position_overlay(
 /// slide is active (press exclusion + panel follow). Arming lives in
 /// the grip command — a Moved-based arm (move + button held)
 /// false-positives on our own reconcile positioning during held-button
-/// scenarios (S6 composes a real button-down with programmatic mail
+/// scenarios (a real button-down composed with programmatic mail
 /// moves).
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "overlay" {
@@ -712,9 +710,9 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
 /// Double-click window for the grip reset gesture.
 pub(crate) const DBLCLICK_MS: u64 = 400;
 
-/// Pure grip-gesture decision (review extraction): given the time
-/// since the last grip press, is this press a new drag arm or the
-/// second half of a double-click (reset)?
+/// Pure grip-gesture decision: given the time since the last grip
+/// press, is this press a new drag arm or the second half of a
+/// double-click (reset)?
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum GripAction {
     Arm,
@@ -728,8 +726,8 @@ fn grip_gap_to_action(gap: Option<std::time::Duration>) -> GripAction {
     }
 }
 
-/// Pure slide-override decision (review extraction): does a stored
-/// user slide apply to the mode the rail is in now?
+/// Pure slide-override decision: does a stored user slide apply to the
+/// mode the rail is in now?
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SlideUse {
     /// Side rail, vertical slide: keep (y re-derived from the frame).
@@ -751,8 +749,7 @@ fn slide_applies(slid: Option<Slide>, docked: bool) -> SlideUse {
 
 /// Tell the webview a grip interaction just ended. The non-key panel
 /// never sees the mouseup or a failed arm — without this the
-/// .dragging fill sticks (review finding 2026-08-23). Idempotent
-/// frontend-side.
+/// .dragging fill sticks. Idempotent frontend-side.
 fn emit_drag_end(app: &tauri::AppHandle) {
     use tauri::Emitter;
     let _ = app.emit_to("overlay", "overlay://drag-end", ());
@@ -911,7 +908,7 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
     let scale = win.scale_factor().unwrap_or(1.0);
     // Size divergence (a mid-drag mode flip by the reconcile resizing
     // the window) invalidates the frozen bounds: drop the drag rather
-    // than fight per-tick (review finding).
+    // than fight per-tick.
     let size_ok = win.inner_size().is_ok_and(|s| {
         (s.width as f64 / scale - drag.w).abs() <= 0.5
             && (s.height as f64 / scale - drag.h).abs() <= 0.5
@@ -939,7 +936,7 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
         if let Ok(mut inner) = state.inner.lock() {
             // Generation check: a double-click reset may have cleared
             // the slide between our read and this write — never
-            // resurrect a stale slide (review race finding).
+            // resurrect a stale slide.
             if inner.drag_gen != drag.gen {
                 inner.drag = None;
                 return true;
@@ -947,7 +944,7 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
             inner.rail_frame = Some((tx, ty, drag.w, drag.h));
             // Always refresh the stored offset on an applied move — a
             // PREVIOUS drag's slide may already be stored (an is_none
-            // guard would keep the stale offset; verified live).
+            // guard would keep the stale offset).
             let slid_before = inner.user_slide.is_some();
             inner.user_slide = Some(Slide {
                 horizontal: drag.horizontal,
@@ -1066,7 +1063,7 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
         Err(_) => return,
     };
 
-    // Persist outside the state lock (disk IO must not block folds).
+    // Persist outside the state lock — disk IO must not hold it.
     save_enabled(&state.data_dir, enabled);
 
     reconcile_visibility(app);
@@ -1143,9 +1140,8 @@ mod tests {
 
     #[test]
     fn fade_step_sweep_monotone_and_lands_exact() {
-        // Deterministic sweep (story #36 item 3; randomized seeds join
-        // the Tier-2 proptest batch): every step stays monotone between
-        // the endpoints, i=0 is exactly `from`, i=n lands on `to` (f64
+        // Deterministic sweep: every step stays monotone between the
+        // endpoints, i=0 is exactly `from`, i=n lands on `to` (f64
         // lerp accumulates, so landing gets a tight tolerance), and
         // degenerate n=0 always yields the target.
         for from in [-0.2, 0.0, 0.3, 1.0, 1.7] {
@@ -1179,7 +1175,7 @@ mod tests {
         }
     }
 
-    // ---- visibility gate (story #29 motion, story #31 space_hidden) ----
+    // ---- visibility gate ----
 
     // ---- vis_action (reconcile decision incl. mid-hide reversal) ----
 
@@ -1205,9 +1201,9 @@ mod tests {
 
     #[test]
     fn vis_action_reverses_a_mid_hide_fade() {
-        // THE MENU-DISMISS STRAND (live 2026-08-22): gate re-opened by
-        // a fast release while the 120ms fade-out still had the window
-        // is_visible — (true, true) must SHOW (reverse), not no-op.
+        // Gate re-opened by a fast release while the 120ms fade-out
+        // still had the window is_visible — (true, true) must SHOW
+        // (reverse), not no-op.
         assert_eq!(vis_action(true, true, true), VisAction::Show);
     }
 
@@ -1253,11 +1249,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ---- margin file ----
-
-    // ---- titlebar band file (story #36 item 5) ----
-
-    // ---- rail geometry (story #34) ----
+    // ---- rail geometry ----
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> detect::Frame {
         detect::Frame {
@@ -1502,8 +1494,7 @@ mod tests {
         let f = frame(100.0, 120.0, 1000.0, 869.0);
         assert_eq!(slide_y(&f, 300.0, 240.0), 420.0);
         // Window RESIZED shorter (span 120..280): the same offset
-        // re-clamps into the new span — never left floating outside
-        // (the 2026-08-23 staleness bug).
+        // re-clamps into the new span — never left floating outside.
         let short = frame(100.0, 120.0, 1000.0, 400.0);
         assert_eq!(slide_y(&short, 300.0, 240.0), 280.0);
         // Window MOVED: the slid position follows the new top.
@@ -1686,10 +1677,10 @@ mod tests {
 
     #[test]
     fn rail_never_overlaps_window_and_stays_within_display() {
-        // Invariant form of the acceptance criteria: whenever a rail is
-        // placed, it sits fully beside the window (≥ margin gap on one
-        // side) AND fully inside the containing display — across both
-        // displays of a two-screen layout, including negative origins.
+        // Invariant: whenever a rail is placed, it sits fully beside the
+        // window (≥ margin gap on one side) AND fully inside the
+        // containing display — across both displays of a two-screen
+        // layout, including negative origins.
         let displays = [
             display(0.0, 0.0, 1920.0, 1080.0),
             display(-1000.0, 0.0, 1000.0, 1080.0),
@@ -1766,7 +1757,7 @@ mod tests {
         );
     }
 
-    // ---- DetectFeed DTO (slimmed in story #34) ----
+    // ---- DetectFeed DTO ----
 
     #[test]
     fn feed_parses_target_fullscreen_and_ignores_the_rest() {

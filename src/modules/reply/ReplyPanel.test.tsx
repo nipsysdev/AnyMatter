@@ -2,10 +2,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ReplyPanel from "./ReplyPanel";
 
-// Story #37, toggles-only dismissal (2026-08-23): the panel is a pure
-// component — no commands, no window API, no ESC handler. Close is the
-// rail slot re-click (Rust-owned); this surface only takes focus and
-// holds text.
+// The panel is a pure component — no commands, no window API, no ESC
+// handler. Close is the rail slot re-click (Rust-owned); this surface
+// only takes focus and holds text.
 afterEach(() => {
   cleanup();
 });
@@ -37,7 +36,6 @@ describe("ReplyPanel", () => {
   it("ESC does nothing (toggles-only)", () => {
     render(<ReplyPanel />);
     fireEvent.keyDown(window, { key: "Escape" });
-    // Still here — nothing listens.
     expect(screen.getByLabelText("Quick reply")).toBeDefined();
   });
 });

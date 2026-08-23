@@ -70,8 +70,8 @@ pub(super) fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
     let pid: i32 = lines.next()?.trim().parse().ok()?;
     let port: u16 = lines.next()?.trim().parse().ok()?;
     let model = lines.next()?.trim().to_string();
-    // A legacy 4-line pidfile (pre-SwiftLM format) is invalid: remove it and
-    // spawn fresh rather than adopting it.
+    // A 4-line pidfile does not match the three-line format: remove it
+    // and spawn fresh rather than adopting it.
     if lines.next().is_some() {
         let _ = fs::remove_file(pidfile);
         return None;
