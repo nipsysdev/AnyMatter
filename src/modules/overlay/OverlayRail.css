@@ -30,6 +30,16 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* Docked-out mode (story #37): the window resizes to a wide, short
+   strip (184×52) and the layout flips horizontal. Aspect ratio is the
+   orientation signal — no IPC needed. */
+@media (min-aspect-ratio: 1/1) {
+  .rail {
+    flex-direction: row;
+    padding: 8px 10px;
+  }
+}
+
 /* Slots styled as macOS toolbar icon buttons: quiet at rest (the
    frosted material IS the panel), subtle fill on hover, darker fill
    while pressed, accent-tinted fill when selected (aria-pressed).

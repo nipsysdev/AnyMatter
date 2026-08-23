@@ -376,6 +376,13 @@ fn handle_activation(app: &AppHandle, note: NonNull<NSNotification>) {
     let Some(run) = app_obj.downcast_ref::<NSRunningApplication>() else {
         return;
     };
+    // A real activation of ANOTHER app parks the docked reply panel
+    // (see ui::reply::park_if_docked). This callback is
+    // activation-only — the watchdog poll never runs it, so steady
+    // state can't park an open panel.
+    if run.processIdentifier() as u32 != std::process::id() {
+        crate::ui::reply::park_if_docked(app);
+    }
     spawn_eval(app, run);
 }
 

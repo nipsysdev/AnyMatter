@@ -51,6 +51,29 @@ const TITLEBAR_FILE: &str = "overlay.titlebar";
 const RAIL_WIDTH: f64 = 48.0;
 const RAIL_HEIGHT: f64 = 240.0;
 
+/// Docked-out (mini-rail) size: the four 32pt slots laid out
+/// horizontally (4×32 + 3×12 gap + 2×10 pad × swapped axes).
+pub(crate) const DOCKED_WIDTH: f64 = 184.0;
+pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
+
+/// Docked-out anchor offsets: top-right of the containing display,
+/// below the menu bar. 30pt clears the bar on standard setups AND
+/// matches the clamp macOS enforces on taller bars (setting 28 reads
+/// back 30 there — anchor at the clamp for deterministic geometry).
+const DOCK_TOP_GAP: f64 = 30.0;
+const DOCK_SIDE_GAP: f64 = 8.0;
+
+/// Pure docked-out anchor: top-right under the menu bar, in the tray
+/// icon's neighborhood — the HUD's "always there" home when no side
+/// has room. The rail is high-level + CanJoinAllSpaces, so it floats
+/// fine over a maximized/fullscreen mail window.
+pub(crate) fn docked_anchor(display: &DisplayBounds) -> (f64, f64) {
+    (
+        display.right() - DOCKED_WIDTH - DOCK_SIDE_GAP,
+        display.y + DOCK_TOP_GAP,
+    )
+}
+
 /// Default gap between the mail window's edge and the rail, in points.
 const DEFAULT_MARGIN: f64 = 12.0;
 
@@ -110,6 +133,16 @@ pub(crate) struct OverlayInner {
     pub(crate) enabled: bool,
     /// Last applied canJoinAllSpaces state (change-only dispatch).
     pub(crate) all_spaces: bool,
+    /// Docked-out mode: no side room (for the rail alone or the pair),
+    /// so the rail is a horizontal mini-rail under the menu bar.
+    /// Read by the reply panel for its park semantics.
+    pub(crate) docked: bool,
+    /// The docked rail's on-screen rect (logical x,y,w,h). The press
+    /// watcher excludes clicks landing here: the mini-rail floats OVER
+    /// the mail window's title band, and a rail click must not arm the
+    /// press-hide (that would flicker the rail and park the panel on
+    /// every docked toggle).
+    pub(crate) docked_frame: Option<(f64, f64, f64, f64)>,
 }
 
 /// Visibility intent, derived from the two live inputs.
@@ -566,18 +599,18 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
         // must fit rail+panel as a unit (see rail_anchor).
         let pair_extra = super::reply::pair_extra(&cb_app);
         // Re-anchor on every frame-bearing event, ordered before the
-        // show below so the window can't flash at a stale spot. No
-        // side room → `anchored` false → also gates visibility.
-        let anchored = status
+        // show below so the window can't flash at a stale spot. Always
+        // places: side anchor or docked-out — `None` (no geometry at
+        // all) gates visibility.
+        let docked = status
             .as_ref()
             .and_then(|s| s.frame.as_ref())
-            .map(|frame| position_overlay(&cb_app, frame, margin, pair_extra))
-            .unwrap_or(false);
+            .and_then(|frame| position_overlay(&cb_app, frame, margin, pair_extra));
         // Visibility gate (see `gate`): detected, at rest, space
-        // active — plus the side-room rule above.
+        // active — plus placement existing above.
         let detected = status
             .as_ref()
-            .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && anchored)
+            .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && docked.is_some())
             .unwrap_or(false);
         // A mid-fade-out window is "dying", not "shown" (see
         // vis_action).
@@ -591,16 +624,13 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
             fade_out_in_flight,
         ) {
             VisAction::Show => show_overlay(&cb_app, "mail frontmost, rail anchored"),
-            VisAction::Hide => hide_overlay(
-                &cb_app,
-                "disabled, no mail frontmost, moving, or no side room",
-            ),
+            VisAction::Hide => hide_overlay(&cb_app, "disabled, no mail frontmost, or moving"),
             VisAction::None => {}
         }
-        // Attachment sync: the reply panel is visible iff its toggle is
-        // on AND the rail is up — it follows re-anchors and hides with
-        // the rail, never floats orphaned (story #37 feedback).
-        super::reply::sync_with_rail(&cb_app, shown(enabled, detected));
+        // Attachment sync: the reply panel follows the rail (pair
+        // model). Docked mode changes the panel's rules: position below
+        // the mini-rail, park on focus loss (never sink behind mail).
+        super::reply::sync_with_rail(&cb_app, shown(enabled, detected), docked == Some(true));
     });
 }
 
@@ -627,29 +657,69 @@ pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
         .unwrap_or_default()
 }
 
-/// Move the rail to its anchor beside `frame`; `false` = no side room
-/// (caller hides). Main thread only; logical points, no conversion.
-/// Does not show the window — that's visibility's job.
+/// Place the rail: side anchor when it fits (pair-aware, see
+/// rail_anchor), else DOCKED-OUT — the horizontal mini-rail under the
+/// menu bar (no side room for the rail means no side room at all; the
+/// HUD stays present instead of hiding). Returns Some(docked) when
+/// placed, None when no geometry exists (no window/display). Main
+/// thread only; logical points. Does not show the window — that's
+/// visibility's job.
 fn position_overlay(
     app: &tauri::AppHandle,
     frame: &detect::Frame,
     margin: f64,
     pair_extra: f64,
-) -> bool {
-    let Some(win) = app.get_webview_window("overlay") else {
-        return false;
-    };
-    let display = containing_display(frame, &display_bounds(app));
-    match display.and_then(|d| rail_anchor(frame, &d, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra))
-    {
-        Some((x, y)) => {
-            if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
-                eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+) -> Option<bool> {
+    let win = app.get_webview_window("overlay")?;
+    let display = containing_display(frame, &display_bounds(app))?;
+    let (docked, x, y) =
+        match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
+            Some((sx, sy)) => (false, sx, sy),
+            None => {
+                let (dx, dy) = docked_anchor(&display);
+                (true, dx, dy)
             }
-            true
+        };
+    // Resize only on mode change (per-event set_size would reflow the
+    // webview constantly); side 48×240 ⇄ docked 184×52.
+    let (want_w, want_h) = if docked {
+        (DOCKED_WIDTH, DOCKED_HEIGHT)
+    } else {
+        (RAIL_WIDTH, RAIL_HEIGHT)
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    if let Ok(cur) = win.inner_size() {
+        let (cw, ch) = (cur.width as f64 / scale, cur.height as f64 / scale);
+        if (cw - want_w).abs() > 0.5 || (ch - want_h).abs() > 0.5 {
+            let _ = win.set_size(tauri::LogicalSize::new(want_w, want_h));
         }
-        None => false,
     }
+    if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+        eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+    }
+    // Change-only docked bookkeeping (this runs per detect event):
+    // the reply panel reads the flag for its park semantics, and the
+    // transition log stays quiet in steady state. The frame feeds the
+    // press watcher's docked-rail exclusion.
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            let frame = if docked {
+                Some((x, y, want_w, want_h))
+            } else {
+                None
+            };
+            if inner.docked != docked || inner.docked_frame != frame {
+                inner.docked = docked;
+                inner.docked_frame = frame;
+                if docked {
+                    eprintln!("[anymatter:overlay] docked out — no side room");
+                } else {
+                    eprintln!("[anymatter:overlay] docked in — side room returned");
+                }
+            }
+        }
+    }
+    Some(docked)
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread
@@ -1111,6 +1181,17 @@ mod tests {
         let d = display(0.0, 0.0, 1920.0, 1080.0);
         assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_some());
         assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 348.0).is_none());
+    }
+
+    #[test]
+    fn docked_anchor_sits_top_right_below_the_menu_bar() {
+        // Main display: top-right corner, 8pt in from the edge, 28pt
+        // down (clearing the ~24pt menu bar). Offset display keeps the
+        // same relative position.
+        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 8.0, 30.0));
+        let (x, y) = docked_anchor(&display(100.0, 50.0, 1280.0, 800.0));
+        assert_eq!((x, y), (100.0 + 1280.0 - DOCKED_WIDTH - 8.0, 50.0 + 30.0));
     }
 
     #[test]

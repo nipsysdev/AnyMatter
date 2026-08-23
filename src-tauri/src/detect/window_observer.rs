@@ -698,6 +698,12 @@ fn mouse_position() -> (f64, f64) {
     (p.x, p.y)
 }
 
+/// Pure: is the point inside the docked rail's rect (half-open)?
+/// None (side mode / not docked) excludes nothing.
+fn point_in_docked_rail(px: f64, py: f64, rail: Option<(f64, f64, f64, f64)>) -> bool {
+    rail.is_some_and(|(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
+}
+
 /// Pure hit test: a press counts when the cursor is inside the
 /// window's top band (`band` points — see `overlay.titlebar`, default
 /// `ui::overlay::DEFAULT_TITLE_BAND`). Half-open ranges so adjacent
@@ -833,9 +839,17 @@ fn press_watch(app: AppHandle, band: f64) {
             (g.detected, g.motion, g.space_hidden, g.frame.clone())
         };
         let button_down = left_mouse_down();
+        let (mx, my) = mouse_position();
+        // Clicks on the DOCKED rail must not arm the press-hide: the
+        // mini-rail floats over the mail title band, so the raw band
+        // hit test would flicker the rail on every docked toggle.
+        let docked_rail = app
+            .try_state::<crate::ui::overlay::OverlayState>()
+            .and_then(|s| s.inner.lock().ok().and_then(|i| i.docked_frame));
         let cursor_in_band = frame
             .as_ref()
-            .is_some_and(|f| title_bar_pressed(f, mouse_position(), button_down, band));
+            .is_some_and(|f| title_bar_pressed(f, (mx, my), button_down, band))
+            && !point_in_docked_rail(mx, my, docked_rail);
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
@@ -1491,6 +1505,19 @@ mod tests {
         let f = win_frame();
         // Cursor hovering the title bar with no button: no hide.
         assert!(!title_bar_pressed(&f, (500.0, 210.0), false, 28.0));
+    }
+
+    #[test]
+    fn docked_rail_rect_excludes_only_its_own_area() {
+        // Mini-rail docked at (1728, 30) 184×52: inside → excluded
+        // (half-open edges), outside (mail's actual title bar) → not.
+        let r = Some((1728.0, 30.0, 184.0, 52.0));
+        assert!(point_in_docked_rail(1728.0, 30.0, r));
+        assert!(point_in_docked_rail(1911.99, 81.99, r));
+        assert!(!point_in_docked_rail(1912.0, 50.0, r));
+        assert!(!point_in_docked_rail(1700.0, 50.0, r));
+        // Side mode: nothing excluded.
+        assert!(!point_in_docked_rail(1728.0, 30.0, None));
     }
 
     #[test]
