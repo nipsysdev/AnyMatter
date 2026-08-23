@@ -36,6 +36,8 @@ use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop, CFRunLoopSource
 use core_foundation::string::{CFString, CFStringRef};
 use tauri::{AppHandle, Manager};
 
+use crate::ui::geometry::point_in_rect;
+
 use super::ax;
 use super::observer::{self, FrameOutcome};
 use super::{
@@ -362,13 +364,9 @@ pub(super) fn start(app: &AppHandle) {
     thread::spawn(move || eval_worker(worker_app, eval_rx));
     thread::spawn(move || minimize_guard(guard_app));
     let press_app = app.clone();
-    // Press band from the overlay.titlebar config file (default
-    // 28pt) — read once here; it's a hand-edited knob, not live state.
-    let band = app
-        .path()
-        .app_data_dir()
-        .map(|dir| crate::ui::overlay::load_title_band(&dir))
-        .unwrap_or(crate::ui::overlay::DEFAULT_TITLE_BAND);
+    // Press band: pure code constant (was the overlay.titlebar knob —
+    // removed 2026-08-23 by user decision).
+    let band = crate::ui::geometry::TITLE_BAND;
     thread::spawn(move || press_watch(press_app, band));
     *hub().eval_tx.lock().unwrap() = Some(eval_tx);
     *cmd_slot = Some(cmd_tx);
@@ -654,6 +652,9 @@ const KCG_MOUSE_BUTTON_LEFT: u32 = 0;
 /// True while the physical left mouse button is held, via the combined
 /// session+HID event-source state (public CoreGraphics; no TCC
 /// permission, thread-safe per its header).
+/// Global left-button state (combined session) — the button-state
+/// sensor. pub(crate): overlay's Moved handler uses it to distinguish
+/// user drags (button held) from our own programmatic positioning.
 fn left_mouse_down() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -680,7 +681,7 @@ struct CGPointFfi {
 /// HIGetMousePosition "not thread safe", but a global-space query with
 /// NULL object reads only session mouse state; worst case off-main is
 /// a torn x/y read, corrected by the next poll.
-fn mouse_position() -> (f64, f64) {
+pub(crate) fn mouse_position() -> (f64, f64) {
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
         fn HIGetMousePosition(
@@ -699,9 +700,8 @@ fn mouse_position() -> (f64, f64) {
 }
 
 /// Pure hit test: a press counts when the cursor is inside the
-/// window's top band (`band` points — see `overlay.titlebar`, default
-/// `ui::overlay::DEFAULT_TITLE_BAND`). Half-open ranges so adjacent
-/// pixels never double-hit.
+/// window's top band (`band` points — see geometry::TITLE_BAND).
+/// Half-open ranges so adjacent pixels never double-hit.
 fn title_bar_pressed(
     frame: &super::Frame,
     cursor: (f64, f64),
@@ -820,6 +820,7 @@ pub(super) fn press_step(
 fn press_watch(app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
+    let mut prev_button_down = false;
     loop {
         thread::sleep(PRESS_POLL);
         let follow = hub()
@@ -833,9 +834,23 @@ fn press_watch(app: AppHandle, band: f64) {
             (g.detected, g.motion, g.space_hidden, g.frame.clone())
         };
         let button_down = left_mouse_down();
+        let (mx, my) = mouse_position();
+        // Custom grip drag first: while active it owns the cursor and
+        // the press-watcher must not arm (a rail drag crossing the
+        // mail title band would hide the rail mid-drag).
+        let drag_active = crate::ui::overlay::drag_tick(&app, mx, my, button_down);
+        // Clicks/drags on OUR rail must not arm the press-hide: the
+        // rail rect is excluded in BOTH modes (side mode never overlaps
+        // the band anyway; docked mode floats over it, and a user drag
+        // passes the cursor across it).
+        let rail_rect = app
+            .try_state::<crate::ui::overlay::OverlayState>()
+            .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame));
         let cursor_in_band = frame
             .as_ref()
-            .is_some_and(|f| title_bar_pressed(f, mouse_position(), button_down, band));
+            .is_some_and(|f| title_bar_pressed(f, (mx, my), button_down, band))
+            && !point_in_rect(mx, my, rail_rect)
+            && !drag_active;
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
@@ -873,6 +888,15 @@ fn press_watch(app: AppHandle, band: f64) {
             }
             PressAction::Nop => {}
         }
+        // Floating-panel click focus (rising edge): at floating level
+        // with the app inactive, AppKit delivers background clicks to
+        // the reply panel WITHOUT key/activation and the webview never
+        // sees the event — poll-detected here and stolen: activate +
+        // focus so the click lands where the user aimed.
+        if button_down && !prev_button_down {
+            crate::ui::reply::maybe_grab_click_focus(&app, mx, my);
+        }
+        prev_button_down = button_down;
         held = held_next;
     }
 }
@@ -1494,10 +1518,24 @@ mod tests {
     }
 
     #[test]
+    fn rail_rect_excludes_only_its_own_area() {
+        // Rail at (1728, 30) 248×52: inside → excluded (half-open
+        // edges), outside (mail's actual title bar) → not.
+        let r = Some((1728.0, 30.0, 248.0, 52.0));
+        assert!(point_in_rect(1728.0, 30.0, r));
+        assert!(point_in_rect(1975.99, 81.99, r));
+        assert!(!point_in_rect(1976.0, 50.0, r));
+        assert!(!point_in_rect(1700.0, 50.0, r));
+        // No rect: nothing excluded.
+        assert!(!point_in_rect(1728.0, 30.0, None));
+    }
+
+    #[test]
     fn title_bar_band_is_parameterized() {
-        // The overlay.titlebar knob (story #36 item 5): a taller band
-        // (e.g. covering Safari's tab strip) moves the half-open
-        // boundary with it; 0 disables the press hide entirely.
+        // The band is a code constant now (was the overlay.titlebar
+        // knob, story #36 item 5): a taller value (e.g. covering
+        // Safari's tab strip) moves the half-open boundary with it; 0
+        // disables the press hide entirely.
         let f = win_frame();
         assert!(!title_bar_pressed(&f, (500.0, 228.0), true, 28.0));
         assert!(title_bar_pressed(&f, (500.0, 228.0), true, 44.0));

@@ -12,6 +12,9 @@
 //   --fastclick X Y   down + 60ms + up in ONE invocation — the only way
 //                     a release lands inside the app's 120ms hide fade
 //                     (swift startup alone exceeds the fade window)
+//   --dblclick X Y    two full clicks in ONE invocation (60ms press,
+//                     80ms gap) — swift startup would otherwise blow
+//                     the app's 400ms double-click window
 import CoreGraphics
 import Foundation
 
@@ -20,9 +23,15 @@ func post(_ type: CGEventType, at p: CGPoint) {
         .post(tap: .cghidEventTap)
 }
 
+func click(at p: CGPoint, pressMs usec: useconds_t = 60_000) {
+    post(.leftMouseDown, at: p)
+    usleep(usec)
+    post(.leftMouseUp, at: p)
+}
+
 func usage() -> Never {
     FileHandle.standardError.write(
-        Data("usage: events.swift --displays | --location | --move X Y | --down X Y | --up X Y | --fastclick X Y\n".utf8))
+        Data("usage: events.swift --displays | --location | --move X Y | --down X Y | --up X Y | --fastclick X Y | --dblclick X Y\n".utf8))
     exit(64)
 }
 
@@ -42,7 +51,7 @@ case "--location":
     if let loc = CGEvent(source: nil)?.location {
         print("\(Int(loc.x)),\(Int(loc.y))")
     }
-case "--move", "--down", "--up", "--fastclick":
+case "--move", "--down", "--up", "--fastclick", "--dblclick":
     guard args.count >= 3, let x = Double(args[1]), let y = Double(args[2]) else { usage() }
     let p = CGPoint(x: x, y: y)
     post(.mouseMoved, at: p)
@@ -52,9 +61,11 @@ case "--move", "--down", "--up", "--fastclick":
     case "--up":
         post(.leftMouseUp, at: p)
     case "--fastclick":
-        post(.leftMouseDown, at: p)
-        usleep(60_000)
-        post(.leftMouseUp, at: p)
+        click(at: p)
+    case "--dblclick":
+        click(at: p)
+        usleep(80_000)
+        click(at: p)
     default:
         break
     }

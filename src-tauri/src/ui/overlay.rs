@@ -37,26 +37,13 @@ const DETECT_STATUS_EVENT: &str = "detect://status";
 /// Enable-gate flag file inside the app data dir.
 const ENABLED_FLAG: &str = "overlay.enabled";
 
-/// Hand-edited margin config file (points) inside the app data dir.
-/// No UI writes it yet; missing/unparseable means the default.
-const MARGIN_FILE: &str = "overlay.margin";
-
-/// Hand-edited title-bar band height (points) — the top strip of the
-/// mail window where a left press hides the rail (story #36 item 5).
-/// Consumed by detect's press watcher; same rules as the margin file.
-const TITLEBAR_FILE: &str = "overlay.titlebar";
-
-/// Rail window size in logical points — must mirror the `overlay`
-/// window entry in tauri.conf.json.
-const RAIL_WIDTH: f64 = 48.0;
-const RAIL_HEIGHT: f64 = 240.0;
-
-/// Default gap between the mail window's edge and the rail, in points.
-const DEFAULT_MARGIN: f64 = 12.0;
-
-/// Default press-band height: the macOS title bar. A taller value can
-/// cover Safari's tab strip if it proves worth it.
-pub(crate) const DEFAULT_TITLE_BAND: f64 = 28.0;
+/// Rail/panel geometry constants and pure helpers live in
+/// ui/geometry.rs — the single source shared with reply.rs and pinned
+/// against the frontend CSS by a contract test.
+use super::geometry::{
+    containing_display, docked_anchor, drag_target, rail_anchor, slide_x, slide_y, DisplayBounds,
+    Slide, DOCKED_HEIGHT, DOCKED_WIDTH, RAIL_HEIGHT, RAIL_WIDTH,
+};
 
 // ---- enable flag file (mirrors detect's consent flag) ----
 
@@ -79,28 +66,6 @@ pub(crate) fn save_enabled(dir: &Path, enabled: bool) {
         .and_then(|mut f| f.write_all(if enabled { b"1" } else { b"0" }));
 }
 
-/// Load the hand-edited margin config; every failure mode (missing,
-/// unparseable, non-finite) falls back to the default. Negatives
-/// clamp to 0.
-pub(crate) fn load_margin(dir: &Path) -> f64 {
-    std::fs::read_to_string(dir.join(MARGIN_FILE))
-        .ok()
-        .and_then(|raw| raw.trim().parse::<f64>().ok())
-        .filter(|m| m.is_finite())
-        .unwrap_or(DEFAULT_MARGIN)
-        .max(0.0)
-}
-
-/// Same contract as `load_margin`, for the press band.
-pub(crate) fn load_title_band(dir: &Path) -> f64 {
-    std::fs::read_to_string(dir.join(TITLEBAR_FILE))
-        .ok()
-        .and_then(|raw| raw.trim().parse::<f64>().ok())
-        .filter(|b| b.is_finite())
-        .unwrap_or(DEFAULT_TITLE_BAND)
-        .max(0.0)
-}
-
 // ---- visibility state ----
 
 /// The overlay's only stored state. Detection is read live by
@@ -110,6 +75,59 @@ pub(crate) struct OverlayInner {
     pub(crate) enabled: bool,
     /// Last applied canJoinAllSpaces state (change-only dispatch).
     pub(crate) all_spaces: bool,
+    /// Docked-out mode: no side room (for the rail alone or the pair),
+    /// so the rail is a horizontal mini-rail under the menu bar.
+    /// Read by the reply panel for its level choreography.
+    pub(crate) docked: bool,
+    /// The rail's current on-screen rect (logical x,y,w,h) whenever it
+    /// is placed — side OR docked. Feeds the press watcher's exclusion
+    /// (clicks/drags on the rail must not arm the mail press-hide; in
+    /// docked mode the rail floats over the mail title band, and a
+    /// user drag passes the cursor across it).
+    pub(crate) rail_frame: Option<(f64, f64, f64, f64)>,
+    /// USER-SLID mode: the grip dragged the rail along its axis. The
+    /// offset is RELATIVE (along the mail window's side / the docked
+    /// bar's display), re-derived from the CURRENT frame on every
+    /// reconcile — the rail stays glued to the window through moves
+    /// and resizes, re-clamped to the current span. Cleared by a grip
+    /// double-click; a side⇄docked mode transition also clears it
+    /// (auto re-anchor).
+    pub(crate) user_slide: Option<Slide>,
+    /// Last grip mousedown (double-click detection in Rust — the
+    /// system drag loop swallows click/dblclick DOM events, so React
+    /// can't see them).
+    pub(crate) last_grip_at: Option<std::time::Instant>,
+    /// Active custom grip drag (see RailDrag). None = no drag.
+    pub(crate) drag: Option<RailDrag>,
+    /// Drag generation — bumped by the double-click reset so an
+    /// in-flight drag_tick holding a copied RailDrag cannot write its
+    /// stale slide back after the reset (16ms poll race, review
+    /// finding 2026-08-23).
+    pub(crate) drag_gen: u64,
+}
+
+/// One armed grip drag: AXIS-LOCKED and clamped (2026-08-23 feedback).
+/// Vertical rail: moves vertically only, bounded by the mail window's
+/// top/bottom. Docked rail: moves horizontally only, bounded by the
+/// display edges. Driven by press_watch's cursor poll (16ms), NOT the
+/// system drag loop — which cannot be constrained and swallows DOM
+/// clicks.
+#[derive(Clone, Copy)]
+pub(crate) struct RailDrag {
+    /// Generation at arm time — invalidated by a reset (see drag_gen).
+    pub(crate) gen: u64,
+    /// True: moving axis is x (docked/horizontal rail); false: y.
+    pub(crate) horizontal: bool,
+    /// cursor − window-origin along the moving axis, at grab time.
+    grab_offset: f64,
+    /// Locked value for the stationary axis.
+    fixed: f64,
+    /// Inclusive clamp range for the moving axis.
+    lo: f64,
+    hi: f64,
+    /// Rail size at grab (rect bookkeeping while dragging).
+    w: f64,
+    h: f64,
 }
 
 /// Visibility intent, derived from the two live inputs.
@@ -124,87 +142,9 @@ fn gate(detected: bool, motion_active: bool, space_hidden: bool) -> bool {
     detected && !motion_active && !space_hidden
 }
 
-// ---- pure rail geometry (story #34) ----
-
-/// Logical bounds of one display: top-left origin, points — the same
-/// coordinate space as `detect::Frame` (AX top-left points == Tauri
-/// logical), so window-in-display math needs no flipping or scaling.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DisplayBounds {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) width: f64,
-    pub(crate) height: f64,
-}
-
-impl DisplayBounds {
-    fn right(&self) -> f64 {
-        self.x + self.width
-    }
-
-    fn bottom(&self) -> f64 {
-        self.y + self.height
-    }
-
-    /// Intersection area with a window frame (0.0 when disjoint).
-    fn intersection_area(&self, f: &detect::Frame) -> f64 {
-        let w = (self.right().min(f.x + f.width) - self.x.max(f.x)).max(0.0);
-        let h = (self.bottom().min(f.y + f.height) - self.y.max(f.y)).max(0.0);
-        w * h
-    }
-}
-
-/// The display with the largest intersection with `frame` (the
-/// dominant one owns the rail — never "just the primary"). `None`
-/// when disjoint from all displays: fail closed. Pure.
-pub(crate) fn containing_display(
-    frame: &detect::Frame,
-    displays: &[DisplayBounds],
-) -> Option<DisplayBounds> {
-    displays
-        .iter()
-        .copied()
-        .max_by(|a, b| {
-            a.intersection_area(frame)
-                .total_cmp(&b.intersection_area(frame))
-        })
-        .filter(|d| d.intersection_area(frame) > 0.0)
-}
-
-/// Rail top-left beside `frame` inside `display`: fully outside the
-/// window, near edge `margin` away, RIGHT preferred, LEFT fallback —
-/// `None` when neither side fits. Vertically centered on the window,
-/// clamped to the display. Pure.
-pub(crate) fn rail_anchor(
-    frame: &detect::Frame,
-    display: &DisplayBounds,
-    rail_width: f64,
-    rail_height: f64,
-    margin: f64,
-) -> Option<(f64, f64)> {
-    let room_right = display.right() - (frame.x + frame.width);
-    let room_left = frame.x - display.x;
-    let x = if room_right >= rail_width + margin {
-        frame.x + frame.width + margin
-    } else if room_left >= rail_width + margin {
-        frame.x - margin - rail_width
-    } else {
-        return None;
-    };
-    // A display shorter than the rail pins to its top edge; max(0.0)
-    // keeps the clamp range valid.
-    let y_max = display.y + (display.height - rail_height).max(0.0);
-    let y = (frame.y + frame.height / 2.0 - rail_height / 2.0).clamp(display.y, y_max);
-    Some((x, y))
-}
-
 pub(crate) struct OverlayState {
     pub(crate) inner: Mutex<OverlayInner>,
     pub(crate) data_dir: PathBuf,
-    /// Gap between the mail window's edge and the rail, in points,
-    /// loaded once at setup from `overlay.margin` (hand-edited; disk IO
-    /// stays out of the event path).
-    pub(crate) margin: f64,
 }
 
 // ---- tauri-facing drivers ----
@@ -288,7 +228,7 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
         | NSWindowCollectionBehavior::FullScreenAuxiliary;
     // The popover needs the same membership, or it can't appear over
     // a fullscreen space either.
-    for label in ["overlay", "popover"] {
+    for label in ["overlay", "popover", "reply"] {
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
@@ -536,33 +476,40 @@ fn vis_action(show_wanted: bool, visible: bool, fade_out_in_flight: bool) -> Vis
     }
 }
 
-fn reconcile_visibility(app: &tauri::AppHandle) {
+// pub(crate): reply's open/close re-run it so the rail re-anchors for
+// the pair (or back to rail-only) immediately, not on the next detect
+// event.
+pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
     let cb_app = app.clone();
     // Non-blocking enqueue: safe from the detect worker (inside the
     // emit chain) and from the main thread (menu handler).
     let _ = app.run_on_main_thread(move || {
-        let enabled_and_margin = cb_app
+        let enabled = cb_app
             .try_state::<OverlayState>()
-            .and_then(|s| s.inner.lock().ok().map(|i| (i.enabled, s.margin)));
-        let Some((enabled, margin)) = enabled_and_margin else {
+            .and_then(|s| s.inner.lock().ok().map(|i| i.enabled));
+        let Some(enabled) = enabled else {
             return;
         };
+        let margin = super::geometry::MARGIN;
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
+        // Pair-aware anchoring: with the reply panel wanted, the side
+        // must fit rail+panel as a unit (see rail_anchor).
+        let pair_extra = super::reply::pair_extra(&cb_app);
         // Re-anchor on every frame-bearing event, ordered before the
-        // show below so the window can't flash at a stale spot. No
-        // side room → `anchored` false → also gates visibility.
-        let anchored = status
+        // show below so the window can't flash at a stale spot. Always
+        // places: side anchor or docked-out — `None` (no geometry at
+        // all) gates visibility.
+        let docked = status
             .as_ref()
             .and_then(|s| s.frame.as_ref())
-            .map(|frame| position_overlay(&cb_app, frame, margin))
-            .unwrap_or(false);
+            .and_then(|frame| position_overlay(&cb_app, frame, margin, pair_extra));
         // Visibility gate (see `gate`): detected, at rest, space
-        // active — plus the side-room rule above.
+        // active — plus placement existing above.
         let detected = status
             .as_ref()
-            .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && anchored)
+            .map(|s| gate(s.detected, s.motion_active, s.space_hidden) && docked.is_some())
             .unwrap_or(false);
         // A mid-fade-out window is "dying", not "shown" (see
         // vis_action).
@@ -576,12 +523,13 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
             fade_out_in_flight,
         ) {
             VisAction::Show => show_overlay(&cb_app, "mail frontmost, rail anchored"),
-            VisAction::Hide => hide_overlay(
-                &cb_app,
-                "disabled, no mail frontmost, moving, or no side room",
-            ),
+            VisAction::Hide => hide_overlay(&cb_app, "disabled, no mail frontmost, or moving"),
             VisAction::None => {}
         }
+        // Attachment sync: the reply panel follows the rail (pair
+        // model). Docked mode changes the panel's rules: position below
+        // the mini-rail, park on focus loss (never sink behind mail).
+        super::reply::sync_with_rail(&cb_app, shown(enabled, detected), docked == Some(true));
     });
 }
 
@@ -589,7 +537,7 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
 /// the AX frame's space). MAIN THREAD ONLY: an event-loop query;
 /// blocking on it from the detect worker (inside the detect lock)
 /// could deadlock against a reconcile holding that lock.
-fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
+pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
     app.available_monitors()
         .map(|monitors| {
             monitors
@@ -608,23 +556,464 @@ fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
         .unwrap_or_default()
 }
 
-/// Move the rail to its anchor beside `frame`; `false` = no side room
-/// (caller hides). Main thread only; logical points, no conversion.
-/// Does not show the window — that's visibility's job.
-fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) -> bool {
+/// Place the rail: side anchor when it fits (pair-aware, see
+/// rail_anchor), else DOCKED-OUT — the horizontal mini-rail under the
+/// menu bar (no side room for the rail means no side room at all; the
+/// HUD stays present instead of hiding). Returns Some(docked) when
+/// placed (or already user-pinned), None when no geometry exists (no
+/// window/display). Main thread only; logical points. Does not show
+/// the window — that's visibility's job.
+fn position_overlay(
+    app: &tauri::AppHandle,
+    frame: &detect::Frame,
+    margin: f64,
+    pair_extra: f64,
+) -> Option<bool> {
+    let win = app.get_webview_window("overlay")?;
+    // An armed grip drag owns positioning: a reconcile landing mid-drag
+    // would fight drag_tick's per-tick set_position with frozen-vs-new
+    // geometry (review race finding). Keep the last placement.
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(inner) = state.inner.lock() {
+            if inner.drag.is_some() {
+                return Some(inner.docked);
+            }
+        }
+    }
+    let display = containing_display(frame, &display_bounds(app))?;
+    // Tray icon center x (logical) — the docked rail centers under the
+    // app's menu-bar mark when the rect is available.
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let tray_center_x = app
+        .tray_by_id("main")
+        .and_then(|t| t.rect().ok().flatten())
+        .map(|r| {
+            // Rect fields are Physical|Logical enums; normalize to
+            // logical using the rail's scale factor.
+            let px = match r.position {
+                tauri::Position::Physical(p) => p.x as f64 / scale,
+                tauri::Position::Logical(p) => p.x,
+            };
+            let w = match r.size {
+                tauri::Size::Physical(s) => s.width as f64 / scale,
+                tauri::Size::Logical(s) => s.width,
+            };
+            px + w / 2.0
+        });
+    let (docked, x, y) =
+        match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
+            Some((sx, sy)) => (false, sx, sy),
+            None => {
+                let (dx, dy) = docked_anchor(&display, tray_center_x);
+                (true, dx, dy)
+            }
+        };
+    // USER-SLID override (relative, 2026-08-23 fix): re-derive the
+    // placement from the CURRENT frame so the rail stays glued to the
+    // window/display through moves and resizes. A mode transition
+    // (slide axis vs where the rail now belongs) drops the slide and
+    // falls through to auto.
+    let (docked, x, y) = {
+        let slid = app
+            .try_state::<OverlayState>()
+            .and_then(|s| s.inner.lock().ok().and_then(|i| i.user_slide));
+        match slide_applies(slid, docked) {
+            SlideUse::KeepSide => {
+                let s = slid.expect("KeepSide implies Some");
+                (false, x, slide_y(frame, s.offset, RAIL_HEIGHT))
+            }
+            SlideUse::KeepDocked => {
+                let s = slid.expect("KeepDocked implies Some");
+                (true, slide_x(&display, s.offset, DOCKED_WIDTH), y)
+            }
+            SlideUse::Drop => {
+                if slid.is_some() {
+                    if let Some(state) = app.try_state::<OverlayState>() {
+                        if let Ok(mut inner) = state.inner.lock() {
+                            inner.user_slide = None;
+                        }
+                    }
+                }
+                (docked, x, y)
+            }
+        }
+    };
+    // Resize only on mode change (per-event set_size would reflow the
+    // webview constantly); side 48×240 ⇄ docked 248×52.
+    let (want_w, want_h) = if docked {
+        (DOCKED_WIDTH, DOCKED_HEIGHT)
+    } else {
+        (RAIL_WIDTH, RAIL_HEIGHT)
+    };
+    if let Ok(cur) = win.inner_size() {
+        let (cw, ch) = (cur.width as f64 / scale, cur.height as f64 / scale);
+        if (cw - want_w).abs() > 0.5 || (ch - want_h).abs() > 0.5 {
+            let _ = win.set_size(tauri::LogicalSize::new(want_w, want_h));
+        }
+    }
+    if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+        eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+    }
+    // Change-only docked bookkeeping (this runs per detect event):
+    // the reply panel reads the flag for its level choreography, and
+    // the transition log stays quiet in steady state. The frame feeds
+    // the press watcher's rail-rect exclusion (always, both modes).
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            let placed = Some((x, y, want_w, want_h));
+            if inner.docked != docked || inner.rail_frame != placed {
+                inner.docked = docked;
+                inner.rail_frame = placed;
+                if docked {
+                    eprintln!("[anymatter:overlay] docked out — no side room");
+                } else {
+                    eprintln!("[anymatter:overlay] docked in — side room returned");
+                }
+            }
+        }
+    }
+    Some(docked)
+}
+
+/// Overlay window events. Moved maintains the rail rect while a user
+/// slide is active (press exclusion + panel follow). Arming lives in
+/// the grip command — a Moved-based arm (move + button held)
+/// false-positives on our own reconcile positioning during held-button
+/// scenarios (S6 composes a real button-down with programmatic mail
+/// moves).
+pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() != "overlay" {
+        return;
+    }
+    if let tauri::WindowEvent::Moved(pos) = event {
+        let app = window.app_handle();
+        let pinned = app
+            .try_state::<OverlayState>()
+            .and_then(|s| s.inner.lock().ok().map(|i| i.user_slide.is_some()))
+            .unwrap_or(false);
+        if !pinned {
+            return;
+        }
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+        let (w, h) = window
+            .inner_size()
+            .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
+            .unwrap_or((RAIL_WIDTH, RAIL_HEIGHT));
+        if let Some(state) = app.try_state::<OverlayState>() {
+            if let Ok(mut inner) = state.inner.lock() {
+                inner.rail_frame = Some((x, y, w, h));
+            }
+        }
+        super::reply::on_rail_moved(app);
+    }
+}
+
+/// Double-click window for the grip reset gesture.
+pub(crate) const DBLCLICK_MS: u64 = 400;
+
+/// Pure grip-gesture decision (review extraction): given the time
+/// since the last grip press, is this press a new drag arm or the
+/// second half of a double-click (reset)?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum GripAction {
+    Arm,
+    Reset,
+}
+
+fn grip_gap_to_action(gap: Option<std::time::Duration>) -> GripAction {
+    match gap {
+        Some(g) if g < std::time::Duration::from_millis(DBLCLICK_MS) => GripAction::Reset,
+        _ => GripAction::Arm,
+    }
+}
+
+/// Pure slide-override decision (review extraction): does a stored
+/// user slide apply to the mode the rail is in now?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SlideUse {
+    /// Side rail, vertical slide: keep (y re-derived from the frame).
+    KeepSide,
+    /// Docked rail, horizontal slide: keep (x re-derived from display).
+    KeepDocked,
+    /// Axis mismatch (side⇄docked transition): drop the slide, auto.
+    Drop,
+}
+
+fn slide_applies(slid: Option<Slide>, docked: bool) -> SlideUse {
+    match slid {
+        Some(s) if !s.horizontal && !docked => SlideUse::KeepSide,
+        Some(s) if s.horizontal && docked => SlideUse::KeepDocked,
+        Some(_) => SlideUse::Drop,
+        None => SlideUse::Drop,
+    }
+}
+
+/// Tell the webview a grip interaction just ended. The non-key panel
+/// never sees the mouseup or a failed arm — without this the
+/// .dragging fill sticks (review finding 2026-08-23). Idempotent
+/// frontend-side.
+fn emit_drag_end(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit_to("overlay", "overlay://drag-end", ());
+}
+
+/// Grip mousedown. Two gestures, detected in Rust (a DOM dblclick
+/// can't be trusted here — the system drag loop swallowed it; the
+/// Rust timing check is the robust path):
+/// - second mousedown within DBLCLICK_MS → reset to auto-anchoring;
+/// - otherwise → ARM a custom axis-locked drag (see RailDrag). The
+///   drag runs in drag_tick from press_watch's cursor poll; a slide is
+///   stored only when a move is actually applied — a plain grip click
+///   (no move) changes nothing.
+#[tauri::command]
+pub fn rail_grip_drag(app: tauri::AppHandle) {
+    use std::time::Instant;
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return;
+    };
+    let now = Instant::now();
+    let mut reset = false;
+    let mut arm = false;
+    let mut gen = 0;
+    if let Ok(mut inner) = state.inner.lock() {
+        let action = grip_gap_to_action(inner.last_grip_at.map(|t| now.duration_since(t)));
+        match action {
+            GripAction::Reset => {
+                inner.last_grip_at = None;
+                // Invalidate any drag a poll tick still holds + end the
+                // webview's dragging look (this path never arms, so no
+                // button-up will emit it later).
+                inner.drag_gen = inner.drag_gen.wrapping_add(1);
+                let was_armed = inner.drag.is_some();
+                inner.drag = None;
+                emit_drag_end(&app);
+                if was_armed || inner.user_slide.is_some() {
+                    inner.user_slide = None;
+                    reset = true;
+                }
+            }
+            GripAction::Arm => {
+                inner.last_grip_at = Some(now);
+                gen = inner.drag_gen;
+                arm = true;
+            }
+        }
+    }
+    if reset {
+        eprintln!("[anymatter:overlay] user-slide cleared — re-anchoring");
+        reconcile_visibility(&app);
+        return;
+    }
+    if !arm {
+        // Nothing armed: make sure the webview's dragging look ends
+        // (it painted the class on mousedown).
+        emit_drag_end(&app);
+        return;
+    }
+    // Arm: sample rail geometry, pick the axis by orientation, compute
+    // the clamp bounds. Any bail here also ends the dragging look.
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) else {
+        emit_drag_end(&app);
+        return;
+    };
+    let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+    let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
+    let (mx, my) = crate::detect::mouse_position();
+    let rail_frame = detect::Frame {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
+    let horizontal = w > h;
+    let drag = if horizontal {
+        // Docked: slide along the display, edge to edge.
+        let Some(d) = containing_display(&rail_frame, &display_bounds(&app)) else {
+            emit_drag_end(&app);
+            return;
+        };
+        RailDrag {
+            gen,
+            horizontal: true,
+            grab_offset: mx - x,
+            fixed: y,
+            lo: d.x,
+            hi: d.right() - w,
+            w,
+            h,
+        }
+    } else {
+        // Side: slide along the mail window, top to bottom. No frame
+        // (detection gone) → nothing to slide along; abort the drag.
+        let Some(f) = app
+            .try_state::<detect::DetectServer>()
+            .map(|s| detect::detect_status(s))
+            .and_then(|st| st.frame)
+        else {
+            emit_drag_end(&app);
+            return;
+        };
+        RailDrag {
+            gen,
+            horizontal: false,
+            grab_offset: my - y,
+            fixed: x,
+            lo: f.y,
+            hi: f.y + f.height - h,
+            w,
+            h,
+        }
+    };
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.drag = Some(drag);
+        }
+    }
+}
+
+/// One tick of an armed grip drag (from press_watch's cursor poll):
+/// apply the axis-locked, clamped position while the button is held;
+/// button-up ends the drag. Returns true while a drag is active (the
+/// caller suppresses press-watch arming — a rail drag crossing the
+/// mail title band must not hide the rail mid-drag).
+pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: bool) -> bool {
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return false;
+    };
     let Some(win) = app.get_webview_window("overlay") else {
         return false;
     };
-    let display = containing_display(frame, &display_bounds(app));
-    match display.and_then(|d| rail_anchor(frame, &d, RAIL_WIDTH, RAIL_HEIGHT, margin)) {
-        Some((x, y)) => {
-            if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
-                eprintln!("[anymatter:overlay] set_position failed: {e:?}");
+    let drag = match state.inner.lock() {
+        Ok(mut inner) => {
+            if !button_down {
+                let was_armed = inner.drag.is_some();
+                inner.drag = None;
+                if was_armed {
+                    // Drag over: tell the webview — it can't see the
+                    // mouseup (non-key panel), so the dragging class
+                    // would stick without this.
+                    emit_drag_end(app);
+                }
+                return false;
             }
-            true
+            inner.drag
         }
-        None => false,
+        Err(_) => return false,
+    };
+    let Some(drag) = drag else {
+        return false;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    // Size divergence (a mid-drag mode flip by the reconcile resizing
+    // the window) invalidates the frozen bounds: drop the drag rather
+    // than fight per-tick (review finding).
+    let size_ok = win.inner_size().is_ok_and(|s| {
+        (s.width as f64 / scale - drag.w).abs() <= 0.5
+            && (s.height as f64 / scale - drag.h).abs() <= 0.5
+    });
+    if !size_ok {
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.drag = None;
+        }
+        emit_drag_end(app);
+        return false;
     }
+    let (tx, ty) = drag_target(
+        drag.horizontal,
+        (mx, my),
+        drag.grab_offset,
+        drag.fixed,
+        drag.lo,
+        drag.hi,
+    );
+    let current = win
+        .outer_position()
+        .map(|p| (p.x as f64 / scale, p.y as f64 / scale));
+    if current.ok() != Some((tx, ty)) {
+        let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
+        if let Ok(mut inner) = state.inner.lock() {
+            // Generation check: a double-click reset may have cleared
+            // the slide between our read and this write — never
+            // resurrect a stale slide (review race finding).
+            if inner.drag_gen != drag.gen {
+                inner.drag = None;
+                return true;
+            }
+            inner.rail_frame = Some((tx, ty, drag.w, drag.h));
+            // Always refresh the stored offset on an applied move — a
+            // PREVIOUS drag's slide may already be stored (an is_none
+            // guard would keep the stale offset; verified live).
+            let slid_before = inner.user_slide.is_some();
+            inner.user_slide = Some(Slide {
+                horizontal: drag.horizontal,
+                offset: if drag.horizontal { tx } else { ty } - drag.lo,
+            });
+            if !slid_before {
+                eprintln!("[anymatter:overlay] user-slid — offset locked to the window");
+            }
+        }
+        super::reply::on_rail_moved(app);
+    }
+    true
+}
+
+/// Keyboard grip nudge (a11y — the drag is pointer-only otherwise):
+/// move the slide by `delta` along the CURRENT axis (vertical rail:
+/// arrows up/down; docked: left/right — the off-axis value is ignored
+/// by the caller). Applies immediately via the reconcile's clamps.
+#[tauri::command]
+pub fn rail_grip_nudge(app: tauri::AppHandle, dx: f64, dy: f64) {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let docked = win.inner_size().is_ok_and(|s| s.width > s.height);
+    let horizontal = docked;
+    let delta = if horizontal { dx } else { dy };
+    let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) else {
+        return;
+    };
+    let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+    let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
+    if let Ok(mut inner) = state.inner.lock() {
+        let offset = match inner.user_slide {
+            Some(s) if s.horizontal == horizontal => s.offset + delta,
+            // Axis changed since the slide (or none yet): seed from the
+            // CURRENT position so the nudge is relative to what's on
+            // screen.
+            _ => {
+                let origin = if horizontal {
+                    let rf = detect::Frame {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    };
+                    containing_display(&rf, &display_bounds(&app))
+                        .map(|d| x - d.x)
+                        .unwrap_or(0.0)
+                } else {
+                    app.try_state::<detect::DetectServer>()
+                        .map(|s| detect::detect_status(s))
+                        .and_then(|st| st.frame)
+                        .map(|f| y - f.y)
+                        .unwrap_or(0.0)
+                };
+                origin + delta
+            }
+        };
+        inner.user_slide = Some(Slide { horizontal, offset });
+    }
+    eprintln!("[anymatter:overlay] keyboard nudge — slide adjusted");
+    reconcile_visibility(&app);
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread
@@ -725,6 +1114,7 @@ pub(crate) fn spawn_detect_listener(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::geometry::DOCK_TOP_GAP;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static DIR_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -865,79 +1255,7 @@ mod tests {
 
     // ---- margin file ----
 
-    #[test]
-    fn margin_missing_or_garbage_falls_back_to_default() {
-        let dir = temp_data_dir();
-        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "not-a-number").unwrap();
-        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_round_trips_through_file() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "35").unwrap();
-        assert_eq!(load_margin(&dir), 35.0);
-        std::fs::write(dir.join(MARGIN_FILE), "  12.5\n").unwrap();
-        assert_eq!(load_margin(&dir), 12.5);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_negative_clamps_to_zero() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "-5").unwrap();
-        assert_eq!(load_margin(&dir), 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_nonfinite_falls_back_to_default() {
-        // f64::from_str accepts these — they are parse "successes" that
-        // must still be treated as garbage (inf would pin the overlay
-        // top-left via the clamp).
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        for raw in ["inf", "-inf", "infinity", "NaN", "nan", "1e999"] {
-            std::fs::write(dir.join(MARGIN_FILE), raw).unwrap();
-            assert_eq!(load_margin(&dir), DEFAULT_MARGIN, "raw = {raw}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     // ---- titlebar band file (story #36 item 5) ----
-
-    #[test]
-    fn title_band_missing_or_garbage_falls_back_to_default() {
-        let dir = temp_data_dir();
-        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(TITLEBAR_FILE), "nope").unwrap();
-        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
-        for raw in ["inf", "NaN", "1e999"] {
-            std::fs::write(dir.join(TITLEBAR_FILE), raw).unwrap();
-            assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND, "raw = {raw}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn title_band_round_trips_and_clamps() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(TITLEBAR_FILE), "44").unwrap();
-        assert_eq!(load_title_band(&dir), 44.0);
-        std::fs::write(dir.join(TITLEBAR_FILE), "  36.5\n").unwrap();
-        assert_eq!(load_title_band(&dir), 36.5);
-        // 0 is legal (disables the press hide); negatives clamp to it.
-        std::fs::write(dir.join(TITLEBAR_FILE), "-5").unwrap();
-        assert_eq!(load_title_band(&dir), 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     // ---- rail geometry (story #34) ----
 
@@ -972,6 +1290,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("right room fits");
         assert_eq!((x, y), (1312.0, 330.0));
@@ -985,6 +1304,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("both sides fit");
         assert_eq!(x, 560.0 + 800.0 + 12.0);
@@ -1001,6 +1321,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("left room fits");
         assert_eq!(x, 1860.0 - 12.0 - 48.0);
@@ -1017,6 +1338,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
         // Near-maximized: slivers on both sides, each < rail+margin.
@@ -1026,8 +1348,210 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
+    }
+
+    #[test]
+    fn rail_pair_flips_together_when_near_side_cannot_fit_both() {
+        // Panel open (pair_extra 348 = 8 gap + 340 panel): window at
+        // (1250,50) 630×800 → right room 40 < 48+12+348, left room
+        // 1250 ≥ 408 → the PAIR flips left; the rail (not the panel
+        // alone) mirrors to the window's left edge.
+        let (x, _) = rail_anchor(
+            &frame(1250.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            348.0,
+        )
+        .expect("left fits the pair");
+        assert_eq!(x, 1250.0 - 12.0 - 48.0);
+        // Same window, rail-only: right room 100 ≥ 60 → RIGHT stays.
+        let (x, _) = rail_anchor(
+            &frame(1190.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            0.0,
+        )
+        .expect("rail-only right fits");
+        assert_eq!(x, 1190.0 + 630.0 + 12.0);
+        // With the pair: right room 100 < 408 → the pair flips LEFT
+        // (the pair is what forces the flip, not the geometry alone).
+        let (x, _) = rail_anchor(
+            &frame(1190.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            348.0,
+        )
+        .expect("left fits the pair");
+        assert_eq!(x, 1190.0 - 12.0 - 48.0);
+    }
+
+    #[test]
+    fn rail_pair_hides_together_when_neither_side_fits_both() {
+        // Window centered with ~300 each side: rail-only fits either
+        // side, but 300 < 48+12+348 → with the panel open NEITHER side
+        // fits → None (both hide together — no room for the panel
+        // means no room for the rail).
+        let f = frame(300.0, 50.0, 1320.0, 800.0);
+        let d = display(0.0, 0.0, 1920.0, 1080.0);
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_some());
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 348.0).is_none());
+    }
+
+    #[test]
+    fn grip_gap_to_action_windows_correctly() {
+        use super::grip_gap_to_action;
+        use super::GripAction::{Arm, Reset};
+        use std::time::Duration;
+        // No previous press (first ever, or long-stale None state).
+        assert_eq!(grip_gap_to_action(None), Arm);
+        // Just inside the window: double-click reset.
+        assert_eq!(
+            grip_gap_to_action(Some(Duration::from_millis(DBLCLICK_MS - 1))),
+            Reset
+        );
+        // Exactly at the window: a NEW press (window is exclusive).
+        assert_eq!(
+            grip_gap_to_action(Some(Duration::from_millis(DBLCLICK_MS))),
+            Arm
+        );
+        assert_eq!(grip_gap_to_action(Some(Duration::from_secs(5))), Arm);
+    }
+
+    #[test]
+    fn slide_applies_matches_axis_to_mode() {
+        use super::slide_applies;
+        use super::SlideUse::{Drop, KeepDocked, KeepSide};
+        let v = Some(Slide {
+            horizontal: false,
+            offset: 100.0,
+        });
+        let h = Some(Slide {
+            horizontal: true,
+            offset: 100.0,
+        });
+        assert_eq!(slide_applies(v, false), KeepSide);
+        assert_eq!(slide_applies(h, true), KeepDocked);
+        // Axis/mode mismatches drop (auto re-anchor).
+        assert_eq!(slide_applies(v, true), Drop);
+        assert_eq!(slide_applies(h, false), Drop);
+        assert_eq!(slide_applies(None, false), Drop);
+        assert_eq!(slide_applies(None, true), Drop);
+    }
+
+    #[test]
+    fn drag_target_locks_axis_and_clamps() {
+        // Vertical rail (horizontal=false): x stays fixed, y follows
+        // the cursor clamped to the mail window's span (y 120..820 for
+        // a 700pt window under a 240pt rail).
+        assert_eq!(
+            drag_target(false, (1444.0, 300.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 240.0)
+        );
+        assert_eq!(
+            drag_target(false, (1444.0, 500.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 440.0)
+        );
+        // Above the window top: clamped to the top bound.
+        assert_eq!(
+            drag_target(false, (1444.0, 0.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 120.0)
+        );
+        // Below the window bottom: clamped to bottom − rail height.
+        assert_eq!(
+            drag_target(false, (1444.0, 2000.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 820.0)
+        );
+        // Horizontal rail (docked): y stays fixed, x follows clamped
+        // to the display span.
+        assert_eq!(
+            drag_target(true, (1000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (960.0, 30.0)
+        );
+        assert_eq!(
+            drag_target(true, (5.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (0.0, 30.0)
+        );
+        assert_eq!(
+            drag_target(true, (3000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (1692.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn drag_target_degenerate_range_pins_to_lo() {
+        // Rail taller than the mail window: the range inverts — pin to
+        // the window top rather than producing an inverted clamp.
+        assert_eq!(
+            drag_target(false, (1444.0, 999.0), 60.0, 1420.0, 500.0, 300.0),
+            (1420.0, 500.0)
+        );
+    }
+
+    #[test]
+    fn slide_y_tracks_the_window_and_clamps_to_current_span() {
+        // Slid 300pt down the window: y = window top + offset.
+        let f = frame(100.0, 120.0, 1000.0, 869.0);
+        assert_eq!(slide_y(&f, 300.0, 240.0), 420.0);
+        // Window RESIZED shorter (span 120..280): the same offset
+        // re-clamps into the new span — never left floating outside
+        // (the 2026-08-23 staleness bug).
+        let short = frame(100.0, 120.0, 1000.0, 400.0);
+        assert_eq!(slide_y(&short, 300.0, 240.0), 280.0);
+        // Window MOVED: the slid position follows the new top.
+        let moved = frame(700.0, 300.0, 1000.0, 869.0);
+        assert_eq!(slide_y(&moved, 300.0, 240.0), 600.0);
+        // Negative offset (above the top): clamps to the top.
+        assert_eq!(slide_y(&f, -50.0, 240.0), 120.0);
+        // Degenerate window shorter than the rail: pins to the top.
+        let tiny = frame(100.0, 120.0, 1000.0, 100.0);
+        assert_eq!(slide_y(&tiny, 10.0, 240.0), 120.0);
+    }
+
+    #[test]
+    fn slide_x_tracks_the_display_and_clamps() {
+        let d = display(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(slide_x(&d, 500.0, 228.0), 500.0);
+        assert_eq!(slide_x(&d, 5000.0, 228.0), 1920.0 - 228.0);
+        assert_eq!(slide_x(&d, -5.0, 228.0), 0.0);
+        // Offset display: relative to its own origin.
+        let d2 = display(100.0, 50.0, 1280.0, 800.0);
+        assert_eq!(slide_x(&d2, 500.0, 228.0), 600.0);
+    }
+
+    #[test]
+    fn docked_anchor_sits_top_right_below_the_menu_bar() {
+        // Fallback (no tray rect): right-aligned with the side gap.
+        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), None);
+        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));
+        let (x, y) = docked_anchor(&display(100.0, 50.0, 1280.0, 800.0), None);
+        assert_eq!(
+            (x, y),
+            (100.0 + 1280.0 - DOCKED_WIDTH - 12.0, 50.0 + DOCK_TOP_GAP)
+        );
+    }
+
+    #[test]
+    fn docked_anchor_centers_under_the_tray_icon() {
+        // Tray mark at display x ~1549 (center): the rail centers on
+        // it, clamped to the display.
+        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(1549.0));
+        assert_eq!(x, 1549.0 - DOCKED_WIDTH / 2.0);
+        assert_eq!(y, DOCK_TOP_GAP);
+        // Tray near the left edge: clamps to the display's left.
+        let (x, _) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(50.0));
+        assert_eq!(x, 0.0);
+        // Tray near the right edge: clamps inside the display.
+        let (x, _) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(1910.0));
+        assert_eq!(x, 1920.0 - DOCKED_WIDTH);
     }
 
     #[test]
@@ -1041,6 +1565,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("exact fit must fit");
         assert_eq!(x, 1872.0);
@@ -1051,6 +1576,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
         // Exactly 60 on the left (right has 58): LEFT, flush to the
@@ -1061,6 +1587,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("exact left fit must fit");
         assert_eq!(x, 0.0);
@@ -1076,6 +1603,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 200.0);
@@ -1091,6 +1619,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 840.0);
@@ -1106,6 +1635,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 0.0);
@@ -1119,6 +1649,7 @@ mod tests {
             48.0,
             240.0,
             0.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 1300.0);
@@ -1129,6 +1660,7 @@ mod tests {
             &display(0.0, 0.0, 1920.0, 1080.0),
             48.0,
             240.0,
+            0.0,
             0.0,
         )
         .expect("left room fits");
@@ -1145,6 +1677,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 512.0);
@@ -1171,7 +1704,7 @@ mod tests {
         for (fx, fy, fw, fh) in frames {
             let f = frame(fx, fy, fw, fh);
             let d = containing_display(&f, &displays).expect("one display intersects");
-            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0).expect("room on some side");
+            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).expect("room on some side");
             let gap_right = x - (fx + fw);
             let gap_left = fx - (x + 48.0);
             assert!(
@@ -1197,7 +1730,7 @@ mod tests {
         let f = frame(-960.0, 100.0, 940.0, 800.0); // spans -960..-20
         let d = containing_display(&f, &displays).expect("display 2 dominates");
         assert_eq!(d, displays[1]);
-        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0).is_none());
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_none());
     }
 
     #[test]
