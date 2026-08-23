@@ -3,14 +3,18 @@
 //! IME/candidate window layers behind high-level windows — so this
 //! panel is a normal-level (0), focus-taking window.
 //!
-//! Connection invariant (2026-08-23 feedback): the panel is ATTACHED to
-//! the rail — `sync_with_rail` runs from the overlay's reconcile on
-//! every detect event, so the panel follows rail re-anchors, hides with
-//! the rail (motion/minimize/undetected) and re-shows with it (no
-//! focus steal on re-show), and never floats orphaned.
+//! PAIR MODEL (2026-08-23 feedback, final): rail + panel place as ONE
+//! unit. The RAIL's anchor owns the side decision (overlay.rs
+//! rail_anchor takes `pair_extra` = GAP+PANEL_W while the panel is
+//! wanted): the chosen side must fit the pair, so when the near side
+//! runs out both FLIP to the other side of the mail window together
+//! (rail adjacent to the window, panel beyond it), and when neither
+//! side fits the pair they hide TOGETHER (no room for the panel means
+//! no room for the rail). The panel never computes its own side — it
+//! sits beside wherever the rail landed, same slot-centered height.
 //!
-//! Dismissal is TOGGLES-ONLY (2026-08-23 feedback): no ESC, no close
-//! button, no click-away blur — an unfocused panel swallows the first
+//! Dismissal is TOGGLES-ONLY (2026-08-23): no ESC, no close button, no
+//! click-away blur — an unfocused panel swallows the first
 //! click/keystroke (WKWebView), which made both unreliable. The rail
 //! slot re-click is the close path; close() still funnels everything
 //! through the wanted-flag + reply://state emit so the rail toggle and
@@ -72,44 +76,49 @@ fn emit_state(app: &tauri::AppHandle, open: bool, slot: u8) {
     let _ = app.emit_to("overlay", "reply://state", Payload { open, slot });
 }
 
-/// Pure anchor for the panel, side-aware (2026-08-23 feedback): the
-/// panel goes on the side of the rail AWAY from the mail window (free
-/// display space) when it fits fully on-screen there; None otherwise
-/// = no side room, caller must not show. The TOWARD side (over the
-/// mail window) is NEVER used: the panel is a layer-0 window of an
-/// inactive accessory app, so the moment Mail is active again its
-/// windows composite above ours — verified live via CGWindowList
-/// (panel z sinks below Mail's window on activation). Y is
-/// slot-centered, clamped to the display. Mirrors rail_anchor's
-/// coordinate space (logical, top-left origin).
-pub(crate) fn panel_anchor(
+/// Extra strip the rail's side must fit while the panel is wanted —
+/// overlay.rs adds this to its rail-only need so the pair anchors (and
+/// hides) as one unit.
+pub(crate) fn pair_extra(app: &tauri::AppHandle) -> f64 {
+    let open = app
+        .try_state::<ReplyState>()
+        .map(|s| s.0.lock().map(|g| g.wanted).unwrap_or(false))
+        .unwrap_or(false);
+    if open {
+        GAP + PANEL_W
+    } else {
+        0.0
+    }
+}
+
+/// Pure placement of the panel BESIDE the rail — the rail's pair-aware
+/// anchor (overlay.rs) already chose and fitted the side; the panel
+/// just extends away from the mail window at the open slot's height,
+/// y clamped to the display. `rail_right_of_window` says which side of
+/// the mail window the rail sits on.
+pub(crate) fn pair_anchor(
     rail_x: f64,
     rail_y: f64,
     slot_local_y: f64,
     panel_w: f64,
     panel_h: f64,
     display: &DisplayBounds,
-    mail_on_left: bool,
-) -> Option<(f64, f64)> {
-    // Away = into free display space (rail right-anchored → mail is
-    // left → away is right; left-flipped rail → away is left).
-    let away_x = if mail_on_left {
+    rail_right_of_window: bool,
+) -> (f64, f64) {
+    let x = if rail_right_of_window {
         rail_x + RAIL_W + GAP
     } else {
         rail_x - GAP - panel_w
     };
-    if !(away_x >= display.x && away_x + panel_w <= display.right()) {
-        return None;
-    }
     let y_max = display.y + (display.height - panel_h).max(0.0);
     let y = (rail_y + slot_local_y - panel_h / 2.0).clamp(display.y, y_max);
-    Some((away_x, y))
+    (x, y)
 }
 
 /// Position the panel beside the rail's CURRENT position for `slot`.
-/// No show/focus — callers decide visibility. False = no side room on
-/// No room on the away side (or no rail/display): the caller must not
-/// show — see panel_anchor for why the mail side is never used.
+/// No show/focus — callers decide visibility. False only as a
+/// defensive bail (no rail/panel/slot/display) — the pair fit is the
+/// rail anchor's job.
 fn reposition(app: &tauri::AppHandle, slot: u8) -> bool {
     let Some(rail) = app.get_webview_window("overlay") else {
         return false;
@@ -134,24 +143,31 @@ fn reposition(app: &tauri::AppHandle, slot: u8) -> bool {
     let Some(display) = containing_display(&rail_frame, &display_bounds(app)) else {
         return false;
     };
-    // Which side of the rail the mail window occupies — from the detect
-    // frame (rail right-anchored → rail sits at/beyond the window's
-    // right edge). Absent (no detection while the rail is somehow up),
-    // assume the common right-anchored layout.
-    let mail_on_left = app
+    // Which side of the mail window the rail sits on — from the detect
+    // frame (rail at/beyond the window's right edge = right-anchored).
+    // Absent (no detection while the rail is somehow up), assume the
+    // common right-anchored layout.
+    let rail_right_of_window = app
         .try_state::<crate::detect::DetectServer>()
         .map(|s| crate::detect::detect_status(s))
         .and_then(|st| st.frame.map(|f| rx >= f.x + f.width - 0.5))
         .unwrap_or(true);
-    let Some((x, y)) = panel_anchor(rx, ry, slot_y, PANEL_W, PANEL_H, &display, mail_on_left)
-    else {
-        return false;
-    };
+    let (x, y) = pair_anchor(
+        rx,
+        ry,
+        slot_y,
+        PANEL_W,
+        PANEL_H,
+        &display,
+        rail_right_of_window,
+    );
     let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
     true
 }
 
-/// The one close path: hide, clear intent, tell the rail toggle.
+/// The one close path: hide, clear intent, tell the rail toggle, and
+/// re-run the overlay reconcile so the rail re-anchors under its
+/// rail-only rule (pair no longer constrains the side).
 pub(crate) fn close(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<ReplyState>() {
         let (was_wanted, slot) = {
@@ -167,9 +183,10 @@ pub(crate) fn close(app: &tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window("reply") {
         let _ = panel.hide();
     }
+    super::overlay::reconcile_visibility(app);
 }
 
-/// Rail slot toggle: open (anchored + focused) or close.
+/// Rail slot toggle: open (pair-anchored + focused) or close.
 pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
     let Some(state) = app.try_state::<ReplyState>() else {
         return;
@@ -187,30 +204,22 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
         g.wanted = true;
         g.slot = slot;
     }
-    if !reposition(app, slot) {
-        // No room on the away side: not shown. Clear intent and
-        // spring the toggle back — a pressed toggle with no panel
-        // would be a lie.
-        {
-            let mut g = state.0.lock().unwrap();
-            g.wanted = false;
-        }
-        emit_state(app, false, slot);
-        eprintln!("[anymatter:reply] no side room — panel not shown");
-        return;
-    }
+    emit_state(app, true, slot);
+    // The reconcile owns everything pair-related: the rail re-anchors
+    // on a side that fits RAIL+PANEL (flipping sides if needed, or
+    // hiding both when neither side fits), and sync_with_rail shows
+    // the panel beside it. Focus (the deliberate handoff) runs in a
+    // second main-thread closure — queued after the reconcile — and
+    // only if the panel actually came up visible.
+    super::overlay::reconcile_visibility(app);
     let Some(panel) = app.get_webview_window("reply") else {
         return;
     };
-    let _ = panel.show();
-    // Focus handoff: show()+set_focus() reliably makes the panel the
-    // KEY window (verified live: keystrokes land in the textarea
-    // immediately after open, no click needed), even though System
-    // Events' frontmost probe keeps reporting Mail — for an accessory
-    // app the window can be key without the app reading "frontmost".
-    // set_focus and the level read are main-thread-only.
     let focus_panel = panel.clone();
     let _ = app.run_on_main_thread(move || {
+        if !focus_panel.is_visible().unwrap_or(false) {
+            return;
+        }
         let _ = focus_panel.set_focus();
         // Level evidence for the IME-safety claim: normal level is 0.
         #[cfg(target_os = "macos")]
@@ -220,7 +229,6 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
             eprintln!("[anymatter:reply] shown (level={})", nswin.level());
         }
     });
-    emit_state(app, true, slot);
 }
 
 /// Attachment sync, driven from the overlay's reconcile on every
@@ -247,9 +255,8 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool) {
                     let _ = panel.show();
                 }
             } else if visible {
-                // Side room lost at runtime (window dragged/resized into
-                // the edge): hide, keep intent — re-shows when room
-                // returns, same cycle as minimize-restore.
+                // Defensive bail (no rail/display mid-teardown): hide,
+                // keep intent — re-shows on the next sync.
                 let _ = panel.hide();
             }
         }
@@ -312,58 +319,23 @@ mod tests {
     }
 
     #[test]
-    fn panel_anchor_prefers_away_side_when_it_fits() {
-        // Right-anchored rail (mail left), free space right: panel sits
-        // right of the rail, slot-centered.
-        let (x, y) =
-            panel_anchor(1420.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true).expect("fits");
+    fn pair_anchor_sits_beside_the_rail_away_from_the_window() {
+        // Rail right of the window: panel extends RIGHT of the rail.
+        let (x, y) = pair_anchor(1420.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true);
         assert_eq!(x, 1420.0 + 48.0 + GAP);
         assert_eq!(y, 350.0 + 142.0 - PANEL_H / 2.0);
-        // Left-flipped rail (mail right) with free space left: panel
-        // sits LEFT of the rail.
-        let (x, _) =
-            panel_anchor(400.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false).expect("fits");
+        // Rail left of the window (pair flipped): panel extends LEFT.
+        let (x, _) = pair_anchor(400.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false);
         assert_eq!(x, 400.0 - GAP - PANEL_W);
     }
 
     #[test]
-    fn panel_anchor_refuses_the_mail_side() {
-        // Rail hugging the display's right edge (mail left, away side
-        // too narrow): NO placement — the toward/left side overlaps
-        // the mail window, and a layer-0 panel of an inactive app
-        // composites BELOW the active Mail's windows there (verified
-        // via CGWindowList 2026-08-23). Showing it occluded is worse
-        // than not showing it.
-        assert!(panel_anchor(1890.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true).is_none());
-        // Left-flipped rail hugging the left edge (mail right, away
-        // side too narrow): same refusal.
-        assert!(panel_anchor(100.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false).is_none());
-    }
-
-    #[test]
-    fn panel_anchor_none_when_neither_side_fits() {
-        // Display narrower than two panels + rail: nothing fits → the
-        // caller must not show. (Unreachable on the 1920pt target
-        // display — a tiny-display safety net.)
-        let tiny = DisplayBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 600.0,
-            height: 1080.0,
-        };
-        assert!(panel_anchor(276.0, 350.0, 142.0, PANEL_W, PANEL_H, &tiny, true).is_none());
-        assert!(panel_anchor(276.0, 350.0, 142.0, PANEL_W, PANEL_H, &tiny, false).is_none());
-    }
-
-    #[test]
-    fn panel_anchor_clamps_y_to_display() {
+    fn pair_anchor_clamps_y_to_display() {
         // Slot near the display top: y clamps to the display origin.
-        let (_, y) =
-            panel_anchor(800.0, 20.0, 54.0, PANEL_W, PANEL_H, &display(), true).expect("fits");
+        let (_, y) = pair_anchor(800.0, 20.0, 54.0, PANEL_W, PANEL_H, &display(), true);
         assert_eq!(y, 0.0);
         // Slot near the bottom: y clamps to height minus panel.
-        let (_, y) =
-            panel_anchor(800.0, 990.0, 186.0, PANEL_W, PANEL_H, &display(), true).expect("fits");
+        let (_, y) = pair_anchor(800.0, 990.0, 186.0, PANEL_W, PANEL_H, &display(), true);
         assert_eq!(y, 1080.0 - PANEL_H);
     }
 

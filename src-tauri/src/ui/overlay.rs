@@ -175,18 +175,27 @@ pub(crate) fn containing_display(
 /// window, near edge `margin` away, RIGHT preferred, LEFT fallback —
 /// `None` when neither side fits. Vertically centered on the window,
 /// clamped to the display. Pure.
+///
+/// `pair_extra` (2026-08-23 feedback): when the reply panel is open,
+/// rail+panel place as ONE unit — the side must fit rail+margin PLUS
+/// the panel strip, so they flip to the other side of the window
+/// TOGETHER (rail always adjacent to the window, panel beyond it) or
+/// hide TOGETHER when neither side fits the pair. 0.0 when the panel
+/// is closed restores the rail-only rule.
 pub(crate) fn rail_anchor(
     frame: &detect::Frame,
     display: &DisplayBounds,
     rail_width: f64,
     rail_height: f64,
     margin: f64,
+    pair_extra: f64,
 ) -> Option<(f64, f64)> {
+    let need = rail_width + margin + pair_extra;
     let room_right = display.right() - (frame.x + frame.width);
     let room_left = frame.x - display.x;
-    let x = if room_right >= rail_width + margin {
+    let x = if room_right >= need {
         frame.x + frame.width + margin
-    } else if room_left >= rail_width + margin {
+    } else if room_left >= need {
         frame.x - margin - rail_width
     } else {
         return None;
@@ -536,7 +545,10 @@ fn vis_action(show_wanted: bool, visible: bool, fade_out_in_flight: bool) -> Vis
     }
 }
 
-fn reconcile_visibility(app: &tauri::AppHandle) {
+// pub(crate): reply's open/close re-run it so the rail re-anchors for
+// the pair (or back to rail-only) immediately, not on the next detect
+// event.
+pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
     let cb_app = app.clone();
     // Non-blocking enqueue: safe from the detect worker (inside the
     // emit chain) and from the main thread (menu handler).
@@ -550,13 +562,16 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
+        // Pair-aware anchoring: with the reply panel wanted, the side
+        // must fit rail+panel as a unit (see rail_anchor).
+        let pair_extra = super::reply::pair_extra(&cb_app);
         // Re-anchor on every frame-bearing event, ordered before the
         // show below so the window can't flash at a stale spot. No
         // side room → `anchored` false → also gates visibility.
         let anchored = status
             .as_ref()
             .and_then(|s| s.frame.as_ref())
-            .map(|frame| position_overlay(&cb_app, frame, margin))
+            .map(|frame| position_overlay(&cb_app, frame, margin, pair_extra))
             .unwrap_or(false);
         // Visibility gate (see `gate`): detected, at rest, space
         // active — plus the side-room rule above.
@@ -615,12 +630,18 @@ pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
 /// Move the rail to its anchor beside `frame`; `false` = no side room
 /// (caller hides). Main thread only; logical points, no conversion.
 /// Does not show the window — that's visibility's job.
-fn position_overlay(app: &tauri::AppHandle, frame: &detect::Frame, margin: f64) -> bool {
+fn position_overlay(
+    app: &tauri::AppHandle,
+    frame: &detect::Frame,
+    margin: f64,
+    pair_extra: f64,
+) -> bool {
     let Some(win) = app.get_webview_window("overlay") else {
         return false;
     };
     let display = containing_display(frame, &display_bounds(app));
-    match display.and_then(|d| rail_anchor(frame, &d, RAIL_WIDTH, RAIL_HEIGHT, margin)) {
+    match display.and_then(|d| rail_anchor(frame, &d, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra))
+    {
         Some((x, y)) => {
             if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
                 eprintln!("[anymatter:overlay] set_position failed: {e:?}");
@@ -976,6 +997,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("right room fits");
         assert_eq!((x, y), (1312.0, 330.0));
@@ -989,6 +1011,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("both sides fit");
         assert_eq!(x, 560.0 + 800.0 + 12.0);
@@ -1005,6 +1028,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("left room fits");
         assert_eq!(x, 1860.0 - 12.0 - 48.0);
@@ -1021,6 +1045,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
         // Near-maximized: slivers on both sides, each < rail+margin.
@@ -1030,8 +1055,62 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
+    }
+
+    #[test]
+    fn rail_pair_flips_together_when_near_side_cannot_fit_both() {
+        // Panel open (pair_extra 348 = 8 gap + 340 panel): window at
+        // (1250,50) 630×800 → right room 40 < 48+12+348, left room
+        // 1250 ≥ 408 → the PAIR flips left; the rail (not the panel
+        // alone) mirrors to the window's left edge.
+        let (x, _) = rail_anchor(
+            &frame(1250.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            348.0,
+        )
+        .expect("left fits the pair");
+        assert_eq!(x, 1250.0 - 12.0 - 48.0);
+        // Same window, rail-only: right room 100 ≥ 60 → RIGHT stays.
+        let (x, _) = rail_anchor(
+            &frame(1190.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            0.0,
+        )
+        .expect("rail-only right fits");
+        assert_eq!(x, 1190.0 + 630.0 + 12.0);
+        // With the pair: right room 100 < 408 → the pair flips LEFT
+        // (the pair is what forces the flip, not the geometry alone).
+        let (x, _) = rail_anchor(
+            &frame(1190.0, 50.0, 630.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            48.0,
+            240.0,
+            12.0,
+            348.0,
+        )
+        .expect("left fits the pair");
+        assert_eq!(x, 1190.0 - 12.0 - 48.0);
+    }
+
+    #[test]
+    fn rail_pair_hides_together_when_neither_side_fits_both() {
+        // Window centered with ~300 each side: rail-only fits either
+        // side, but 300 < 48+12+348 → with the panel open NEITHER side
+        // fits → None (both hide together — no room for the panel
+        // means no room for the rail).
+        let f = frame(300.0, 50.0, 1320.0, 800.0);
+        let d = display(0.0, 0.0, 1920.0, 1080.0);
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_some());
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 348.0).is_none());
     }
 
     #[test]
@@ -1045,6 +1124,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("exact fit must fit");
         assert_eq!(x, 1872.0);
@@ -1055,6 +1135,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .is_none());
         // Exactly 60 on the left (right has 58): LEFT, flush to the
@@ -1065,6 +1146,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("exact left fit must fit");
         assert_eq!(x, 0.0);
@@ -1080,6 +1162,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 200.0);
@@ -1095,6 +1178,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 840.0);
@@ -1110,6 +1194,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 0.0);
@@ -1123,6 +1208,7 @@ mod tests {
             48.0,
             240.0,
             0.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 1300.0);
@@ -1133,6 +1219,7 @@ mod tests {
             &display(0.0, 0.0, 1920.0, 1080.0),
             48.0,
             240.0,
+            0.0,
             0.0,
         )
         .expect("left room fits");
@@ -1149,6 +1236,7 @@ mod tests {
             48.0,
             240.0,
             12.0,
+            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 512.0);
@@ -1175,7 +1263,7 @@ mod tests {
         for (fx, fy, fw, fh) in frames {
             let f = frame(fx, fy, fw, fh);
             let d = containing_display(&f, &displays).expect("one display intersects");
-            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0).expect("room on some side");
+            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).expect("room on some side");
             let gap_right = x - (fx + fw);
             let gap_left = fx - (x + 48.0);
             assert!(
@@ -1201,7 +1289,7 @@ mod tests {
         let f = frame(-960.0, 100.0, 940.0, 800.0); // spans -960..-20
         let d = containing_display(&f, &displays).expect("display 2 dominates");
         assert_eq!(d, displays[1]);
-        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0).is_none());
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_none());
     }
 
     #[test]
