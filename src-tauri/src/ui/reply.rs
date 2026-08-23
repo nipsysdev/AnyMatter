@@ -7,10 +7,14 @@
 //! the rail — `sync_with_rail` runs from the overlay's reconcile on
 //! every detect event, so the panel follows rail re-anchors, hides with
 //! the rail (motion/minimize/undetected) and re-shows with it (no
-//! focus steal on re-show), and never floats orphaned. All dismiss
-//! paths (ESC, close button, click-away blur, slot re-click) funnel
-//! through `close`, which clears the wanted flag and emits state so the
-//! rail's toggle springs back.
+//! focus steal on re-show), and never floats orphaned.
+//!
+//! Dismissal is TOGGLES-ONLY (2026-08-23 feedback): no ESC, no close
+//! button, no click-away blur — an unfocused panel swallows the first
+//! click/keystroke (WKWebView), which made both unreliable. The rail
+//! slot re-click is the close path; close() still funnels everything
+//! through the wanted-flag + reply://state emit so the rail toggle and
+//! the panel can never disagree.
 
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -217,40 +221,15 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool) {
     }
 }
 
-/// Frontend close path (ESC key, close button): the command exists so
-/// closing goes through `close` — wanted-flag + rail toggle stay in
-/// sync, not just the window's visibility.
-#[tauri::command]
-pub fn close_reply_panel(app: tauri::AppHandle) {
-    close(&app);
-}
-
-/// Blur-dismiss with the same show-grace treatment as the popover
-/// (see popover.rs for the race it absorbs), but window-scoped only:
-/// hiding the panel must never hide the app — the rail stays up.
+/// Window events: NO blur-dismiss (toggles-only — click-away keeps the
+/// panel attached). A close request (⌘W) still routes through `close`
+/// so the wanted-flag and rail toggle stay in sync.
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
-    match event {
-        tauri::WindowEvent::Focused(focused) => {
-            if !focused && window.label() == "reply" {
-                let recent_show = window
-                    .try_state::<super::popover::PopoverTiming>()
-                    .is_some_and(|t| t.shown_recently(std::time::Instant::now()));
-                if !recent_show {
-                    if let Some(t) = window.try_state::<super::popover::PopoverTiming>() {
-                        t.set_hide(std::time::Instant::now());
-                    }
-                    // Click-away dismiss clears intent too — the rail
-                    // toggle springs back and reconcile won't re-show
-                    // it behind the user's back.
-                    close(window.app_handle());
-                }
-            }
-        }
-        tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "reply" => {
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == "reply" {
             close(window.app_handle());
             api.prevent_close();
         }
-        _ => {}
     }
 }
 

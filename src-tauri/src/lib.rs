@@ -153,7 +153,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             quit,
             rail_icon_clicked,
-            ui::reply::close_reply_panel,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,

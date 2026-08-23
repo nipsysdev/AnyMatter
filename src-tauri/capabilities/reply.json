@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "reply",
-  "description": "Reply panel: ESC/close-button invoke the close_reply_panel command so Rust clears the wanted-flag and the rail toggle springs back (story #37). core:default also covers the window/event APIs at the same granularity the popover and overlay windows use.",
+  "description": "Reply panel (story #37): no commands invoked yet — dismissal is rail-toggle-only (Rust side). core:default is pre-granted for the upcoming send action (app commands are denied from windows whose capability lacks it — verified 2026-08-23).",
   "windows": ["reply"],
   "permissions": ["core:default"]
 }
