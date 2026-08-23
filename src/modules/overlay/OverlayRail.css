@@ -33,11 +33,44 @@ body,
 
 /* Docked-out mode (story #37): the window resizes to a wide, short
    strip (228×52) and the layout flips horizontal. Aspect ratio is the
-   orientation signal — no IPC needed. */
+   orientation signal — no IPC needed. Slots push right so the brand
+   cluster owns the left end. */
 @media (min-aspect-ratio: 1/1) {
   .rail {
     flex-direction: row;
+    justify-content: flex-end;
     padding: 8px 10px;
+  }
+}
+
+/* Brand cluster: logo at the window edge, grip beside it (top of the
+   vertical rail / left of the docked bar). Out of flex flow on purpose
+   — an in-flow extra would re-center the slots and break the SLOT_Y
+   geometry contract (see ui/reply.rs and the smoke offsets). */
+.rail-brand {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none; /* logo is decorative; only the grip interacts */
+}
+
+.rail-brand img {
+  display: block;
+  opacity: 0.8;
+}
+
+/* Docked (horizontal): brand owns the left end, row layout. */
+@media (min-aspect-ratio: 1/1) {
+  .rail-brand {
+    top: 50%;
+    left: 8px;
+    transform: translateY(-50%);
+    flex-direction: row;
   }
 }
 
@@ -93,17 +126,11 @@ body,
 
 /* Drag grip: quiet until hovered, then a grab cursor + lift. Same
    quiet styling language as the slots — it's chrome, not a tool.
-   OUT OF FLEX FLOW on purpose: a 5th flex item would re-center the
-   column and shift the slot centers (SLOT_Y in ui/reply.rs, the
-   smoke click offsets, and the panel anchor all pin them) — the grip
-   lives in the bottom slack instead. */
+   Lives inside the (out-of-flow) brand cluster. */
 .rail-grip {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  pointer-events: auto; /* re-enable inside the no-pointer brand */
   width: 32px;
-  height: 20px;
+  height: 18px;
   display: grid;
   place-items: center;
   border-radius: 6px;
@@ -113,15 +140,10 @@ body,
   transition: background 120ms ease;
 }
 
-/* Docked (horizontal): same trick, right-end slack. */
+/* Docked (horizontal): slim vertical grip at the brand's right. */
 @media (min-aspect-ratio: 1/1) {
   .rail-grip {
-    bottom: auto;
-    left: auto;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 20px;
+    width: 14px;
     height: 32px;
   }
 }
