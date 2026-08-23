@@ -52,27 +52,34 @@ body,
    offsets). */
 .rail-brand {
   position: absolute;
+  /* Spans the rail's cross-axis so the grip's hit area fills it
+     (vertical: full track width; docked: full track height). */
   top: 3px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 8px;
+  right: 8px;
   pointer-events: none; /* only the grip inside it interacts */
 }
 
-/* Docked (horizontal): brand owns the left end, row layout. */
+/* Docked (horizontal): brand owns the left end, fills the height. */
 @media (min-aspect-ratio: 1/1) {
   .rail-brand {
-    top: 50%;
+    top: 8px;
+    bottom: 8px;
     left: 8px;
-    transform: translateY(-50%);
+    right: auto;
   }
 }
 
 /* Drag grip: ONE button containing the logo above the dots (vertical)
    / logo left of the dots (docked). The logo is the app mark recolored
    to currentColor via a mask — same color language as the dots, and
-   hover lights both. */
+   hover lights both. The BOX fills the rail's cross-section (content
+   stays centered — logo, dots, and gaps unchanged); only the hit and
+   hover area grows. */
 .rail-grip {
   pointer-events: auto; /* re-enable inside the no-pointer brand */
+  box-sizing: border-box;
+  width: 100%; /* vertical rail: fill horizontally */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -85,10 +92,13 @@ body,
   transition: background 120ms ease;
 }
 
-/* Docked (horizontal): row — logo left, dots right. */
+/* Docked (horizontal): row — logo left, dots right; fills the height
+   instead of the width. */
 @media (min-aspect-ratio: 1/1) {
   .rail-grip {
     flex-direction: row;
+    width: auto;
+    height: 100%;
   }
 }
 
