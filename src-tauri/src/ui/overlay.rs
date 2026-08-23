@@ -1155,6 +1155,7 @@ pub(crate) fn spawn_detect_listener(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::geometry::DOCK_TOP_GAP;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static DIR_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -1643,9 +1644,12 @@ mod tests {
     fn docked_anchor_sits_top_right_below_the_menu_bar() {
         // Fallback (no tray rect): right-aligned with the side gap.
         let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), None);
-        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 12.0, 30.0));
+        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));
         let (x, y) = docked_anchor(&display(100.0, 50.0, 1280.0, 800.0), None);
-        assert_eq!((x, y), (100.0 + 1280.0 - DOCKED_WIDTH - 12.0, 50.0 + 30.0));
+        assert_eq!(
+            (x, y),
+            (100.0 + 1280.0 - DOCKED_WIDTH - 12.0, 50.0 + DOCK_TOP_GAP)
+        );
     }
 
     #[test]
@@ -1654,7 +1658,7 @@ mod tests {
         // it, clamped to the display.
         let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(1549.0));
         assert_eq!(x, 1549.0 - DOCKED_WIDTH / 2.0);
-        assert_eq!(y, 30.0);
+        assert_eq!(y, DOCK_TOP_GAP);
         // Tray near the left edge: clamps to the display's left.
         let (x, _) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(50.0));
         assert_eq!(x, 0.0);
