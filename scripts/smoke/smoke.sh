@@ -103,7 +103,9 @@ if [[ "$TRAY_CX" == <-> ]]; then
 else
     DX=$(( MDX + MDW - 248 - 12 ))
 fi
-DOCKED="$DX,$(( MDY + 30 ))"
+# (DOCKED 248×52, side gap 8→12 fallback, top gap 40 = menu-bar bottom
+# + the same 10pt clearance as the mail↔rail margin).
+DOCKED="$DX,$(( MDY + 40 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
 # from the ACTUAL settled frame (read back after the move), never the
