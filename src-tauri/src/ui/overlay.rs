@@ -151,6 +151,49 @@ pub(crate) struct OverlayInner {
     /// system drag loop swallows click/dblclick DOM events, so React
     /// can't see them).
     pub(crate) last_grip_at: Option<std::time::Instant>,
+    /// Active custom grip drag (see RailDrag). None = no drag.
+    pub(crate) drag: Option<RailDrag>,
+}
+
+/// One armed grip drag: AXIS-LOCKED and clamped (2026-08-23 feedback).
+/// Vertical rail: moves vertically only, bounded by the mail window's
+/// top/bottom. Docked rail: moves horizontally only, bounded by the
+/// display edges. Driven by press_watch's cursor poll (16ms), NOT the
+/// system drag loop — which cannot be constrained and swallows DOM
+/// clicks.
+#[derive(Clone, Copy)]
+pub(crate) struct RailDrag {
+    /// True: moving axis is x (docked/horizontal rail); false: y.
+    pub(crate) horizontal: bool,
+    /// cursor − window-origin along the moving axis, at grab time.
+    grab_offset: f64,
+    /// Locked value for the stationary axis.
+    fixed: f64,
+    /// Inclusive clamp range for the moving axis.
+    lo: f64,
+    hi: f64,
+    /// Rail size at grab (rect bookkeeping while dragging).
+    w: f64,
+    h: f64,
+}
+
+/// Pure drag target: the moving coordinate follows the cursor (minus
+/// the grab offset) clamped to the bounds; the other axis stays fixed.
+fn drag_target(
+    horizontal: bool,
+    cursor: (f64, f64),
+    grab_offset: f64,
+    fixed: f64,
+    lo: f64,
+    hi: f64,
+) -> (f64, f64) {
+    // Degenerate range (rail taller than the mail window): pin to lo.
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (lo, lo) };
+    if horizontal {
+        ((cursor.0 - grab_offset).clamp(lo, hi), fixed)
+    } else {
+        (fixed, (cursor.1 - grab_offset).clamp(lo, hi))
+    }
 }
 
 /// Visibility intent, derived from the two live inputs.
@@ -779,14 +822,15 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     }
 }
 
-/// Grip mousedown. Two gestures, detected in Rust (the system drag
-/// loop swallows DOM click/dblclick, so React can't):
+/// Grip mousedown. Two gestures, detected in Rust (a DOM dblclick
+/// can't be trusted here — earlier system-drag attempts swallowed it;
+/// our custom drag keeps DOM events alive, but the Rust timing check
+/// is the robust path either way):
 /// - second mousedown within 400ms → reset to auto-anchoring;
-/// - otherwise → pin immediately (mousedown on the grip IS intent;
-///   an after-drag position compare proved unreliable — the drag
-///   loop's lifetime straddles the closure) and start the system
-///   drag. Accidental no-move clicks freeze anchoring until the
-///   double-click reset — accepted spike trade-off.
+/// - otherwise → ARM a custom axis-locked drag (see RailDrag). The
+///   drag runs in drag_tick from press_watch's cursor poll; pinning
+///   happens only when a move is actually applied — a plain grip
+///   click (no move) changes nothing.
 #[tauri::command]
 pub fn rail_grip_drag(app: tauri::AppHandle) {
     use std::time::{Duration, Instant};
@@ -798,22 +842,21 @@ pub fn rail_grip_drag(app: tauri::AppHandle) {
     };
     let now = Instant::now();
     let mut reset = false;
+    let mut arm = false;
     if let Ok(mut inner) = state.inner.lock() {
         let dbl = inner
             .last_grip_at
             .is_some_and(|t| now.duration_since(t) < Duration::from_millis(400));
         if dbl {
             inner.last_grip_at = None;
+            inner.drag = None;
             if inner.user_pinned {
                 inner.user_pinned = false;
                 reset = true;
             }
         } else {
             inner.last_grip_at = Some(now);
-            if !inner.user_pinned {
-                inner.user_pinned = true;
-                eprintln!("[anymatter:overlay] user-moved — auto-anchor frozen");
-            }
+            arm = true;
         }
     }
     if reset {
@@ -821,12 +864,119 @@ pub fn rail_grip_drag(app: tauri::AppHandle) {
         reconcile_visibility(&app);
         return;
     }
-    let drag_win = win.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Err(e) = drag_win.start_dragging() {
-            eprintln!("[anymatter:overlay] start_dragging failed: {e:?}");
+    if !arm {
+        return;
+    }
+    // Arm: sample rail geometry, pick the axis by orientation, compute
+    // the clamp bounds.
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let Ok(sz) = win.inner_size() else {
+        return;
+    };
+    let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+    let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
+    let (mx, my) = crate::detect::mouse_position();
+    let rail_frame = detect::Frame {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
+    let horizontal = w > h;
+    let drag = if horizontal {
+        // Docked: slide along the display, edge to edge.
+        let display = containing_display(&rail_frame, &display_bounds(&app));
+        let Some(d) = display else {
+            return;
+        };
+        RailDrag {
+            horizontal: true,
+            grab_offset: mx - x,
+            fixed: y,
+            lo: d.x,
+            hi: d.right() - w,
+            w,
+            h,
         }
-    });
+    } else {
+        // Side: slide along the mail window, top to bottom. No frame
+        // (detection gone) → nothing to slide along; abort the drag.
+        let frame = app
+            .try_state::<detect::DetectServer>()
+            .map(|s| detect::detect_status(s))
+            .and_then(|st| st.frame);
+        let Some(f) = frame else {
+            return;
+        };
+        RailDrag {
+            horizontal: false,
+            grab_offset: my - y,
+            fixed: x,
+            lo: f.y,
+            hi: f.y + f.height - h,
+            w,
+            h,
+        }
+    };
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.drag = Some(drag);
+        }
+    }
+}
+
+/// One tick of an armed grip drag (from press_watch's cursor poll):
+/// apply the axis-locked, clamped position while the button is held;
+/// button-up ends the drag. Returns true while a drag is active (the
+/// caller suppresses press-watch arming — a rail drag crossing the
+/// mail title band must not hide the rail mid-drag).
+pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: bool) -> bool {
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return false;
+    };
+    let Some(win) = app.get_webview_window("overlay") else {
+        return false;
+    };
+    let drag = match state.inner.lock() {
+        Ok(mut inner) => {
+            if !button_down {
+                inner.drag = None;
+                return false;
+            }
+            inner.drag
+        }
+        Err(_) => return false,
+    };
+    let Some(drag) = drag else {
+        return false;
+    };
+    let (tx, ty) = drag_target(
+        drag.horizontal,
+        (mx, my),
+        drag.grab_offset,
+        drag.fixed,
+        drag.lo,
+        drag.hi,
+    );
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let current = win
+        .outer_position()
+        .map(|p| (p.x as f64 / scale, p.y as f64 / scale));
+    if current.ok() != Some((tx, ty)) {
+        let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.rail_frame = Some((tx, ty, drag.w, drag.h));
+            if !inner.user_pinned {
+                inner.user_pinned = true;
+                eprintln!("[anymatter:overlay] user-moved — auto-anchor frozen");
+            }
+        }
+        super::reply::on_rail_moved(app);
+    }
+    true
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread
@@ -1288,6 +1438,55 @@ mod tests {
         let d = display(0.0, 0.0, 1920.0, 1080.0);
         assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_some());
         assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 348.0).is_none());
+    }
+
+    #[test]
+    fn drag_target_locks_axis_and_clamps() {
+        // Vertical rail (horizontal=false): x stays fixed, y follows
+        // the cursor clamped to the mail window's span (y 120..820 for
+        // a 700pt window under a 240pt rail).
+        assert_eq!(
+            drag_target(false, (1444.0, 300.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 240.0)
+        );
+        assert_eq!(
+            drag_target(false, (1444.0, 500.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 440.0)
+        );
+        // Above the window top: clamped to the top bound.
+        assert_eq!(
+            drag_target(false, (1444.0, 0.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 120.0)
+        );
+        // Below the window bottom: clamped to bottom − rail height.
+        assert_eq!(
+            drag_target(false, (1444.0, 2000.0), 60.0, 1420.0, 120.0, 820.0),
+            (1420.0, 820.0)
+        );
+        // Horizontal rail (docked): y stays fixed, x follows clamped
+        // to the display span.
+        assert_eq!(
+            drag_target(true, (1000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (960.0, 30.0)
+        );
+        assert_eq!(
+            drag_target(true, (5.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (0.0, 30.0)
+        );
+        assert_eq!(
+            drag_target(true, (3000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            (1692.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn drag_target_degenerate_range_pins_to_lo() {
+        // Rail taller than the mail window: the range inverts — pin to
+        // the window top rather than producing an inverted clamp.
+        assert_eq!(
+            drag_target(false, (1444.0, 999.0), 60.0, 1420.0, 500.0, 300.0),
+            (1420.0, 500.0)
+        );
     }
 
     #[test]

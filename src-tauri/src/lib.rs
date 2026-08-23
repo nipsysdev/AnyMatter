@@ -132,6 +132,7 @@ pub fn run() {
                     rail_frame: None,
                     user_pinned: false,
                     last_grip_at: None,
+                    drag: None,
                 }),
                 data_dir: data_dir.clone(),
                 margin: overlay_margin,

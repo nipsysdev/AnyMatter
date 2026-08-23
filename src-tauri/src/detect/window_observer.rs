@@ -683,7 +683,7 @@ struct CGPointFfi {
 /// HIGetMousePosition "not thread safe", but a global-space query with
 /// NULL object reads only session mouse state; worst case off-main is
 /// a torn x/y read, corrected by the next poll.
-fn mouse_position() -> (f64, f64) {
+pub(crate) fn mouse_position() -> (f64, f64) {
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
         fn HIGetMousePosition(
@@ -844,6 +844,10 @@ fn press_watch(app: AppHandle, band: f64) {
         };
         let button_down = left_mouse_down();
         let (mx, my) = mouse_position();
+        // Custom grip drag first: while active it owns the cursor and
+        // the press-watcher must not arm (a rail drag crossing the
+        // mail title band would hide the rail mid-drag).
+        let drag_active = crate::ui::overlay::drag_tick(&app, mx, my, button_down);
         // Clicks/drags on OUR rail must not arm the press-hide: the
         // rail rect is excluded in BOTH modes (side mode never overlaps
         // the band anyway; docked mode floats over it, and a user drag
@@ -854,7 +858,8 @@ fn press_watch(app: AppHandle, band: f64) {
         let cursor_in_band = frame
             .as_ref()
             .is_some_and(|f| title_bar_pressed(f, (mx, my), button_down, band))
-            && !point_in_rect(mx, my, rail_rect);
+            && !point_in_rect(mx, my, rail_rect)
+            && !drag_active;
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
