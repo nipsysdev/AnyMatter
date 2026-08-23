@@ -54,8 +54,10 @@ use super::geometry::{
     Slide, DOCKED_HEIGHT, DOCKED_WIDTH, RAIL_HEIGHT, RAIL_WIDTH,
 };
 
-/// Default gap between the mail window's edge and the rail, in points.
-const DEFAULT_MARGIN: f64 = 12.0;
+/// Default gap between the mail window's edge and the rail, in points
+/// (2026-08-23 spacing pass; equals the docked rail's menu-bar
+/// clearance — DOCK_TOP_GAP − 30).
+const DEFAULT_MARGIN: f64 = 10.0;
 
 /// Default press-band height: the macOS title bar. A taller value can
 /// cover Safari's tab strip if it proves worth it.
