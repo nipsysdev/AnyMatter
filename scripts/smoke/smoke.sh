@@ -37,9 +37,7 @@ read_displays || skip "could not enumerate displays (events.swift --displays)"
 [[ -x "$APP_BIN" ]] || skip "debug binary missing ($APP_BIN — run cargo build)"
 [[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the popover first)"
 [[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
-read_margin
-read_titleband
-note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (config files)"
+note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (geometry.rs constants)"
 
 snapshot_flags
 SAVED_CURSOR="$(events --location)"

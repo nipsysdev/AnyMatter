@@ -37,15 +37,6 @@ const DETECT_STATUS_EVENT: &str = "detect://status";
 /// Enable-gate flag file inside the app data dir.
 const ENABLED_FLAG: &str = "overlay.enabled";
 
-/// Hand-edited margin config file (points) inside the app data dir.
-/// No UI writes it yet; missing/unparseable means the default.
-const MARGIN_FILE: &str = "overlay.margin";
-
-/// Hand-edited title-bar band height (points) — the top strip of the
-/// mail window where a left press hides the rail (story #36 item 5).
-/// Consumed by detect's press watcher; same rules as the margin file.
-const TITLEBAR_FILE: &str = "overlay.titlebar";
-
 /// Rail/panel geometry constants and pure helpers live in
 /// ui/geometry.rs — the single source shared with reply.rs and pinned
 /// against the frontend CSS by a contract test.
@@ -53,15 +44,6 @@ use super::geometry::{
     containing_display, docked_anchor, drag_target, rail_anchor, slide_x, slide_y, DisplayBounds,
     Slide, DOCKED_HEIGHT, DOCKED_WIDTH, RAIL_HEIGHT, RAIL_WIDTH,
 };
-
-/// Default gap between the mail window's edge and the rail, in points
-/// (2026-08-23 spacing pass; equals the docked rail's menu-bar
-/// clearance — DOCK_TOP_GAP − 30).
-const DEFAULT_MARGIN: f64 = 10.0;
-
-/// Default press-band height: the macOS title bar. A taller value can
-/// cover Safari's tab strip if it proves worth it.
-pub(crate) const DEFAULT_TITLE_BAND: f64 = 28.0;
 
 // ---- enable flag file (mirrors detect's consent flag) ----
 
@@ -82,28 +64,6 @@ pub(crate) fn save_enabled(dir: &Path, enabled: bool) {
         .mode(0o600)
         .open(dir.join(ENABLED_FLAG))
         .and_then(|mut f| f.write_all(if enabled { b"1" } else { b"0" }));
-}
-
-/// Load the hand-edited margin config; every failure mode (missing,
-/// unparseable, non-finite) falls back to the default. Negatives
-/// clamp to 0.
-pub(crate) fn load_margin(dir: &Path) -> f64 {
-    std::fs::read_to_string(dir.join(MARGIN_FILE))
-        .ok()
-        .and_then(|raw| raw.trim().parse::<f64>().ok())
-        .filter(|m| m.is_finite())
-        .unwrap_or(DEFAULT_MARGIN)
-        .max(0.0)
-}
-
-/// Same contract as `load_margin`, for the press band.
-pub(crate) fn load_title_band(dir: &Path) -> f64 {
-    std::fs::read_to_string(dir.join(TITLEBAR_FILE))
-        .ok()
-        .and_then(|raw| raw.trim().parse::<f64>().ok())
-        .filter(|b| b.is_finite())
-        .unwrap_or(DEFAULT_TITLE_BAND)
-        .max(0.0)
 }
 
 // ---- visibility state ----
@@ -185,10 +145,6 @@ fn gate(detected: bool, motion_active: bool, space_hidden: bool) -> bool {
 pub(crate) struct OverlayState {
     pub(crate) inner: Mutex<OverlayInner>,
     pub(crate) data_dir: PathBuf,
-    /// Gap between the mail window's edge and the rail, in points,
-    /// loaded once at setup from `overlay.margin` (hand-edited; disk IO
-    /// stays out of the event path).
-    pub(crate) margin: f64,
 }
 
 // ---- tauri-facing drivers ----
@@ -528,12 +484,13 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
     // Non-blocking enqueue: safe from the detect worker (inside the
     // emit chain) and from the main thread (menu handler).
     let _ = app.run_on_main_thread(move || {
-        let enabled_and_margin = cb_app
+        let enabled = cb_app
             .try_state::<OverlayState>()
-            .and_then(|s| s.inner.lock().ok().map(|i| (i.enabled, s.margin)));
-        let Some((enabled, margin)) = enabled_and_margin else {
+            .and_then(|s| s.inner.lock().ok().map(|i| i.enabled));
+        let Some(enabled) = enabled else {
             return;
         };
+        let margin = super::geometry::MARGIN;
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
@@ -1298,79 +1255,7 @@ mod tests {
 
     // ---- margin file ----
 
-    #[test]
-    fn margin_missing_or_garbage_falls_back_to_default() {
-        let dir = temp_data_dir();
-        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "not-a-number").unwrap();
-        assert_eq!(load_margin(&dir), DEFAULT_MARGIN);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_round_trips_through_file() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "35").unwrap();
-        assert_eq!(load_margin(&dir), 35.0);
-        std::fs::write(dir.join(MARGIN_FILE), "  12.5\n").unwrap();
-        assert_eq!(load_margin(&dir), 12.5);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_negative_clamps_to_zero() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MARGIN_FILE), "-5").unwrap();
-        assert_eq!(load_margin(&dir), 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn margin_nonfinite_falls_back_to_default() {
-        // f64::from_str accepts these — they are parse "successes" that
-        // must still be treated as garbage (inf would pin the overlay
-        // top-left via the clamp).
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        for raw in ["inf", "-inf", "infinity", "NaN", "nan", "1e999"] {
-            std::fs::write(dir.join(MARGIN_FILE), raw).unwrap();
-            assert_eq!(load_margin(&dir), DEFAULT_MARGIN, "raw = {raw}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     // ---- titlebar band file (story #36 item 5) ----
-
-    #[test]
-    fn title_band_missing_or_garbage_falls_back_to_default() {
-        let dir = temp_data_dir();
-        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(TITLEBAR_FILE), "nope").unwrap();
-        assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND);
-        for raw in ["inf", "NaN", "1e999"] {
-            std::fs::write(dir.join(TITLEBAR_FILE), raw).unwrap();
-            assert_eq!(load_title_band(&dir), DEFAULT_TITLE_BAND, "raw = {raw}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn title_band_round_trips_and_clamps() {
-        let dir = temp_data_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(TITLEBAR_FILE), "44").unwrap();
-        assert_eq!(load_title_band(&dir), 44.0);
-        std::fs::write(dir.join(TITLEBAR_FILE), "  36.5\n").unwrap();
-        assert_eq!(load_title_band(&dir), 36.5);
-        // 0 is legal (disables the press hide); negatives clamp to it.
-        std::fs::write(dir.join(TITLEBAR_FILE), "-5").unwrap();
-        assert_eq!(load_title_band(&dir), 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     // ---- rail geometry (story #34) ----
 
