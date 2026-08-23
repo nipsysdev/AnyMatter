@@ -27,21 +27,22 @@ function setup() {
 }
 
 describe("OverlayRail", () => {
-  it("renders four buttons", () => {
+  it("renders four tool buttons plus the grip", () => {
     setup();
     render(<OverlayRail />);
-    expect(screen.getAllByRole("button")).toHaveLength(4);
+    expect(screen.getAllByRole("button")).toHaveLength(5);
+    expect(screen.getAllByRole("button", { name: /Summarize|Actions|Quick reply|Search mail/ })).toHaveLength(4);
   });
 
   it("numbers the slots 1 through 4 in order", () => {
     setup();
     render(<OverlayRail />);
-    expect(screen.getAllByRole("button").map((b) => b.getAttribute("data-slot"))).toEqual([
-      "1",
-      "2",
-      "3",
-      "4",
-    ]);
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((b) => b.classList.contains("rail-slot"))
+        .map((b) => b.getAttribute("data-slot")),
+    ).toEqual(["1", "2", "3", "4"]);
   });
 
   it("starts with every tool off", () => {
@@ -139,7 +140,7 @@ describe("OverlayRail", () => {
     // is what clears it — the sticky-hover bug's fix (2026-08-23).
     const { calls } = setup();
     render(<OverlayRail />);
-    const grip = screen.getByRole("separator", { name: "Move AnyMatter" });
+    const grip = screen.getByRole("button", { name: "Move AnyMatter" });
     expect(grip.className).not.toContain("dragging");
     fireEvent.mouseDown(grip);
     expect(grip.className).toContain("dragging");
@@ -148,6 +149,58 @@ describe("OverlayRail", () => {
       await emit("overlay://drag-end", undefined);
     });
     expect(grip.className).not.toContain("dragging");
+  });
+
+  it("mouse clicks blur the slot; keyboard activation keeps focus", () => {
+    setup();
+    render(<OverlayRail />);
+    const slot2 = screen
+      .getAllByRole("button")
+      .find((b) => b.getAttribute("data-slot") === "2")!;
+    slot2.focus();
+    expect(document.activeElement).toBe(slot2);
+    // Keyboard activation (detail 0 — what RTL fireEvent sends and
+    // what WebKit does for Enter/Space): focus is kept for a11y.
+    fireEvent.click(slot2);
+    expect(document.activeElement).toBe(slot2);
+    expect(slot2.getAttribute("aria-pressed")).toBe("true");
+    // Real mouse click (detail > 0): blur immediately — the non-key
+    // webview never receives blur events, so focus would stick.
+    fireEvent.click(slot2, { detail: 1 });
+    expect(document.activeElement).not.toBe(slot2);
+    expect(slot2.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("grip ignores non-primary mouse buttons", () => {
+    const { calls } = setup();
+    render(<OverlayRail />);
+    const grip = screen.getByRole("button", { name: "Move AnyMatter" });
+    fireEvent.mouseDown(grip, { button: 2 });
+    expect(calls).not.toContain("rail_grip_drag");
+    fireEvent.mouseDown(grip, { button: 0 });
+    expect(calls).toContain("rail_grip_drag");
+  });
+
+  it("keyboard: Enter invokes the grip command, arrows nudge", () => {
+    const { calls } = setup();
+    render(<OverlayRail />);
+    const grip = screen.getByRole("button", { name: "Move AnyMatter" });
+    fireEvent.keyDown(grip, { key: "Enter" });
+    expect(calls).toContain("rail_grip_drag");
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(calls).toContain("rail_grip_nudge");
+    // Non-movement keys do nothing.
+    calls.length = 0;
+    fireEvent.keyDown(grip, { key: "Escape" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("unmounting mid-drag does not crash the pending listeners", () => {
+    setup();
+    const { unmount } = render(<OverlayRail />);
+    const grip = screen.getByRole("button", { name: "Move AnyMatter" });
+    fireEvent.mouseDown(grip);
+    expect(() => unmount()).not.toThrow();
   });
 
   it("renders no text content (icon shapes only)", () => {

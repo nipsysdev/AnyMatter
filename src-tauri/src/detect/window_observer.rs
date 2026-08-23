@@ -36,6 +36,8 @@ use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop, CFRunLoopSource
 use core_foundation::string::{CFString, CFStringRef};
 use tauri::{AppHandle, Manager};
 
+use crate::ui::geometry::point_in_rect;
+
 use super::ax;
 use super::observer::{self, FrameOutcome};
 use super::{
@@ -699,12 +701,6 @@ pub(crate) fn mouse_position() -> (f64, f64) {
         HIGetMousePosition(KHI_COORD_SPACE_72DPI_GLOBAL, std::ptr::null_mut(), &mut p);
     }
     (p.x, p.y)
-}
-
-/// Pure: is the point inside the rect (half-open)? None excludes
-/// nothing.
-fn point_in_rect(px: f64, py: f64, rect: Option<(f64, f64, f64, f64)>) -> bool {
-    rect.is_some_and(|(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
 }
 
 /// Pure hit test: a press counts when the cursor is inside the

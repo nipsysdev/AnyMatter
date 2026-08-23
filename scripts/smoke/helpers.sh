@@ -49,7 +49,12 @@ dump_tail() {
     fi
 }
 
-fail() { EXIT_CODE=1; note "FAIL: $*"; exit 1 }
+fail() {
+    EXIT_CODE=1
+    note "FAIL: $*"
+    dump_tail
+    exit 1
+}
 skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
 read_margin() {
@@ -100,6 +105,29 @@ rail_position() {
     ax -e 'tell application "System Events" to tell process "anymatter"
 set p to position of window 1
 return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
+end tell'
+}
+
+window2_position() {
+    # Position of the app's SECOND window (the reply panel when both
+    # are up). AX window order is z-order, NOT creation order — after
+    # level changes the panel may be window 1; callers verify by count.
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set p to position of window 2
+return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
+end tell'
+}
+
+# Which window index holds the 340-wide reply panel (AX order flips
+# with z/level changes): "1", "2", or empty (no panel up).
+panel_window_index() {
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set out to ""
+repeat with i from 1 to (count of windows)
+    set s to size of window i
+    if (item 1 of s) is 340 then set out to (i as string)
+end repeat
+return out
 end tell'
 }
 
@@ -159,12 +187,6 @@ activate_mail() {
     # the dev shell (verified story #8). SE `set frontmost` is NOT
     # enough: it flips the property without an activation event.
     osascript -e 'tell application "Mail" to activate' 2>/dev/null
-}
-
-mail_key() { # key mods (AppleScript list, e.g. "command down, shift down")
-    activate_mail || return 1
-    sleep 0.4
-    ax -e "tell application \"System Events\" to keystroke \"$1\" using {$2}"
 }
 
 prepare_mail() {
@@ -306,7 +328,9 @@ return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
 end tell'
 }
 
-# ---- press-point safety (S4/S5) ------------------------------------------# Toolbar elements span the title band's full height from the window's
+# ---- press-point safety (S4/S5) ------------------------------------------
+
+# Toolbar elements span the title band's full height from the window's
 # top pixel — a blind band click can land on live Mail UI (seen live
 # 2026-08-22: a click at the toolbar center opened a message window,
 # detection re-targeted to it, and S5 wedged). Press X must come from a
@@ -386,21 +410,43 @@ set_mail_position() { # x y
     ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
 }
 
-mail_focused_text() {
-    # -> "role,value" of Mail's focused element. The element is captured
-    # into a variable BEFORE reading attributes (nested reads fail
-    # -1728). Only ever compared against suite-typed synthetic text —
-    # never echoed into failure messages with user data.
-    ax -e 'tell application "System Events" to tell process "Mail"
-set f to value of attribute "AXFocusedUIElement"
-set r to role of f
-try
-    set v to value of attribute "AXValue" of f
-on error
-    set v to ""
-end try
-return r & "," & v
-end tell'
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
+}
+
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
+}
+
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
 }
 
 click_at() { # x y — stdout captured+discarded: the returned element

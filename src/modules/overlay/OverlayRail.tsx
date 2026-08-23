@@ -13,18 +13,21 @@ import "./OverlayRail.css";
 // (Rust-driven follow/hide). No text input in this window (IME layers
 // behind high-level windows).
 
-// 16px line-art glyphs, SF-Symbols-flavored, colored by currentColor.
-const icons: Record<number, { label: string; path: ReactNode }> = {
-  1: {
+// Per-slot config: `rust` slots' pressed state is Rust-owned (the
+// panel can open/close from events too); `local` slots are optimistic
+// placeholder toggles until their real panels land — the seam future
+// panels plug into (generalize reply://state → panel://state then).
+const slots: Array<{ label: string; path: ReactNode; owner: "local" | "rust" }> = [
+  {
     label: "Summarize",
+    owner: "local",
     path: (
-      <>
-        <path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" />
-      </>
+      <path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" />
     ),
   },
-  2: {
+  {
     label: "Actions",
+    owner: "local",
     path: (
       <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <circle cx="12" cy="12" r="8.2" />
@@ -32,8 +35,9 @@ const icons: Record<number, { label: string; path: ReactNode }> = {
       </g>
     ),
   },
-  3: {
+  {
     label: "Quick reply",
+    owner: "rust",
     path: (
       <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <path d="M9 7L4.6 11 9 15" />
@@ -41,8 +45,9 @@ const icons: Record<number, { label: string; path: ReactNode }> = {
       </g>
     ),
   },
-  4: {
+  {
     label: "Search mail",
+    owner: "local",
     path: (
       <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none">
         <circle cx="10.8" cy="10.8" r="6" />
@@ -50,16 +55,11 @@ const icons: Record<number, { label: string; path: ReactNode }> = {
       </g>
     ),
   },
-};
+];
 
-const SLOTS = 4;
-// The slot whose toggle owns the reply panel (Rust: ui/reply.rs).
-const REPLY_SLOT = 3;
+const SLOTS = slots.length;
 
 function OverlayRail() {
-  // Placeholder toggles for tools without panels yet; the reply slot's
-  // pressed state is the PANEL's open state, synced from Rust events
-  // (open/close can also come from ESC, close button, click-away).
   const [active, setActive] = useState<boolean[]>(() =>
     Array.from({ length: SLOTS }, () => false),
   );
@@ -71,21 +71,32 @@ function OverlayRail() {
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
-    listen<{ open: boolean; slot: number }>("reply://state", (e) => {
-      if (disposed) return;
-      const { open, slot } = e.payload;
-      setActive((prev) =>
-        prev.map((on, i) => (i === slot - 1 ? open : on)),
-      );
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisteners.push(fn);
+    // All listeners share the same guard/cleanup shape; a rejected
+    // listen (dev-in-browser, capability regression) logs instead of
+    // silently killing event sync.
+    const addListener = (name: string, handler: (e: { payload: unknown }) => void) => {
+      listen(name, handler)
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisteners.push(fn);
+        })
+        .catch((e) => console.error(`[anymatter:overlay] listen ${name} failed`, e));
+    };
+    addListener("reply://state", (e) => {
+      const { open, slot } = e.payload as { open: boolean; slot: number };
+      setActive((prev) => prev.map((on, i) => (i === slot - 1 ? open : on)));
     });
-    listen("overlay://drag-end", () => {
-      if (!disposed) setGripDragging(false);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisteners.push(fn);
+    addListener("overlay://drag-end", () => setGripDragging(false));
+    // Rust saw ANOTHER app activate: the non-key webview never
+    // receives blur, so keyboard focus (and its ring) would stick on
+    // the last-focused slot — drop DOM focus explicitly.
+    addListener("overlay://app-deactivated", () => {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+      ) {
+        document.activeElement.blur();
+      }
     });
     return () => {
       disposed = true;
@@ -102,7 +113,7 @@ function OverlayRail() {
     if (e.detail > 0) {
       e.currentTarget.blur();
     }
-    if (slot !== REPLY_SLOT) {
+    if (slots[slot - 1].owner === "local") {
       // Local visual toggle until real panels land.
       setActive((prev) => prev.map((on, i) => (i === slot - 1 ? !on : on)));
     }
@@ -112,42 +123,64 @@ function OverlayRail() {
     );
   };
 
+  const gripMouseDown = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return; // primary only
+    setGripDragging(true);
+    invoke("rail_grip_drag").catch(console.error);
+  };
+
+  // Keyboard parity with the mouse gestures: two Enter/Space presses
+  // within the same 400ms window Rust uses = double-click reset;
+  // arrows nudge the slide along the current axis.
+  const gripKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      // Rust owns the 400ms window: a second press inside it completes
+      // the double-click reset.
+      invoke("rail_grip_drag").catch(console.error);
+    } else if (e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      const step = e.key.endsWith("Left") || e.key.endsWith("Up") ? -8 : 8;
+      const dx = e.key.endsWith("Left") || e.key.endsWith("Right") ? step : 0;
+      const dy = e.key.endsWith("Up") || e.key.endsWith("Down") ? step : 0;
+      invoke("rail_grip_nudge", { dx, dy }).catch(console.error);
+    }
+  };
+
   return (
     <nav className="rail" aria-label="AnyMatter rail">
-      {Array.from({ length: SLOTS }, (_, i) => (
+      {slots.map((slot, i) => (
         <button
-          key={i}
+          key={slot.label}
           type="button"
           className="rail-slot"
           data-slot={i + 1}
           aria-pressed={active[i]}
-          aria-label={icons[i + 1].label}
-          title={icons[i + 1].label}
+          aria-label={slot.label}
+          title={slot.label}
           onClick={(e) => handleClick(i + 1, e)}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-            {icons[i + 1].path}
+            {slot.path}
           </svg>
         </button>
       ))}
       {/* Brand cluster (2026-08-23): the AnyMatter mark + drag dots at
           the window edge (top of the vertical rail / left of the docked
           bar), OUT OF FLEX FLOW so the slot centers (SLOT_Y contract)
-          stay untouched. The WHOLE grip is the drag button — the logo
-          IS draggable (press-hold anywhere on the cluster). Gestures
-          are Rust-detected: drag = slide; double-mousedown =
-          re-anchor. The logo is recolored to the dots' currentColor
-          via a CSS mask, so hover lights both identically. */}
+          stay untouched. The grip is a BUTTON (keyboard: arrows nudge,
+          Enter/Space press — double-press re-anchors; the Rust side
+          owns all gesture detection). The logo and dots share
+          currentColor — color parity at rest; there is deliberately NO
+          hover state (hover sticks in the non-key panel). */}
       <div className="rail-brand">
-        <div
+        <button
+          type="button"
           className={`rail-grip${gripDragging ? " dragging" : ""}`}
-          role="separator"
           aria-label="Move AnyMatter"
           title="Drag to move — double-click to re-anchor"
-          onMouseDown={() => {
-            setGripDragging(true);
-            invoke("rail_grip_drag").catch(console.error);
-          }}
+          onMouseDown={gripMouseDown}
+          onKeyDown={gripKeyDown}
         >
           <RailMark />
           <svg viewBox="0 0 10 16" width="10" height="14" aria-hidden="true" focusable="false">
@@ -160,7 +193,7 @@ function OverlayRail() {
               <circle cx="8" cy="14" r="1.3" />
             </g>
           </svg>
-        </div>
+        </button>
       </div>
     </nav>
   );
