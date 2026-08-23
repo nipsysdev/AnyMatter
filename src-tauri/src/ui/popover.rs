@@ -35,13 +35,15 @@ impl PopoverTiming {
         }
     }
 
-    fn set_hide(&self, at: Instant) {
+    // pub(crate): the reply panel (ui/reply.rs) shares this grace
+    // state for its own blur-dismiss race treatment.
+    pub(crate) fn set_hide(&self, at: Instant) {
         if let Ok(mut inner) = self.0.lock() {
             inner.last_hide = Some(at);
         }
     }
 
-    fn shown_recently(&self, now: Instant) -> bool {
+    pub(crate) fn shown_recently(&self, now: Instant) -> bool {
         self.0
             .lock()
             .ok()

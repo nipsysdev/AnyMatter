@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "reply",
+  "description": "Reply panel: may hide itself (ESC dismiss — story #37). Scoped to the reply window only; show/focus stay Rust-driven.",
+  "windows": ["reply"],
+  "permissions": ["core:window:allow-hide"]
+}
