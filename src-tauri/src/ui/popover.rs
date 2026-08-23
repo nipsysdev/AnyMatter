@@ -70,28 +70,41 @@ fn popover_position(app: &tauri::AppHandle, rect: &tauri::Rect) -> tauri::Physic
         .map(|s| s.width as i32)
         .unwrap_or(320);
 
+    let monitors = app.available_monitors().unwrap_or_default();
+
+    let (x, y) = popover_xy(icon_center_x, top_y, win_w, &monitors);
+    tauri::PhysicalPosition { x, y }
+}
+
+/// Pure popover geometry: centered under the tray icon and nudged 4px
+/// below it, clamped inside the monitor containing the icon (pinned to
+/// that monitor's left edge when it is narrower than the window).
+fn popover_xy(
+    icon_center_x: i32,
+    top_y: i32,
+    win_w: i32,
+    monitors: &[tauri::Monitor],
+) -> (i32, i32) {
     let mut x = icon_center_x - win_w / 2;
     let mut y = top_y;
 
-    if let Ok(monitors) = app.available_monitors() {
-        for m in &monitors {
-            let mx = m.position().x;
-            let mw = m.size().width as i32;
-            if icon_center_x >= mx && icon_center_x < mx + mw {
-                let min_x = mx;
-                let max_x = mx + mw - win_w;
-                x = if max_x >= min_x {
-                    x.clamp(min_x, max_x)
-                } else {
-                    min_x
-                };
-                break;
-            }
+    for m in monitors {
+        let mx = m.position().x;
+        let mw = m.size().width as i32;
+        if icon_center_x >= mx && icon_center_x < mx + mw {
+            let min_x = mx;
+            let max_x = mx + mw - win_w;
+            x = if max_x >= min_x {
+                x.clamp(min_x, max_x)
+            } else {
+                min_x
+            };
+            break;
         }
     }
 
     y += 4;
-    tauri::PhysicalPosition { x, y }
+    (x, y)
 }
 
 pub(crate) fn toggle_popover(app: &tauri::AppHandle, rect: &tauri::Rect) {
@@ -123,15 +136,7 @@ pub(crate) fn toggle_popover(app: &tauri::AppHandle, rect: &tauri::Rect) {
 pub(crate) fn apply_window_treatment(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
-        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-        if let Err(e) = apply_vibrancy(
-            window,
-            NSVisualEffectMaterial::Popover,
-            Some(NSVisualEffectState::Active),
-            Some(12.0),
-        ) {
-            eprintln!("[anymatter] apply_vibrancy failed: {e:?}");
-        }
+        super::apply_frost(window, "[anymatter] apply_vibrancy failed");
 
         if let Ok(ptr) = window.ns_window() {
             let nswin: &objc2_app_kit::NSWindow =
