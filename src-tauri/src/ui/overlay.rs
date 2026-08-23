@@ -1005,7 +1005,15 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
     let drag = match state.inner.lock() {
         Ok(mut inner) => {
             if !button_down {
+                let was_armed = inner.drag.is_some();
                 inner.drag = None;
+                if was_armed {
+                    // Drag over: tell the webview — it can't see the
+                    // mouseup (non-key panel), so the dragging class
+                    // would stick without this.
+                    use tauri::Emitter;
+                    let _ = app.emit_to("overlay", "overlay://drag-end", ());
+                }
                 return false;
             }
             inner.drag

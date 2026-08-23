@@ -87,7 +87,6 @@ body,
   padding: 2px 4px;
   border-radius: 6px;
   color: rgba(124, 124, 128, 0.55);
-  cursor: grab;
   user-select: none;
   transition: background 120ms ease;
 }
@@ -134,6 +133,17 @@ body,
   background: rgba(124, 124, 128, 0.44);
 }
 
+/* Focus rings are KEYBOARD-only. Plain :focus must paint nothing:
+   WebKit's UA ring can render on mouse :focus, and the webview keeps
+   DOM focus after the overlay window loses key (no blur event ever
+   arrives — the window never sees Focused(false)), so a clicked
+   button would keep its ring forever (2026-08-23 report). The
+   :focus-visible rule below still wins for keyboard focus. */
+.rail-slot:focus,
+.rail-grip:focus {
+  outline: none;
+}
+
 .rail-slot:focus-visible {
   outline: 2px solid rgba(0, 122, 255, 0.7);
   outline-offset: 2px;
@@ -152,15 +162,18 @@ body,
   background: rgba(0, 122, 255, 0.6);
 }
 
-/* Drag grip hover/active: quiet chrome that lifts on hover — the
-   currentColor rule lights the logo and the dots identically. */
-.rail-grip:hover {
+/* Grabbing look (grey fill) lives ONLY on the Rust-cleared .dragging
+   class — set on mousedown, cleared by the overlay://drag-end event.
+   NO :hover background and no :active styling here: the non-key panel
+   never receives mouse-exited (or a DOM mouseup), so hover/active
+   states STICK after the drag — the 2026-08-23 "stays focused"
+   report. No cursor rules: WKWebView doesn't render cursor changes in
+   a non-key panel (verified — the grab cursor never showed), so the
+   grey fill alone signals the grab. */
+.rail-grip.dragging,
+.rail-grip.dragging:active {
   background: rgba(124, 124, 128, 0.22);
   color: rgba(124, 124, 128, 0.85);
-}
-
-.rail-grip:active {
-  cursor: grabbing;
 }
 
 /* Respect reduced-motion preferences (color fades are generally

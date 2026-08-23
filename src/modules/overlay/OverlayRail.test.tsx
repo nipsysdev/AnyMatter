@@ -133,6 +133,23 @@ describe("OverlayRail", () => {
     expect(screen.getAllByRole("button")[0].querySelector("svg")).not.toBeNull();
   });
 
+  it("grip shows the grabbing look only while a drag is live", async () => {
+    // Mousedown arms the drag (class + command); the webview never
+    // sees the mouseup (non-key panel), so Rust's overlay://drag-end
+    // is what clears it — the sticky-hover bug's fix (2026-08-23).
+    const { calls } = setup();
+    render(<OverlayRail />);
+    const grip = screen.getByRole("separator", { name: "Move AnyMatter" });
+    expect(grip.className).not.toContain("dragging");
+    fireEvent.mouseDown(grip);
+    expect(grip.className).toContain("dragging");
+    expect(calls).toContain("rail_grip_drag");
+    await act(async () => {
+      await emit("overlay://drag-end", undefined);
+    });
+    expect(grip.className).not.toContain("dragging");
+  });
+
   it("renders no text content (icon shapes only)", () => {
     setup();
     const { container } = render(<OverlayRail />);

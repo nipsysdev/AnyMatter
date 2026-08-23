@@ -63,11 +63,14 @@ function OverlayRail() {
   const [active, setActive] = useState<boolean[]>(() =>
     Array.from({ length: SLOTS }, () => false),
   );
+  // Grip drag in flight — the ONLY state that paints the grabbing
+  // look. The webview never sees the mouseup (non-key panel) and
+  // hover/focus states stick, so Rust announces the drag's end.
+  const [gripDragging, setGripDragging] = useState(false);
 
   useEffect(() => {
-    // Spring the reply toggle on Rust-driven open/close transitions.
     let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     listen<{ open: boolean; slot: number }>("reply://state", (e) => {
       if (disposed) return;
       const { open, slot } = e.payload;
@@ -76,15 +79,29 @@ function OverlayRail() {
       );
     }).then((fn) => {
       if (disposed) fn();
-      else unlisten = fn;
+      else unlisteners.push(fn);
+    });
+    listen("overlay://drag-end", () => {
+      if (!disposed) setGripDragging(false);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
     });
     return () => {
       disposed = true;
-      unlisten?.();
+      unlisteners.forEach((fn) => fn());
     };
   }, []);
 
-  const handleClick = (slot: number) => {
+  const handleClick = (slot: number, e: React.MouseEvent<HTMLButtonElement>) => {
+    // Mouse clicks blur immediately: the webview never receives a blur
+    // event when the overlay window loses key, so DOM focus (and any
+    // focus styling) would stick on the last-clicked button forever.
+    // e.detail > 0 = real mouse click (keyboard activation is 0 —
+    // keyboard users keep focus for a11y).
+    if (e.detail > 0) {
+      e.currentTarget.blur();
+    }
     if (slot !== REPLY_SLOT) {
       // Local visual toggle until real panels land.
       setActive((prev) => prev.map((on, i) => (i === slot - 1 ? !on : on)));
@@ -106,7 +123,7 @@ function OverlayRail() {
           aria-pressed={active[i]}
           aria-label={icons[i + 1].label}
           title={icons[i + 1].label}
-          onClick={() => handleClick(i + 1)}
+          onClick={(e) => handleClick(i + 1, e)}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
             {icons[i + 1].path}
@@ -123,11 +140,14 @@ function OverlayRail() {
           via a CSS mask, so hover lights both identically. */}
       <div className="rail-brand">
         <div
-          className="rail-grip"
+          className={`rail-grip${gripDragging ? " dragging" : ""}`}
           role="separator"
           aria-label="Move AnyMatter"
           title="Drag to move — double-click to re-anchor"
-          onMouseDown={() => invoke("rail_grip_drag").catch(console.error)}
+          onMouseDown={() => {
+            setGripDragging(true);
+            invoke("rail_grip_drag").catch(console.error);
+          }}
         >
           <RailMark />
           <svg viewBox="0 0 10 16" width="10" height="14" aria-hidden="true" focusable="false">
