@@ -1,8 +1,8 @@
-//! Push-based window tracking (story #29): an AXObserver on the
-//! detected mail app turns title flips, minimize/unminimize, and focus
-//! changes into immediate re-evaluations of the standard pipeline;
-//! moves/resizes arm the frame-only follow fast path below. The 750ms
-//! watchdog is the safety net.
+//! Push-based window tracking: an AXObserver on the detected mail app
+//! turns title flips, minimize/unminimize, and focus changes into
+//! immediate re-evaluations of the standard pipeline; moves/resizes arm
+//! the frame-only follow fast path below. The 750ms watchdog is the
+//! safety net.
 //!
 //! Threading shape:
 //! - a runloop thread owns the observer lifecycle and parks in
@@ -364,8 +364,6 @@ pub(super) fn start(app: &AppHandle) {
     thread::spawn(move || eval_worker(worker_app, eval_rx));
     thread::spawn(move || minimize_guard(guard_app));
     let press_app = app.clone();
-    // Press band: pure code constant (was the overlay.titlebar knob —
-    // removed 2026-08-23 by user decision).
     let band = crate::ui::geometry::TITLE_BAND;
     thread::spawn(move || press_watch(press_app, band));
     *hub().eval_tx.lock().unwrap() = Some(eval_tx);
@@ -591,12 +589,9 @@ fn eval_worker(app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
         let (bundle_id, app_name) = hub().last_identity.lock().unwrap().clone();
         if !focus_pick {
             // Move/resize: enter follow mode rather than one full eval —
-            // one full pipeline run answers ONE notification, and the AX
-            // server coalesces AXMoved to ~10-15Hz (measured locally on
-            // Safari/Chromium/Mail 2026-08-19; macOS documents no rate —
-            // Apple docs and community sources attest throttling only
-            // qualitatively, and 2013-era macOS didn't fire AXMoved
-            // during drags at all, so treat the number as app- and
+            // one full pipeline run answers ONE notification, and the
+            // AX server coalesces AXMoved to roughly 10-15Hz (macOS
+            // documents no rate; treat the number as app- and
             // version-variable), which reads as visible lag at drag
             // speed.
             follow(&app, &eval_rx, pid, gen, bundle_id, app_name);
@@ -643,8 +638,8 @@ fn stable_next(outcome: FrameOutcome, stable: u32) -> Option<u32> {
 }
 
 /// kCGEventSourceStateCombinedSessionState (CGEventTypes.h:
-/// CF_ENUM(int32_t) — runtime-pinned 2026-08-20 via Swift
-/// CGEventSourceStateID.combinedSessionState.rawValue).
+/// CF_ENUM(int32_t); value 0, per
+/// CGEventSourceStateID.combinedSessionState).
 const KCG_STATE_COMBINED_SESSION: i32 = 0;
 /// kCGMouseButtonLeft (CGEventTypes.h: CF_ENUM(uint32_t)).
 const KCG_MOUSE_BUTTON_LEFT: u32 = 0;
@@ -652,9 +647,6 @@ const KCG_MOUSE_BUTTON_LEFT: u32 = 0;
 /// True while the physical left mouse button is held, via the combined
 /// session+HID event-source state (public CoreGraphics; no TCC
 /// permission, thread-safe per its header).
-/// Global left-button state (combined session) — the button-state
-/// sensor. pub(crate): overlay's Moved handler uses it to distinguish
-/// user drags (button held) from our own programmatic positioning.
 fn left_mouse_down() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -765,7 +757,7 @@ pub(super) enum PressAction {
 
 // pub(super): the detect::motion_sim test module is the only consumer
 // outside this file's own tests.
-#[allow(clippy::too_many_arguments)] // the tick's full input tuple — story #36
+#[allow(clippy::too_many_arguments)] // the tick's full input tuple
 pub(super) fn press_step(
     held: bool,
     held_elapsed: Duration,
@@ -908,8 +900,8 @@ fn show_at_rest(stable_reached: bool, drag_button_down: bool) -> bool {
     stable_reached && !drag_button_down
 }
 
-/// Follow mode — the drag fast path (story #29). Armed by the first
-/// move/resize notification, it polls the attached element's frame at
+/// Follow mode — the drag fast path. Armed by the first move/resize
+/// notification, it polls the attached element's frame at
 /// 125Hz (two attribute copies per tick, no pick chain, no
 /// classification) until the frame is stable for ~160ms AND the button
 /// is released (see `show_at_rest`). The first confirmed motion hides
@@ -1085,8 +1077,8 @@ fn bounds_depart(ax: &super::Frame, cg: (f64, f64, f64, f64)) -> bool {
         || (ax.height - cg.3).abs() > GUARD_DEPART_PT
 }
 
-/// Pure space-hidden step (story #31): while the target is FULLSCREEN,
-/// its CG window leaving the on-screen list means the user switched to
+/// Pure space-hidden step: while the target is FULLSCREEN, its CG
+/// window leaving the on-screen list means the user switched to
 /// another space (the fullscreen window exists only on its own space) —
 /// the overlay must hide or canJoinAllSpaces would pin it over every
 /// unrelated space. Returns (next_confirm, hidden_now). Not-fullscreen
@@ -1104,21 +1096,21 @@ fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
     }
 }
 
-/// Minimize-onset guard (story #29): AX reports minimize only at
-/// genie-animation END, but the CG window bounds animate from the
-/// first frame — polling them detects onset within ~2-3 polls, hiding
-/// the overlay as the window starts shrinking. End-of-animation AX
-/// notifications drive the re-show, so this guard only ever fires the
-/// HIDE. It defers while follow runs and clears its own flag when
-/// bounds rest (a false positive can't wedge the overlay hidden;
-/// residual risk: a persistently-departing wrong CG pick would defer
-/// the rest-clear — bounded by detection folding on app switch, never
-/// seen live). No 30s episode cap either (unlike press/follow): a
-/// wedged guard episode holds the rail hidden until the next bounds
-/// rest or app switch — ACCEPTED RISK (story #36 item 5): guard
-/// episodes are poll-driven and self-clearing, so the notification-loss
-/// fault classes that justified the press/follow caps don't apply.
-/// Also owns the space-hidden flag (see `space_step`).
+/// Minimize-onset guard: AX reports minimize only at genie-animation
+/// END, but the CG window bounds animate from the first frame —
+/// polling them detects onset within ~2-3 polls, hiding the overlay as
+/// the window starts shrinking. End-of-animation AX notifications
+/// drive the re-show, so this guard only ever fires the HIDE. It
+/// defers while follow runs and clears its own flag when bounds rest
+/// (a false positive can't wedge the overlay hidden; residual risk: a
+/// persistently-departing wrong CG pick would defer the rest-clear —
+/// bounded by detection folding on app switch). No 30s episode cap
+/// either (unlike press/follow): a wedged guard episode holds the rail
+/// hidden until the next bounds rest or app switch — ACCEPTED RISK:
+/// guard episodes are poll-driven and self-clearing, so the
+/// notification-loss fault classes that justified the press/follow
+/// caps don't apply. Also owns the space-hidden flag (see
+/// `space_step`).
 fn minimize_guard(app: AppHandle) {
     let mut confirm: u32 = 0;
     let mut space_confirm: u32 = 0;
@@ -1472,8 +1464,8 @@ mod tests {
 
     #[test]
     fn show_at_rest_requires_both_stillness_and_release() {
-        // Still + button up → re-show (programmatic moves: no button
-        // ever held, behaves exactly like the pre-gate code).
+        // Still + button up → re-show (programmatic moves never hold a
+        // button).
         assert!(show_at_rest(true, false));
         // Mid-drag pause: still frame but button held → stay hidden.
         assert!(!show_at_rest(true, true));
@@ -1532,8 +1524,7 @@ mod tests {
 
     #[test]
     fn title_bar_band_is_parameterized() {
-        // The band is a code constant now (was the overlay.titlebar
-        // knob, story #36 item 5): a taller value (e.g. covering
+        // The band is a code constant: a taller value (e.g. covering
         // Safari's tab strip) moves the half-open boundary with it; 0
         // disables the press hide entirely.
         let f = win_frame();
@@ -1549,8 +1540,8 @@ mod tests {
     #[test]
     fn scavenge_heals_only_dead_follow_episodes() {
         use super::MotionOwner as M;
-        // The live-found wedge: follow armed, follow thread gone, button
-        // up → heal.
+        // A dead-follow wedge: follow armed, follow thread gone,
+        // button up → heal.
         assert!(scavenge_orphan(true, M::Follow, false, false));
         // Live follow still running → it owns the clear.
         assert!(!scavenge_orphan(true, M::Follow, true, false));
@@ -1839,8 +1830,8 @@ mod tests {
     #[test]
     fn bounds_depart_fires_on_genie_onset_shrink() {
         let ax = frame_at(281.0, 30.0, 1324.0, 940.0);
-        // ~80ms into the genie (measured live): the bounds have left the
-        // AX frame far behind on multiple axes.
+        // ~80ms into the genie animation: the bounds have left the AX
+        // frame far behind on multiple axes.
         assert!(bounds_depart(&ax, (293.0, 92.0, 1312.0, 941.0)));
         assert!(bounds_depart(&ax, (664.0, 395.0, 926.0, 656.0)));
     }
@@ -1856,7 +1847,7 @@ mod tests {
         assert!(bounds_depart(&ax, (0.0, 0.0, 1000.0, 848.1)));
     }
 
-    // ---- space_step (fullscreen space-hidden, story #31) ----
+    // ---- space_step (fullscreen space-hidden) ----
 
     #[test]
     fn space_step_never_hides_when_target_not_fullscreen() {

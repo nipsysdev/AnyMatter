@@ -39,15 +39,15 @@ use super::Frame;
 // (added upstream after release); its value is the plain attribute name.
 const K_AX_FRAME_ATTRIBUTE: &str = "AXFrame";
 
-// Same story: standard AppKit window attribute absent from the published
-// crate. Boolean on the window element.
+// Also missing from the published crate; a standard AppKit window
+// attribute. Boolean on the window element.
 const K_AX_MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
 
-/// The window's native-fullscreen state (story #31). Like AXFrame, this
-/// constant is missing from published accessibility-sys 0.2.0 (and from
-/// the SDK's AX headers — it exists only as a runtime attribute; see
-/// .kilo/skills/macos-overlay-above-fullscreen). Readable AND settable
-/// per AppleScript/Hammerspoon prior art; we only read.
+/// The window's native-fullscreen state. Like AXFrame, this constant
+/// is missing from published accessibility-sys 0.2.0 (and from the
+/// SDK's AX headers — it exists only as a runtime attribute).
+/// Readable AND settable per AppleScript/Hammerspoon prior art; we
+/// only read.
 const K_AX_FULLSCREEN_ATTRIBUTE: &str = "AXFullScreen";
 
 /// Map an AXError to a short reason; only the two interesting codes get
@@ -70,9 +70,9 @@ pub(super) struct AxErr {
 }
 
 /// Result of the frontmost-window query. `element` is the OWNED window
-/// reference for the push observer (story #29): Some exactly when the
-/// pick came from the focused- or main-window attribute — an owned +1
-/// from `copy_attr` we may retain and hand off — and None on the
+/// reference for the push observer: Some exactly when the pick came
+/// from the focused- or main-window attribute — an owned +1 from
+/// `copy_attr` we may retain and hand off — and None on the
 /// AXWindows[0] fallback, which only ever borrows from the array
 /// (retaining a borrowed element SIGTRAPs if the app quits mid-attach;
 /// see the ownership note inside `ax_window`).
@@ -80,8 +80,8 @@ pub(super) struct AxWindow {
     pub(super) frame: Frame,
     pub(super) title: String,
     pub(super) minimized: bool,
-    /// Native-fullscreen state (story #31) — read at pick time and on
-    /// every full evaluation; feeds `DetectInner::target_fullscreen`.
+    /// Native-fullscreen state — read at pick time and on every full
+    /// evaluation; feeds `DetectInner::target_fullscreen`.
     pub(super) fullscreen: bool,
     pub(super) element: Option<CFType>,
 }
@@ -159,8 +159,8 @@ unsafe fn read_minimized(win: AXUIElementRef) -> bool {
         .unwrap_or(false)
 }
 
-/// Read AXFullScreen off a window element (native-fullscreen state,
-/// story #31): same CFBoolean-singleton discipline as read_minimized.
+/// Read AXFullScreen off a window element (native-fullscreen state):
+/// same CFBoolean-singleton discipline as read_minimized.
 /// The attribute doesn't fire any push notification (none exists in the
 /// public SDK), but the fullscreen transition ANIMATES the frame, so the
 /// existing AXMoved/AXResized observer callbacks arm follow mode and the
@@ -175,8 +175,8 @@ unsafe fn read_fullscreen(win: AXUIElementRef) -> bool {
         .unwrap_or(false)
 }
 
-/// Follow-mode query (story #29): read just the frame + minimized flag
-/// off an ATTACHED window element — the retained +1 `AxWindow::element`
+/// Follow-mode query: read just the frame + minimized flag off an
+/// ATTACHED window element — the retained +1 `AxWindow::element`
 /// — instead of re-running the full pick chain. Two attribute copies per
 /// call is what makes the 8ms follow poll affordable; the element's
 /// messaging timeout was already bounded at pick time in `ax_window`.
@@ -333,12 +333,12 @@ pub(super) fn is_trusted() -> bool {
 }
 
 /// WindowServer on-screen bounds of the pid's layer-0 (normal) windows,
-/// as (x, y, width, height) in points — the minimize-onset signal
-/// (story #29). Unlike the AX tree, which reports minimize only at
-/// genie-animation END (AXMinimized flips ~594ms after the trigger and
-/// the AX frame never moves during the animation — live-verified
-/// 2026-08-19), the CGWindowList bounds animate from the genie's FIRST
-/// frame, so a departure from the static AX frame is onset.
+/// as (x, y, width, height) in points — the minimize-onset signal.
+/// Unlike the AX tree, which reports minimize only at genie-animation
+/// END (AXMinimized flips ~594ms after the trigger and the AX frame
+/// never moves during the animation), the CGWindowList bounds animate
+/// from the genie's FIRST frame, so a departure from the static AX
+/// frame is onset.
 ///
 /// When the pid has SEVERAL layer-0 windows (Mail main + compose, note
 /// panels), the one CLOSEST (center distance) to `near` — the current

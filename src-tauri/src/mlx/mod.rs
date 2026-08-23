@@ -156,11 +156,11 @@ impl MlxServer {
     /// Clean shutdown. The child (or adopted pid) is taken out from under the
     /// lock first, so the blocking kill/wait never holds the mutex (status/chat
     /// calls stay responsive during exit). We SIGTERM the whole process group,
-    /// give it a short grace window, then SIGKILL the group and reap — so no
-    /// GPU/port is leaked if the leader exits before its (nonexistent here)
-    /// children. An ADOPTED server has no Child handle (waitpid is impossible
-    /// for a non-child and unneeded — launchd reaps it), so its group is
-    /// killed by pid. The pidfile is removed so the next launch starts fresh;
+    /// give it a short grace window, then SIGKILL the group and reap, so no
+    /// GPU/port is leaked even if the leader dies first. An ADOPTED server
+    /// has no Child handle (waitpid is impossible for a non-child and
+    /// unneeded — launchd reaps it), so its group is killed by pid. The
+    /// pidfile is removed so the next launch starts fresh;
     /// a *crashed* prior app leaves its pidfile behind, which the next launch
     /// adopts instead.
     pub fn kill(&self) {
@@ -378,8 +378,8 @@ mod tests {
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    // Verified SwiftLM wire format (probed live 2026-08-17): /health reports
-    // status "ok" (not "healthy") and the loaded model id.
+    // SwiftLM wire format: /health reports status "ok" (not
+    // "healthy") and the loaded model id.
     pub(super) const TEST_MODEL: &str = "test-model";
     pub(super) const HEALTH_OK_TEST_MODEL: &str = r#"{"status":"ok","model":"test-model"}"#;
     pub(super) const HEALTH_STATUS_HEALTHY: &str = r#"{"status":"healthy","model":"test-model"}"#;
@@ -436,10 +436,9 @@ mod tests {
 
     #[test]
     fn kill_terminates_spawned_child_group() {
-        // Must mirror spawn_server's process_group(0) — without it the child
-        // shares OUR group and killpg(child_pid) is a no-op (the group-kill
-        // would never land; the first version of this test passed only
-        // because the sleep exited naturally after 30s).
+        // Must mirror spawn_server's process_group(0) — without it the
+        // child shares OUR process group and killpg(child_pid) never
+        // lands.
         use std::os::unix::process::CommandExt;
         let server = MlxServer::new(temp_pidfile());
         let mut cmd = Command::new("/bin/sleep");
@@ -456,8 +455,8 @@ mod tests {
 
     #[test]
     fn kill_terminates_adopted_server_group() {
-        // Regression: quitting an instance that ADOPTED its server used to
-        // leak the process — kill() only handled a spawned Child.
+        // Covers the adopted-server kill path: quitting must kill a
+        // server we hold no Child handle for.
         use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("/bin/sleep");
         cmd.arg("30").process_group(0);
@@ -466,16 +465,14 @@ mod tests {
         let server = MlxServer::new(temp_pidfile());
         server.set_adopted(pid);
         server.kill();
-        // The test process plays launchd's role: reap the non-child... it IS
-        // our child here, so reap it, then the group must be empty.
         let status = child.wait().expect("reap after kill");
         assert!(!status.success(), "adopted group must have been signaled");
         assert!(
             unsafe { libc::killpg(pid, 0) != 0 },
             "adopted process group must be gone"
         );
-        // NOTE: the fake is OUR child, so it zombifies on SIGTERM until we
-        // reap above — real adopted servers were reparented to launchd
-        // (original parent died), which reaps instantly.
+        // The fake is our own child, so it zombifies until the wait above
+        // reaps it; a real adopted server is reparented to launchd
+        // (its original parent died), which reaps it instantly.
     }
 }

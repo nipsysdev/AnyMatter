@@ -1,10 +1,10 @@
 import { useId } from "react";
-// The AnyMatter mark as a monochrome template (story #37 brand
-// cluster): the plate renders in currentColor (matches the drag dots,
-// hover lights both) and the AM letters are CUT OUT via an SVG mask —
-// the same transparent-letters look as the menu-bar template icon.
-// Generated from public/logo.svg (plate paths = mask white, letter
-// paths = mask black); regenerate if the source logo changes.
+// The AnyMatter mark as a monochrome template: the plate renders in
+// currentColor (matches the drag dots, hover lights both) and the AM
+// letters are CUT OUT via an SVG mask — the same transparent-letters
+// look as the menu-bar template icon. Generated from public/logo.svg
+// (plate paths = mask white, letter paths = mask black); regenerate if
+// the source logo changes.
 export default function RailMark({ size = 18 }: { size?: number }) {
   // Unique mask id per instance: url(#id) resolves document-wide, so
   // two simultaneous mounts (e.g. parallel RTL renders) would

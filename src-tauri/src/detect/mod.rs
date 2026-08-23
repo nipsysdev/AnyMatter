@@ -6,7 +6,7 @@
 //! Gmail window-title heuristic, then an AX query for the frontmost window's
 //! frame. App-level activation events miss in-app changes (e.g. switching
 //! browser tabs away from Gmail), so window-level push events lead: an
-//! AXObserver attached to the detected app's window (story #29) re-runs the
+//! AXObserver attached to the detected app's window re-runs the
 //! pipeline instantly on moves/resizes/title/focus changes, with a 750ms
 //! watchdog poller as a pure safety net (minimized windows, dead pids,
 //! missed push events) — detection state is a self-updating source of
@@ -24,7 +24,7 @@
 //!   pipeline, and the watchdog/trust pollers that drive this state machine.
 //! - `window_observer`: the push-based AXObserver — per-app window
 //!   notifications (move/resize/title/minimize/focus) feeding the same
-//!   evaluation pipeline (story #29).
+//!   evaluation pipeline.
 //!
 //! This file holds the shared state (`DetectServer`/`DetectInner`), the
 //! wire types, the pure `apply_evaluation` state machine, and the Tauri
@@ -56,8 +56,8 @@ const AX_FAIL_LIMIT: u32 = 3;
 /// Window frame in points with a top-left origin — the same coordinate space
 /// as Tauri logical coordinates, so the overlay can use it without a Y flip.
 /// Serialized to the frontend's detect store; the overlay's rail anchoring
-/// (story #34) re-reads it LIVE from the server snapshot on the main thread
-/// instead of deserializing it out of the emitted payload.
+/// re-reads it LIVE from the server snapshot on the main thread instead of
+/// deserializing it out of the emitted payload.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -107,8 +107,8 @@ pub struct DetectStatus {
     /// directly over a window the user is moving — hiding is the only
     /// UX that doesn't fight that floor.
     pub motion_active: bool,
-    /// The detected mail window is in native macOS fullscreen (story #31).
-    /// Drives the overlay's dynamic canJoinAllSpaces toggle: the overlay
+    /// The detected mail window is in native macOS fullscreen. Drives
+    /// the overlay's dynamic canJoinAllSpaces toggle: the overlay
     /// must join the fullscreen space to stay visible, but must NOT keep
     /// the all-spaces behavior on normal spaces (it would float over
     /// every desktop — the #1 complaint pattern for this technique).
@@ -274,10 +274,9 @@ pub(super) fn motion_owner(app: &AppHandle) -> MotionOwner {
         .unwrap_or(MotionOwner::None)
 }
 
-/// Flip the target-space-not-active flag (story #31); owned by the
-/// minimize guard (the CG-bounds poller is the only component that
-/// sees the target's space come and go). Change-only, emits under the
-/// lock.
+/// Flip the target-space-not-active flag; owned by the minimize guard
+/// (the CG-bounds poller is the only component that sees the target's
+/// space come and go). Change-only, emits under the lock.
 pub(super) fn set_space_hidden(app: &AppHandle, on: bool) {
     if let Some(s) = app.try_state::<DetectServer>() {
         let mut g = s.0.lock().unwrap();
@@ -504,8 +503,8 @@ mod tests {
 
     #[test]
     fn motion_clear_requires_ownership() {
-        // THE BUG THIS PREVENTS (live 2026-08-21): the minimize guard's
-        // rest-clear wiping a press watcher's arm 8ms in.
+        // Ownership prevents the minimize guard's rest-clear from
+        // wiping a press watcher's freshly-armed motion.
         assert_eq!(
             motion_transition(true, MotionOwner::Press, false, MotionOwner::Guard, false),
             None
@@ -790,7 +789,7 @@ mod tests {
         assert_eq!(g.gen, 0);
     }
 
-    // ---- apply_evaluation: fullscreen (story #31) ----
+    // ---- apply_evaluation: fullscreen ----
 
     #[test]
     fn apply_fullscreen_flip_with_identical_frame_is_updated() {

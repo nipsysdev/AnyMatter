@@ -5,18 +5,16 @@ import { listen } from "@tauri-apps/api/event";
 import RailMark from "./RailMark";
 import "./OverlayRail.css";
 
-// Rail icon slots: story #34 placed the window, #10 made it
-// interactive. The window is a non-activating NSPanel — clicking never
+// The rail window is a non-activating NSPanel — clicking never
 // activates AnyMatter (a click does take window key status; accepted,
-// see ui/overlay.rs). Slots are TOOL TOGGLES (#37/#39 direction): an
-// active slot shows its panel, which stays attached to the rail
-// (Rust-driven follow/hide). No text input in this window (IME layers
-// behind high-level windows).
+// see ui/overlay.rs). Slots are TOOL TOGGLES: an active slot shows its
+// panel, which stays attached to the rail (Rust-driven follow/hide).
+// No text input in this window (IME layers behind high-level windows).
 
 // Per-slot config: `rust` slots' pressed state is Rust-owned (the
 // panel can open/close from events too); `local` slots are optimistic
-// placeholder toggles until their real panels land — the seam future
-// panels plug into (generalize reply://state → panel://state then).
+// placeholder toggles — the seam future panels plug into (generalize
+// reply://state → panel://state).
 const slots: Array<{ label: string; path: ReactNode; owner: "local" | "rust" }> = [
   {
     label: "Summarize",
@@ -114,7 +112,6 @@ function OverlayRail() {
       e.currentTarget.blur();
     }
     if (slots[slot - 1].owner === "local") {
-      // Local visual toggle until real panels land.
       setActive((prev) => prev.map((on, i) => (i === slot - 1 ? !on : on)));
     }
     // Rust owns the reply toggle (open/close) and the slot log.
@@ -124,7 +121,7 @@ function OverlayRail() {
   };
 
   const gripMouseDown = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return; // primary only
+    if (e.button !== 0) return;
     setGripDragging(true);
     invoke("rail_grip_drag").catch(console.error);
   };
@@ -135,8 +132,6 @@ function OverlayRail() {
   const gripKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      // Rust owns the 400ms window: a second press inside it completes
-      // the double-click reset.
       invoke("rail_grip_drag").catch(console.error);
     } else if (e.key.startsWith("Arrow")) {
       e.preventDefault();
@@ -165,10 +160,10 @@ function OverlayRail() {
           </svg>
         </button>
       ))}
-      {/* Brand cluster (2026-08-23): the AnyMatter mark + drag dots at
-          the window edge (top of the vertical rail / left of the docked
-          bar), OUT OF FLEX FLOW so the slot centers (SLOT_Y contract)
-          stay untouched. The grip is a BUTTON (keyboard: arrows nudge,
+      {/* Brand cluster: the AnyMatter mark + drag dots at the window
+          edge (top of the vertical rail / left of the docked bar), OUT
+          OF FLEX FLOW so the slot centers (SLOT_Y contract) stay
+          untouched. The grip is a BUTTON (keyboard: arrows nudge,
           Enter/Space press — double-press re-anchors; the Rust side
           owns all gesture detection). The logo and dots share
           currentColor — color parity at rest; there is deliberately NO

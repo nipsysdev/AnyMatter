@@ -1,22 +1,22 @@
-//! Reply panel (story #37): the text-bearing surface opened from a
-//! rail slot toggle. Text NEVER lives in the rail window — the system
+//! Reply panel: the text-bearing surface opened from a rail slot
+//! toggle. Text NEVER lives in the rail window — the system
 //! IME/candidate window layers behind high-level windows — so this
 //! panel is a normal-level (0), focus-taking window.
 //!
-//! PAIR MODEL (2026-08-23 feedback, final): rail + panel place as ONE
-//! unit. The RAIL's anchor owns the side decision (overlay.rs
-//! rail_anchor takes `pair_extra` = GAP+PANEL_W while the panel is
-//! wanted): the chosen side must fit the pair, so when the near side
-//! runs out both FLIP to the other side of the mail window together
-//! (rail adjacent to the window, panel beyond it), and when neither
-//! side fits the pair they hide TOGETHER (no room for the panel means
-//! no room for the rail). The panel never computes its own side — it
-//! sits beside wherever the rail landed, same slot-centered height.
+//! PAIR MODEL: rail + panel place as ONE unit. The RAIL's anchor owns
+//! the side decision (overlay.rs rail_anchor takes `pair_extra` =
+//! GAP+PANEL_W while the panel is wanted): the chosen side must fit
+//! the pair, so when the near side runs out both FLIP to the other
+//! side of the mail window together (rail adjacent to the window,
+//! panel beyond it), and when neither side fits the pair they hide
+//! TOGETHER (no room for the panel means no room for the rail). The
+//! panel never computes its own side — it sits beside wherever the
+//! rail landed, same slot-centered height.
 //!
-//! Dismissal is TOGGLES-ONLY (2026-08-23): no ESC, no close button, no
-//! click-away blur — an unfocused panel swallows the first
-//! click/keystroke (WKWebView), which made both unreliable. The rail
-//! slot re-click is the close path; close() still funnels everything
+//! Dismissal is TOGGLES-ONLY: no ESC, no close button, no click-away
+//! blur — an unfocused WKWebView panel swallows the first
+//! click/keystroke, making those paths unreliable. The rail slot
+//! re-click is the close path; close() still funnels everything
 //! through the wanted-flag + reply://state emit so the rail toggle and
 //! the panel can never disagree.
 
@@ -300,7 +300,7 @@ fn focus_closure(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
             return;
         }
         let _ = focus_panel.set_focus();
-        // Level evidence for the IME-safety claim: normal level is 0.
+        // Log the level: normal (0) is what makes the panel IME-safe.
         #[cfg(target_os = "macos")]
         if let Ok(ptr) = focus_panel.ns_window() {
             let nswin: &objc2_app_kit::NSWindow =
@@ -310,8 +310,8 @@ fn focus_closure(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
     });
 }
 
-/// Pure panel-sync decision (story #37 review extraction): what to do
-/// with the panel given live inputs. The caller applies window ops.
+/// Pure panel-sync decision: what to do with the panel given live
+/// inputs. The caller applies window ops.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PanelSync {
     /// Side mode, rail up: reposition beside the rail (level reset to
@@ -350,12 +350,12 @@ fn panel_sync(wanted: bool, rail_visible: bool, docked: bool, visible: bool) -> 
 /// detect event. Side mode: visible iff wanted && rail_visible, level
 /// reset to NORMAL here (the panel never overlaps mail at the side, so
 /// normal is unconditionally correct — and a stale floating level from
-/// a docked episode would break IME there; review finding 2026-08-23).
-/// Docked mode: rail parity — the panel floats while our app is
-/// inactive and the level is derived from LIVE frontmost state at show
-/// time (an activation that landed while the panel was hidden would
-/// otherwise be missed by on_app_activation and leave it floating
-/// while we're active — IME-unsafe).
+/// a docked episode would break IME there). Docked mode: rail parity —
+/// the panel floats while our app is inactive and the level is derived
+/// from LIVE frontmost state at show time (an activation that landed
+/// while the panel was hidden would otherwise be missed by
+/// on_app_activation and leave it floating while we're active —
+/// IME-unsafe).
 pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked: bool) {
     let Some(state) = app.try_state::<ReplyState>() else {
         return;
@@ -439,11 +439,10 @@ pub(crate) fn maybe_grab_click_focus(app: &tauri::AppHandle, mx: f64, my: f64) {
     });
 }
 
-/// Window events. Close requests funnel through `close`. (This window
-/// NEVER receives Focused events — the webview takes key without the
-/// NSWindow becoming AppKit-key; proven live 2026-08-23. Level
-/// choreography lives in `on_app_activation`, driven by the detector's
-/// activation observer.)
+/// Window events. Close requests funnel through `close`. This window
+/// never receives Focused events — the webview takes key without the
+/// NSWindow becoming AppKit-key. Level choreography lives in
+/// `on_app_activation`, driven by the detector's activation observer.
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == "reply" {
@@ -456,8 +455,8 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
 /// Over-mail geometry: only the DOCKED rail places the panel over the
 /// mail window. A side-mode slide keeps the pair beside the window by
 /// construction (pair_anchor extends away from it), so normal level
-/// stays correct there — user_slide must NOT count (review finding:
-/// it floated the panel for no geometric reason).
+/// stays correct there — user_slide must NOT count (it would float the
+/// panel with no geometric reason).
 fn over_mail(app: &tauri::AppHandle) -> bool {
     app.try_state::<super::overlay::OverlayState>()
         .and_then(|s| s.inner.lock().ok().map(|i| i.docked))
@@ -523,7 +522,7 @@ fn set_panel_level(app: &tauri::AppHandle, floating: bool) {
 /// the IME candidate window layers correctly at normal level.
 /// Deactivation also tells the rail webview to drop DOM focus — the
 /// non-key panel never receives blur events, so keyboard focus rings
-/// would otherwise stick (2026-08-23 review).
+/// would otherwise stick.
 pub(crate) fn on_app_activation(app: &tauri::AppHandle, self_activated: bool) {
     use tauri::Emitter;
     if !self_activated {

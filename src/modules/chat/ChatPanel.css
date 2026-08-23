@@ -1,6 +1,3 @@
-/* ChatPanel: not-ready progress state, response area, input row. */
-
-/* Progress (loading) */
 .progress {
   flex: 1 1 auto;
   display: flex;
@@ -39,7 +36,6 @@
   }
 }
 
-/* Chat response area */
 .response {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -66,7 +62,6 @@
   font-style: italic;
 }
 
-/* Input row */
 .input-row {
   flex: 0 0 auto;
   display: flex;

@@ -10,11 +10,10 @@
 # Idempotent: skips if both artifacts are already present.
 # Run after a fresh clone (and in CI before `tauri build`):  deno task build:swift
 #
-# Why: the sidecar (~64MB) + metallib (~130MB) are intentionally NOT committed
+# The sidecar (~64MB) + metallib (~130MB) are intentionally NOT committed
 # (see .gitignore); this script makes the dependency reproducible + auditable.
-# To move to a from-source build later, replace the body with an `xcodebuild`
-# pipeline (SwiftPM alone cannot compile the MLX Metal shaders — see the
-# swiftlm-native-mlx-sidecar skill).
+# A from-source build needs an `xcodebuild` pipeline — SwiftPM alone cannot
+# compile the MLX Metal shaders.
 set -euo pipefail
 
 SWIFTLM_TAG="b684"

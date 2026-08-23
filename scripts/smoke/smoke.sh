@@ -1,23 +1,25 @@
 #!/bin/zsh
-# Overlay smoke suite v2 (story #40): dev-machine regression checks for
-# the rail behaviors manually verified during #10. Substrate: Apple
-# Mail — native client, bundle-id detection (no title heuristic), real
-# chrome in the title band. Probes are the app's why-tagged stderr
-# transition log + System Events AX geometry ONLY — never window/tab
-# titles (PII). No GUI E2E framework; runs local-only (the
-# app-under-test cannot get TCC grants on CI).
+# Overlay smoke suite: dev-machine regression checks for the rail
+# behaviors. Substrate: Apple Mail — native client, bundle-id
+# detection (no title heuristic), real chrome in the title band.
+# Probes are the app's why-tagged stderr transition log + System
+# Events AX geometry ONLY — never window/tab titles (PII). No GUI E2E
+# framework; runs local-only (the app-under-test cannot get TCC
+# grants on CI).
 #
-# Scenarios (v2): S1 anchoring (right anchor / left-flip / maximized →
+# Scenarios: S1 anchoring (right anchor / left-flip / maximized →
 #   hidden / re-anchor), S2 rail click non-activation, S4 press-time
 #   hide/release, S5 fast-click strand, S6 release-gated re-show
 #   (held-button programmatic drag), S7 minimize onset/restore, S8
-#   fullscreen toggle + all_spaces membership.
+#   fullscreen toggle + all_spaces membership, S9 reply-panel pair
+#   anchor/flip, S10 grip drag (slide/glue/double-click reset), S11
+#   docked pair + click-focus steal.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
-#   field's AXValue reads hang while focused and auto-clear on blur
-#   (verified 2026-08-23). No stable readable native text target
-#   exists; the original address-bar recipe was Safari-specific.
+#   field's AXValue reads hang while focused and auto-clear on blur.
+#   No stable readable native text target exists — the address-bar
+#   typing recipe only applies to a browser substrate.
 #
 # Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, flags off, no
@@ -59,7 +61,7 @@ start_stack
 # observer to be live, THEN cycle Mail's activation (switch away and
 # back). The return activation re-evaluates a freshly keyed window —
 # an initial-eval-only path reads frame=- on windows restored from a
-# minimized start (verified live).
+# minimized start.
 log_mark
 wait_for_log 'observer registered' 5 'detect observer registration' \
     || skip "app did not register its detect observer within 5s"
@@ -92,7 +94,7 @@ FW_B=$(( FW > 700 ? 700 : FW ))
 # Docked-out anchor (maximized/fullscreen → no side room anywhere):
 # the rail centers UNDER THE TRAY ICON (mirrors overlay.rs
 # docked_anchor: TrayIcon rect → center, clamp; fallback right-aligned
-# with a 12pt side gap). Top gap 30 = the taller-menu-bar clamp.
+# with a 12pt side gap).
 TRAY_CX="$(tray_center_x)"
 if [[ "$TRAY_CX" == <-> ]]; then
     DX=$(( TRAY_CX - 124 ))
@@ -101,8 +103,8 @@ if [[ "$TRAY_CX" == <-> ]]; then
 else
     DX=$(( MDX + MDW - 248 - 12 ))
 fi
-# (DOCKED 248×52, side gap 8→12 fallback, top gap 40 = menu-bar bottom
-# + the same 10pt clearance as the mail↔rail margin).
+# (DOCKED 248×52; fallback side gap 12; top gap 40 = menu-bar bottom +
+# the same 10pt clearance as the mail↔rail margin).
 DOCKED="$DX,$(( MDY + 40 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
@@ -209,10 +211,9 @@ DY=$(( F6[2] + 40 ))         # below the press band, still inside the
 log_mark
 events --down "$DX" "$DY"
 sleep 0.3
-# Synthetic CGEvent drags do not move app windows (verified for Safari;
-# Mail is the same class), so the drag is composed synthetically: real
-# button-down + programmatic stepwise moves (the verified recipe that
-# arms follow).
+# Synthetic CGEvent drags do not move app windows (Safari behaves the
+# same way), so the drag is composed synthetically: real button-down +
+# programmatic stepwise moves (the recipe that arms follow).
 M0=("${(@s:,:)$(mail_frame)}")
 for i in 1 2 3 4 5 6 7 8; do
     set_mail_position $(( M0[1] + 30 * i )) "$M0[2]"
