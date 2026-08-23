@@ -22,9 +22,12 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* Slot track contract (SLOT_Y in ui/reply.rs + smoke offsets):
-     centers at 76/120/164/208 — the track centers in the space below
-     the edge-anchored brand cluster (~17pt clearance), 44pt pitch. */
+  /* Slot track contract (SLOT_Y in ui/geometry.rs + smoke offsets):
+     centers at 76/120/164/208 — the track packs DOWN from the top
+     padding (flex-start is load-bearing: centering would shift every
+     slot center), 44pt pitch. Pinned by geometry.rs's CSS contract
+     test. */
+  justify-content: flex-start;
   gap: 12px;
   padding: 60px 8px 12px;
   background: transparent;
@@ -34,7 +37,7 @@ body,
 }
 
 /* Docked-out mode (story #37): the window resizes to a wide, short
-   strip (228×52) and the layout flips horizontal. Aspect ratio is the
+   strip (248×52 — 5×32 + 4×12 + 2×10 + 20pt brand clearance) and the layout flips horizontal. Aspect ratio is the
    orientation signal — no IPC needed. Slots push right so the brand
    cluster owns the left end. */
 @media (min-aspect-ratio: 1/1) {
@@ -78,6 +81,11 @@ body,
    hover area grows. */
 .rail-grip {
   pointer-events: auto; /* re-enable inside the no-pointer brand */
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: transparent;
+  font: inherit;
   box-sizing: border-box;
   width: 100%; /* vertical rail: fill horizontally */
   display: flex;
@@ -144,6 +152,11 @@ body,
   outline: none;
 }
 
+.rail-grip:focus-visible {
+  outline: 2px solid rgba(0, 122, 255, 0.7);
+  outline-offset: 1px;
+}
+
 .rail-slot:focus-visible {
   outline: 2px solid rgba(0, 122, 255, 0.7);
   outline-offset: 2px;
@@ -179,7 +192,8 @@ body,
 /* Respect reduced-motion preferences (color fades are generally
    exempt, but this is free). */
 @media (prefers-reduced-motion: reduce) {
-  .rail-slot {
+  .rail-slot,
+  .rail-grip {
     transition: none;
   }
 }
@@ -189,6 +203,16 @@ body,
 @media (prefers-color-scheme: dark) {
   .rail-slot {
     background: rgba(188, 188, 192, 0.16);
+  }
+
+  .rail-grip {
+    color: rgba(188, 188, 192, 0.6);
+  }
+
+  .rail-grip.dragging,
+  .rail-grip.dragging:active {
+    background: rgba(188, 188, 192, 0.26);
+    color: rgba(188, 188, 192, 0.9);
   }
 
   .rail-slot:hover {

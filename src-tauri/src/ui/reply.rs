@@ -23,34 +23,20 @@
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 
-use super::overlay::{containing_display, display_bounds, DisplayBounds};
+use super::geometry::{
+    containing_display, DisplayBounds, DOCKED_HEIGHT, DOCKED_WIDTH, GAP, PANEL_H, PANEL_W,
+    RAIL_HEIGHT, RAIL_WIDTH, SLOT_Y,
+};
+use super::overlay::display_bounds;
 use crate::detect::Frame;
 
-/// Panel size — must mirror the `reply` window entry in
-/// tauri.conf.json.
-const PANEL_W: f64 = 340.0;
-const PANEL_H: f64 = 180.0;
-
-/// Gap between the rail's right edge and the panel — small enough to
-/// read as attached to the rail.
-const GAP: f64 = 8.0;
-
-/// Vertical centers of the four rail slots, window-local points —
-/// mirrors OverlayRail.css (48×240 window; brand cluster edge-anchored
-/// on top, slot track centered below it; centers 76/120/164/208, 44pt
-/// pitch). Keep in sync.
-const SLOT_Y: [f64; 4] = [76.0, 120.0, 164.0, 208.0];
-
-/// Rail window width (same value as overlay.rs RAIL_WIDTH).
-const RAIL_W: f64 = 48.0;
-
-/// Rail window height (same value as overlay.rs RAIL_HEIGHT).
-const RAIL_H: f64 = 240.0;
+/// The slot whose toggle owns the reply panel (mirrors the frontend's
+/// REPLY_SLOT) — single Rust source for the routing check.
+pub(crate) const REPLY_SLOT: u8 = 3;
 
 pub(crate) struct ReplyInner {
-    /// User intent: the slot toggle is on. The panel is VISIBLE iff
-    /// wanted && rail visible (side mode) — in docked mode visibility
-    /// is the park state instead (see sync_with_rail).
+    /// User intent: the slot toggle is on. The panel is visible iff
+    /// wanted && rail visible (rail parity; see sync_with_rail).
     wanted: bool,
     /// The slot whose panel is open (drives re-anchoring height).
     slot: u8,
@@ -80,7 +66,7 @@ pub(crate) fn pair_extra(app: &tauri::AppHandle) -> f64 {
         .map(|s| s.0.lock().map(|g| g.wanted).unwrap_or(false))
         .unwrap_or(false);
     if open {
-        GAP + PANEL_W
+        super::geometry::PAIR_W
     } else {
         0.0
     }
@@ -110,7 +96,7 @@ pub(crate) fn docked_panel_anchor(
 ) -> (f64, f64) {
     let x = (rail_x + rail_w - panel_w).max(display.x);
     let y_max = display.y + (display.height - panel_h).max(0.0);
-    let y = (rail_y + super::overlay::DOCKED_HEIGHT + GAP).clamp(display.y, y_max);
+    let y = (rail_y + DOCKED_HEIGHT + GAP).clamp(display.y, y_max);
     (x, y)
 }
 
@@ -157,20 +143,13 @@ fn position_docked(app: &tauri::AppHandle) {
     let rail_frame = Frame {
         x: rx,
         y: ry,
-        width: super::overlay::DOCKED_WIDTH,
-        height: super::overlay::DOCKED_HEIGHT,
+        width: DOCKED_WIDTH,
+        height: DOCKED_HEIGHT,
     };
     let Some(display) = containing_display(&rail_frame, &display_bounds(app)) else {
         return;
     };
-    let (x, y) = docked_panel_anchor(
-        rx,
-        ry,
-        super::overlay::DOCKED_WIDTH,
-        PANEL_W,
-        PANEL_H,
-        &display,
-    );
+    let (x, y) = docked_panel_anchor(rx, ry, DOCKED_WIDTH, PANEL_W, PANEL_H, &display);
     let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
 }
 
@@ -189,7 +168,7 @@ pub(crate) fn pair_anchor(
     rail_right_of_window: bool,
 ) -> (f64, f64) {
     let x = if rail_right_of_window {
-        rail_x + RAIL_W + GAP
+        rail_x + RAIL_WIDTH + GAP
     } else {
         rail_x - GAP - panel_w
     };
@@ -220,8 +199,8 @@ fn reposition(app: &tauri::AppHandle, slot: u8) -> bool {
     let rail_frame = Frame {
         x: rx,
         y: ry,
-        width: RAIL_W,
-        height: RAIL_H,
+        width: RAIL_WIDTH,
+        height: RAIL_HEIGHT,
     };
     let Some(display) = containing_display(&rail_frame, &display_bounds(app)) else {
         return false;
@@ -331,52 +310,81 @@ fn focus_closure(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
     });
 }
 
+/// Pure panel-sync decision (story #37 review extraction): what to do
+/// with the panel given live inputs. The caller applies window ops.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PanelSync {
+    /// Side mode, rail up: reposition beside the rail (level reset to
+    /// normal — never overlaps mail there).
+    ShowSide,
+    /// Docked, not visible: position + show FLOATING (level from live
+    /// frontmost is refined by the caller).
+    ShowDocked,
+    /// Docked and already visible: follow the rail, no level change.
+    PositionDocked,
+    /// Rail hidden: hide, keep intent (returns with the rail).
+    HideKeepIntent,
+    /// Toggle off: hide.
+    HideClosed,
+}
+
+fn panel_sync(wanted: bool, rail_visible: bool, docked: bool, visible: bool) -> PanelSync {
+    match (wanted, rail_visible) {
+        (true, true) => {
+            if docked {
+                if visible {
+                    PanelSync::PositionDocked
+                } else {
+                    PanelSync::ShowDocked
+                }
+            } else {
+                PanelSync::ShowSide
+            }
+        }
+        (true, false) => PanelSync::HideKeepIntent,
+        (false, _) => PanelSync::HideClosed,
+    }
+}
+
 /// Attachment sync, driven from the overlay's reconcile on every
-/// detect event. Side mode: visible iff wanted && rail_visible, never
-/// stealing focus on re-show. Docked mode: the panel sits OVER the
-/// mail window, so visibility is the park state — sync only positions
-/// a visible panel (and hides when the rail hides); a parked panel
-/// stays parked until the toggle re-opens it (activation is required
-/// to show over mail — see open_from_rail).
+/// detect event. Side mode: visible iff wanted && rail_visible, level
+/// reset to NORMAL here (the panel never overlaps mail at the side, so
+/// normal is unconditionally correct — and a stale floating level from
+/// a docked episode would break IME there; review finding 2026-08-23).
+/// Docked mode: rail parity — the panel floats while our app is
+/// inactive and the level is derived from LIVE frontmost state at show
+/// time (an activation that landed while the panel was hidden would
+/// otherwise be missed by on_app_activation and leave it floating
+/// while we're active — IME-unsafe).
 pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked: bool) {
     let Some(state) = app.try_state::<ReplyState>() else {
         return;
     };
     let (wanted, slot, docked_prev) = {
-        let g = state.0.lock().unwrap();
-        (g.wanted, g.slot, g.docked_prev)
-    };
-    if let Ok(mut g) = state.0.lock() {
+        let mut g = state.0.lock().unwrap();
+        let prev = g.docked_prev;
         g.docked_prev = docked;
-    }
+        (g.wanted, g.slot, prev)
+    };
     // Defensive edge: a VISIBLE panel when docked mode begins would
-    // instantly sink behind mail. Real users parked it already (moving
-    // the mail window requires clicking it), but e.g. a scripted move
-    // can land here — only activation keeps it above.
+    // instantly sink behind mail. Real users deactivated us already
+    // (moving the mail window requires clicking it), but a scripted
+    // move can land here — only activation keeps it above.
     if docked && !docked_prev && wanted && rail_visible {
-        let Some(panel) = app.get_webview_window("reply") else {
-            return;
-        };
-        if panel.is_visible().unwrap_or(false) {
-            activate_app(app);
+        if let Some(panel) = app.get_webview_window("reply") {
+            if panel.is_visible().unwrap_or(false) {
+                activate_app(app);
+            }
         }
     }
     let Some(panel) = app.get_webview_window("reply") else {
         return;
     };
     let visible = panel.is_visible().unwrap_or(false);
-    match (wanted, rail_visible) {
-        (true, true) => {
-            if docked {
-                // Rail parity: show whenever the rail is up (level
-                // choreography keeps it above mail — floating while
-                // our app is inactive; see on_app_activation).
-                position_docked(app);
-                if !visible {
-                    set_panel_level(app, true);
-                    let _ = panel.show();
-                }
-            } else if reposition(app, slot) {
+    match panel_sync(wanted, rail_visible, docked, visible) {
+        PanelSync::ShowSide => {
+            if reposition(app, slot) {
+                set_panel_level(app, false);
                 if !visible {
                     let _ = panel.show();
                 }
@@ -386,15 +394,13 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked:
                 let _ = panel.hide();
             }
         }
-        // Wanted but rail hidden (motion/minimize/undetected): hide
-        // with it; the flag stays set so the panel comes back with the
-        // rail at rest.
-        (true, false) => {
-            if visible {
-                let _ = panel.hide();
-            }
+        PanelSync::ShowDocked => {
+            position_docked(app);
+            set_panel_level(app, !self_frontmost(app));
+            let _ = panel.show();
         }
-        (false, _) => {
+        PanelSync::PositionDocked => position_docked(app),
+        PanelSync::HideKeepIntent | PanelSync::HideClosed => {
             if visible {
                 let _ = panel.hide();
             }
@@ -420,7 +426,7 @@ pub(crate) fn maybe_grab_click_focus(app: &tauri::AppHandle, mx: f64, my: f64) {
         let sz = panel.inner_size().ok()?;
         let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
         let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
-        Some(mx >= x && mx < x + w && my >= y && my < y + h)
+        Some(super::geometry::point_in_rect(mx, my, Some((x, y, w, h))))
     })()
     .unwrap_or(false);
     if !inside {
@@ -447,24 +453,35 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     }
 }
 
-/// Over-mail geometry: the panel can only be legally above an ACTIVE
-/// mail window when floating (or when our own app is active at normal
-/// level). Side-anchored placement never overlaps mail — normal level
-/// is correct and IME-safe there unconditionally.
+/// Over-mail geometry: only the DOCKED rail places the panel over the
+/// mail window. A side-mode slide keeps the pair beside the window by
+/// construction (pair_anchor extends away from it), so normal level
+/// stays correct there — user_slide must NOT count (review finding:
+/// it floated the panel for no geometric reason).
 fn over_mail(app: &tauri::AppHandle) -> bool {
-    let pinned = app
-        .try_state::<super::overlay::OverlayState>()
-        .and_then(|s| {
-            s.inner
-                .lock()
-                .ok()
-                .map(|i| i.user_slide.is_some() || i.docked)
-        })
-        .unwrap_or(false);
-    pinned
+    app.try_state::<super::overlay::OverlayState>()
+        .and_then(|s| s.inner.lock().ok().map(|i| i.docked))
+        .unwrap_or(false)
 }
 
-/// Set the panel's window level. Main thread only.
+/// Is AnyMatter the frontmost app right now? Main thread only — used
+/// to derive the panel level from LIVE state at show time (the
+/// activation observer can miss transitions that land while the panel
+/// is hidden).
+fn self_frontmost(app: &tauri::AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    if objc2::MainThreadMarker::new().is_some() {
+        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        return ws
+            .frontmostApplication()
+            .is_some_and(|a| a.processIdentifier() as u32 == std::process::id());
+    }
+    let _ = app;
+    false
+}
+
+/// Set the panel's window level (change-only, main thread). Logged —
+/// the level choreography is otherwise invisible to the smoke suite.
 fn set_panel_level(app: &tauri::AppHandle, floating: bool) {
     let Some(panel) = app.get_webview_window("reply") else {
         return;
@@ -482,6 +499,15 @@ fn set_panel_level(app: &tauri::AppHandle, floating: bool) {
             };
             if nswin.level() != level {
                 nswin.setLevel(level);
+                eprintln!(
+                    "[anymatter:reply] level -> {} ({})",
+                    if floating { "floating" } else { "normal" },
+                    if floating {
+                        "app inactive, above mail"
+                    } else {
+                        "IME-safe"
+                    }
+                );
             }
         }
     });
@@ -495,7 +521,14 @@ fn set_panel_level(app: &tauri::AppHandle, floating: bool) {
 /// dropping to NORMAL the instant our app activates (clicking in to
 /// type): the active app's level-0 window sits above mail legally AND
 /// the IME candidate window layers correctly at normal level.
+/// Deactivation also tells the rail webview to drop DOM focus — the
+/// non-key panel never receives blur events, so keyboard focus rings
+/// would otherwise stick (2026-08-23 review).
 pub(crate) fn on_app_activation(app: &tauri::AppHandle, self_activated: bool) {
+    use tauri::Emitter;
+    if !self_activated {
+        let _ = app.emit_to("overlay", "overlay://app-deactivated", ());
+    }
     if !over_mail(app) {
         return;
     }
@@ -507,28 +540,33 @@ pub(crate) fn on_app_activation(app: &tauri::AppHandle, self_activated: bool) {
     }
 }
 
-/// Rail moved in user-moved mode (drag): keep the panel attached —
-/// reposition beside/below wherever the rail now is.
+/// Rail moved in user-slide mode (drag): keep the panel attached —
+/// reposition beside/below wherever the rail now is. The body runs on
+/// the MAIN thread: callers include drag_tick on the press thread, and
+/// reposition → display_bounds hits NSScreen (AppKit main-only).
 pub(crate) fn on_rail_moved(app: &tauri::AppHandle) {
-    let Some(state) = app.try_state::<ReplyState>() else {
-        return;
-    };
-    let (wanted, slot) = {
-        let g = state.0.lock().unwrap();
-        (g.wanted, g.slot)
-    };
-    if !wanted {
-        return;
-    }
-    if let Some(panel) = app.get_webview_window("reply") {
-        if panel.is_visible().unwrap_or(false) {
-            if is_docked(app) {
-                position_docked(app);
-            } else {
-                let _ = reposition(app, slot);
+    let m_app = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = m_app.try_state::<ReplyState>() else {
+            return;
+        };
+        let (wanted, slot) = {
+            let g = state.0.lock().unwrap();
+            (g.wanted, g.slot)
+        };
+        if !wanted {
+            return;
+        }
+        if let Some(panel) = m_app.get_webview_window("reply") {
+            if panel.is_visible().unwrap_or(false) {
+                if is_docked(&m_app) {
+                    position_docked(&m_app);
+                } else {
+                    let _ = reposition(&m_app, slot);
+                }
             }
         }
-    }
+    });
 }
 
 /// Vibrancy matching the popover, WITHOUT any level change — the
@@ -564,48 +602,59 @@ mod tests {
     #[test]
     fn pair_anchor_sits_beside_the_rail_away_from_the_window() {
         // Rail right of the window: panel extends RIGHT of the rail.
-        let (x, y) = pair_anchor(1420.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true);
+        let (x, y) = pair_anchor(1420.0, 350.0, SLOT_Y[2], PANEL_W, PANEL_H, &display(), true);
         assert_eq!(x, 1420.0 + 48.0 + GAP);
-        assert_eq!(y, 350.0 + 142.0 - PANEL_H / 2.0);
+        assert_eq!(y, 350.0 + SLOT_Y[2] - PANEL_H / 2.0);
         // Rail left of the window (pair flipped): panel extends LEFT.
-        let (x, _) = pair_anchor(400.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false);
+        let (x, _) = pair_anchor(400.0, 350.0, SLOT_Y[2], PANEL_W, PANEL_H, &display(), false);
         assert_eq!(x, 400.0 - GAP - PANEL_W);
     }
 
     #[test]
     fn pair_anchor_clamps_y_to_display() {
-        // Slot near the display top: y clamps to the display origin.
-        let (_, y) = pair_anchor(800.0, 20.0, 54.0, PANEL_W, PANEL_H, &display(), true);
+        // Slot near the display top: y clamps to the display origin
+        // (rail top 0 + slot 76 − panel 90 < 0).
+        let (_, y) = pair_anchor(800.0, 0.0, SLOT_Y[0], PANEL_W, PANEL_H, &display(), true);
         assert_eq!(y, 0.0);
         // Slot near the bottom: y clamps to height minus panel.
-        let (_, y) = pair_anchor(800.0, 990.0, 186.0, PANEL_W, PANEL_H, &display(), true);
+        let (_, y) = pair_anchor(800.0, 990.0, SLOT_Y[3], PANEL_W, PANEL_H, &display(), true);
         assert_eq!(y, 1080.0 - PANEL_H);
     }
 
     #[test]
     fn docked_panel_hangs_below_the_mini_rail_right_aligned() {
-        use crate::ui::overlay;
         // Mini-rail docked at the display's top-right (1728, 28): the
         // panel hangs below it, right edges aligned.
-        let (x, y) = docked_panel_anchor(
-            1728.0,
-            28.0,
-            overlay::DOCKED_WIDTH,
-            PANEL_W,
-            PANEL_H,
-            &display(),
-        );
-        assert_eq!(x, 1728.0 + overlay::DOCKED_WIDTH - PANEL_W);
-        assert_eq!(y, 28.0 + overlay::DOCKED_HEIGHT + GAP);
+        let (x, y) = docked_panel_anchor(1728.0, 28.0, DOCKED_WIDTH, PANEL_W, PANEL_H, &display());
+        assert_eq!(x, 1728.0 + DOCKED_WIDTH - PANEL_W);
+        assert_eq!(y, 28.0 + DOCKED_HEIGHT + GAP);
     }
 
     #[test]
-    fn slot_y_table_spans_the_rail() {
-        // The four slot centers stay inside the 240pt rail and are
-        // 44pt apart (32pt slot + 12px gap, see OverlayRail.css).
+    fn slot_y_pins_the_frontend_contract() {
+        // Exact values (the geometry module derives them and checks
+        // the CSS; this pins the panel-anchoring input directly).
+        assert_eq!(SLOT_Y, [76.0, 120.0, 164.0, 208.0]);
         for w in SLOT_Y.windows(2) {
             assert_eq!(w[1] - w[0], 44.0);
         }
-        assert!(SLOT_Y[0] > 0.0 && *SLOT_Y.last().unwrap() < 240.0);
+        assert!(SLOT_Y[0] > 0.0 && *SLOT_Y.last().unwrap() < RAIL_HEIGHT);
+    }
+
+    #[test]
+    fn panel_sync_covers_the_decision_matrix() {
+        use PanelSync::*;
+        // Side, rail up (regardless of visibility → reposition+show).
+        assert_eq!(panel_sync(true, true, false, false), ShowSide);
+        assert_eq!(panel_sync(true, true, false, true), ShowSide);
+        // Docked: first show floats; already visible just follows.
+        assert_eq!(panel_sync(true, true, true, false), ShowDocked);
+        assert_eq!(panel_sync(true, true, true, true), PositionDocked);
+        // Rail hidden: hide, keep intent.
+        assert_eq!(panel_sync(true, false, true, true), HideKeepIntent);
+        assert_eq!(panel_sync(true, false, false, true), HideKeepIntent);
+        // Toggle off: hide.
+        assert_eq!(panel_sync(false, true, false, true), HideClosed);
+        assert_eq!(panel_sync(false, false, true, false), HideClosed);
     }
 }

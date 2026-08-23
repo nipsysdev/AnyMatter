@@ -30,7 +30,7 @@ fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
         "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
         window.label()
     );
-    if slot == 3 {
+    if slot == ui::reply::REPLY_SLOT {
         ui::reply::open_from_rail(window.app_handle(), slot);
     }
 }
@@ -133,6 +133,7 @@ pub fn run() {
                     user_slide: None,
                     last_grip_at: None,
                     drag: None,
+                    drag_gen: 0,
                 }),
                 data_dir: data_dir.clone(),
                 margin: overlay_margin,
@@ -160,6 +161,7 @@ pub fn run() {
             quit,
             rail_icon_clicked,
             ui::overlay::rail_grip_drag,
+            ui::overlay::rail_grip_nudge,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,
