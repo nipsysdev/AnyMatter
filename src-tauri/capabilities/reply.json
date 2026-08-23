@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "reply",
+  "description": "Reply panel (story #37): a pure frontend surface — no Tauri APIs invoked, so NO permissions. The earlier core:default grant (workaround for command denial) became pure attack surface once the commands were removed; grant exactly what the send action needs when it lands.",
+  "windows": ["reply"],
+  "permissions": []
+}

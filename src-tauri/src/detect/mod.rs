@@ -37,6 +37,10 @@ mod motion_sim;
 mod observer;
 mod window_observer;
 
+/// Global cursor position (display points, top-left origin) — the
+/// shared sensor. overlay's grip-drag arming samples it.
+pub(crate) use window_observer::mouse_position;
+
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;

@@ -44,10 +44,24 @@
         "visibleOnAllWorkspaces": true,
         "skipTaskbar": true,
         "hiddenTitle": true
+      },
+      {
+        "label": "reply",
+        "url": "reply.html",
+        "title": "",
+        "width": 340,
+        "height": 180,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "hiddenTitle": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src 'self' ws://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {

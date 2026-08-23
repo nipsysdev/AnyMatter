@@ -18,7 +18,6 @@ APP_BIN="src-tauri/target/debug/anymatter"
 APP_DATA_DIR="$HOME/Library/Application Support/dev.xav.anymatter"
 RAIL_W=48
 RAIL_H=240
-MARGIN=12
 
 APP_PID=""
 VITE_PID=""
@@ -49,35 +48,20 @@ dump_tail() {
     fi
 }
 
-fail() { EXIT_CODE=1; note "FAIL: $*"; exit 1 }
+fail() {
+    EXIT_CODE=1
+    note "FAIL: $*"
+    dump_tail
+    exit 1
+}
 skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
-read_margin() {
-    # Mirrors the app's overlay.margin load: f64, negatives clamp to 0,
-    # non-numeric falls back to the 12pt default. Rounded to ints —
-    # exact-point assertions assume integer margins.
-    local m
-    m="$(command cat "$APP_DATA_DIR/overlay.margin" 2>/dev/null)" || m=""
-    MARGIN="$(print -r -- "$m" | awk '{
-        if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
-            v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
-        }
-    } END { if (!ok) exit 1 }')" || MARGIN=12
-    return 0
-}
-
-read_titleband() {
-    # Mirrors the app's overlay.titlebar load (story #36 item 5):
-    # same parse rules, default 28pt.
-    local b
-    b="$(command cat "$APP_DATA_DIR/overlay.titlebar" 2>/dev/null)" || b=""
-    TITLE_BAND="$(print -r -- "$b" | awk '{
-        if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
-            v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
-        }
-    } END { if (!ok) exit 1 }')" || TITLE_BAND=28
-    return 0
-}
+# Geometry constants — mirror ui/geometry.rs (the hand-edited knob
+# files were removed 2026-08-23; pure code constants now). Keep in
+# sync with geometry.rs (the cargo CSS contract test pins the Rust
+# side; these are the smoke-side copies).
+MARGIN=10
+TITLE_BAND=28
 
 # ---- System Events AX probes (stderr discarded: error text may leak titles)
 
@@ -100,6 +84,29 @@ rail_position() {
     ax -e 'tell application "System Events" to tell process "anymatter"
 set p to position of window 1
 return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
+end tell'
+}
+
+window2_position() {
+    # Position of the app's SECOND window (the reply panel when both
+    # are up). AX window order is z-order, NOT creation order — after
+    # level changes the panel may be window 1; callers verify by count.
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set p to position of window 2
+return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
+end tell'
+}
+
+# Which window index holds the 340-wide reply panel (AX order flips
+# with z/level changes): "1", "2", or empty (no panel up).
+panel_window_index() {
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set out to ""
+repeat with i from 1 to (count of windows)
+    set s to size of window i
+    if (item 1 of s) is 340 then set out to (i as string)
+end repeat
+return out
 end tell'
 }
 
@@ -159,12 +166,6 @@ activate_mail() {
     # the dev shell (verified story #8). SE `set frontmost` is NOT
     # enough: it flips the property without an activation event.
     osascript -e 'tell application "Mail" to activate' 2>/dev/null
-}
-
-mail_key() { # key mods (AppleScript list, e.g. "command down, shift down")
-    activate_mail || return 1
-    sleep 0.4
-    ax -e "tell application \"System Events\" to keystroke \"$1\" using {$2}"
 }
 
 prepare_mail() {
@@ -293,7 +294,21 @@ teardown_mail() {
     return 0
 }
 
+tray_center_x() {
+    # The app's menu-bar mark center x (logical) — mirrors the Rust
+    # path (TrayIcon::rect). Status items live in the process's second
+    # menu bar; empty output = unavailable (caller falls back). NB:
+    # coerce to integer — AppleScript division yields floats ("1557.0")
+    # and callers validate with integer patterns.
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set p to position of UI element 1 of menu bar 2
+set s to size of UI element 1 of menu bar 2
+return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
+end tell'
+}
+
 # ---- press-point safety (S4/S5) ------------------------------------------
+
 # Toolbar elements span the title band's full height from the window's
 # top pixel — a blind band click can land on live Mail UI (seen live
 # 2026-08-22: a click at the toolbar center opened a message window,
@@ -374,21 +389,43 @@ set_mail_position() { # x y
     ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
 }
 
-mail_focused_text() {
-    # -> "role,value" of Mail's focused element. The element is captured
-    # into a variable BEFORE reading attributes (nested reads fail
-    # -1728). Only ever compared against suite-typed synthetic text —
-    # never echoed into failure messages with user data.
-    ax -e 'tell application "System Events" to tell process "Mail"
-set f to value of attribute "AXFocusedUIElement"
-set r to role of f
-try
-    set v to value of attribute "AXValue" of f
-on error
-    set v to ""
-end try
-return r & "," & v
-end tell'
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
+}
+
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
+}
+
+# ---- events.swift bridge ------------------------------------------------
+
+events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
 }
 
 click_at() { # x y — stdout captured+discarded: the returned element
@@ -541,7 +578,7 @@ start_stack() {
 snapshot_flags() {
     local f
     mkdir -p "$WORK_DIR/flags"
-    for f in detection.enabled overlay.enabled overlay.margin overlay.titlebar; do
+    for f in detection.enabled overlay.enabled; do
         if [[ -f "$APP_DATA_DIR/$f" ]]; then
             cp -p "$APP_DATA_DIR/$f" "$WORK_DIR/flags/$f"
             SNAPSHOT_FLAGS+=("$f")
@@ -577,7 +614,7 @@ heartbeat() {
     local pos
     pos="$(rail_position)"
     [[ -n "$pos" ]] || fail "heartbeat: rail not visible"
-    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 186 ))" \
+    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 208 ))" \
         || fail "heartbeat: slot-4 click failed (persistent AX -25204?)"
     assert_visible_within 5
 }

@@ -16,24 +16,104 @@ body,
 }
 
 .rail {
+  position: relative; /* grip anchors to the rail, out of flex flow */
   height: 100vh;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* Slot track contract (SLOT_Y in ui/geometry.rs + smoke offsets):
+     centers at 76/120/164/208 — the track packs DOWN from the top
+     padding (flex-start is load-bearing: centering would shift every
+     slot center), 44pt pitch. Pinned by geometry.rs's CSS contract
+     test. */
+  justify-content: flex-start;
   gap: 12px;
-  padding: 10px 8px; /* 48pt window − 2×8 = 32pt slot track */
+  padding: 60px 8px 12px;
   background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
     sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Docked-out mode (story #37): the window resizes to a wide, short
+   strip (248×52 — 5×32 + 4×12 + 2×10 + 20pt brand clearance) and the layout flips horizontal. Aspect ratio is the
+   orientation signal — no IPC needed. Slots push right so the brand
+   cluster owns the left end. */
+@media (min-aspect-ratio: 1/1) {
+  .rail {
+    flex-direction: row;
+    justify-content: flex-end;
+    padding: 8px 10px;
+  }
+}
+
+/* Brand cluster: the drag button (logo + dots) at the window edge —
+   top of the vertical rail / left of the docked bar. Out of flex flow
+   on purpose — an in-flow extra would re-center the slots and break
+   the SLOT_Y geometry contract (see ui/reply.rs and the smoke
+   offsets). */
+.rail-brand {
+  position: absolute;
+  /* Spans the rail's cross-axis so the grip's hit area fills it
+     (vertical: full track width; docked: full track height). */
+  top: 3px;
+  left: 8px;
+  right: 8px;
+  pointer-events: none; /* only the grip inside it interacts */
+}
+
+/* Docked (horizontal): brand owns the left end, fills the height. */
+@media (min-aspect-ratio: 1/1) {
+  .rail-brand {
+    top: 8px;
+    bottom: 8px;
+    left: 8px;
+    right: auto;
+  }
+}
+
+/* Drag grip: ONE button containing the logo above the dots (vertical)
+   / logo left of the dots (docked). The logo is the app mark recolored
+   to currentColor via a mask — same color language as the dots, and
+   hover lights both. The BOX fills the rail's cross-section (content
+   stays centered — logo, dots, and gaps unchanged); only the hit and
+   hover area grows. */
+.rail-grip {
+  pointer-events: auto; /* re-enable inside the no-pointer brand */
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: transparent;
+  font: inherit;
+  box-sizing: border-box;
+  width: 100%; /* vertical rail: fill horizontally */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px; /* breathing room between the mark and the drag dots */
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: rgba(124, 124, 128, 0.55);
+  user-select: none;
+  transition: background 120ms ease;
+}
+
+/* Docked (horizontal): row — logo left, dots right; fills the height
+   instead of the width. */
+@media (min-aspect-ratio: 1/1) {
+  .rail-grip {
+    flex-direction: row;
+    width: auto;
+    height: 100%;
+  }
+}
+
 /* Slots styled as macOS toolbar icon buttons: quiet at rest (the
    frosted material IS the panel), subtle fill on hover, darker fill
    while pressed, accent-tinted fill when selected (aria-pressed).
-   Placeholder squares until real icons land with story #11. */
+   Icons are 18px line-art SVGs colored via currentColor (#39
+   direction; final art TBD). */
 .rail-slot {
   width: 32px;
   height: 32px;
@@ -44,6 +124,9 @@ body,
   appearance: none;
   -webkit-appearance: none;
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.82);
   /* systemQuaternaryLabel-ish alpha over the material */
   background: rgba(124, 124, 128, 0.18);
   transition: background 120ms ease;
@@ -56,6 +139,22 @@ body,
 /* macOS buttons darken while held — no scale transforms */
 .rail-slot:active {
   background: rgba(124, 124, 128, 0.44);
+}
+
+/* Focus rings are KEYBOARD-only. Plain :focus must paint nothing:
+   WebKit's UA ring can render on mouse :focus, and the webview keeps
+   DOM focus after the overlay window loses key (no blur event ever
+   arrives — the window never sees Focused(false)), so a clicked
+   button would keep its ring forever (2026-08-23 report). The
+   :focus-visible rule below still wins for keyboard focus. */
+.rail-slot:focus,
+.rail-grip:focus {
+  outline: none;
+}
+
+.rail-grip:focus-visible {
+  outline: 2px solid rgba(0, 122, 255, 0.7);
+  outline-offset: 1px;
 }
 
 .rail-slot:focus-visible {
@@ -76,10 +175,25 @@ body,
   background: rgba(0, 122, 255, 0.6);
 }
 
+/* Grabbing look (grey fill) lives ONLY on the Rust-cleared .dragging
+   class — set on mousedown, cleared by the overlay://drag-end event.
+   NO :hover background and no :active styling here: the non-key panel
+   never receives mouse-exited (or a DOM mouseup), so hover/active
+   states STICK after the drag — the 2026-08-23 "stays focused"
+   report. No cursor rules: WKWebView doesn't render cursor changes in
+   a non-key panel (verified — the grab cursor never showed), so the
+   grey fill alone signals the grab. */
+.rail-grip.dragging,
+.rail-grip.dragging:active {
+  background: rgba(124, 124, 128, 0.22);
+  color: rgba(124, 124, 128, 0.85);
+}
+
 /* Respect reduced-motion preferences (color fades are generally
    exempt, but this is free). */
 @media (prefers-reduced-motion: reduce) {
-  .rail-slot {
+  .rail-slot,
+  .rail-grip {
     transition: none;
   }
 }
@@ -89,6 +203,16 @@ body,
 @media (prefers-color-scheme: dark) {
   .rail-slot {
     background: rgba(188, 188, 192, 0.16);
+  }
+
+  .rail-grip {
+    color: rgba(188, 188, 192, 0.6);
+  }
+
+  .rail-grip.dragging,
+  .rail-grip.dragging:active {
+    background: rgba(188, 188, 192, 0.26);
+    color: rgba(188, 188, 192, 0.9);
   }
 
   .rail-slot:hover {
