@@ -16,6 +16,7 @@ body,
 }
 
 .rail {
+  position: relative; /* grip anchors to the rail, out of flex flow */
   height: 100vh;
   box-sizing: border-box;
   display: flex;
@@ -31,7 +32,7 @@ body,
 }
 
 /* Docked-out mode (story #37): the window resizes to a wide, short
-   strip (184×52) and the layout flips horizontal. Aspect ratio is the
+   strip (228×52) and the layout flips horizontal. Aspect ratio is the
    orientation signal — no IPC needed. */
 @media (min-aspect-ratio: 1/1) {
   .rail {
@@ -88,6 +89,50 @@ body,
 
 .rail-slot[aria-pressed="true"]:active {
   background: rgba(0, 122, 255, 0.6);
+}
+
+/* Drag grip: quiet until hovered, then a grab cursor + lift. Same
+   quiet styling language as the slots — it's chrome, not a tool.
+   OUT OF FLEX FLOW on purpose: a 5th flex item would re-center the
+   column and shift the slot centers (SLOT_Y in ui/reply.rs, the
+   smoke click offsets, and the panel anchor all pin them) — the grip
+   lives in the bottom slack instead. */
+.rail-grip {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: rgba(124, 124, 128, 0.55);
+  cursor: grab;
+  user-select: none;
+  transition: background 120ms ease;
+}
+
+/* Docked (horizontal): same trick, right-end slack. */
+@media (min-aspect-ratio: 1/1) {
+  .rail-grip {
+    bottom: auto;
+    left: auto;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 32px;
+  }
+}
+
+.rail-grip:hover {
+  background: rgba(124, 124, 128, 0.22);
+  color: rgba(124, 124, 128, 0.85);
+}
+
+.rail-grip:active {
+  cursor: grabbing;
 }
 
 /* Respect reduced-motion preferences (color fades are generally

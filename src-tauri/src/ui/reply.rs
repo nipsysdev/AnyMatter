@@ -289,13 +289,15 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
     emit_state(app, true, slot);
     let docked = is_docked(app);
     if docked {
-        // Launcher pattern: the docked panel renders over the mail
-        // window, which is legal only while our app is ACTIVE (z-order
-        // law) — activate, then show, then focus (queued in order).
+        // Launcher pattern: show FLOATING (visible over mail even
+        // before activation lands), then activate — the observer's
+        // self-activation drops the level to normal (active app,
+        // IME-safe), and focus lands in the textarea.
         position_docked(app);
-        activate_app(app);
+        set_panel_level(app, true);
         if let Some(panel) = app.get_webview_window("reply") {
             let _ = panel.show();
+            activate_app(app);
             focus_closure(app, &panel);
         }
         return;
@@ -365,11 +367,13 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked:
     match (wanted, rail_visible) {
         (true, true) => {
             if docked {
-                // Position a visible (active-app) panel; never show a
-                // parked one — without activation it renders behind
-                // mail, which is worse than hidden.
-                if visible {
-                    position_docked(app);
+                // Rail parity: show whenever the rail is up (level
+                // choreography keeps it above mail — floating while
+                // our app is inactive; see on_app_activation).
+                position_docked(app);
+                if !visible {
+                    set_panel_level(app, true);
+                    let _ = panel.show();
                 }
             } else if reposition(app, slot) {
                 if !visible {
@@ -397,12 +401,42 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked:
     }
 }
 
-/// Window events. Close requests funnel through `close`. (Focus-loss
-/// parking lives in `park_if_docked`, driven by the detector's
-/// activation observer — this window's Focused events never fire: the
-/// webview takes key without the NSWindow becoming AppKit-key, so
-/// tauri's delegate sees nothing. Proven live 2026-08-23: the popover
-/// receives Focused, the reply window does not.)
+/// Poll-driven click focus (called from press_watch's rising edge):
+/// when a click lands inside the visible panel's rect, activate +
+/// focus. Covers the floating/inactive case where AppKit delivers a
+/// background click with no key and no DOM event — the user's click
+/// must not be lost. Harmless when the panel is already keyed.
+pub(crate) fn maybe_grab_click_focus(app: &tauri::AppHandle, mx: f64, my: f64) {
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
+    if !panel.is_visible().unwrap_or(false) {
+        return;
+    }
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let inside = (|| {
+        let pos = panel.outer_position().ok()?;
+        let sz = panel.inner_size().ok()?;
+        let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+        let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
+        Some(mx >= x && mx < x + w && my >= y && my < y + h)
+    })()
+    .unwrap_or(false);
+    if !inside {
+        return;
+    }
+    activate_app(app);
+    let focus_panel = panel.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = focus_panel.set_focus();
+    });
+}
+
+/// Window events. Close requests funnel through `close`. (This window
+/// NEVER receives Focused events — the webview takes key without the
+/// NSWindow becoming AppKit-key; proven live 2026-08-23. Level
+/// choreography lives in `on_app_activation`, driven by the detector's
+/// activation observer.)
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == "reply" {
@@ -412,21 +446,81 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     }
 }
 
-/// Park hook, called from the detector's did-activate observer for
-/// every NON-self app activation: another app just became active while
-/// our docked panel is up. A layer-0 panel of a now-inactive app sinks
-/// behind the active app's windows (z-order law), so hide it — wanted
-/// flag and draft persist; the mini-rail slot re-opens on top.
-/// Activation-driven (not the watchdog poll) so steady-state polling
-/// never touches it.
-pub(crate) fn park_if_docked(app: &tauri::AppHandle) {
-    if !is_docked(app) {
+/// Over-mail geometry: the panel can only be legally above an ACTIVE
+/// mail window when floating (or when our own app is active at normal
+/// level). Side-anchored placement never overlaps mail — normal level
+/// is correct and IME-safe there unconditionally.
+fn over_mail(app: &tauri::AppHandle) -> bool {
+    let pinned = app
+        .try_state::<super::overlay::OverlayState>()
+        .and_then(|s| s.inner.lock().ok().map(|i| i.user_pinned || i.docked))
+        .unwrap_or(false);
+    pinned
+}
+
+/// Set the panel's window level. Main thread only.
+fn set_panel_level(app: &tauri::AppHandle, floating: bool) {
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
+    let l_panel = panel.clone();
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        if let Ok(ptr) = l_panel.ns_window() {
+            let nswin: &objc2_app_kit::NSWindow =
+                unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+            let level = if floating {
+                objc2_app_kit::NSFloatingWindowLevel
+            } else {
+                objc2_app_kit::NSNormalWindowLevel
+            };
+            if nswin.level() != level {
+                nswin.setLevel(level);
+            }
+        }
+    });
+}
+
+/// Level choreography hook (from the detector's did-activate observer,
+/// activation-only — the watchdog poll never runs it). Rail-parity
+/// visibility: the panel never parks; while toggled on it is visible
+/// whenever the rail is. Over mail that means FLOATING while our app
+/// is inactive (level 0 would sink behind Mail — z-order law), and
+/// dropping to NORMAL the instant our app activates (clicking in to
+/// type): the active app's level-0 window sits above mail legally AND
+/// the IME candidate window layers correctly at normal level.
+pub(crate) fn on_app_activation(app: &tauri::AppHandle, self_activated: bool) {
+    if !over_mail(app) {
+        return;
+    }
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
+    if panel.is_visible().unwrap_or(false) {
+        set_panel_level(app, !self_activated);
+    }
+}
+
+/// Rail moved in user-moved mode (drag): keep the panel attached —
+/// reposition beside/below wherever the rail now is.
+pub(crate) fn on_rail_moved(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<ReplyState>() else {
+        return;
+    };
+    let (wanted, slot) = {
+        let g = state.0.lock().unwrap();
+        (g.wanted, g.slot)
+    };
+    if !wanted {
         return;
     }
     if let Some(panel) = app.get_webview_window("reply") {
         if panel.is_visible().unwrap_or(false) {
-            eprintln!("[anymatter:reply] parked — app deactivated (docked mode)");
-            let _ = panel.hide();
+            if is_docked(app) {
+                position_docked(app);
+            } else {
+                let _ = reposition(app, slot);
+            }
         }
     }
 }

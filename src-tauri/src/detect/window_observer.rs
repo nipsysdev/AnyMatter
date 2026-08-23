@@ -654,6 +654,9 @@ const KCG_MOUSE_BUTTON_LEFT: u32 = 0;
 /// True while the physical left mouse button is held, via the combined
 /// session+HID event-source state (public CoreGraphics; no TCC
 /// permission, thread-safe per its header).
+/// Global left-button state (combined session) — the button-state
+/// sensor. pub(crate): overlay's Moved handler uses it to distinguish
+/// user drags (button held) from our own programmatic positioning.
 fn left_mouse_down() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -698,10 +701,10 @@ fn mouse_position() -> (f64, f64) {
     (p.x, p.y)
 }
 
-/// Pure: is the point inside the docked rail's rect (half-open)?
-/// None (side mode / not docked) excludes nothing.
-fn point_in_docked_rail(px: f64, py: f64, rail: Option<(f64, f64, f64, f64)>) -> bool {
-    rail.is_some_and(|(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
+/// Pure: is the point inside the rect (half-open)? None excludes
+/// nothing.
+fn point_in_rect(px: f64, py: f64, rect: Option<(f64, f64, f64, f64)>) -> bool {
+    rect.is_some_and(|(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
 }
 
 /// Pure hit test: a press counts when the cursor is inside the
@@ -826,6 +829,7 @@ pub(super) fn press_step(
 fn press_watch(app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
+    let mut prev_button_down = false;
     loop {
         thread::sleep(PRESS_POLL);
         let follow = hub()
@@ -840,16 +844,17 @@ fn press_watch(app: AppHandle, band: f64) {
         };
         let button_down = left_mouse_down();
         let (mx, my) = mouse_position();
-        // Clicks on the DOCKED rail must not arm the press-hide: the
-        // mini-rail floats over the mail title band, so the raw band
-        // hit test would flicker the rail on every docked toggle.
-        let docked_rail = app
+        // Clicks/drags on OUR rail must not arm the press-hide: the
+        // rail rect is excluded in BOTH modes (side mode never overlaps
+        // the band anyway; docked mode floats over it, and a user drag
+        // passes the cursor across it).
+        let rail_rect = app
             .try_state::<crate::ui::overlay::OverlayState>()
-            .and_then(|s| s.inner.lock().ok().and_then(|i| i.docked_frame));
+            .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame));
         let cursor_in_band = frame
             .as_ref()
             .is_some_and(|f| title_bar_pressed(f, (mx, my), button_down, band))
-            && !point_in_docked_rail(mx, my, docked_rail);
+            && !point_in_rect(mx, my, rail_rect);
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
@@ -887,6 +892,15 @@ fn press_watch(app: AppHandle, band: f64) {
             }
             PressAction::Nop => {}
         }
+        // Floating-panel click focus (rising edge): at floating level
+        // with the app inactive, AppKit delivers background clicks to
+        // the reply panel WITHOUT key/activation and the webview never
+        // sees the event — poll-detected here and stolen: activate +
+        // focus so the click lands where the user aimed.
+        if button_down && !prev_button_down {
+            crate::ui::reply::maybe_grab_click_focus(&app, mx, my);
+        }
+        prev_button_down = button_down;
         held = held_next;
     }
 }
@@ -1508,16 +1522,16 @@ mod tests {
     }
 
     #[test]
-    fn docked_rail_rect_excludes_only_its_own_area() {
-        // Mini-rail docked at (1728, 30) 184×52: inside → excluded
-        // (half-open edges), outside (mail's actual title bar) → not.
-        let r = Some((1728.0, 30.0, 184.0, 52.0));
-        assert!(point_in_docked_rail(1728.0, 30.0, r));
-        assert!(point_in_docked_rail(1911.99, 81.99, r));
-        assert!(!point_in_docked_rail(1912.0, 50.0, r));
-        assert!(!point_in_docked_rail(1700.0, 50.0, r));
-        // Side mode: nothing excluded.
-        assert!(!point_in_docked_rail(1728.0, 30.0, None));
+    fn rail_rect_excludes_only_its_own_area() {
+        // Rail at (1728, 30) 228×52: inside → excluded (half-open
+        // edges), outside (mail's actual title bar) → not.
+        let r = Some((1728.0, 30.0, 228.0, 52.0));
+        assert!(point_in_rect(1728.0, 30.0, r));
+        assert!(point_in_rect(1955.99, 81.99, r));
+        assert!(!point_in_rect(1956.0, 50.0, r));
+        assert!(!point_in_rect(1700.0, 50.0, r));
+        // No rect: nothing excluded.
+        assert!(!point_in_rect(1728.0, 30.0, None));
     }
 
     #[test]
