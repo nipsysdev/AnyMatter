@@ -76,7 +76,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 6px; /* breathing room between the mark and the drag dots */
   padding: 2px 4px;
   border-radius: 6px;
   color: rgba(124, 124, 128, 0.55);
