@@ -143,16 +143,43 @@ pub(crate) struct OverlayInner {
     /// docked mode the rail floats over the mail title band, and a
     /// user drag passes the cursor across it).
     pub(crate) rail_frame: Option<(f64, f64, f64, f64)>,
-    /// USER-MOVED mode: the grip dragged the rail somewhere — the
-    /// reconcile stops auto-anchoring (the rail stays put; the panel
-    /// keeps following it). Cleared by a grip double-click.
-    pub(crate) user_pinned: bool,
+    /// USER-SLID mode: the grip dragged the rail along its axis. The
+    /// offset is RELATIVE (along the mail window's side / the docked
+    /// bar's display), re-derived from the CURRENT frame on every
+    /// reconcile — the rail stays glued to the window through moves
+    /// and resizes, re-clamped to the current span. Cleared by a grip
+    /// double-click; a side⇄docked mode transition also clears it
+    /// (auto re-anchor).
+    pub(crate) user_slide: Option<Slide>,
     /// Last grip mousedown (double-click detection in Rust — the
     /// system drag loop swallows click/dblclick DOM events, so React
     /// can't see them).
     pub(crate) last_grip_at: Option<std::time::Instant>,
     /// Active custom grip drag (see RailDrag). None = no drag.
     pub(crate) drag: Option<RailDrag>,
+}
+
+/// A user-slid position: axis + offset from the anchoring origin
+/// (side mode: window top; docked: display left).
+#[derive(Clone, Copy)]
+pub(crate) struct Slide {
+    pub(crate) horizontal: bool,
+    pub(crate) offset: f64,
+}
+
+/// Pure: the slid rail's y in side mode — window-relative, clamped to
+/// the CURRENT window span (a resize that shortens the span pulls the
+/// rail back in).
+fn slide_y(frame: &detect::Frame, offset: f64, rail_h: f64) -> f64 {
+    let hi = (frame.y + frame.height - rail_h).max(frame.y);
+    (frame.y + offset).clamp(frame.y, hi)
+}
+
+/// Pure: the slid rail's x in docked mode — display-relative, clamped
+/// to the CURRENT display width.
+fn slide_x(display: &DisplayBounds, offset: f64, w: f64) -> f64 {
+    let hi = (display.right() - w).max(display.x);
+    (display.x + offset).clamp(display.x, hi)
 }
 
 /// One armed grip drag: AXIS-LOCKED and clamped (2026-08-23 feedback).
@@ -722,26 +749,6 @@ fn position_overlay(
     pair_extra: f64,
 ) -> Option<bool> {
     let win = app.get_webview_window("overlay")?;
-    // USER-MOVED: keep the user's placement. Refresh the rect from
-    // the live window (tao emits no Moved during the system drag
-    // loop, so this reconcile path is what keeps the press exclusion
-    // and the panel follow current while pinned).
-    if let Some(state) = app.try_state::<OverlayState>() {
-        if let Ok(mut inner) = state.inner.lock() {
-            if inner.user_pinned {
-                let scale = win.scale_factor().unwrap_or(1.0);
-                if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) {
-                    inner.rail_frame = Some((
-                        pos.x as f64 / scale,
-                        pos.y as f64 / scale,
-                        sz.width as f64 / scale,
-                        sz.height as f64 / scale,
-                    ));
-                }
-                return Some(inner.docked);
-            }
-        }
-    }
     let display = containing_display(frame, &display_bounds(app))?;
     let (docked, x, y) =
         match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
@@ -751,6 +758,36 @@ fn position_overlay(
                 (true, dx, dy)
             }
         };
+    // USER-SLID override (relative, 2026-08-23 fix): re-derive the
+    // placement from the CURRENT frame so the rail stays glued to the
+    // window/display through moves and resizes. A mode transition
+    // (slide axis vs where the rail now belongs) drops the slide and
+    // falls through to auto.
+    let (docked, x, y) = {
+        let slid = app
+            .try_state::<OverlayState>()
+            .and_then(|s| s.inner.lock().ok().and_then(|i| i.user_slide));
+        match (slid, docked) {
+            (Some(s), false) if !s.horizontal => {
+                // Side slide along the CURRENT window (pair-aware x).
+                (false, x, slide_y(frame, s.offset, RAIL_HEIGHT))
+            }
+            (Some(s), true) if s.horizontal => {
+                // Docked slide along the CURRENT display.
+                (true, slide_x(&display, s.offset, DOCKED_WIDTH), y)
+            }
+            (Some(_), _) => {
+                // Mode transition under a slide: drop it (auto).
+                if let Some(state) = app.try_state::<OverlayState>() {
+                    if let Ok(mut inner) = state.inner.lock() {
+                        inner.user_slide = None;
+                    }
+                }
+                (docked, x, y)
+            }
+            (None, _) => (docked, x, y),
+        }
+    };
     // Resize only on mode change (per-event set_size would reflow the
     // webview constantly); side 48×240 ⇄ docked 228×52.
     let (want_w, want_h) = if docked {
@@ -802,7 +839,7 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
         let app = window.app_handle();
         let pinned = app
             .try_state::<OverlayState>()
-            .and_then(|s| s.inner.lock().ok().map(|i| i.user_pinned))
+            .and_then(|s| s.inner.lock().ok().map(|i| i.user_slide.is_some()))
             .unwrap_or(false);
         if !pinned {
             return;
@@ -850,8 +887,8 @@ pub fn rail_grip_drag(app: tauri::AppHandle) {
         if dbl {
             inner.last_grip_at = None;
             inner.drag = None;
-            if inner.user_pinned {
-                inner.user_pinned = false;
+            if inner.user_slide.is_some() {
+                inner.user_slide = None;
                 reset = true;
             }
         } else {
@@ -969,9 +1006,16 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
         let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
         if let Ok(mut inner) = state.inner.lock() {
             inner.rail_frame = Some((tx, ty, drag.w, drag.h));
-            if !inner.user_pinned {
-                inner.user_pinned = true;
-                eprintln!("[anymatter:overlay] user-moved — auto-anchor frozen");
+            // Always refresh the stored offset on an applied move — a
+            // PREVIOUS drag's slide may already be stored (an is_none
+            // guard would keep the stale offset; verified live).
+            let slid_before = inner.user_slide.is_some();
+            inner.user_slide = Some(Slide {
+                horizontal: drag.horizontal,
+                offset: if drag.horizontal { tx } else { ty } - drag.lo,
+            });
+            if !slid_before {
+                eprintln!("[anymatter:overlay] user-slid — offset locked to the window");
             }
         }
         super::reply::on_rail_moved(app);
@@ -1487,6 +1531,37 @@ mod tests {
             drag_target(false, (1444.0, 999.0), 60.0, 1420.0, 500.0, 300.0),
             (1420.0, 500.0)
         );
+    }
+
+    #[test]
+    fn slide_y_tracks_the_window_and_clamps_to_current_span() {
+        // Slid 300pt down the window: y = window top + offset.
+        let f = frame(100.0, 120.0, 1000.0, 869.0);
+        assert_eq!(slide_y(&f, 300.0, 240.0), 420.0);
+        // Window RESIZED shorter (span 120..280): the same offset
+        // re-clamps into the new span — never left floating outside
+        // (the 2026-08-23 staleness bug).
+        let short = frame(100.0, 120.0, 1000.0, 400.0);
+        assert_eq!(slide_y(&short, 300.0, 240.0), 280.0);
+        // Window MOVED: the slid position follows the new top.
+        let moved = frame(700.0, 300.0, 1000.0, 869.0);
+        assert_eq!(slide_y(&moved, 300.0, 240.0), 600.0);
+        // Negative offset (above the top): clamps to the top.
+        assert_eq!(slide_y(&f, -50.0, 240.0), 120.0);
+        // Degenerate window shorter than the rail: pins to the top.
+        let tiny = frame(100.0, 120.0, 1000.0, 100.0);
+        assert_eq!(slide_y(&tiny, 10.0, 240.0), 120.0);
+    }
+
+    #[test]
+    fn slide_x_tracks_the_display_and_clamps() {
+        let d = display(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(slide_x(&d, 500.0, 228.0), 500.0);
+        assert_eq!(slide_x(&d, 5000.0, 228.0), 1920.0 - 228.0);
+        assert_eq!(slide_x(&d, -5.0, 228.0), 0.0);
+        // Offset display: relative to its own origin.
+        let d2 = display(100.0, 50.0, 1280.0, 800.0);
+        assert_eq!(slide_x(&d2, 500.0, 228.0), 600.0);
     }
 
     #[test]

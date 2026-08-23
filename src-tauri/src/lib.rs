@@ -130,7 +130,7 @@ pub fn run() {
                     all_spaces: false,
                     docked: false,
                     rail_frame: None,
-                    user_pinned: false,
+                    user_slide: None,
                     last_grip_at: None,
                     drag: None,
                 }),
