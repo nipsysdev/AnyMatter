@@ -364,13 +364,9 @@ pub(super) fn start(app: &AppHandle) {
     thread::spawn(move || eval_worker(worker_app, eval_rx));
     thread::spawn(move || minimize_guard(guard_app));
     let press_app = app.clone();
-    // Press band from the overlay.titlebar config file (default
-    // 28pt) — read once here; it's a hand-edited knob, not live state.
-    let band = app
-        .path()
-        .app_data_dir()
-        .map(|dir| crate::ui::overlay::load_title_band(&dir))
-        .unwrap_or(crate::ui::overlay::DEFAULT_TITLE_BAND);
+    // Press band: pure code constant (was the overlay.titlebar knob —
+    // removed 2026-08-23 by user decision).
+    let band = crate::ui::geometry::TITLE_BAND;
     thread::spawn(move || press_watch(press_app, band));
     *hub().eval_tx.lock().unwrap() = Some(eval_tx);
     *cmd_slot = Some(cmd_tx);
@@ -704,9 +700,8 @@ pub(crate) fn mouse_position() -> (f64, f64) {
 }
 
 /// Pure hit test: a press counts when the cursor is inside the
-/// window's top band (`band` points — see `overlay.titlebar`, default
-/// `ui::overlay::DEFAULT_TITLE_BAND`). Half-open ranges so adjacent
-/// pixels never double-hit.
+/// window's top band (`band` points — see geometry::TITLE_BAND).
+/// Half-open ranges so adjacent pixels never double-hit.
 fn title_bar_pressed(
     frame: &super::Frame,
     cursor: (f64, f64),
@@ -1537,9 +1532,10 @@ mod tests {
 
     #[test]
     fn title_bar_band_is_parameterized() {
-        // The overlay.titlebar knob (story #36 item 5): a taller band
-        // (e.g. covering Safari's tab strip) moves the half-open
-        // boundary with it; 0 disables the press hide entirely.
+        // The band is a code constant now (was the overlay.titlebar
+        // knob, story #36 item 5): a taller value (e.g. covering
+        // Safari's tab strip) moves the half-open boundary with it; 0
+        // disables the press hide entirely.
         let f = win_frame();
         assert!(!title_bar_pressed(&f, (500.0, 228.0), true, 28.0));
         assert!(title_bar_pressed(&f, (500.0, 228.0), true, 44.0));

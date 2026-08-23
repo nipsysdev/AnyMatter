@@ -18,7 +18,6 @@ APP_BIN="src-tauri/target/debug/anymatter"
 APP_DATA_DIR="$HOME/Library/Application Support/dev.xav.anymatter"
 RAIL_W=48
 RAIL_H=240
-MARGIN=12
 
 APP_PID=""
 VITE_PID=""
@@ -57,32 +56,12 @@ fail() {
 }
 skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
-read_margin() {
-    # Mirrors the app's overlay.margin load: f64, negatives clamp to 0,
-    # non-numeric falls back to the 10pt default. Rounded to ints —
-    # exact-point assertions assume integer margins.
-    local m
-    m="$(command cat "$APP_DATA_DIR/overlay.margin" 2>/dev/null)" || m=""
-    MARGIN="$(print -r -- "$m" | awk '{
-        if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
-            v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
-        }
-    } END { if (!ok) exit 1 }')" || MARGIN=10
-    return 0
-}
-
-read_titleband() {
-    # Mirrors the app's overlay.titlebar load (story #36 item 5):
-    # same parse rules, default 28pt.
-    local b
-    b="$(command cat "$APP_DATA_DIR/overlay.titlebar" 2>/dev/null)" || b=""
-    TITLE_BAND="$(print -r -- "$b" | awk '{
-        if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
-            v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
-        }
-    } END { if (!ok) exit 1 }')" || TITLE_BAND=28
-    return 0
-}
+# Geometry constants — mirror ui/geometry.rs (the hand-edited knob
+# files were removed 2026-08-23; pure code constants now). Keep in
+# sync with geometry.rs (the cargo CSS contract test pins the Rust
+# side; these are the smoke-side copies).
+MARGIN=10
+TITLE_BAND=28
 
 # ---- System Events AX probes (stderr discarded: error text may leak titles)
 
@@ -599,7 +578,7 @@ start_stack() {
 snapshot_flags() {
     local f
     mkdir -p "$WORK_DIR/flags"
-    for f in detection.enabled overlay.enabled overlay.margin overlay.titlebar; do
+    for f in detection.enabled overlay.enabled; do
         if [[ -f "$APP_DATA_DIR/$f" ]]; then
             cp -p "$APP_DATA_DIR/$f" "$WORK_DIR/flags/$f"
             SNAPSHOT_FLAGS+=("$f")
