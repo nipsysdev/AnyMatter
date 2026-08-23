@@ -1,4 +1,5 @@
-use super::geometry::Slide;
+use super::geometry::{DisplayBounds, Slide};
+use crate::detect;
 
 /// One armed grip drag: AXIS-LOCKED and clamped. Vertical rail: moves
 /// vertically only, bounded by the mail window's top/bottom. Docked
@@ -60,6 +61,74 @@ pub(crate) fn slide_applies(slid: Option<Slide>, docked: bool) -> SlideUse {
         Some(s) if s.horizontal && docked => SlideUse::KeepDocked,
         Some(_) => SlideUse::Drop,
         None => SlideUse::Drop,
+    }
+}
+
+/// Pure: the axis-locked drag plan for a grip press on a rail with
+/// this rect. A horizontal (docked) rail slides along its display,
+/// edge to edge; a side rail slides along the mail window, top to
+/// bottom. None when the axis has nothing to slide along (no
+/// containing display, or detection gone).
+pub(crate) fn grip_drag_plan(
+    gen: u64,
+    horizontal: bool,
+    rail: &detect::Frame,
+    cursor: (f64, f64),
+    display: Option<DisplayBounds>,
+    mail_frame: Option<detect::Frame>,
+) -> Option<RailDrag> {
+    if horizontal {
+        let d = display?;
+        Some(RailDrag {
+            gen,
+            horizontal: true,
+            grab_offset: cursor.0 - rail.x,
+            fixed: rail.y,
+            lo: d.x,
+            hi: d.right() - rail.width,
+            w: rail.width,
+            h: rail.height,
+        })
+    } else {
+        let f = mail_frame?;
+        Some(RailDrag {
+            gen,
+            horizontal: false,
+            grab_offset: cursor.1 - rail.y,
+            fixed: rail.x,
+            lo: f.y,
+            hi: f.y + f.height - rail.height,
+            w: rail.width,
+            h: rail.height,
+        })
+    }
+}
+
+/// Pure: the stored slide advanced by one nudge — None when no
+/// same-axis slide is stored and the offset must seed from the rail's
+/// on-screen position instead.
+pub(crate) fn nudge_stored_slide(
+    slid: Option<Slide>,
+    horizontal: bool,
+    delta: f64,
+) -> Option<Slide> {
+    match slid {
+        Some(s) if s.horizontal == horizontal => Some(Slide {
+            horizontal,
+            offset: s.offset + delta,
+        }),
+        _ => None,
+    }
+}
+
+/// Pure: a fresh slide seeded `delta` beyond the rail's current
+/// position relative to its axis origin (`relative` — display left
+/// edge or mail window top; 0.0 when unknown), so the nudge moves
+/// from what's on screen.
+pub(crate) fn nudge_seeded_slide(horizontal: bool, delta: f64, relative: f64) -> Slide {
+    Slide {
+        horizontal,
+        offset: relative + delta,
     }
 }
 

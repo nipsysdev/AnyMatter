@@ -38,9 +38,10 @@ const DETECT_STATUS_EVENT: &str = "detect://status";
 const ENABLED_FLAG: &str = "overlay.enabled";
 
 use super::drag::{
-    emit_drag_end, grip_gap_to_action, slide_applies, GripAction, RailDrag, SlideUse,
+    emit_drag_end, grip_drag_plan, grip_gap_to_action, nudge_seeded_slide, nudge_stored_slide,
+    slide_applies, GripAction, RailDrag, SlideUse,
 };
-use super::fade::{hide_overlay, show_overlay, FADE_ACTIVE, FADE_TOWARD_SHOW};
+use super::fade::{fading_out, hide_overlay, show_overlay};
 
 /// Rail/panel geometry constants and pure helpers live in
 /// ui/geometry.rs — the single source shared with reply.rs and pinned
@@ -155,46 +156,49 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
             eprintln!("[anymatter:overlay] apply_vibrancy failed: {e:?}");
         }
 
-        use objc2::ClassType;
-        if let Ok(ptr) = window.ns_window() {
-            // Clicks without activation: swizzle to an NSPanel wearing
-            // NonactivatingPanel. A click takes window key status from
-            // the mail client (accepted trade — see module doc); the
-            // app itself never activates. All panel config runs here,
-            // once at creation, before the first orderFront.
-            // SAFETY: ptr is the app-owned NSWindow handle; borrowed
-            // for this main-thread setup block only.
-            let obj: &objc2::runtime::AnyObject =
-                unsafe { &*(ptr as *const objc2::runtime::AnyObject) };
-            // SAFETY: object_setClass to NSPanel — adds no ivars over
-            // NSWindow (same instance layout; tauri-nspanel
-            // precedent).
-            unsafe { objc2::runtime::AnyObject::set_class(obj, objc2_app_kit::NSPanel::class()) };
-            // SAFETY: the isa is NSPanel now; same scope.
-            let panel: &objc2_app_kit::NSPanel =
-                unsafe { &*(ptr as *const objc2_app_kit::NSPanel) };
-            panel.setStyleMask(
-                panel.styleMask() | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel,
-            );
-            panel.setBecomesKeyOnlyIfNeeded(true);
-            // The NSPanel default would hide the rail whenever another
-            // app is active — the only time the rail shows.
-            panel.setHidesOnDeactivate(false);
-            // Keep app.hide() (popover dismiss) hiding the rail too.
-            panel.setCanHide(true);
-            panel.setLevel(objc2_app_kit::NSFloatingWindowLevel);
-            // FullScreenAuxiliary: inert alone, required with
-            // CanJoinAllSpaces to draw above another app's fullscreen
-            // space. CanJoinAllSpaces itself is toggled dynamically
-            // (see set_all_spaces). Configured while hidden so the
-            // first show can't yank macOS out of a fullscreen space.
-            let behavior = panel.collectionBehavior()
-                | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
-            panel.setCollectionBehavior(behavior);
-        }
+        configure_nonactivating_panel(window);
 
         // The whole rail window is interactive (it never overlaps
         // mail content — see rail_anchor).
+    }
+}
+
+/// Clicks without activation: swizzle the overlay's NSWindow to an
+/// NSPanel wearing NonactivatingPanel. A click takes window key
+/// status from the mail client (accepted trade — see module doc);
+/// the app itself never activates. All panel config runs here, once
+/// at creation, before the first orderFront.
+#[cfg(target_os = "macos")]
+fn configure_nonactivating_panel(window: &tauri::WebviewWindow) {
+    use objc2::ClassType;
+    if let Ok(ptr) = window.ns_window() {
+        // SAFETY: ptr is the app-owned NSWindow handle; borrowed
+        // for this main-thread setup block only.
+        let obj: &objc2::runtime::AnyObject =
+            unsafe { &*(ptr as *const objc2::runtime::AnyObject) };
+        // SAFETY: object_setClass to NSPanel — adds no ivars over
+        // NSWindow (same instance layout; tauri-nspanel
+        // precedent).
+        unsafe { objc2::runtime::AnyObject::set_class(obj, objc2_app_kit::NSPanel::class()) };
+        // SAFETY: the isa is NSPanel now; same scope.
+        let panel: &objc2_app_kit::NSPanel = unsafe { &*(ptr as *const objc2_app_kit::NSPanel) };
+        panel
+            .setStyleMask(panel.styleMask() | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel);
+        panel.setBecomesKeyOnlyIfNeeded(true);
+        // The NSPanel default would hide the rail whenever another
+        // app is active — the only time the rail shows.
+        panel.setHidesOnDeactivate(false);
+        // Keep app.hide() (popover dismiss) hiding the rail too.
+        panel.setCanHide(true);
+        panel.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        // FullScreenAuxiliary: inert alone, required with
+        // CanJoinAllSpaces to draw above another app's fullscreen
+        // space. CanJoinAllSpaces itself is toggled dynamically
+        // (see set_all_spaces). Configured while hidden so the
+        // first show can't yank macOS out of a fullscreen space.
+        let behavior = panel.collectionBehavior()
+            | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
+        panel.setCollectionBehavior(behavior);
     }
 }
 
@@ -247,7 +251,9 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     }
 }
 
-fn overlay_visible(app: &tauri::AppHandle) -> bool {
+/// The overlay window's current visibility — false when the window
+/// is missing or its state errors. Also fade's hide guard.
+pub(crate) fn overlay_visible(app: &tauri::AppHandle) -> bool {
     app.get_webview_window("overlay")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false)
@@ -315,10 +321,7 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
             .unwrap_or(false);
         // A mid-fade-out window is "dying", not "shown" (see
         // vis_action).
-        let fade_out_in_flight = {
-            use std::sync::atomic::Ordering;
-            FADE_ACTIVE.load(Ordering::Acquire) && !FADE_TOWARD_SHOW.load(Ordering::Acquire)
-        };
+        let fade_out_in_flight = fading_out();
         match vis_action(
             shown(enabled, detected),
             overlay_visible(&cb_app),
@@ -358,6 +361,127 @@ pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
         .unwrap_or_default()
 }
 
+/// The rail's window size in the given mode: side 48×240 ⇄ docked
+/// 248×52.
+fn mode_size(docked: bool) -> (f64, f64) {
+    if docked {
+        (DOCKED_WIDTH, DOCKED_HEIGHT)
+    } else {
+        (RAIL_WIDTH, RAIL_HEIGHT)
+    }
+}
+
+/// Pure placement decision: the auto anchor (side when the rail — or
+/// rail+panel pair — fits, else DOCKED-OUT under the menu bar) with
+/// the user slide re-derived from the CURRENT frame/display when its
+/// axis still applies, so the rail stays glued to the window through
+/// moves and resizes. `slide_stale` marks a stored slide whose axis
+/// flipped with the mode: the caller drops it (auto re-anchor).
+struct RailPlacement {
+    docked: bool,
+    x: f64,
+    y: f64,
+    slide_stale: bool,
+}
+
+fn rail_placement(
+    frame: &detect::Frame,
+    display: &DisplayBounds,
+    tray_center_x: Option<f64>,
+    slid: Option<Slide>,
+    margin: f64,
+    pair_extra: f64,
+) -> RailPlacement {
+    let (docked, x, y) =
+        match rail_anchor(frame, display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
+            Some((sx, sy)) => (false, sx, sy),
+            None => {
+                let (dx, dy) = docked_anchor(display, tray_center_x);
+                (true, dx, dy)
+            }
+        };
+    match slide_applies(slid, docked) {
+        SlideUse::KeepSide => RailPlacement {
+            docked: false,
+            x,
+            y: slide_y(
+                frame,
+                slid.expect("KeepSide implies Some").offset,
+                RAIL_HEIGHT,
+            ),
+            slide_stale: false,
+        },
+        SlideUse::KeepDocked => RailPlacement {
+            docked: true,
+            x: slide_x(
+                display,
+                slid.expect("KeepDocked implies Some").offset,
+                DOCKED_WIDTH,
+            ),
+            y,
+            slide_stale: false,
+        },
+        SlideUse::Drop => RailPlacement {
+            docked,
+            x,
+            y,
+            slide_stale: slid.is_some(),
+        },
+    }
+}
+
+/// Tray icon center x (logical) — the docked rail centers under the
+/// app's menu-bar mark when the rect is available.
+fn tray_center_x(app: &tauri::AppHandle, scale: f64) -> Option<f64> {
+    app.tray_by_id("main")
+        .and_then(|t| t.rect().ok().flatten())
+        .map(|r| {
+            // Rect fields are Physical|Logical enums; normalize to
+            // logical using the rail's scale factor.
+            let px = match r.position {
+                tauri::Position::Physical(p) => p.x as f64 / scale,
+                tauri::Position::Logical(p) => p.x,
+            };
+            let w = match r.size {
+                tauri::Size::Physical(s) => s.width as f64 / scale,
+                tauri::Size::Logical(s) => s.width,
+            };
+            px + w / 2.0
+        })
+}
+
+/// Resize only on mode change (per-event set_size would reflow the
+/// webview constantly).
+fn sync_window_mode(win: &tauri::WebviewWindow, scale: f64, docked: bool) {
+    let (want_w, want_h) = mode_size(docked);
+    if let Ok(cur) = win.inner_size() {
+        let (cw, ch) = (cur.width as f64 / scale, cur.height as f64 / scale);
+        if (cw - want_w).abs() > 0.5 || (ch - want_h).abs() > 0.5 {
+            let _ = win.set_size(tauri::LogicalSize::new(want_w, want_h));
+        }
+    }
+}
+
+/// Change-only docked bookkeeping (this runs per detect event): the
+/// reply panel reads the flag for its level choreography, and the
+/// transition log stays quiet in steady state. The frame feeds the
+/// press watcher's rail-rect exclusion (always, both modes).
+fn record_placement(app: &tauri::AppHandle, docked: bool, placed: (f64, f64, f64, f64)) {
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            if inner.docked != docked || inner.rail_frame != Some(placed) {
+                inner.docked = docked;
+                inner.rail_frame = Some(placed);
+                if docked {
+                    eprintln!("[anymatter:overlay] docked out — no side room");
+                } else {
+                    eprintln!("[anymatter:overlay] docked in — side room returned");
+                }
+            }
+        }
+    }
+}
+
 /// Place the rail: side anchor when it fits (pair-aware, see
 /// rail_anchor), else DOCKED-OUT — the horizontal mini-rail under the
 /// menu bar (no side room for the rail means no side room at all; the
@@ -383,132 +507,65 @@ fn position_overlay(
         }
     }
     let display = containing_display(frame, &display_bounds(app))?;
-    // Tray icon center x (logical) — the docked rail centers under the
-    // app's menu-bar mark when the rect is available.
     let scale = win.scale_factor().unwrap_or(1.0);
-    let tray_center_x = app
-        .tray_by_id("main")
-        .and_then(|t| t.rect().ok().flatten())
-        .map(|r| {
-            // Rect fields are Physical|Logical enums; normalize to
-            // logical using the rail's scale factor.
-            let px = match r.position {
-                tauri::Position::Physical(p) => p.x as f64 / scale,
-                tauri::Position::Logical(p) => p.x,
-            };
-            let w = match r.size {
-                tauri::Size::Physical(s) => s.width as f64 / scale,
-                tauri::Size::Logical(s) => s.width,
-            };
-            px + w / 2.0
-        });
-    let (docked, x, y) =
-        match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
-            Some((sx, sy)) => (false, sx, sy),
-            None => {
-                let (dx, dy) = docked_anchor(&display, tray_center_x);
-                (true, dx, dy)
+    let tray_cx = tray_center_x(app, scale);
+    let slid = app
+        .try_state::<OverlayState>()
+        .and_then(|s| s.inner.lock().ok().and_then(|i| i.user_slide));
+    let placement = rail_placement(frame, &display, tray_cx, slid, margin, pair_extra);
+    if placement.slide_stale {
+        if let Some(state) = app.try_state::<OverlayState>() {
+            if let Ok(mut inner) = state.inner.lock() {
+                inner.user_slide = None;
             }
-        };
-    // USER-SLID override (relative): re-derive the placement from the
-    // CURRENT frame so the rail stays glued to the window/display
-    // through moves and resizes. A mode transition (slide axis vs
-    // where the rail now belongs) drops the slide and falls through to
-    // auto.
-    let (docked, x, y) = {
-        let slid = app
-            .try_state::<OverlayState>()
-            .and_then(|s| s.inner.lock().ok().and_then(|i| i.user_slide));
-        match slide_applies(slid, docked) {
-            SlideUse::KeepSide => {
-                let s = slid.expect("KeepSide implies Some");
-                (false, x, slide_y(frame, s.offset, RAIL_HEIGHT))
-            }
-            SlideUse::KeepDocked => {
-                let s = slid.expect("KeepDocked implies Some");
-                (true, slide_x(&display, s.offset, DOCKED_WIDTH), y)
-            }
-            SlideUse::Drop => {
-                if slid.is_some() {
-                    if let Some(state) = app.try_state::<OverlayState>() {
-                        if let Ok(mut inner) = state.inner.lock() {
-                            inner.user_slide = None;
-                        }
-                    }
-                }
-                (docked, x, y)
-            }
-        }
-    };
-    // Resize only on mode change (per-event set_size would reflow the
-    // webview constantly); side 48×240 ⇄ docked 248×52.
-    let (want_w, want_h) = if docked {
-        (DOCKED_WIDTH, DOCKED_HEIGHT)
-    } else {
-        (RAIL_WIDTH, RAIL_HEIGHT)
-    };
-    if let Ok(cur) = win.inner_size() {
-        let (cw, ch) = (cur.width as f64 / scale, cur.height as f64 / scale);
-        if (cw - want_w).abs() > 0.5 || (ch - want_h).abs() > 0.5 {
-            let _ = win.set_size(tauri::LogicalSize::new(want_w, want_h));
         }
     }
-    if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+    sync_window_mode(&win, scale, placement.docked);
+    if let Err(e) = win.set_position(tauri::LogicalPosition::new(placement.x, placement.y)) {
         eprintln!("[anymatter:overlay] set_position failed: {e:?}");
     }
-    // Change-only docked bookkeeping (this runs per detect event):
-    // the reply panel reads the flag for its level choreography, and
-    // the transition log stays quiet in steady state. The frame feeds
-    // the press watcher's rail-rect exclusion (always, both modes).
-    if let Some(state) = app.try_state::<OverlayState>() {
-        if let Ok(mut inner) = state.inner.lock() {
-            let placed = Some((x, y, want_w, want_h));
-            if inner.docked != docked || inner.rail_frame != placed {
-                inner.docked = docked;
-                inner.rail_frame = placed;
-                if docked {
-                    eprintln!("[anymatter:overlay] docked out — no side room");
-                } else {
-                    eprintln!("[anymatter:overlay] docked in — side room returned");
-                }
-            }
-        }
-    }
-    Some(docked)
+    let (w, h) = mode_size(placement.docked);
+    record_placement(app, placement.docked, (placement.x, placement.y, w, h));
+    Some(placement.docked)
 }
 
-/// Overlay window events. Moved maintains the rail rect while a user
-/// slide is active (press exclusion + panel follow). Arming lives in
-/// the grip command — a Moved-based arm (move + button held)
-/// false-positives on our own reconcile positioning during held-button
-/// scenarios (a real button-down composed with programmatic mail
-/// moves).
+/// Overlay window events, routed here from the app-wide hook (other
+/// labels' events are not ours).
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "overlay" {
         return;
     }
     if let tauri::WindowEvent::Moved(pos) = event {
-        let app = window.app_handle();
-        let pinned = app
-            .try_state::<OverlayState>()
-            .and_then(|s| s.inner.lock().ok().map(|i| i.user_slide.is_some()))
-            .unwrap_or(false);
-        if !pinned {
-            return;
-        }
-        let scale = window.scale_factor().unwrap_or(1.0);
-        let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
-        let (w, h) = window
-            .inner_size()
-            .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
-            .unwrap_or((RAIL_WIDTH, RAIL_HEIGHT));
-        if let Some(state) = app.try_state::<OverlayState>() {
-            if let Ok(mut inner) = state.inner.lock() {
-                inner.rail_frame = Some((x, y, w, h));
-            }
-        }
-        super::reply::on_rail_moved(app);
+        maintain_moved_rail_rect(window, pos);
     }
+}
+
+/// Moved maintains the rail rect while a user slide is active (press
+/// exclusion + panel follow). Arming lives in the grip command — a
+/// Moved-based arm (move + button held) false-positives on our own
+/// reconcile positioning during held-button scenarios (a real
+/// button-down composed with programmatic mail moves).
+fn maintain_moved_rail_rect(window: &tauri::Window, pos: &tauri::PhysicalPosition<i32>) {
+    let app = window.app_handle();
+    let pinned = app
+        .try_state::<OverlayState>()
+        .and_then(|s| s.inner.lock().ok().map(|i| i.user_slide.is_some()))
+        .unwrap_or(false);
+    if !pinned {
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+    let (w, h) = window
+        .inner_size()
+        .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
+        .unwrap_or((RAIL_WIDTH, RAIL_HEIGHT));
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.rail_frame = Some((x, y, w, h));
+        }
+    }
+    super::reply::on_rail_moved(app);
 }
 
 /// Grip mousedown. Two gestures, detected in Rust (a DOM dblclick
@@ -567,66 +624,51 @@ pub fn rail_grip_drag(app: tauri::AppHandle) {
         emit_drag_end(&app);
         return;
     }
-    // Arm: sample rail geometry, pick the axis by orientation, compute
-    // the clamp bounds. Any bail here also ends the dragging look.
+    arm_grip_drag(&app, &win, gen);
+}
+
+/// Arm a custom axis-locked drag: sample the rail's geometry and the
+/// cursor, compute the clamp bounds, and store the plan (see
+/// RailDrag). Any bail here also ends the webview's dragging look.
+fn arm_grip_drag(app: &tauri::AppHandle, win: &tauri::WebviewWindow, gen: u64) {
     let scale = win.scale_factor().unwrap_or(1.0);
     let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) else {
-        emit_drag_end(&app);
+        emit_drag_end(app);
         return;
     };
     let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
     let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
     let (mx, my) = crate::detect::mouse_position();
-    let rail_frame = detect::Frame {
+    let rail = detect::Frame {
         x,
         y,
         width: w,
         height: h,
     };
     let horizontal = w > h;
-    let drag = if horizontal {
-        // Docked: slide along the display, edge to edge.
-        let Some(d) = containing_display(&rail_frame, &display_bounds(&app)) else {
-            emit_drag_end(&app);
-            return;
-        };
-        RailDrag {
-            gen,
-            horizontal: true,
-            grab_offset: mx - x,
-            fixed: y,
-            lo: d.x,
-            hi: d.right() - w,
-            w,
-            h,
-        }
+    let (display, mail_frame) = if horizontal {
+        (containing_display(&rail, &display_bounds(app)), None)
     } else {
-        // Side: slide along the mail window, top to bottom. No frame
-        // (detection gone) → nothing to slide along; abort the drag.
-        let Some(f) = app
-            .try_state::<detect::DetectServer>()
-            .map(|s| detect::detect_status(s))
-            .and_then(|st| st.frame)
-        else {
-            emit_drag_end(&app);
-            return;
-        };
-        RailDrag {
-            gen,
-            horizontal: false,
-            grab_offset: my - y,
-            fixed: x,
-            lo: f.y,
-            hi: f.y + f.height - h,
-            w,
-            h,
-        }
+        (None, detected_frame(app))
+    };
+    let Some(drag) = grip_drag_plan(gen, horizontal, &rail, (mx, my), display, mail_frame) else {
+        emit_drag_end(app);
+        return;
     };
     if let Some(state) = app.try_state::<OverlayState>() {
         if let Ok(mut inner) = state.inner.lock() {
             inner.drag = Some(drag);
         }
     }
+}
+
+/// The detected mail window's live frame, read from the detect
+/// server's current snapshot (None while detection is momentarily
+/// absent — there is then nothing to slide along).
+fn detected_frame(app: &tauri::AppHandle) -> Option<detect::Frame> {
+    app.try_state::<detect::DetectServer>()
+        .map(|s| detect::detect_status(s))
+        .and_then(|st| st.frame)
 }
 
 /// One tick of an armed grip drag (from press_watch's cursor poll):
@@ -676,41 +718,67 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
         emit_drag_end(app);
         return false;
     }
-    let (tx, ty) = drag_target(
+    let (tx, ty) = drag_move_target(&drag, mx, my);
+    let current = win
+        .outer_position()
+        .map(|p| (p.x as f64 / scale, p.y as f64 / scale));
+    if current.ok() != Some((tx, ty)) {
+        apply_drag_move(app, &win, &state, &drag, tx, ty);
+    }
+    true
+}
+
+/// Pure: where an armed drag places the rail for the current cursor.
+fn drag_move_target(drag: &RailDrag, mx: f64, my: f64) -> (f64, f64) {
+    drag_target(
         drag.horizontal,
         (mx, my),
         drag.grab_offset,
         drag.fixed,
         drag.lo,
         drag.hi,
-    );
-    let current = win
-        .outer_position()
-        .map(|p| (p.x as f64 / scale, p.y as f64 / scale));
-    if current.ok() != Some((tx, ty)) {
-        let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
-        if let Ok(mut inner) = state.inner.lock() {
-            // Generation check: a double-click reset may have cleared
-            // the slide between our read and this write — never
-            // resurrect a stale slide.
-            if inner.drag_gen != drag.gen {
-                inner.drag = None;
-                return true;
-            }
-            inner.rail_frame = Some((tx, ty, drag.w, drag.h));
-            // Always refresh the stored offset on an applied move — a
-            // PREVIOUS drag's slide may already be stored (an is_none
-            // guard would keep the stale offset).
-            let slid_before = inner.user_slide.is_some();
-            inner.user_slide = Some(Slide {
-                horizontal: drag.horizontal,
-                offset: if drag.horizontal { tx } else { ty } - drag.lo,
-            });
-            if !slid_before {
-                eprintln!("[anymatter:overlay] user-slid — offset locked to the window");
-            }
-        }
+    )
+}
+
+/// Apply one armed-drag move: place the rail, persist the placement,
+/// then wake the reply panel (pair follow). A drag invalidated by a
+/// double-click reset mid-move skips the panel wake — the reset path
+/// owns what happens next.
+fn apply_drag_move(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    state: &OverlayState,
+    drag: &RailDrag,
+    tx: f64,
+    ty: f64,
+) {
+    let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
+    if persist_drag_move(state, drag, tx, ty) {
         super::reply::on_rail_moved(app);
+    }
+}
+
+/// Fold an applied move into overlay state: refresh the stored rail
+/// rect and ALWAYS the slide offset — a previous drag's slide may
+/// already be stored, and an is_none guard would keep its stale
+/// offset. Returns false after dropping the drag when its generation
+/// went stale (a double-click reset cleared the slide between the
+/// caller's read and this write — never resurrect it).
+fn persist_drag_move(state: &OverlayState, drag: &RailDrag, tx: f64, ty: f64) -> bool {
+    if let Ok(mut inner) = state.inner.lock() {
+        if inner.drag_gen != drag.gen {
+            inner.drag = None;
+            return false;
+        }
+        inner.rail_frame = Some((tx, ty, drag.w, drag.h));
+        let slid_before = inner.user_slide.is_some();
+        inner.user_slide = Some(Slide {
+            horizontal: drag.horizontal,
+            offset: if drag.horizontal { tx } else { ty } - drag.lo,
+        });
+        if !slid_before {
+            eprintln!("[anymatter:overlay] user-slid — offset locked to the window");
+        }
     }
     true
 }
@@ -728,8 +796,7 @@ pub fn rail_grip_nudge(app: tauri::AppHandle, dx: f64, dy: f64) {
         return;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
-    let docked = win.inner_size().is_ok_and(|s| s.width > s.height);
-    let horizontal = docked;
+    let horizontal = win.inner_size().is_ok_and(|s| s.width > s.height);
     let delta = if horizontal { dx } else { dy };
     let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) else {
         return;
@@ -737,36 +804,42 @@ pub fn rail_grip_nudge(app: tauri::AppHandle, dx: f64, dy: f64) {
     let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
     let (w, h) = (sz.width as f64 / scale, sz.height as f64 / scale);
     if let Ok(mut inner) = state.inner.lock() {
-        let offset = match inner.user_slide {
-            Some(s) if s.horizontal == horizontal => s.offset + delta,
-            // Axis changed since the slide (or none yet): seed from the
-            // CURRENT position so the nudge is relative to what's on
-            // screen.
-            _ => {
-                let origin = if horizontal {
-                    let rf = detect::Frame {
-                        x,
-                        y,
-                        width: w,
-                        height: h,
-                    };
-                    containing_display(&rf, &display_bounds(&app))
-                        .map(|d| x - d.x)
-                        .unwrap_or(0.0)
-                } else {
-                    app.try_state::<detect::DetectServer>()
-                        .map(|s| detect::detect_status(s))
-                        .and_then(|st| st.frame)
-                        .map(|f| y - f.y)
-                        .unwrap_or(0.0)
-                };
-                origin + delta
-            }
+        let nudged = match nudge_stored_slide(inner.user_slide, horizontal, delta) {
+            Some(s) => s,
+            None => nudge_seeded_slide(
+                horizontal,
+                delta,
+                axis_relative_position(&app, horizontal, x, y, w, h),
+            ),
         };
-        inner.user_slide = Some(Slide { horizontal, offset });
+        inner.user_slide = Some(nudged);
     }
     eprintln!("[anymatter:overlay] keyboard nudge — slide adjusted");
     reconcile_visibility(&app);
+}
+
+/// The rail's position along its slide axis relative to that axis's
+/// origin: docked → the containing display's left edge, side → the
+/// detected mail window's top. 0.0 when the origin is unavailable.
+fn axis_relative_position(
+    app: &tauri::AppHandle,
+    horizontal: bool,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> f64 {
+    if horizontal {
+        let rail = detect::Frame {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
+        containing_display(&rail, &display_bounds(app)).map_or(0.0, |d| x - d.x)
+    } else {
+        detected_frame(app).map_or(0.0, |f| y - f.y)
+    }
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread
