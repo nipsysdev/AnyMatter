@@ -91,6 +91,10 @@ BX=$(( MDX + MDW - 400 ))                 # window hugs the right edge → left-
 # otherwise the scenario exercises a right anchor there instead of the
 # intended left-flip.
 FW_B=$(( FW > 700 ? 700 : FW ))
+# Docked-out anchor (maximized/fullscreen → no side room anywhere):
+# top-right under the menu bar — mirrors overlay.rs docked_anchor
+# (DOCKED 184×52, side gap 8, top gap 30 = the taller-menu-bar clamp).
+DOCKED="$(( MDX + MDW - 184 - 8 )),$(( MDY + 30 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
 # from the ACTUAL settled frame (read back after the move), never the
@@ -115,9 +119,10 @@ PRED_B="$(rail_anchor_for_frame "$FB[1]" "$FB[2]" "$FB[3]" "$FB[4]")"
 wait_for_rail_at "$PRED_B" 5 || fail "S1b: rail not at predicted left-flip anchor $PRED_B (got '$(rail_position)')"
 assert_eq "$(rail_position)" "$PRED_B" "S1b left-flip anchor"
 
-step "S1c: maximized-by-geometry (display fill) → hidden"
+step "S1c: maximized-by-geometry (display fill) → docked out"
 set_mail_frame "$MDX" "$MDY" "$MDW" "$MDH"
-assert_hidden_within 5
+wait_for_rail_at "$DOCKED" 5 \
+    || fail "S1c: rail not docked at $DOCKED (got '$(rail_position)')"
 
 step "S1d: restore window frame → rail re-anchors"
 FR=("${(@s:,:)$(settle_frame "$AX" "$AY" "$FW" "$FH")}")
@@ -244,13 +249,14 @@ heartbeat
 
 # ---- S8: fullscreen toggle + all_spaces membership -------------------------
 
-step "S8: fullscreen drives all_spaces membership + geometry hide"
+step "S8: fullscreen drives all_spaces membership + dock-out"
 log_mark
 set_mail_fullscreen true
 wait_for_log 'all_spaces=true window=overlay' 5 'all_spaces on' \
     || fail "S8: no all_spaces=true log after entering fullscreen"
 sleep 1.5   # fullscreen transition settles; display fill = no side room
-assert_hidden_within 3
+wait_for_rail_at "$DOCKED" 5 \
+    || fail "S8: rail not docked over fullscreen mail at $DOCKED (got '$(rail_position)')"
 set_mail_fullscreen false
 wait_for_log 'all_spaces=false window=overlay' 5 'all_spaces off' \
     || fail "S8: no all_spaces=false log after exiting fullscreen"

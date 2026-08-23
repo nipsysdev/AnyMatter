@@ -128,6 +128,8 @@ pub fn run() {
                 inner: Mutex::new(ui::overlay::OverlayInner {
                     enabled: overlay_enabled,
                     all_spaces: false,
+                    docked: false,
+                    docked_frame: None,
                 }),
                 data_dir: data_dir.clone(),
                 margin: overlay_margin,

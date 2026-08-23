@@ -48,10 +48,14 @@ const RAIL_H: f64 = 240.0;
 
 pub(crate) struct ReplyInner {
     /// User intent: the slot toggle is on. The panel is VISIBLE iff
-    /// wanted && rail visible (see sync_with_rail).
+    /// wanted && rail visible (side mode) — in docked mode visibility
+    /// is the park state instead (see sync_with_rail).
     wanted: bool,
     /// The slot whose panel is open (drives re-anchoring height).
     slot: u8,
+    /// Last-seen docked mode (transition detection for the defensive
+    /// activation when a visible panel suddenly sits over mail).
+    docked_prev: bool,
 }
 
 pub(crate) struct ReplyState(pub(crate) Mutex<ReplyInner>);
@@ -61,7 +65,23 @@ impl ReplyState {
         Self(Mutex::new(ReplyInner {
             wanted: false,
             slot: 3,
+            docked_prev: false,
         }))
+    }
+}
+
+/// Extra strip the rail's side must fit while the panel is wanted —
+/// overlay.rs adds this to its rail-only need so the pair anchors (and
+/// docks out) as one unit.
+pub(crate) fn pair_extra(app: &tauri::AppHandle) -> f64 {
+    let open = app
+        .try_state::<ReplyState>()
+        .map(|s| s.0.lock().map(|g| g.wanted).unwrap_or(false))
+        .unwrap_or(false);
+    if open {
+        GAP + PANEL_W
+    } else {
+        0.0
     }
 }
 
@@ -76,19 +96,81 @@ fn emit_state(app: &tauri::AppHandle, open: bool, slot: u8) {
     let _ = app.emit_to("overlay", "reply://state", Payload { open, slot });
 }
 
-/// Extra strip the rail's side must fit while the panel is wanted —
-/// overlay.rs adds this to its rail-only need so the pair anchors (and
-/// hides) as one unit.
-pub(crate) fn pair_extra(app: &tauri::AppHandle) -> f64 {
-    let open = app
-        .try_state::<ReplyState>()
-        .map(|s| s.0.lock().map(|g| g.wanted).unwrap_or(false))
-        .unwrap_or(false);
-    if open {
-        GAP + PANEL_W
-    } else {
-        0.0
-    }
+/// Pure docked-out panel placement: right-aligned under the mini-rail
+/// (launcher dropdown). The panel is over the mail window here — legal
+/// ONLY while our app is active (z-order law); see open_from_rail.
+pub(crate) fn docked_panel_anchor(
+    rail_x: f64,
+    rail_y: f64,
+    rail_w: f64,
+    panel_w: f64,
+    panel_h: f64,
+    display: &DisplayBounds,
+) -> (f64, f64) {
+    let x = (rail_x + rail_w - panel_w).max(display.x);
+    let y_max = display.y + (display.height - panel_h).max(0.0);
+    let y = (rail_y + super::overlay::DOCKED_HEIGHT + GAP).clamp(display.y, y_max);
+    (x, y)
+}
+
+/// Is the rail docked out (no side room)? Read from the overlay state
+/// written by its reconcile.
+fn is_docked(app: &tauri::AppHandle) -> bool {
+    app.try_state::<super::overlay::OverlayState>()
+        .and_then(|s| s.inner.lock().ok().map(|i| i.docked))
+        .unwrap_or(false)
+}
+
+/// Make AnyMatter the ACTIVE app. The docked panel sits over the mail
+/// window, and a layer-0 window of an inactive app composites BELOW
+/// the active app's windows — activation is the only way the panel
+/// renders above Mail there (the popover's launcher pattern). Main
+/// thread only; deprecated API, still the reliable pre-Scene-phase way.
+fn activate_app(app: &tauri::AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        #[cfg(target_os = "macos")]
+        {
+            #[allow(deprecated)]
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(mtm)
+                    .activateIgnoringOtherApps(true);
+            }
+        }
+    });
+}
+
+/// Position the panel for docked mode (below the mini-rail). No
+/// show/focus — callers decide.
+fn position_docked(app: &tauri::AppHandle) {
+    let Some(rail) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
+    let Ok(pos) = rail.outer_position() else {
+        return;
+    };
+    let scale = rail.scale_factor().unwrap_or(1.0);
+    let (rx, ry) = (pos.x as f64 / scale, pos.y as f64 / scale);
+    let rail_frame = Frame {
+        x: rx,
+        y: ry,
+        width: super::overlay::DOCKED_WIDTH,
+        height: super::overlay::DOCKED_HEIGHT,
+    };
+    let Some(display) = containing_display(&rail_frame, &display_bounds(app)) else {
+        return;
+    };
+    let (x, y) = docked_panel_anchor(
+        rx,
+        ry,
+        super::overlay::DOCKED_WIDTH,
+        PANEL_W,
+        PANEL_H,
+        &display,
+    );
+    let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
 }
 
 /// Pure placement of the panel BESIDE the rail — the rail's pair-aware
@@ -186,7 +268,7 @@ pub(crate) fn close(app: &tauri::AppHandle) {
     super::overlay::reconcile_visibility(app);
 }
 
-/// Rail slot toggle: open (pair-anchored + focused) or close.
+/// Rail slot toggle: open (anchored + focused) or close.
 pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
     let Some(state) = app.try_state::<ReplyState>() else {
         return;
@@ -205,16 +287,31 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
         g.slot = slot;
     }
     emit_state(app, true, slot);
-    // The reconcile owns everything pair-related: the rail re-anchors
-    // on a side that fits RAIL+PANEL (flipping sides if needed, or
-    // hiding both when neither side fits), and sync_with_rail shows
-    // the panel beside it. Focus (the deliberate handoff) runs in a
-    // second main-thread closure — queued after the reconcile — and
-    // only if the panel actually came up visible.
-    super::overlay::reconcile_visibility(app);
-    let Some(panel) = app.get_webview_window("reply") else {
+    let docked = is_docked(app);
+    if docked {
+        // Launcher pattern: the docked panel renders over the mail
+        // window, which is legal only while our app is ACTIVE (z-order
+        // law) — activate, then show, then focus (queued in order).
+        position_docked(app);
+        activate_app(app);
+        if let Some(panel) = app.get_webview_window("reply") {
+            let _ = panel.show();
+            focus_closure(app, &panel);
+        }
         return;
-    };
+    }
+    // Side mode: the reconcile owns pair placement (side fits both or
+    // docks out), sync_with_rail shows the panel, then focus lands via
+    // a queued closure — only if the panel actually came up visible.
+    super::overlay::reconcile_visibility(app);
+    if let Some(panel) = app.get_webview_window("reply") {
+        focus_closure(app, &panel);
+    }
+}
+
+/// Queued focus + level-evidence log (after any activate/reconcile
+/// closures already enqueued — main-thread FIFO is the ordering).
+fn focus_closure(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
     let focus_panel = panel.clone();
     let _ = app.run_on_main_thread(move || {
         if !focus_panel.is_visible().unwrap_or(false) {
@@ -232,25 +329,49 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
 }
 
 /// Attachment sync, driven from the overlay's reconcile on every
-/// detect event: the panel is visible iff wanted && rail_visible.
-/// Re-anchors to the rail's current position when both are up; never
-/// steals focus on re-show (the user is mid-drag or returning to the
-/// mail app — focus returns by clicking the panel).
-pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool) {
+/// detect event. Side mode: visible iff wanted && rail_visible, never
+/// stealing focus on re-show. Docked mode: the panel sits OVER the
+/// mail window, so visibility is the park state — sync only positions
+/// a visible panel (and hides when the rail hides); a parked panel
+/// stays parked until the toggle re-opens it (activation is required
+/// to show over mail — see open_from_rail).
+pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool, docked: bool) {
     let Some(state) = app.try_state::<ReplyState>() else {
         return;
     };
-    let (wanted, slot) = {
+    let (wanted, slot, docked_prev) = {
         let g = state.0.lock().unwrap();
-        (g.wanted, g.slot)
+        (g.wanted, g.slot, g.docked_prev)
     };
+    if let Ok(mut g) = state.0.lock() {
+        g.docked_prev = docked;
+    }
+    // Defensive edge: a VISIBLE panel when docked mode begins would
+    // instantly sink behind mail. Real users parked it already (moving
+    // the mail window requires clicking it), but e.g. a scripted move
+    // can land here — only activation keeps it above.
+    if docked && !docked_prev && wanted && rail_visible {
+        let Some(panel) = app.get_webview_window("reply") else {
+            return;
+        };
+        if panel.is_visible().unwrap_or(false) {
+            activate_app(app);
+        }
+    }
     let Some(panel) = app.get_webview_window("reply") else {
         return;
     };
     let visible = panel.is_visible().unwrap_or(false);
     match (wanted, rail_visible) {
         (true, true) => {
-            if reposition(app, slot) {
+            if docked {
+                // Position a visible (active-app) panel; never show a
+                // parked one — without activation it renders behind
+                // mail, which is worse than hidden.
+                if visible {
+                    position_docked(app);
+                }
+            } else if reposition(app, slot) {
                 if !visible {
                     let _ = panel.show();
                 }
@@ -276,14 +397,36 @@ pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool) {
     }
 }
 
-/// Window events: NO blur-dismiss (toggles-only — click-away keeps the
-/// panel attached). A close request (⌘W) still routes through `close`
-/// so the wanted-flag and rail toggle stay in sync.
+/// Window events. Close requests funnel through `close`. (Focus-loss
+/// parking lives in `park_if_docked`, driven by the detector's
+/// activation observer — this window's Focused events never fire: the
+/// webview takes key without the NSWindow becoming AppKit-key, so
+/// tauri's delegate sees nothing. Proven live 2026-08-23: the popover
+/// receives Focused, the reply window does not.)
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == "reply" {
             close(window.app_handle());
             api.prevent_close();
+        }
+    }
+}
+
+/// Park hook, called from the detector's did-activate observer for
+/// every NON-self app activation: another app just became active while
+/// our docked panel is up. A layer-0 panel of a now-inactive app sinks
+/// behind the active app's windows (z-order law), so hide it — wanted
+/// flag and draft persist; the mini-rail slot re-opens on top.
+/// Activation-driven (not the watchdog poll) so steady-state polling
+/// never touches it.
+pub(crate) fn park_if_docked(app: &tauri::AppHandle) {
+    if !is_docked(app) {
+        return;
+    }
+    if let Some(panel) = app.get_webview_window("reply") {
+        if panel.is_visible().unwrap_or(false) {
+            eprintln!("[anymatter:reply] parked — app deactivated (docked mode)");
+            let _ = panel.hide();
         }
     }
 }
@@ -337,6 +480,23 @@ mod tests {
         // Slot near the bottom: y clamps to height minus panel.
         let (_, y) = pair_anchor(800.0, 990.0, 186.0, PANEL_W, PANEL_H, &display(), true);
         assert_eq!(y, 1080.0 - PANEL_H);
+    }
+
+    #[test]
+    fn docked_panel_hangs_below_the_mini_rail_right_aligned() {
+        use crate::ui::overlay;
+        // Mini-rail docked at the display's top-right (1728, 28): the
+        // panel hangs below it, right edges aligned.
+        let (x, y) = docked_panel_anchor(
+            1728.0,
+            28.0,
+            overlay::DOCKED_WIDTH,
+            PANEL_W,
+            PANEL_H,
+            &display(),
+        );
+        assert_eq!(x, 1728.0 + overlay::DOCKED_WIDTH - PANEL_W);
+        assert_eq!(y, 28.0 + overlay::DOCKED_HEIGHT + GAP);
     }
 
     #[test]
