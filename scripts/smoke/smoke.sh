@@ -93,8 +93,8 @@ BX=$(( MDX + MDW - 400 ))                 # window hugs the right edge → left-
 FW_B=$(( FW > 700 ? 700 : FW ))
 # Docked-out anchor (maximized/fullscreen → no side room anywhere):
 # top-right under the menu bar — mirrors overlay.rs docked_anchor
-# (DOCKED 228×52, side gap 8, top gap 30 = the taller-menu-bar clamp).
-DOCKED="$(( MDX + MDW - 228 - 8 )),$(( MDY + 30 ))"
+# (DOCKED 248×52, side gap 8, top gap 30 = the taller-menu-bar clamp).
+DOCKED="$(( MDX + MDW - 248 - 8 )),$(( MDY + 30 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
 # from the ACTUAL settled frame (read back after the move), never the
