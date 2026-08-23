@@ -218,7 +218,7 @@ bump_mail_activation() {
     # AppleScript alternatives fail: reopen/AXMinimized writes restore
     # into an unkeyed limbo the app's focused/main pick reads as
     # frame=- forever; a Finder/Mail activation cycle is unreliable.
-    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+    dock_click_mail
     sleep 1.0
     note "post-dock-click: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)]"
 }
@@ -364,6 +364,32 @@ pick_press_x() { # fx fy fw -> inert x inside the title band, or empty
 # ---- events.swift bridge ------------------------------------------------
 
 events() { swift "$SMOKE_DIR/events.swift" "$@" }
+
+dock_click_mail() {
+    # The canonical Mail activation/restore gesture (see bump_mail_activation).
+    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
+}
+
+set_mail_position() { # x y
+    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
+}
+
+mail_focused_text() {
+    # -> "role,value" of Mail's focused element. The element is captured
+    # into a variable BEFORE reading attributes (nested reads fail
+    # -1728). Only ever compared against suite-typed synthetic text —
+    # never echoed into failure messages with user data.
+    ax -e 'tell application "System Events" to tell process "Mail"
+set f to value of attribute "AXFocusedUIElement"
+set r to role of f
+try
+    set v to value of attribute "AXValue" of f
+on error
+    set v to ""
+end try
+return r & "," & v
+end tell'
+}
 
 click_at() { # x y — stdout captured+discarded: the returned element
     # description embeds window titles (PII). Retries transient AXAPI
