@@ -10,7 +10,7 @@ use crate::ui::geometry::{
     containing_display, point_in_rect, DisplayBounds, DOCKED_HEIGHT, DOCKED_WIDTH, PANEL_H,
     PANEL_W, RAIL_HEIGHT, RAIL_WIDTH, SLOT_Y,
 };
-use crate::ui::overlay::display_bounds;
+use crate::ui::overlay::{detected_frame, display_bounds};
 
 /// Event to the rail window: the panel's open state changed
 /// (slot toggle must follow). Payload: { open, slot }.
@@ -143,6 +143,13 @@ fn position_docked(app: &tauri::AppHandle) {
     let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
 }
 
+/// Pure: which side of the mail window the rail sits on — at/beyond
+/// the window's right edge reads right-anchored. No live frame assumes
+/// the common right-anchored layout.
+fn rail_right_of_window(frame: Option<Frame>, rail_x: f64) -> bool {
+    frame.is_none_or(|f| rail_x >= f.x + f.width - 0.5)
+}
+
 /// Position the panel beside the rail's CURRENT position for `slot`.
 /// No show/focus — callers decide visibility. False only as a
 /// defensive bail (no rail/panel/slot/display) — the pair fit is the
@@ -158,20 +165,8 @@ fn reposition(app: &tauri::AppHandle, slot: u8) -> bool {
     // frame (rail at/beyond the window's right edge = right-anchored).
     // Absent (no detection while the rail is somehow up), assume the
     // common right-anchored layout.
-    let rail_right_of_window = app
-        .try_state::<crate::detect::DetectServer>()
-        .map(|s| crate::detect::detect_status(s))
-        .and_then(|st| st.frame.map(|f| rx >= f.x + f.width - 0.5))
-        .unwrap_or(true);
-    let (x, y) = pair_anchor(
-        rx,
-        ry,
-        slot_y,
-        PANEL_W,
-        PANEL_H,
-        &display,
-        rail_right_of_window,
-    );
+    let rail_right = rail_right_of_window(detected_frame(app), rx);
+    let (x, y) = pair_anchor(rx, ry, slot_y, PANEL_W, PANEL_H, &display, rail_right);
     let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
     true
 }
@@ -422,14 +417,6 @@ pub(crate) fn on_rail_moved(app: &tauri::AppHandle) {
 pub(crate) fn apply_window_treatment(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
-        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-        if let Err(e) = apply_vibrancy(
-            window,
-            NSVisualEffectMaterial::Popover,
-            Some(NSVisualEffectState::Active),
-            Some(12.0),
-        ) {
-            eprintln!("[anymatter] apply_vibrancy failed (reply): {e:?}");
-        }
+        crate::ui::apply_frost(window, "[anymatter] apply_vibrancy failed (reply)");
     }
 }
