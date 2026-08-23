@@ -129,7 +129,9 @@ pub fn run() {
                     enabled: overlay_enabled,
                     all_spaces: false,
                     docked: false,
-                    docked_frame: None,
+                    rail_frame: None,
+                    user_pinned: false,
+                    last_grip_at: None,
                 }),
                 data_dir: data_dir.clone(),
                 margin: overlay_margin,
@@ -151,10 +153,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             ui::popover::handle_window_event(window, event);
             ui::reply::handle_window_event(window, event);
+            ui::overlay::handle_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             quit,
             rail_icon_clicked,
+            ui::overlay::rail_grip_drag,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,

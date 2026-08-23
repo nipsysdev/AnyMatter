@@ -51,9 +51,9 @@ const TITLEBAR_FILE: &str = "overlay.titlebar";
 const RAIL_WIDTH: f64 = 48.0;
 const RAIL_HEIGHT: f64 = 240.0;
 
-/// Docked-out (mini-rail) size: the four 32pt slots laid out
-/// horizontally (4×32 + 3×12 gap + 2×10 pad × swapped axes).
-pub(crate) const DOCKED_WIDTH: f64 = 184.0;
+/// Docked-out (mini-rail) size: the four 32pt slots PLUS the drag grip
+/// laid out horizontally (5×32 + 4×12 gap + 2×10 pad).
+pub(crate) const DOCKED_WIDTH: f64 = 228.0;
 pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
 
 /// Docked-out anchor offsets: top-right of the containing display,
@@ -135,14 +135,22 @@ pub(crate) struct OverlayInner {
     pub(crate) all_spaces: bool,
     /// Docked-out mode: no side room (for the rail alone or the pair),
     /// so the rail is a horizontal mini-rail under the menu bar.
-    /// Read by the reply panel for its park semantics.
+    /// Read by the reply panel for its level choreography.
     pub(crate) docked: bool,
-    /// The docked rail's on-screen rect (logical x,y,w,h). The press
-    /// watcher excludes clicks landing here: the mini-rail floats OVER
-    /// the mail window's title band, and a rail click must not arm the
-    /// press-hide (that would flicker the rail and park the panel on
-    /// every docked toggle).
-    pub(crate) docked_frame: Option<(f64, f64, f64, f64)>,
+    /// The rail's current on-screen rect (logical x,y,w,h) whenever it
+    /// is placed — side OR docked. Feeds the press watcher's exclusion
+    /// (clicks/drags on the rail must not arm the mail press-hide; in
+    /// docked mode the rail floats over the mail title band, and a
+    /// user drag passes the cursor across it).
+    pub(crate) rail_frame: Option<(f64, f64, f64, f64)>,
+    /// USER-MOVED mode: the grip dragged the rail somewhere — the
+    /// reconcile stops auto-anchoring (the rail stays put; the panel
+    /// keeps following it). Cleared by a grip double-click.
+    pub(crate) user_pinned: bool,
+    /// Last grip mousedown (double-click detection in Rust — the
+    /// system drag loop swallows click/dblclick DOM events, so React
+    /// can't see them).
+    pub(crate) last_grip_at: Option<std::time::Instant>,
 }
 
 /// Visibility intent, derived from the two live inputs.
@@ -661,9 +669,9 @@ pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
 /// rail_anchor), else DOCKED-OUT — the horizontal mini-rail under the
 /// menu bar (no side room for the rail means no side room at all; the
 /// HUD stays present instead of hiding). Returns Some(docked) when
-/// placed, None when no geometry exists (no window/display). Main
-/// thread only; logical points. Does not show the window — that's
-/// visibility's job.
+/// placed (or already user-pinned), None when no geometry exists (no
+/// window/display). Main thread only; logical points. Does not show
+/// the window — that's visibility's job.
 fn position_overlay(
     app: &tauri::AppHandle,
     frame: &detect::Frame,
@@ -671,6 +679,26 @@ fn position_overlay(
     pair_extra: f64,
 ) -> Option<bool> {
     let win = app.get_webview_window("overlay")?;
+    // USER-MOVED: keep the user's placement. Refresh the rect from
+    // the live window (tao emits no Moved during the system drag
+    // loop, so this reconcile path is what keeps the press exclusion
+    // and the panel follow current while pinned).
+    if let Some(state) = app.try_state::<OverlayState>() {
+        if let Ok(mut inner) = state.inner.lock() {
+            if inner.user_pinned {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) {
+                    inner.rail_frame = Some((
+                        pos.x as f64 / scale,
+                        pos.y as f64 / scale,
+                        sz.width as f64 / scale,
+                        sz.height as f64 / scale,
+                    ));
+                }
+                return Some(inner.docked);
+            }
+        }
+    }
     let display = containing_display(frame, &display_bounds(app))?;
     let (docked, x, y) =
         match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
@@ -681,7 +709,7 @@ fn position_overlay(
             }
         };
     // Resize only on mode change (per-event set_size would reflow the
-    // webview constantly); side 48×240 ⇄ docked 184×52.
+    // webview constantly); side 48×240 ⇄ docked 228×52.
     let (want_w, want_h) = if docked {
         (DOCKED_WIDTH, DOCKED_HEIGHT)
     } else {
@@ -698,19 +726,15 @@ fn position_overlay(
         eprintln!("[anymatter:overlay] set_position failed: {e:?}");
     }
     // Change-only docked bookkeeping (this runs per detect event):
-    // the reply panel reads the flag for its park semantics, and the
-    // transition log stays quiet in steady state. The frame feeds the
-    // press watcher's docked-rail exclusion.
+    // the reply panel reads the flag for its level choreography, and
+    // the transition log stays quiet in steady state. The frame feeds
+    // the press watcher's rail-rect exclusion (always, both modes).
     if let Some(state) = app.try_state::<OverlayState>() {
         if let Ok(mut inner) = state.inner.lock() {
-            let frame = if docked {
-                Some((x, y, want_w, want_h))
-            } else {
-                None
-            };
-            if inner.docked != docked || inner.docked_frame != frame {
+            let placed = Some((x, y, want_w, want_h));
+            if inner.docked != docked || inner.rail_frame != placed {
                 inner.docked = docked;
-                inner.docked_frame = frame;
+                inner.rail_frame = placed;
                 if docked {
                     eprintln!("[anymatter:overlay] docked out — no side room");
                 } else {
@@ -720,6 +744,89 @@ fn position_overlay(
         }
     }
     Some(docked)
+}
+
+/// Overlay window events. Moved maintains the rail rect WHILE PINNED
+/// (press exclusion + panel follow). Pinning itself lives in the grip
+/// command — a Moved-based pin (move + button held) false-positives on
+/// our own reconcile positioning during held-button scenarios (S6
+/// composes a real button-down with programmatic mail moves).
+pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() != "overlay" {
+        return;
+    }
+    if let tauri::WindowEvent::Moved(pos) = event {
+        let app = window.app_handle();
+        let pinned = app
+            .try_state::<OverlayState>()
+            .and_then(|s| s.inner.lock().ok().map(|i| i.user_pinned))
+            .unwrap_or(false);
+        if !pinned {
+            return;
+        }
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let (x, y) = (pos.x as f64 / scale, pos.y as f64 / scale);
+        let (w, h) = window
+            .inner_size()
+            .map(|s| (s.width as f64 / scale, s.height as f64 / scale))
+            .unwrap_or((RAIL_WIDTH, RAIL_HEIGHT));
+        if let Some(state) = app.try_state::<OverlayState>() {
+            if let Ok(mut inner) = state.inner.lock() {
+                inner.rail_frame = Some((x, y, w, h));
+            }
+        }
+        super::reply::on_rail_moved(app);
+    }
+}
+
+/// Grip mousedown. Two gestures, detected in Rust (the system drag
+/// loop swallows DOM click/dblclick, so React can't):
+/// - second mousedown within 400ms → reset to auto-anchoring;
+/// - otherwise → pin immediately (mousedown on the grip IS intent;
+///   an after-drag position compare proved unreliable — the drag
+///   loop's lifetime straddles the closure) and start the system
+///   drag. Accidental no-move clicks freeze anchoring until the
+///   double-click reset — accepted spike trade-off.
+#[tauri::command]
+pub fn rail_grip_drag(app: tauri::AppHandle) {
+    use std::time::{Duration, Instant};
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let Some(state) = app.try_state::<OverlayState>() else {
+        return;
+    };
+    let now = Instant::now();
+    let mut reset = false;
+    if let Ok(mut inner) = state.inner.lock() {
+        let dbl = inner
+            .last_grip_at
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(400));
+        if dbl {
+            inner.last_grip_at = None;
+            if inner.user_pinned {
+                inner.user_pinned = false;
+                reset = true;
+            }
+        } else {
+            inner.last_grip_at = Some(now);
+            if !inner.user_pinned {
+                inner.user_pinned = true;
+                eprintln!("[anymatter:overlay] user-moved — auto-anchor frozen");
+            }
+        }
+    }
+    if reset {
+        eprintln!("[anymatter:overlay] user-moved cleared — re-anchoring");
+        reconcile_visibility(&app);
+        return;
+    }
+    let drag_win = win.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = drag_win.start_dragging() {
+            eprintln!("[anymatter:overlay] start_dragging failed: {e:?}");
+        }
+    });
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread
