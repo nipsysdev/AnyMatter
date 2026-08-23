@@ -112,28 +112,31 @@ function OverlayRail() {
           </svg>
         </button>
       ))}
-      {/* Drag grip (2026-08-23): mousedown invokes Rust's drag
-          command — gestures are detected in Rust because the system
-          drag loop swallows DOM click/dblclick (drag = pin after a
-          real move; double-mousedown = re-anchor). Flex order puts it
-          at the bottom (vertical rail) / right end (docked mini-rail). */}
-      <div
-        className="rail-grip"
-        role="separator"
-        aria-label="Move AnyMatter"
-        title="Drag to move — double-click to re-anchor"
-        onMouseDown={() => invoke("rail_grip_drag").catch(console.error)}
-      >
-        <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" focusable="false">
-          <g fill="currentColor">
-            <circle cx="2" cy="2" r="1.3" />
-            <circle cx="8" cy="2" r="1.3" />
-            <circle cx="2" cy="8" r="1.3" />
-            <circle cx="8" cy="8" r="1.3" />
-            <circle cx="2" cy="14" r="1.3" />
-            <circle cx="8" cy="14" r="1.3" />
-          </g>
-        </svg>
+      {/* Brand cluster (2026-08-23): logo at the window edge, drag grip
+          beside it — top of the vertical rail, left of the docked bar.
+          Both OUT OF FLEX FLOW so the slot centers (SLOT_Y contract in
+          ui/reply.rs) stay untouched. Grip gestures are Rust-detected
+          (drag = slide; double-mousedown = re-anchor). */}
+      <div className="rail-brand">
+        <img src="/logo.svg" alt="" width="12" height="12" draggable={false} />
+        <div
+          className="rail-grip"
+          role="separator"
+          aria-label="Move AnyMatter"
+          title="Drag to move — double-click to re-anchor"
+          onMouseDown={() => invoke("rail_grip_drag").catch(console.error)}
+        >
+          <svg viewBox="0 0 10 16" width="10" height="14" aria-hidden="true" focusable="false">
+            <g fill="currentColor">
+              <circle cx="2" cy="2" r="1.3" />
+              <circle cx="8" cy="2" r="1.3" />
+              <circle cx="2" cy="8" r="1.3" />
+              <circle cx="8" cy="8" r="1.3" />
+              <circle cx="2" cy="14" r="1.3" />
+              <circle cx="8" cy="14" r="1.3" />
+            </g>
+          </svg>
+        </div>
       </div>
     </nav>
   );
