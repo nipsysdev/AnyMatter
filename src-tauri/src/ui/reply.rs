@@ -36,9 +36,10 @@ const PANEL_H: f64 = 180.0;
 const GAP: f64 = 8.0;
 
 /// Vertical centers of the four rail slots, window-local points —
-/// mirrors OverlayRail.css (48×240 window, 10px pad, 32px slots, 12px
-/// gaps; top offset 38, centers 54/98/142/186). Keep in sync.
-const SLOT_Y: [f64; 4] = [54.0, 98.0, 142.0, 186.0];
+/// mirrors OverlayRail.css (48×240 window; brand cluster on top, slot
+/// track starts at y=52; centers 68/112/156/200, 44pt pitch). Keep in
+/// sync.
+const SLOT_Y: [f64; 4] = [68.0, 112.0, 156.0, 200.0];
 
 /// Rail window width (same value as overlay.rs RAIL_WIDTH).
 const RAIL_W: f64 = 48.0;

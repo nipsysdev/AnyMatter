@@ -135,7 +135,7 @@ heartbeat
 step "S2: slot-2 click logs and leaves frontmost unchanged"
 RAIL="$(rail_position)"
 RX="${RAIL%,*}"; RY="${RAIL#*,}"
-SLOT2_X=$(( RX + 24 )); SLOT2_Y=$(( RY + 98 ))
+SLOT2_X=$(( RX + 24 )); SLOT2_Y=$(( RY + 112 ))
 FM_BEFORE="$(frontmost_name)"
 log_mark
 click_at "$SLOT2_X" "$SLOT2_Y" || fail "S2: click at slot-2 failed (persistent AX -25204?)"
