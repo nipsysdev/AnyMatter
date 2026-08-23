@@ -4,7 +4,7 @@
 // the same transparent-letters look as the menu-bar template icon.
 // Generated from public/logo.svg (plate paths = mask white, letter
 // paths = mask black); regenerate if the source logo changes.
-export default function RailMark({ size = 22 }: { size?: number }) {
+export default function RailMark({ size = 18 }: { size?: number }) {
   return (
     <svg
       viewBox="437 437 3222 3222"
