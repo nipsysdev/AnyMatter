@@ -72,11 +72,14 @@ fn emit_state(app: &tauri::AppHandle, open: bool, slot: u8) {
     let _ = app.emit_to("overlay", "reply://state", Payload { open, slot });
 }
 
-/// Pure anchor for the panel, side-aware (2026-08-23 feedback): prefer
-/// the side of the rail AWAY from the mail window when the panel fits
-/// fully on-screen there (free display space); otherwise the toward
-/// side (over the mail window — allowed for a focused panel) if it
-/// fits; otherwise None = no side room, caller must not show. Y is
+/// Pure anchor for the panel, side-aware (2026-08-23 feedback): the
+/// panel goes on the side of the rail AWAY from the mail window (free
+/// display space) when it fits fully on-screen there; None otherwise
+/// = no side room, caller must not show. The TOWARD side (over the
+/// mail window) is NEVER used: the panel is a layer-0 window of an
+/// inactive accessory app, so the moment Mail is active again its
+/// windows composite above ours — verified live via CGWindowList
+/// (panel z sinks below Mail's window on activation). Y is
 /// slot-centered, clamped to the display. Mirrors rail_anchor's
 /// coordinate space (logical, top-left origin).
 pub(crate) fn panel_anchor(
@@ -95,27 +98,18 @@ pub(crate) fn panel_anchor(
     } else {
         rail_x - GAP - panel_w
     };
-    let toward_x = if mail_on_left {
-        rail_x - GAP - panel_w
-    } else {
-        rail_x + RAIL_W + GAP
-    };
-    let fits = |x: f64| x >= display.x && x + panel_w <= display.right();
-    let x = if fits(away_x) {
-        away_x
-    } else if fits(toward_x) {
-        toward_x
-    } else {
+    if !(away_x >= display.x && away_x + panel_w <= display.right()) {
         return None;
-    };
+    }
     let y_max = display.y + (display.height - panel_h).max(0.0);
     let y = (rail_y + slot_local_y - panel_h / 2.0).clamp(display.y, y_max);
-    Some((x, y))
+    Some((away_x, y))
 }
 
 /// Position the panel beside the rail's CURRENT position for `slot`.
 /// No show/focus — callers decide visibility. False = no side room on
-/// either side (or no rail/display): the caller must not show.
+/// No room on the away side (or no rail/display): the caller must not
+/// show — see panel_anchor for why the mail side is never used.
 fn reposition(app: &tauri::AppHandle, slot: u8) -> bool {
     let Some(rail) = app.get_webview_window("overlay") else {
         return false;
@@ -194,7 +188,7 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
         g.slot = slot;
     }
     if !reposition(app, slot) {
-        // No side room on either side: not shown. Clear intent and
+        // No room on the away side: not shown. Clear intent and
         // spring the toggle back — a pressed toggle with no panel
         // would be a lie.
         {
@@ -333,18 +327,17 @@ mod tests {
     }
 
     #[test]
-    fn panel_anchor_falls_back_to_toward_side() {
-        // Right-anchored rail hugging the display's right edge: no room
-        // right → panel flips to the left of the rail (over the mail
-        // window) when that fits on-screen.
-        let (x, _) = panel_anchor(1890.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true)
-            .expect("toward fits");
-        assert_eq!(x, 1890.0 - GAP - PANEL_W);
-        // Left-flipped rail hugging the left edge: away-left fails,
-        // toward-right fits.
-        let (x, _) = panel_anchor(100.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false)
-            .expect("toward fits");
-        assert_eq!(x, 100.0 + 48.0 + GAP);
+    fn panel_anchor_refuses_the_mail_side() {
+        // Rail hugging the display's right edge (mail left, away side
+        // too narrow): NO placement — the toward/left side overlaps
+        // the mail window, and a layer-0 panel of an inactive app
+        // composites BELOW the active Mail's windows there (verified
+        // via CGWindowList 2026-08-23). Showing it occluded is worse
+        // than not showing it.
+        assert!(panel_anchor(1890.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), true).is_none());
+        // Left-flipped rail hugging the left edge (mail right, away
+        // side too narrow): same refusal.
+        assert!(panel_anchor(100.0, 350.0, 142.0, PANEL_W, PANEL_H, &display(), false).is_none());
     }
 
     #[test]
