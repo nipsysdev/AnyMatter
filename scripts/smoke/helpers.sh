@@ -59,7 +59,7 @@ skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
 read_margin() {
     # Mirrors the app's overlay.margin load: f64, negatives clamp to 0,
-    # non-numeric falls back to the 12pt default. Rounded to ints —
+    # non-numeric falls back to the 10pt default. Rounded to ints —
     # exact-point assertions assume integer margins.
     local m
     m="$(command cat "$APP_DATA_DIR/overlay.margin" 2>/dev/null)" || m=""
@@ -67,7 +67,7 @@ read_margin() {
         if (NF >= 1 && $1 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
             v = $1 + 0; if (v < 0) v = 0; printf "%d", int(v + 0.5); ok = 1
         }
-    } END { if (!ok) exit 1 }')" || MARGIN=12
+    } END { if (!ok) exit 1 }')" || MARGIN=10
     return 0
 }
 
