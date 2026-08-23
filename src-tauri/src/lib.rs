@@ -22,13 +22,17 @@ fn quit(app: tauri::AppHandle) {
 
 /// Spike action for rail icon clicks: log the slot (number only —
 /// PII rule). Clicks take window key status; the app never
-/// activates.
+/// activates. Slot 3 opens the reply panel (story #37): a text
+/// surface must live in its own normal-level window, never the rail.
 #[tauri::command]
 fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
     eprintln!(
         "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
         window.label()
     );
+    if slot == 3 {
+        ui::reply::open_from_rail(window.app_handle(), slot);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -94,6 +98,9 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("popover") {
                 ui::popover::apply_window_treatment(&window);
             }
+            if let Some(window) = app.get_webview_window("reply") {
+                ui::reply::apply_window_treatment(&window);
+            }
 
             app.manage(ui::popover::PopoverTiming(Mutex::new(
                 ui::popover::TimingInner::default(),
@@ -136,7 +143,10 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(ui::popover::handle_window_event)
+        .on_window_event(|window, event| {
+            ui::popover::handle_window_event(window, event);
+            ui::reply::handle_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             quit,
             rail_icon_clicked,

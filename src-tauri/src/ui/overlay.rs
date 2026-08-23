@@ -138,7 +138,7 @@ pub(crate) struct DisplayBounds {
 }
 
 impl DisplayBounds {
-    fn right(&self) -> f64 {
+    pub(crate) fn right(&self) -> f64 {
         self.x + self.width
     }
 
@@ -589,7 +589,7 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
 /// the AX frame's space). MAIN THREAD ONLY: an event-loop query;
 /// blocking on it from the detect worker (inside the detect lock)
 /// could deadlock against a reconcile holding that lock.
-fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
+pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
     app.available_monitors()
         .map(|monitors| {
             monitors
