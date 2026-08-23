@@ -22,9 +22,11 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* Slot track contract (SLOT_Y in ui/reply.rs + smoke offsets):
+     centers at 68/112/156/200 — first slot clears the brand cluster
+     at the top, 44pt pitch (32pt slot + 12pt gap). */
   gap: 12px;
-  padding: 10px 8px; /* 48pt window − 2×8 = 32pt slot track */
+  padding: 52px 8px 10px;
   background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
     sans-serif;
@@ -43,25 +45,17 @@ body,
   }
 }
 
-/* Brand cluster: logo at the window edge, grip beside it (top of the
-   vertical rail / left of the docked bar). Out of flex flow on purpose
-   — an in-flow extra would re-center the slots and break the SLOT_Y
-   geometry contract (see ui/reply.rs and the smoke offsets). */
+/* Brand cluster: the drag button (logo + dots) at the window edge —
+   top of the vertical rail / left of the docked bar. Out of flex flow
+   on purpose — an in-flow extra would re-center the slots and break
+   the SLOT_Y geometry contract (see ui/reply.rs and the smoke
+   offsets). */
 .rail-brand {
   position: absolute;
-  top: 4px;
+  top: 3px;
   left: 50%;
   transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  pointer-events: none; /* logo is decorative; only the grip interacts */
-}
-
-.rail-brand img {
-  display: block;
-  opacity: 0.8;
+  pointer-events: none; /* only the grip inside it interacts */
 }
 
 /* Docked (horizontal): brand owns the left end, row layout. */
@@ -70,6 +64,30 @@ body,
     top: 50%;
     left: 8px;
     transform: translateY(-50%);
+  }
+}
+
+/* Drag grip: ONE button containing the logo above the dots (vertical)
+   / logo left of the dots (docked). The logo is the app mark recolored
+   to currentColor via a mask — same color language as the dots, and
+   hover lights both. */
+.rail-grip {
+  pointer-events: auto; /* re-enable inside the no-pointer brand */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: rgba(124, 124, 128, 0.55);
+  cursor: grab;
+  user-select: none;
+  transition: background 120ms ease;
+}
+
+/* Docked (horizontal): row — logo left, dots right. */
+@media (min-aspect-ratio: 1/1) {
+  .rail-grip {
     flex-direction: row;
   }
 }
@@ -124,30 +142,8 @@ body,
   background: rgba(0, 122, 255, 0.6);
 }
 
-/* Drag grip: quiet until hovered, then a grab cursor + lift. Same
-   quiet styling language as the slots — it's chrome, not a tool.
-   Lives inside the (out-of-flow) brand cluster. */
-.rail-grip {
-  pointer-events: auto; /* re-enable inside the no-pointer brand */
-  width: 32px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  color: rgba(124, 124, 128, 0.55);
-  cursor: grab;
-  user-select: none;
-  transition: background 120ms ease;
-}
-
-/* Docked (horizontal): slim vertical grip at the brand's right. */
-@media (min-aspect-ratio: 1/1) {
-  .rail-grip {
-    width: 14px;
-    height: 32px;
-  }
-}
-
+/* Drag grip hover/active: quiet chrome that lifts on hover — the
+   currentColor rule lights the logo and the dots identically. */
 .rail-grip:hover {
   background: rgba(124, 124, 128, 0.22);
   color: rgba(124, 124, 128, 0.85);

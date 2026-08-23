@@ -577,7 +577,7 @@ heartbeat() {
     local pos
     pos="$(rail_position)"
     [[ -n "$pos" ]] || fail "heartbeat: rail not visible"
-    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 186 ))" \
+    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 200 ))" \
         || fail "heartbeat: slot-4 click failed (persistent AX -25204?)"
     assert_visible_within 5
 }

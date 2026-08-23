@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import RailMark from "./RailMark";
 import "./OverlayRail.css";
 
 // Rail icon slots: story #34 placed the window, #10 made it
@@ -112,13 +113,15 @@ function OverlayRail() {
           </svg>
         </button>
       ))}
-      {/* Brand cluster (2026-08-23): logo at the window edge, drag grip
-          beside it — top of the vertical rail, left of the docked bar.
-          Both OUT OF FLEX FLOW so the slot centers (SLOT_Y contract in
-          ui/reply.rs) stay untouched. Grip gestures are Rust-detected
-          (drag = slide; double-mousedown = re-anchor). */}
+      {/* Brand cluster (2026-08-23): the AnyMatter mark + drag dots at
+          the window edge (top of the vertical rail / left of the docked
+          bar), OUT OF FLEX FLOW so the slot centers (SLOT_Y contract)
+          stay untouched. The WHOLE grip is the drag button — the logo
+          IS draggable (press-hold anywhere on the cluster). Gestures
+          are Rust-detected: drag = slide; double-mousedown =
+          re-anchor. The logo is recolored to the dots' currentColor
+          via a CSS mask, so hover lights both identically. */}
       <div className="rail-brand">
-        <img src="/logo.svg" alt="" width="12" height="12" draggable={false} />
         <div
           className="rail-grip"
           role="separator"
@@ -126,6 +129,7 @@ function OverlayRail() {
           title="Drag to move — double-click to re-anchor"
           onMouseDown={() => invoke("rail_grip_drag").catch(console.error)}
         >
+          <RailMark />
           <svg viewBox="0 0 10 16" width="10" height="14" aria-hidden="true" focusable="false">
             <g fill="currentColor">
               <circle cx="2" cy="2" r="1.3" />
