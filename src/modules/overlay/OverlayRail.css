@@ -23,10 +23,10 @@ body,
   flex-direction: column;
   align-items: center;
   /* Slot track contract (SLOT_Y in ui/reply.rs + smoke offsets):
-     centers at 68/112/156/200 — first slot clears the brand cluster
-     at the top, 44pt pitch (32pt slot + 12pt gap). */
+     centers at 76/120/164/208 — the track centers in the space below
+     the edge-anchored brand cluster (~17pt clearance), 44pt pitch. */
   gap: 12px;
-  padding: 52px 8px 10px;
+  padding: 60px 8px 12px;
   background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
     sans-serif;
