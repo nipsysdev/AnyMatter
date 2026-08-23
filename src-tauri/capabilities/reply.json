@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "reply",
-  "description": "Reply panel: may hide itself (ESC dismiss — story #37). Scoped to the reply window only; show/focus stay Rust-driven.",
+  "description": "Reply panel: ESC/close-button invoke the close_reply_panel command so Rust clears the wanted-flag and the rail toggle springs back (story #37). core:default also covers the window/event APIs at the same granularity the popover and overlay windows use.",
   "windows": ["reply"],
-  "permissions": ["core:window:allow-hide"]
+  "permissions": ["core:default"]
 }

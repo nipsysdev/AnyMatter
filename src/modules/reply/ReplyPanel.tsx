@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import "./ReplyPanel.css";
 
-// Story #37 spike: proof-of-concept text surface opened from rail
-// slot 3. Takes focus deliberately (normal window level, so the IME
-// candidate window layers correctly); ESC hides — blur-dismiss is
-// Rust-side with a show-grace (same race treatment as the popover).
+// Story #37: text surface opened from the rail's Quick reply toggle.
+// Takes focus deliberately (normal window level, so the IME candidate
+// window layers correctly). ALL dismiss paths (ESC, close button,
+// click-away) funnel through the Rust close_reply_panel command so the
+// rail toggle and the wanted-flag stay in sync — never hide the window
+// directly from JS.
 export default function ReplyPanel() {
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -13,7 +15,7 @@ export default function ReplyPanel() {
     ref.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        getCurrentWindow().hide();
+        invoke("close_reply_panel").catch(console.error);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -22,13 +24,33 @@ export default function ReplyPanel() {
 
   return (
     <div className="reply">
+      <header className="reply-header">
+        <span className="reply-title">Quick reply</span>
+        <button
+          type="button"
+          className="reply-close"
+          aria-label="Close panel"
+          title="Close"
+          onClick={() => invoke("close_reply_panel").catch(console.error)}
+        >
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <path
+              d="M2.5 2.5l7 7M9.5 2.5l-7 7"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              fill="none"
+            />
+          </svg>
+        </button>
+      </header>
       <textarea
         ref={ref}
         placeholder="Quick reply…"
         aria-label="Quick reply"
         rows={5}
       />
-      <footer>ESC to dismiss</footer>
+      <footer>ESC or click away to dismiss</footer>
     </div>
   );
 }

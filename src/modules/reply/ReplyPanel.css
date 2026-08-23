@@ -10,6 +10,40 @@
   -webkit-font-smoothing: antialiased;
 }
 
+.reply-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+
+.reply-title {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.reply-close {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.reply-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.9);
+}
+
 .reply textarea {
   flex: 1;
   resize: none;
