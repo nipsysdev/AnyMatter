@@ -453,7 +453,12 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
 fn over_mail(app: &tauri::AppHandle) -> bool {
     let pinned = app
         .try_state::<super::overlay::OverlayState>()
-        .and_then(|s| s.inner.lock().ok().map(|i| i.user_pinned || i.docked))
+        .and_then(|s| {
+            s.inner
+                .lock()
+                .ok()
+                .map(|i| i.user_slide.is_some() || i.docked)
+        })
         .unwrap_or(false);
     pinned
 }
