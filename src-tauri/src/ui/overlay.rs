@@ -52,8 +52,10 @@ const RAIL_WIDTH: f64 = 48.0;
 const RAIL_HEIGHT: f64 = 240.0;
 
 /// Docked-out (mini-rail) size: the four 32pt slots PLUS the drag grip
-/// laid out horizontally (5×32 + 4×12 gap + 2×10 pad).
-pub(crate) const DOCKED_WIDTH: f64 = 228.0;
+/// laid out horizontally (5×32 + 4×12 gap + 2×10 pad). The extra width
+/// beyond the tight pack (~20pt) is the brand↔slot clearance — the
+/// vertical rail's comfortable gap, mirrored.
+pub(crate) const DOCKED_WIDTH: f64 = 248.0;
 pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
 
 /// Docked-out anchor offsets: top-right of the containing display,
@@ -789,7 +791,7 @@ fn position_overlay(
         }
     };
     // Resize only on mode change (per-event set_size would reflow the
-    // webview constantly); side 48×240 ⇄ docked 228×52.
+    // webview constantly); side 48×240 ⇄ docked 248×52.
     let (want_w, want_h) = if docked {
         (DOCKED_WIDTH, DOCKED_HEIGHT)
     } else {

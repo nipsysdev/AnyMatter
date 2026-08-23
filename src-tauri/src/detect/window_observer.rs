@@ -1528,12 +1528,12 @@ mod tests {
 
     #[test]
     fn rail_rect_excludes_only_its_own_area() {
-        // Rail at (1728, 30) 228×52: inside → excluded (half-open
+        // Rail at (1728, 30) 248×52: inside → excluded (half-open
         // edges), outside (mail's actual title bar) → not.
-        let r = Some((1728.0, 30.0, 228.0, 52.0));
+        let r = Some((1728.0, 30.0, 248.0, 52.0));
         assert!(point_in_rect(1728.0, 30.0, r));
-        assert!(point_in_rect(1955.99, 81.99, r));
-        assert!(!point_in_rect(1956.0, 50.0, r));
+        assert!(point_in_rect(1975.99, 81.99, r));
+        assert!(!point_in_rect(1976.0, 50.0, r));
         assert!(!point_in_rect(1700.0, 50.0, r));
         // No rect: nothing excluded.
         assert!(!point_in_rect(1728.0, 30.0, None));
