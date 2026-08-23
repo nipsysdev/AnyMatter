@@ -439,6 +439,15 @@ fn detach(rl: &CFRunLoop, st: &mut AttachState) {
     st.app_element = None;
 }
 
+/// Zero the hub's attach bookkeeping (pid, gen, follow window): the
+/// shared tail of `clear` and of `retarget`'s failure paths, both of
+/// which must leave the no-attach state behind them.
+fn reset_attach_slots() {
+    hub().last_attach_pid.store(0, Ordering::Release);
+    hub().attached_gen.store(0, Ordering::Release);
+    *hub().attached_window.lock().unwrap() = None;
+}
+
 /// Invalidate the old attach and build a fresh one for `pid` around the
 /// owned `window` element. Change-only logging: exactly one line per
 /// successful retarget (pid only — titles are PII).
@@ -474,9 +483,7 @@ fn retarget(
         // Leave the no-observer state: the watchdog still covers the app,
         // and the next focus pick or app switch retries the attach.
         eprintln!("[anymatter:detect] window observer create failed (pid {pid}, ax error {err})");
-        hub().last_attach_pid.store(0, Ordering::Release);
-        hub().attached_gen.store(0, Ordering::Release);
-        *hub().attached_window.lock().unwrap() = None;
+        reset_attach_slots();
         return;
     }
     // +1 from Create → RAII owns the observer from here.
@@ -506,9 +513,7 @@ fn retarget(
     let app_raw = unsafe { AXUIElementCreateApplication(pid) };
     if app_raw.is_null() {
         eprintln!("[anymatter:detect] window observer: app element create failed (pid {pid})");
-        hub().last_attach_pid.store(0, Ordering::Release);
-        hub().attached_gen.store(0, Ordering::Release);
-        *hub().attached_window.lock().unwrap() = None;
+        reset_attach_slots();
         return;
     }
     let app_wrap = unsafe { CFType::wrap_under_create_rule(app_raw as CFTypeRef) };
@@ -549,9 +554,7 @@ fn clear(rl: &CFRunLoop, st: &mut AttachState) {
     // Invalidate in-flight callbacks from the dying attach.
     let _ = hub().current_epoch.fetch_add(1, Ordering::AcqRel);
     detach(rl, st);
-    hub().last_attach_pid.store(0, Ordering::Release);
-    hub().attached_gen.store(0, Ordering::Release);
-    *hub().attached_window.lock().unwrap() = None;
+    reset_attach_slots();
 }
 
 // ---- eval worker ----
@@ -799,6 +802,61 @@ pub(super) fn press_step(
     (false, PressAction::Nop)
 }
 
+/// Sample the press watcher's detector inputs (detected, motion,
+/// space_hidden, frame) under one lock take. None while the detector
+/// state is not yet managed.
+fn press_inputs(app: &AppHandle) -> Option<(bool, bool, bool, Option<super::Frame>)> {
+    let state = app.try_state::<DetectServer>()?;
+    let g = state.0.lock().unwrap();
+    Some((g.detected, g.motion, g.space_hidden, g.frame.clone()))
+}
+
+/// The tick's hit test: a button-down inside the target's title band,
+/// excluding the rail's own rect (both rail modes can sit under the
+/// band) and an active rail drag.
+fn cursor_in_band(
+    frame: Option<&super::Frame>,
+    cursor: (f64, f64),
+    button_down: bool,
+    rail_rect: Option<(f64, f64, f64, f64)>,
+    drag_active: bool,
+    band: f64,
+) -> bool {
+    frame.is_some_and(|f| title_bar_pressed(f, cursor, button_down, band))
+        && !point_in_rect(cursor.0, cursor.1, rail_rect)
+        && !drag_active
+}
+
+/// Apply one decided press action: the motion writes, the failsafe log
+/// line, and the episode-start stamp on arm.
+fn apply_press_action(app: &AppHandle, action: PressAction, held_since: &mut Instant) {
+    match action {
+        PressAction::ReleasePress => {
+            set_motion_owned(app, false, MotionOwner::Press, false, "press release");
+        }
+        PressAction::ForceReleaseFailsafe => {
+            eprintln!(
+                "[anymatter:detect] press episode exceeded 30s — phantom button? force-clearing"
+            );
+            set_motion_owned(app, false, MotionOwner::Press, true, "press hold failsafe");
+        }
+        PressAction::Scavenge => {
+            set_motion_owned(
+                app,
+                false,
+                MotionOwner::Press,
+                true,
+                "scavenge: dead follow episode",
+            );
+        }
+        PressAction::ArmPress => {
+            *held_since = Instant::now();
+            set_motion_owned(app, true, MotionOwner::Press, false, "title-bar press");
+        }
+        PressAction::Nop => {}
+    }
+}
+
 /// Title-bar press watcher driver: hides the rail the instant a left
 /// press lands on the mail window's title bar (follow's first frame
 /// change would already be several frames late). Arming is
@@ -818,12 +876,8 @@ fn press_watch(app: AppHandle, band: f64) {
         let follow = hub()
             .follow_active
             .load(std::sync::atomic::Ordering::Acquire);
-        let Some(state) = app.try_state::<DetectServer>() else {
+        let Some((detected, motion, space_hidden, frame)) = press_inputs(&app) else {
             continue;
-        };
-        let (detected, motion, space_hidden, frame) = {
-            let g = state.0.lock().unwrap();
-            (g.detected, g.motion, g.space_hidden, g.frame.clone())
         };
         let button_down = left_mouse_down();
         let (mx, my) = mouse_position();
@@ -838,11 +892,14 @@ fn press_watch(app: AppHandle, band: f64) {
         let rail_rect = app
             .try_state::<crate::ui::overlay::OverlayState>()
             .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame));
-        let cursor_in_band = frame
-            .as_ref()
-            .is_some_and(|f| title_bar_pressed(f, (mx, my), button_down, band))
-            && !point_in_rect(mx, my, rail_rect)
-            && !drag_active;
+        let cursor_in_band = cursor_in_band(
+            frame.as_ref(),
+            (mx, my),
+            button_down,
+            rail_rect,
+            drag_active,
+            band,
+        );
         let (held_next, action) = press_step(
             held,
             held_since.elapsed(),
@@ -855,31 +912,7 @@ fn press_watch(app: AppHandle, band: f64) {
             frame.is_some(),
             cursor_in_band,
         );
-        match action {
-            PressAction::ReleasePress => {
-                set_motion_owned(&app, false, MotionOwner::Press, false, "press release");
-            }
-            PressAction::ForceReleaseFailsafe => {
-                eprintln!(
-                    "[anymatter:detect] press episode exceeded 30s — phantom button? force-clearing"
-                );
-                set_motion_owned(&app, false, MotionOwner::Press, true, "press hold failsafe");
-            }
-            PressAction::Scavenge => {
-                set_motion_owned(
-                    &app,
-                    false,
-                    MotionOwner::Press,
-                    true,
-                    "scavenge: dead follow episode",
-                );
-            }
-            PressAction::ArmPress => {
-                held_since = Instant::now();
-                set_motion_owned(&app, true, MotionOwner::Press, false, "title-bar press");
-            }
-            PressAction::Nop => {}
-        }
+        apply_press_action(&app, action, &mut held_since);
         // Floating-panel click focus (rising edge): at floating level
         // with the app inactive, AppKit delivers background clicks to
         // the reply panel WITHOUT key/activation and the webview never
@@ -898,6 +931,16 @@ fn press_watch(app: AppHandle, band: f64) {
 /// moves again. Programmatic moves (no button) are unaffected.
 fn show_at_rest(stable_reached: bool, drag_button_down: bool) -> bool {
     stable_reached && !drag_button_down
+}
+
+/// The follow episode's shared exit: clear our motion (owner-checked;
+/// `force` only for the failsafe) and re-sync through one full
+/// evaluation — follow polls frames only, so whatever it swallowed
+/// (mid-drag title change, minimize, element death) is folded back in
+/// by the full pipeline.
+fn follow_exit(app: &AppHandle, full_eval: &dyn Fn(&AppHandle), force: bool, why: &str) {
+    set_motion_owned(app, false, MotionOwner::Follow, force, why);
+    full_eval(app);
 }
 
 /// Follow mode — the drag fast path. Armed by the first move/resize
@@ -974,28 +1017,14 @@ fn follow(
             // Element lost (window torn down, app quitting): re-sync via
             // the full pipeline — its fail-strike logic handles death.
             Err(_) => {
-                set_motion_owned(
-                    app,
-                    false,
-                    MotionOwner::Follow,
-                    false,
-                    "follow frame-err exit",
-                );
-                full_eval(app);
+                follow_exit(app, &full_eval, false, "follow frame-err exit");
                 return;
             }
         };
         if minimized {
             // Minimize landed (macOS flips the attribute at animation
             // end): full eval folds the not-detected transition.
-            set_motion_owned(
-                app,
-                false,
-                MotionOwner::Follow,
-                false,
-                "follow minimized exit",
-            );
-            full_eval(app);
+            follow_exit(app, &full_eval, false, "follow minimized exit");
             return;
         }
         let outcome = observer::evaluate_frame(app, pid, gen, frame, !armed);
@@ -1007,27 +1036,13 @@ fn follow(
             eprintln!(
                 "[anymatter:detect] follow episode exceeded 30s — forcing rest exit (wedged frame stream or held button?)"
             );
-            set_motion_owned(
-                app,
-                false,
-                MotionOwner::Follow,
-                armed,
-                "follow 30s failsafe",
-            );
-            full_eval(app);
+            follow_exit(app, &full_eval, armed, "follow 30s failsafe");
             return;
         }
         if outcome == FrameOutcome::Skipped {
             // Guards tripped (app switch superseded the attach, or a
             // stale fold edge): the full pipeline re-syncs state.
-            set_motion_owned(
-                app,
-                false,
-                MotionOwner::Follow,
-                false,
-                "follow skipped exit",
-            );
-            full_eval(app);
+            follow_exit(app, &full_eval, false, "follow skipped exit");
             return;
         }
         match stable_next(outcome, stable) {
@@ -1043,8 +1058,7 @@ fn follow(
                 // (the emit re-anchors and reshows), then one full
                 // evaluation — follow polls frames only, so a
                 // mid-drag title change (tab switch) was swallowed.
-                set_motion_owned(app, false, MotionOwner::Follow, false, "follow rest exit");
-                full_eval(app);
+                follow_exit(app, &full_eval, false, "follow rest exit");
                 return;
             }
             Some(next_stable) => {
@@ -1096,6 +1110,25 @@ fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
     }
 }
 
+/// Sample the minimize guard's detector inputs (last_pid, frame,
+/// detected, motion, target_fullscreen, space_hidden) under one lock
+/// take. None while the detector state is not yet managed.
+#[allow(clippy::type_complexity)] // the guard tick's sampled detector tuple
+fn guard_inputs(
+    app: &AppHandle,
+) -> Option<(Option<i32>, Option<super::Frame>, bool, bool, bool, bool)> {
+    let state = app.try_state::<DetectServer>()?;
+    let g = state.0.lock().unwrap();
+    Some((
+        g.last_pid,
+        g.frame.clone(),
+        g.detected,
+        g.motion,
+        g.target_fullscreen,
+        g.space_hidden,
+    ))
+}
+
 /// Minimize-onset guard: AX reports minimize only at genie-animation
 /// END, but the CG window bounds animate from the first frame —
 /// polling them detects onset within ~2-3 polls, hiding the overlay as
@@ -1121,19 +1154,9 @@ fn minimize_guard(app: AppHandle) {
             space_confirm = 0;
             continue;
         }
-        let Some(state) = app.try_state::<DetectServer>() else {
+        let Some((pid, ax_frame, detected, motion, target_fs, space_hidden)) = guard_inputs(&app)
+        else {
             continue;
-        };
-        let (pid, ax_frame, detected, motion, target_fs, space_hidden) = {
-            let g = state.0.lock().unwrap();
-            (
-                g.last_pid,
-                g.frame.clone(),
-                g.detected,
-                g.motion,
-                g.target_fullscreen,
-                g.space_hidden,
-            )
         };
         let Some(pid) = pid.filter(|_| detected) else {
             confirm = 0;
