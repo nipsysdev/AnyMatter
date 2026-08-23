@@ -92,9 +92,18 @@ BX=$(( MDX + MDW - 400 ))                 # window hugs the right edge → left-
 # intended left-flip.
 FW_B=$(( FW > 700 ? 700 : FW ))
 # Docked-out anchor (maximized/fullscreen → no side room anywhere):
-# top-right under the menu bar — mirrors overlay.rs docked_anchor
-# (DOCKED 248×52, side gap 8, top gap 30 = the taller-menu-bar clamp).
-DOCKED="$(( MDX + MDW - 248 - 8 )),$(( MDY + 30 ))"
+# the rail centers UNDER THE TRAY ICON (mirrors overlay.rs
+# docked_anchor: TrayIcon rect → center, clamp; fallback right-aligned
+# with a 12pt side gap). Top gap 30 = the taller-menu-bar clamp.
+TRAY_CX="$(tray_center_x)"
+if [[ "$TRAY_CX" == <-> ]]; then
+    DX=$(( TRAY_CX - 124 ))
+    (( DX < MDX )) && DX=$MDX
+    (( DX > MDX + MDW - 248 )) && DX=$(( MDX + MDW - 248 ))
+else
+    DX=$(( MDX + MDW - 248 - 12 ))
+fi
+DOCKED="$DX,$(( MDY + 30 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
 # from the ACTUAL settled frame (read back after the move), never the

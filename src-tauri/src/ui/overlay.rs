@@ -58,22 +58,26 @@ const RAIL_HEIGHT: f64 = 240.0;
 pub(crate) const DOCKED_WIDTH: f64 = 248.0;
 pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
 
-/// Docked-out anchor offsets: top-right of the containing display,
-/// below the menu bar. 30pt clears the bar on standard setups AND
-/// matches the clamp macOS enforces on taller bars (setting 28 reads
-/// back 30 there — anchor at the clamp for deterministic geometry).
+/// Docked-out anchor offsets: below the menu bar. 30pt clears the bar
+/// on standard setups AND matches the clamp macOS enforces on taller
+/// bars (setting 28 reads back 30 there — anchor at the clamp for
+/// deterministic geometry).
 const DOCK_TOP_GAP: f64 = 30.0;
-const DOCK_SIDE_GAP: f64 = 8.0;
+/// Fallback side gap (tray icon's rect unavailable): right-aligned
+/// with breathing room from the display edge.
+const DOCK_SIDE_GAP: f64 = 12.0;
 
-/// Pure docked-out anchor: top-right under the menu bar, in the tray
-/// icon's neighborhood — the HUD's "always there" home when no side
-/// has room. The rail is high-level + CanJoinAllSpaces, so it floats
-/// fine over a maximized/fullscreen mail window.
-pub(crate) fn docked_anchor(display: &DisplayBounds) -> (f64, f64) {
-    (
-        display.right() - DOCKED_WIDTH - DOCK_SIDE_GAP,
-        display.y + DOCK_TOP_GAP,
-    )
+/// Pure docked-out anchor: under the menu bar, CENTERED on the tray
+/// icon's x when known (the HUD docks out right below its menu-bar
+/// mark — one home, top-right), else right-aligned with a side gap.
+/// The rail is high-level + CanJoinAllSpaces, so it floats fine over a
+/// maximized/fullscreen mail window.
+pub(crate) fn docked_anchor(display: &DisplayBounds, tray_center_x: Option<f64>) -> (f64, f64) {
+    let x = match tray_center_x {
+        Some(cx) => (cx - DOCKED_WIDTH / 2.0).clamp(display.x, display.right() - DOCKED_WIDTH),
+        None => display.right() - DOCKED_WIDTH - DOCK_SIDE_GAP,
+    };
+    (x, display.y + DOCK_TOP_GAP)
 }
 
 /// Default gap between the mail window's edge and the rail, in points.
@@ -752,11 +756,30 @@ fn position_overlay(
 ) -> Option<bool> {
     let win = app.get_webview_window("overlay")?;
     let display = containing_display(frame, &display_bounds(app))?;
+    // Tray icon center x (logical) — the docked rail centers under the
+    // app's menu-bar mark when the rect is available.
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let tray_center_x = app
+        .tray_by_id("main")
+        .and_then(|t| t.rect().ok().flatten())
+        .map(|r| {
+            // Rect fields are Physical|Logical enums; normalize to
+            // logical using the rail's scale factor.
+            let px = match r.position {
+                tauri::Position::Physical(p) => p.x as f64 / scale,
+                tauri::Position::Logical(p) => p.x,
+            };
+            let w = match r.size {
+                tauri::Size::Physical(s) => s.width as f64 / scale,
+                tauri::Size::Logical(s) => s.width,
+            };
+            px + w / 2.0
+        });
     let (docked, x, y) =
         match rail_anchor(frame, &display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
             Some((sx, sy)) => (false, sx, sy),
             None => {
-                let (dx, dy) = docked_anchor(&display);
+                let (dx, dy) = docked_anchor(&display, tray_center_x);
                 (true, dx, dy)
             }
         };
@@ -1568,13 +1591,26 @@ mod tests {
 
     #[test]
     fn docked_anchor_sits_top_right_below_the_menu_bar() {
-        // Main display: top-right corner, 8pt in from the edge, 28pt
-        // down (clearing the ~24pt menu bar). Offset display keeps the
-        // same relative position.
-        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0));
-        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 8.0, 30.0));
-        let (x, y) = docked_anchor(&display(100.0, 50.0, 1280.0, 800.0));
-        assert_eq!((x, y), (100.0 + 1280.0 - DOCKED_WIDTH - 8.0, 50.0 + 30.0));
+        // Fallback (no tray rect): right-aligned with the side gap.
+        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), None);
+        assert_eq!((x, y), (1920.0 - DOCKED_WIDTH - 12.0, 30.0));
+        let (x, y) = docked_anchor(&display(100.0, 50.0, 1280.0, 800.0), None);
+        assert_eq!((x, y), (100.0 + 1280.0 - DOCKED_WIDTH - 12.0, 50.0 + 30.0));
+    }
+
+    #[test]
+    fn docked_anchor_centers_under_the_tray_icon() {
+        // Tray mark at display x ~1549 (center): the rail centers on
+        // it, clamped to the display.
+        let (x, y) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(1549.0));
+        assert_eq!(x, 1549.0 - DOCKED_WIDTH / 2.0);
+        assert_eq!(y, 30.0);
+        // Tray near the left edge: clamps to the display's left.
+        let (x, _) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(50.0));
+        assert_eq!(x, 0.0);
+        // Tray near the right edge: clamps inside the display.
+        let (x, _) = docked_anchor(&display(0.0, 0.0, 1920.0, 1080.0), Some(1910.0));
+        assert_eq!(x, 1920.0 - DOCKED_WIDTH);
     }
 
     #[test]

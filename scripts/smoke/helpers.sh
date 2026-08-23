@@ -293,8 +293,20 @@ teardown_mail() {
     return 0
 }
 
-# ---- press-point safety (S4/S5) ------------------------------------------
-# Toolbar elements span the title band's full height from the window's
+tray_center_x() {
+    # The app's menu-bar mark center x (logical) — mirrors the Rust
+    # path (TrayIcon::rect). Status items live in the process's second
+    # menu bar; empty output = unavailable (caller falls back). NB:
+    # coerce to integer — AppleScript division yields floats ("1557.0")
+    # and callers validate with integer patterns.
+    ax -e 'tell application "System Events" to tell process "anymatter"
+set p to position of UI element 1 of menu bar 2
+set s to size of UI element 1 of menu bar 2
+return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
+end tell'
+}
+
+# ---- press-point safety (S4/S5) ------------------------------------------# Toolbar elements span the title band's full height from the window's
 # top pixel — a blind band click can land on live Mail UI (seen live
 # 2026-08-22: a click at the toolbar center opened a message window,
 # detection re-targeted to it, and S5 wedged). Press X must come from a
