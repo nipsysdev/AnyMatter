@@ -582,6 +582,10 @@ fn reconcile_visibility(app: &tauri::AppHandle) {
             ),
             VisAction::None => {}
         }
+        // Attachment sync: the reply panel is visible iff its toggle is
+        // on AND the rail is up — it follows re-anchors and hides with
+        // the rail, never floats orphaned (story #37 feedback).
+        super::reply::sync_with_rail(&cb_app, shown(enabled, detected));
     });
 }
 

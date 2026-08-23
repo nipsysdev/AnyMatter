@@ -33,7 +33,8 @@ body,
 /* Slots styled as macOS toolbar icon buttons: quiet at rest (the
    frosted material IS the panel), subtle fill on hover, darker fill
    while pressed, accent-tinted fill when selected (aria-pressed).
-   Placeholder squares until real icons land with story #11. */
+   Icons are 18px line-art SVGs colored via currentColor (#39
+   direction; final art TBD). */
 .rail-slot {
   width: 32px;
   height: 32px;
@@ -44,6 +45,9 @@ body,
   appearance: none;
   -webkit-appearance: none;
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.82);
   /* systemQuaternaryLabel-ish alpha over the material */
   background: rgba(124, 124, 128, 0.18);
   transition: background 120ms ease;

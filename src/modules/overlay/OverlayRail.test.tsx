@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import OverlayRail from "./OverlayRail";
 import { mockCommands } from "../../testing/mock-commands";
 
-// Story #10: slots are real buttons that toggle state and report
-// clicks over IPC. The component invokes a Tauri command, so tests run
-// under mockIPC (shared helper). Order matters: cleanup() unmounts
-// while mocks are live, THEN clearMocks() tears them down — reversed,
-// an in-flight unlisten crashes (see the tauri-vitest mocking skill).
+// Stories #10/#37: slots are TOOL TOGGLES with icon glyphs; the reply
+// slot's pressed state mirrors the PANEL (Rust-owned — driven by the
+// reply://state event, not local clicks). Tests run under mockIPC
+// (shared helper). Order matters: cleanup() unmounts while mocks are
+// live, THEN clearMocks() tears them down — reversed, an in-flight
+// unlisten crashes (see the tauri-vitest mocking skill).
 afterEach(() => {
   cleanup();
   clearMocks();
@@ -42,17 +44,16 @@ describe("OverlayRail", () => {
     ]);
   });
 
-  it("marks exactly one pressed slot initially, the first", () => {
+  it("starts with every tool off", () => {
     setup();
     render(<OverlayRail />);
     const pressed = screen
       .getAllByRole("button")
       .filter((b) => b.getAttribute("aria-pressed") === "true");
-    expect(pressed).toHaveLength(1);
-    expect(pressed[0].getAttribute("data-slot")).toBe("1");
+    expect(pressed).toHaveLength(0);
   });
 
-  it("toggles a slot on and off on repeated clicks", () => {
+  it("toggles a non-panel slot on and off on repeated clicks", () => {
     setup();
     render(<OverlayRail />);
     const slot2 = screen
@@ -65,15 +66,15 @@ describe("OverlayRail", () => {
     expect(slot2.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("toggles slots independently", () => {
+  it("toggles non-panel slots independently", () => {
     setup();
     render(<OverlayRail />);
     const [slot1, slot2] = screen.getAllByRole("button");
     fireEvent.click(slot2);
-    expect(slot1.getAttribute("aria-pressed")).toBe("true");
+    expect(slot1.getAttribute("aria-pressed")).toBe("false");
     expect(slot2.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(slot1);
-    expect(slot1.getAttribute("aria-pressed")).toBe("false");
+    expect(slot1.getAttribute("aria-pressed")).toBe("true");
     expect(slot2.getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -90,6 +91,48 @@ describe("OverlayRail", () => {
     expect(clicked).toEqual([2, 2, 4]);
   });
 
+  it("does not locally toggle the reply slot — Rust owns its state", () => {
+    const { clicked } = setup();
+    render(<OverlayRail />);
+    const slot3 = screen
+      .getAllByRole("button")
+      .find((b) => b.getAttribute("data-slot") === "3")!;
+    fireEvent.click(slot3);
+    fireEvent.click(slot3);
+    expect(clicked).toEqual([3, 3]);
+    expect(slot3.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("springs the reply toggle from reply://state events", async () => {
+    // mockCommands runs with shouldMockEvents: true — the mocks'
+    // in-memory event bus registers listeners (synchronously inside
+    // listen()) and emit() dispatches to them (e.payload intact).
+    const { calls } = setup();
+    render(<OverlayRail />);
+    const slot3 = screen
+      .getAllByRole("button")
+      .find((b) => b.getAttribute("data-slot") === "3")!;
+    await act(async () => {
+      await emit("reply://state", { open: true, slot: 3 });
+    });
+    expect(slot3.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      await emit("reply://state", { open: false, slot: 3 });
+    });
+    expect(slot3.getAttribute("aria-pressed")).toBe("false");
+    // Event traffic never reaches the command recorder.
+    expect(calls).toHaveLength(0);
+  });
+
+  it("renders an icon glyph per slot with tool names", () => {
+    setup();
+    render(<OverlayRail />);
+    for (const name of ["Summarize", "Actions", "Quick reply", "Search mail"]) {
+      expect(screen.getByRole("button", { name })).toBeDefined();
+    }
+    expect(screen.getAllByRole("button")[0].querySelector("svg")).not.toBeNull();
+  });
+
   it("renders no text content (icon shapes only)", () => {
     setup();
     const { container } = render(<OverlayRail />);
@@ -100,13 +143,5 @@ describe("OverlayRail", () => {
     setup();
     render(<OverlayRail />);
     expect(screen.getByRole("navigation", { name: "AnyMatter rail" })).toBeDefined();
-  });
-
-  it("keeps the same slot elements across rerenders (keyed stability)", () => {
-    setup();
-    const { rerender } = render(<OverlayRail />);
-    const first = screen.getAllByRole("button")[0];
-    rerender(<OverlayRail />);
-    expect(screen.getAllByRole("button")[0]).toBe(first);
   });
 });

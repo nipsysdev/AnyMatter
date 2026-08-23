@@ -1,11 +1,19 @@
-//! Reply panel (story #37 spike): the proof-of-concept text-bearing
-//! surface opened from a rail slot. Text NEVER lives in the rail
-//! window — the system IME/candidate window layers behind high-level
-//! windows — so this panel is a normal-level (0), focus-taking window:
-//! opening it hands focus over deliberately, and the rail stays
-//! floating beside it.
+//! Reply panel (story #37): the text-bearing surface opened from a
+//! rail slot toggle. Text NEVER lives in the rail window — the system
+//! IME/candidate window layers behind high-level windows — so this
+//! panel is a normal-level (0), focus-taking window.
+//!
+//! Connection invariant (2026-08-23 feedback): the panel is ATTACHED to
+//! the rail — `sync_with_rail` runs from the overlay's reconcile on
+//! every detect event, so the panel follows rail re-anchors, hides with
+//! the rail (motion/minimize/undetected) and re-shows with it (no
+//! focus steal on re-show), and never floats orphaned. All dismiss
+//! paths (ESC, close button, click-away blur, slot re-click) funnel
+//! through `close`, which clears the wanted flag and emits state so the
+//! rail's toggle springs back.
 
-use tauri::Manager;
+use std::sync::Mutex;
+use tauri::{Emitter, Manager};
 
 use super::overlay::{containing_display, display_bounds, DisplayBounds};
 use crate::detect::Frame;
@@ -15,8 +23,9 @@ use crate::detect::Frame;
 const PANEL_W: f64 = 340.0;
 const PANEL_H: f64 = 180.0;
 
-/// Gap between the rail's right edge and the panel.
-const GAP: f64 = 12.0;
+/// Gap between the rail's right edge and the panel — small enough to
+/// read as attached to the rail.
+const GAP: f64 = 8.0;
 
 /// Vertical centers of the four rail slots, window-local points —
 /// mirrors OverlayRail.css (48×240 window, 10px pad, 32px slots, 12px
@@ -26,7 +35,40 @@ const SLOT_Y: [f64; 4] = [54.0, 98.0, 142.0, 186.0];
 /// Rail window width (same value as overlay.rs RAIL_WIDTH).
 const RAIL_W: f64 = 48.0;
 
-/// Pure anchor for the panel: right of the rail at the clicked slot's
+/// Rail window height (same value as overlay.rs RAIL_HEIGHT).
+const RAIL_H: f64 = 240.0;
+
+pub(crate) struct ReplyInner {
+    /// User intent: the slot toggle is on. The panel is VISIBLE iff
+    /// wanted && rail visible (see sync_with_rail).
+    wanted: bool,
+    /// The slot whose panel is open (drives re-anchoring height).
+    slot: u8,
+}
+
+pub(crate) struct ReplyState(pub(crate) Mutex<ReplyInner>);
+
+impl ReplyState {
+    pub(crate) fn new() -> Self {
+        Self(Mutex::new(ReplyInner {
+            wanted: false,
+            slot: 3,
+        }))
+    }
+}
+
+/// Event to the rail window: the panel's open state changed
+/// (slot toggle must follow). Payload: { open, slot }.
+fn emit_state(app: &tauri::AppHandle, open: bool, slot: u8) {
+    #[derive(Clone, serde::Serialize)]
+    struct Payload {
+        open: bool,
+        slot: u8,
+    }
+    let _ = app.emit_to("overlay", "reply://state", Payload { open, slot });
+}
+
+/// Pure anchor for the panel: right of the rail at the open slot's
 /// height, clamped to the display (it MAY overlap the mail window —
 /// it's a focused normal-level panel, that's allowed). Mirrors
 /// rail_anchor's coordinate space (logical, top-left origin).
@@ -44,8 +86,9 @@ pub(crate) fn reply_anchor(
     (x, y)
 }
 
-/// Open (or re-anchor + focus) the reply panel beside the rail slot.
-pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
+/// Position the panel beside the rail's CURRENT position for `slot`.
+/// No show/focus — callers decide visibility.
+fn reposition(app: &tauri::AppHandle, slot: u8) {
     let Some(rail) = app.get_webview_window("overlay") else {
         return;
     };
@@ -64,13 +107,55 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
         x: rx,
         y: ry,
         width: RAIL_W,
-        height: 240.0,
+        height: RAIL_H,
     };
     let Some(display) = containing_display(&rail_frame, &display_bounds(app)) else {
         return;
     };
     let (x, y) = reply_anchor(rx, ry, slot_y, PANEL_W, PANEL_H, &display);
     let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
+}
+
+/// The one close path: hide, clear intent, tell the rail toggle.
+pub(crate) fn close(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<ReplyState>() {
+        let (was_wanted, slot) = {
+            let mut g = state.0.lock().unwrap();
+            let was = g.wanted;
+            g.wanted = false;
+            (was, g.slot)
+        };
+        if was_wanted {
+            emit_state(app, false, slot);
+        }
+    }
+    if let Some(panel) = app.get_webview_window("reply") {
+        let _ = panel.hide();
+    }
+}
+
+/// Rail slot toggle: open (anchored + focused) or close.
+pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
+    let Some(state) = app.try_state::<ReplyState>() else {
+        return;
+    };
+    let wanted = {
+        let g = state.0.lock().unwrap();
+        g.wanted
+    };
+    if wanted {
+        close(app);
+        return;
+    }
+    {
+        let mut g = state.0.lock().unwrap();
+        g.wanted = true;
+        g.slot = slot;
+    }
+    reposition(app, slot);
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
     let _ = panel.show();
     // Focus handoff: show()+set_focus() reliably makes the panel the
     // KEY window (verified live: keystrokes land in the textarea
@@ -89,6 +174,55 @@ pub(crate) fn open_from_rail(app: &tauri::AppHandle, slot: u8) {
             eprintln!("[anymatter:reply] shown (level={})", nswin.level());
         }
     });
+    emit_state(app, true, slot);
+}
+
+/// Attachment sync, driven from the overlay's reconcile on every
+/// detect event: the panel is visible iff wanted && rail_visible.
+/// Re-anchors to the rail's current position when both are up; never
+/// steals focus on re-show (the user is mid-drag or returning to the
+/// mail app — focus returns by clicking the panel).
+pub(crate) fn sync_with_rail(app: &tauri::AppHandle, rail_visible: bool) {
+    let Some(state) = app.try_state::<ReplyState>() else {
+        return;
+    };
+    let (wanted, slot) = {
+        let g = state.0.lock().unwrap();
+        (g.wanted, g.slot)
+    };
+    let Some(panel) = app.get_webview_window("reply") else {
+        return;
+    };
+    let visible = panel.is_visible().unwrap_or(false);
+    match (wanted, rail_visible) {
+        (true, true) => {
+            if !visible {
+                let _ = panel.show();
+            }
+            reposition(app, slot);
+        }
+        // Wanted but rail hidden (motion/minimize/undetected): hide
+        // with it; the flag stays set so the panel comes back with the
+        // rail at rest.
+        (true, false) => {
+            if visible {
+                let _ = panel.hide();
+            }
+        }
+        (false, _) => {
+            if visible {
+                let _ = panel.hide();
+            }
+        }
+    }
+}
+
+/// Frontend close path (ESC key, close button): the command exists so
+/// closing goes through `close` — wanted-flag + rail toggle stay in
+/// sync, not just the window's visibility.
+#[tauri::command]
+pub fn close_reply_panel(app: tauri::AppHandle) {
+    close(&app);
 }
 
 /// Blur-dismiss with the same show-grace treatment as the popover
@@ -105,12 +239,15 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
                     if let Some(t) = window.try_state::<super::popover::PopoverTiming>() {
                         t.set_hide(std::time::Instant::now());
                     }
-                    let _ = window.hide();
+                    // Click-away dismiss clears intent too — the rail
+                    // toggle springs back and reconcile won't re-show
+                    // it behind the user's back.
+                    close(window.app_handle());
                 }
             }
         }
         tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "reply" => {
-            let _ = window.hide();
+            close(window.app_handle());
             api.prevent_close();
         }
         _ => {}
@@ -149,10 +286,10 @@ mod tests {
 
     #[test]
     fn reply_anchor_sits_right_of_rail_at_slot_height() {
-        // Rail at (1420, 350): panel starts at rail right + 12, vertically
+        // Rail at (1420, 350): panel starts at rail right + gap, vertically
         // centered on the slot's local y.
         let (x, y) = reply_anchor(1420.0, 350.0, 142.0, PANEL_W, PANEL_H, &display());
-        assert_eq!(x, 1420.0 + 48.0 + 12.0);
+        assert_eq!(x, 1420.0 + 48.0 + GAP);
         assert_eq!(y, 350.0 + 142.0 - PANEL_H / 2.0);
     }
 
