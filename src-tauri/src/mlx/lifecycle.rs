@@ -231,7 +231,7 @@ mod tests {
             "unhealthy orphan must not adopt"
         );
         assert!(!pidfile.exists(), "orphan pidfile must be deleted");
-        let status = child.wait().expect("reap orphan in test (launchd's role)");
+        let status = child.wait().expect("reap killed orphan");
         assert!(
             !status.success(),
             "orphan must have been signaled by try_adopt"
