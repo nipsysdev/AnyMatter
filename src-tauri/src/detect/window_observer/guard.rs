@@ -1,0 +1,214 @@
+use std::sync::atomic::Ordering;
+use std::thread;
+
+use tauri::{AppHandle, Manager};
+
+use super::{hub, FOLLOW_POLL};
+use crate::detect::ax;
+use crate::detect::{set_motion_owned, set_space_hidden, DetectServer, Frame, MotionOwner};
+
+// ---- minimize guard ----
+
+/// Bounds-departure threshold (points, any axis): CG window bounds vs
+/// the AX frame. Genie-onset motion moves tens of points within the
+/// first two 16ms polls; float jitter and a live resize the AX frame
+/// has not caught up with for a poll or two stay far below it.
+const GUARD_DEPART_PT: f64 = 48.0;
+
+/// Pure onset heuristic: have the WindowServer-reported bounds visibly
+/// departed from the (static during minimize) AX frame?
+fn bounds_depart(ax: &Frame, cg: (f64, f64, f64, f64)) -> bool {
+    (ax.x - cg.0).abs() > GUARD_DEPART_PT
+        || (ax.y - cg.1).abs() > GUARD_DEPART_PT
+        || (ax.width - cg.2).abs() > GUARD_DEPART_PT
+        || (ax.height - cg.3).abs() > GUARD_DEPART_PT
+}
+
+/// Pure space-hidden step: while the target is FULLSCREEN, its CG
+/// window leaving the on-screen list means the user switched to
+/// another space (the fullscreen window exists only on its own space) —
+/// the overlay must hide or canJoinAllSpaces would pin it over every
+/// unrelated space. Returns (next_confirm, hidden_now). Not-fullscreen
+/// or bounds-present → never hidden; two-poll confirm both ways to
+/// avoid single-poll flicker at swipe edges.
+fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
+    if !target_fs {
+        return (0, false);
+    }
+    if cg_present {
+        (0, false)
+    } else {
+        let next = confirm.saturating_add(1);
+        (next, next >= 2)
+    }
+}
+
+/// The minimize guard's detector-state sample for one tick.
+struct GuardInputs {
+    last_pid: Option<i32>,
+    frame: Option<Frame>,
+    detected: bool,
+    motion: bool,
+    target_fullscreen: bool,
+    space_hidden: bool,
+}
+
+/// Sample the minimize guard's detector inputs (last_pid, frame,
+/// detected, motion, target_fullscreen, space_hidden) under one lock
+/// take. None while the detector state is not yet managed.
+fn guard_inputs(app: &AppHandle) -> Option<GuardInputs> {
+    let state = app.try_state::<DetectServer>()?;
+    let g = state.0.lock().unwrap();
+    Some(GuardInputs {
+        last_pid: g.last_pid,
+        frame: g.frame.clone(),
+        detected: g.detected,
+        motion: g.motion,
+        target_fullscreen: g.target_fullscreen,
+        space_hidden: g.space_hidden,
+    })
+}
+
+/// Minimize-onset guard: AX reports minimize only at genie-animation
+/// END, but the CG window bounds animate from the first frame —
+/// polling them detects onset within ~2-3 polls, hiding the overlay as
+/// the window starts shrinking. End-of-animation AX notifications
+/// drive the re-show, so this guard only ever fires the HIDE. It
+/// defers while follow runs and clears its own flag when bounds rest
+/// (a false positive can't wedge the overlay hidden; residual risk: a
+/// persistently-departing wrong CG pick would defer the rest-clear —
+/// bounded by detection folding on app switch). No 30s episode cap
+/// either (unlike press/follow): a wedged guard episode holds the rail
+/// hidden until the next bounds rest or app switch — ACCEPTED RISK:
+/// guard episodes are poll-driven and self-clearing, so the
+/// notification-loss fault classes that justified the press/follow
+/// caps don't apply. Also owns the space-hidden flag (see
+/// `space_step`).
+pub(super) fn minimize_guard(app: AppHandle) {
+    let mut confirm: u32 = 0;
+    let mut space_confirm: u32 = 0;
+    loop {
+        thread::sleep(FOLLOW_POLL);
+        if hub().follow_active.load(Ordering::Acquire) {
+            confirm = 0;
+            space_confirm = 0;
+            continue;
+        }
+        let Some(GuardInputs {
+            last_pid: pid,
+            frame: ax_frame,
+            detected,
+            motion,
+            target_fullscreen: target_fs,
+            space_hidden,
+        }) = guard_inputs(&app)
+        else {
+            continue;
+        };
+        let Some(pid) = pid.filter(|_| detected) else {
+            confirm = 0;
+            space_confirm = 0;
+            continue;
+        };
+        // Closest-to-AX-frame CG pick (see cg_front_bounds): a persistent
+        // wrong window would hold the departure signal and wedge motion.
+        let cg = ax_frame
+            .as_ref()
+            .and_then(|ax| unsafe { ax::cg_front_bounds(pid, ax) });
+        // Space-hidden first (it also consumes cg): with the target
+        // fullscreen and off-screen there is nothing for the departure
+        // heuristic to compare against anyway.
+        let (next_space_confirm, hidden_now) = space_step(target_fs, cg.is_some(), space_confirm);
+        space_confirm = next_space_confirm;
+        if hidden_now != space_hidden {
+            set_space_hidden(&app, hidden_now);
+        }
+        let departing = match (ax_frame.as_ref(), cg) {
+            (Some(ax), Some(cg)) => bounds_depart(ax, cg),
+            _ => false,
+        };
+        // Two-poll confirmation both ways: enter/leave the hidden state
+        // only on sustained departure / sustained rest.
+        if departing {
+            confirm = confirm.saturating_add(1);
+            if confirm >= 2 && !motion {
+                set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
+            }
+        } else {
+            confirm = 0;
+            if motion {
+                // Bounds back at rest (false positive, or the animation
+                // ended without the AX notifications landing): reshow.
+                set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- bounds_depart (minimize-onset heuristic) ----
+
+    fn frame_at(x: f64, y: f64, w: f64, h: f64) -> Frame {
+        Frame {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn bounds_depart_quiet_while_bounds_match_the_ax_frame() {
+        let ax = frame_at(281.0, 30.0, 1324.0, 940.0);
+        // Rest state: CG == AX exactly, and small drift (float noise, or
+        // a resize the AX frame catches on the next poll).
+        assert!(!bounds_depart(&ax, (281.0, 30.0, 1324.0, 940.0)));
+        assert!(!bounds_depart(&ax, (283.0, 32.0, 1322.0, 940.0)));
+    }
+
+    #[test]
+    fn bounds_depart_fires_on_genie_onset_shrink() {
+        let ax = frame_at(281.0, 30.0, 1324.0, 940.0);
+        // ~80ms into the genie animation: the bounds have left the AX
+        // frame far behind on multiple axes.
+        assert!(bounds_depart(&ax, (293.0, 92.0, 1312.0, 941.0)));
+        assert!(bounds_depart(&ax, (664.0, 395.0, 926.0, 656.0)));
+    }
+
+    #[test]
+    fn bounds_depart_axis_thresholds() {
+        let ax = frame_at(0.0, 0.0, 1000.0, 800.0);
+        // Just under on one axis: quiet. Over on any single axis: fires.
+        assert!(!bounds_depart(&ax, (48.0, 0.0, 1000.0, 800.0)));
+        assert!(bounds_depart(&ax, (48.1, 0.0, 1000.0, 800.0)));
+        assert!(bounds_depart(&ax, (0.0, 48.1, 1000.0, 800.0)));
+        assert!(bounds_depart(&ax, (0.0, 0.0, 1048.1, 800.0)));
+        assert!(bounds_depart(&ax, (0.0, 0.0, 1000.0, 848.1)));
+    }
+
+    // ---- space_step (fullscreen space-hidden) ----
+
+    #[test]
+    fn space_step_never_hides_when_target_not_fullscreen() {
+        // Normal spaces: the CG window off-screen just means minimized or
+        // quit — the detect pipeline owns those transitions.
+        assert_eq!(space_step(false, false, 5), (0, false));
+        assert_eq!(space_step(false, true, 2), (0, false));
+    }
+
+    #[test]
+    fn space_step_fullscreen_bounds_present_shows() {
+        assert_eq!(space_step(true, true, 3), (0, false));
+    }
+
+    #[test]
+    fn space_step_fullscreen_bounds_gone_needs_two_polls() {
+        // First absent poll: counting. Second: hidden.
+        assert_eq!(space_step(true, false, 0), (1, false));
+        assert_eq!(space_step(true, false, 1), (2, true));
+        assert_eq!(space_step(true, false, 2), (3, true));
+    }
+}

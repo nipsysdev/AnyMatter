@@ -12,7 +12,7 @@
 //! static table tests prove each writer's step in isolation; this
 //! module proves the interleavings.
 
-use super::window_observer::{press_step, PressAction};
+use super::window_observer::{press_step, PressAction, PressTick};
 use super::{motion_transition, MotionOwner};
 use std::time::Duration;
 
@@ -113,16 +113,18 @@ impl Sim {
         let (held_next, action) = press_step(
             self.press_held,
             held_elapsed,
-            self.follow_active,
-            self.button_down,
-            self.motion,
-            self.owner,
-            // The regime where arming is possible; the gate matrix for
-            // these is press_step's own table tests.
-            true,  // detected
-            false, // space_hidden
-            true,  // has_frame
-            in_band,
+            PressTick {
+                follow_active: self.follow_active,
+                button_down: self.button_down,
+                motion: self.motion,
+                owner: self.owner,
+                // The regime where arming is possible; the gate matrix for
+                // these is press_step's own table tests.
+                detected: true,
+                space_hidden: false,
+                has_frame: true,
+                cursor_in_band: in_band,
+            },
         );
         match action {
             PressAction::ArmPress => {
