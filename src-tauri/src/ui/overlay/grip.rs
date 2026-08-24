@@ -11,6 +11,7 @@ use crate::ui::drag::{
 };
 use crate::ui::geometry::{containing_display, Slide};
 
+use super::detected_frame;
 use super::placement::{display_bounds, rail_logical_rect};
 use super::visibility::reconcile_visibility;
 use super::OverlayState;
@@ -104,15 +105,6 @@ fn arm_grip_drag(app: &tauri::AppHandle, win: &tauri::WebviewWindow, gen: u64) {
             inner.drag = Some(drag);
         }
     }
-}
-
-/// The detected mail window's live frame, read from the detect
-/// server's current snapshot (None while detection is momentarily
-/// absent).
-pub(crate) fn detected_frame(app: &tauri::AppHandle) -> Option<detect::Frame> {
-    app.try_state::<detect::DetectServer>()
-        .map(|s| detect::detect_status(s))
-        .and_then(|st| st.frame)
 }
 
 /// One tick of an armed grip drag (from press_watch's cursor poll):

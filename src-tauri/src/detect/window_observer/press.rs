@@ -66,7 +66,7 @@ pub(in crate::detect) struct PressTick {
     pub(in crate::detect) detected: bool,
     pub(in crate::detect) space_hidden: bool,
     pub(in crate::detect) has_frame: bool,
-    pub(in crate::detect) cursor_in_band: bool,
+    pub(in crate::detect) press_on_title_bar: bool,
 }
 
 // pub(in crate::detect): the detect::motion_sim test module is the only
@@ -84,7 +84,7 @@ pub(in crate::detect) fn press_step(
         detected,
         space_hidden,
         has_frame,
-        cursor_in_band,
+        press_on_title_bar,
     } = tick;
     if held {
         // Wait out any live follow, then clear our own episode on
@@ -107,9 +107,10 @@ pub(in crate::detect) fn press_step(
     if !(detected && !space_hidden) || !has_frame {
         return (false, PressAction::Nop);
     }
-    // `cursor_in_band` is title_bar_pressed's full result (button-down
-    // included) — the driver only computes it when a frame exists.
-    if cursor_in_band {
+    // `press_on_title_bar` is title_bar_pressed's full result
+    // (button-down included) — the driver only computes it when a
+    // frame exists.
+    if press_on_title_bar {
         return (true, PressAction::ArmPress);
     }
     (false, PressAction::Nop)
@@ -140,7 +141,7 @@ fn press_inputs(app: &AppHandle) -> Option<PressInputs> {
 /// The tick's hit test: a button-down inside the target's title band,
 /// excluding the rail's own rect (both rail modes can sit under the
 /// band) and an active rail drag.
-fn cursor_in_band(
+fn press_on_mail_title_bar(
     frame: Option<&Frame>,
     cursor: (f64, f64),
     button_down: bool,
@@ -224,7 +225,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
         let rail_rect = app
             .try_state::<crate::ui::overlay::OverlayState>()
             .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame));
-        let cursor_in_band = cursor_in_band(
+        let press_on_title_bar = press_on_mail_title_bar(
             frame.as_ref(),
             (mx, my),
             button_down,
@@ -243,7 +244,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
                 detected,
                 space_hidden,
                 has_frame: frame.is_some(),
-                cursor_in_band,
+                press_on_title_bar,
             },
         );
         apply_press_action(&app, action, &mut held_since);
@@ -264,7 +265,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
 mod tests {
     use super::*;
 
-    // ---- rail-rect exclusion (cursor_in_band) ----
+    // ---- rail-rect exclusion (press_on_mail_title_bar) ----
 
     #[test]
     fn rail_rect_excludes_only_its_own_area() {
@@ -330,7 +331,7 @@ mod tests {
                 detected: true,
                 space_hidden: false,
                 has_frame: true,
-                cursor_in_band: true,
+                press_on_title_bar: true,
             },
         )
     }
@@ -360,7 +361,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: true,
+                    press_on_title_bar: true,
                 },
             ),
             (true, PA::Nop)
@@ -381,7 +382,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (false, PA::ReleasePress)
@@ -404,7 +405,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (false, PA::ReleasePress)
@@ -427,7 +428,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (false, PA::ForceReleaseFailsafe)
@@ -445,7 +446,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (false, PA::ForceReleaseFailsafe)
@@ -463,7 +464,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (true, PA::Nop)
@@ -486,7 +487,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: false,
+                    press_on_title_bar: false,
                 },
             ),
             (false, PA::Scavenge)
@@ -511,7 +512,7 @@ mod tests {
                         detected: true,
                         space_hidden: false,
                         has_frame: true,
-                        cursor_in_band: false,
+                        press_on_title_bar: false,
                     },
                 ),
                 (false, PA::Nop),
@@ -536,7 +537,7 @@ mod tests {
                     detected: true,
                     space_hidden: false,
                     has_frame: true,
-                    cursor_in_band: true,
+                    press_on_title_bar: true,
                 },
             ),
             (false, PA::Nop)
@@ -564,7 +565,7 @@ mod tests {
                         detected,
                         space_hidden,
                         has_frame,
-                        cursor_in_band: in_band,
+                        press_on_title_bar: in_band,
                     },
                 ),
                 (false, PA::Nop),

@@ -17,10 +17,8 @@ const FADE_STEP_MS: u64 = 15;
 /// requests; `toward_show` is its direction — an opposite-direction
 /// request supersedes and continues from the current alpha.
 static FADE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static FADE_ACTIVE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-pub(crate) static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(true);
+static FADE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FADE_TOWARD_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// True while a fade-out owns the window. A mid-fade-out window is
 /// still is_visible but "dying", not "shown" — callers reverse it

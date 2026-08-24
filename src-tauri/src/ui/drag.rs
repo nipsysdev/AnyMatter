@@ -44,7 +44,7 @@ impl RailDrag {
 }
 
 /// Double-click window for the grip reset gesture.
-pub(crate) const DBLCLICK_MS: u64 = 400;
+const DBLCLICK_MS: u64 = 400;
 
 /// Pure grip-gesture decision: given the time since the last grip
 /// press, is this press a new drag arm or the second half of a

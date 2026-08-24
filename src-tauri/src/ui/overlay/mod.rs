@@ -25,7 +25,7 @@ mod grip;
 mod placement;
 mod visibility;
 
-pub(crate) use grip::{detected_frame, drag_tick, rail_grip_drag, rail_grip_nudge};
+pub(crate) use grip::{drag_tick, rail_grip_drag, rail_grip_nudge};
 pub(crate) use placement::{display_bounds, handle_window_event};
 pub(crate) use visibility::{overlay_visible, reconcile_visibility};
 
@@ -48,6 +48,7 @@ use tauri::{Listener, Manager};
 
 use super::drag::RailDrag;
 use super::geometry::{Slide, RAIL_HEIGHT, RAIL_WIDTH};
+use crate::detect;
 use visibility::DetectFeed;
 
 /// The detect module's status event name (its const is private).
@@ -119,6 +120,15 @@ pub(crate) struct OverlayInner {
 pub(crate) struct OverlayState {
     pub(crate) inner: Mutex<OverlayInner>,
     pub(crate) data_dir: PathBuf,
+}
+
+/// The detected mail window's live frame, read from the detect
+/// server's current snapshot (None while detection is momentarily
+/// absent).
+pub(super) fn detected_frame(app: &tauri::AppHandle) -> Option<detect::Frame> {
+    app.try_state::<detect::DetectServer>()
+        .map(|s| detect::detect_status(s))
+        .and_then(|st| st.frame)
 }
 
 // ---- tauri-facing drivers ----
