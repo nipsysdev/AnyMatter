@@ -23,8 +23,8 @@ use super::ax::{ax_window, is_trusted};
 use super::classify::{classify, is_gmail, ClientKind};
 use super::window_observer;
 use super::{
-    apply_evaluation, emit_now, status_of, ApplyOutcome, DetectPhase, DetectServer, Frame,
-    MailKind, DETECT_EVENT,
+    apply_evaluation, emit_now, minimize_fold, set_motion_owned, status_of, ApplyOutcome,
+    DetectPhase, DetectServer, Frame, MailKind, MinimizeFold, MotionOwner, DETECT_EVENT,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -174,72 +174,100 @@ pub(super) fn evaluate(
     // Only candidates get push observation: a non-candidate's window events
     // are pure waste (nothing to detect there).
     let candidate = classified.is_some();
-    let (kind, detected, frame, fullscreen, ax_ok, trust_lost, element) = match classified {
-        // Native clients (Apple Mail, Outlook, third-party) all take the
-        // same path: direct detection by bundle id, frame query, no title
-        // heuristic.
-        Some(kind @ (ClientKind::AppleMail | ClientKind::Outlook | ClientKind::MailClient)) => {
-            let mail_kind = kind.mail_kind();
-            match unsafe { ax_window(pid) } {
-                Ok(w) => {
-                    // The owned window element rides along on every Ok path
-                    // (minimized included — un-minimize is exactly the push
-                    // event we want to catch) for the window observer.
-                    let element = w.element;
-                    if w.minimized {
-                        // Minimized: the app is alive but nothing is
-                        // visible — not detected, yet not an AX failure
-                        // (ax_ok stays true so the failure streak doesn't
-                        // grow; the deminiaturize push event re-detects).
-                        (Some(mail_kind), false, None, false, true, false, element)
-                    } else {
+    let (kind, detected, frame, fullscreen, ax_ok, trust_lost, element, minimized) =
+        match classified {
+            // Native clients (Apple Mail, Outlook, third-party) all take the
+            // same path: direct detection by bundle id, frame query, no title
+            // heuristic.
+            Some(kind @ (ClientKind::AppleMail | ClientKind::Outlook | ClientKind::MailClient)) => {
+                let mail_kind = kind.mail_kind();
+                match unsafe { ax_window(pid) } {
+                    Ok(w) => {
+                        // The owned window element rides along on every Ok path
+                        // (minimized included — un-minimize is exactly the push
+                        // event we want to catch) for the window observer.
+                        let element = w.element;
+                        if w.minimized {
+                            // Minimized: the app is alive but nothing is
+                            // visible — not detected, yet not an AX failure
+                            // (ax_ok stays true so the failure streak doesn't
+                            // grow; the deminiaturize push event re-detects).
+                            (
+                                Some(mail_kind),
+                                false,
+                                None,
+                                false,
+                                true,
+                                false,
+                                element,
+                                true,
+                            )
+                        } else {
+                            (
+                                Some(mail_kind),
+                                true,
+                                Some(w.frame),
+                                w.fullscreen,
+                                true,
+                                false,
+                                element,
+                                false,
+                            )
+                        }
+                    }
+                    Err(e) if e.code == kAXErrorAPIDisabled => (
+                        Some(mail_kind),
+                        false,
+                        None,
+                        false,
+                        false,
+                        true,
+                        None,
+                        false,
+                    ),
+                    Err(e) => {
+                        eprintln!("[anymatter:detect] ax error (mail app): {}", e.msg);
                         (
                             Some(mail_kind),
+                            false,
+                            None,
+                            false,
+                            false,
+                            false,
+                            None,
+                            false,
+                        )
+                    }
+                }
+            }
+            Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
+                Ok(w) => {
+                    let element = w.element;
+                    if !w.minimized && is_gmail(&w.title) {
+                        (
+                            Some(MailKind::GmailBrowser),
                             true,
                             Some(w.frame),
                             w.fullscreen,
                             true,
                             false,
                             element,
+                            false,
                         )
+                    } else {
+                        (None, false, None, false, true, false, element, w.minimized)
                     }
                 }
                 Err(e) if e.code == kAXErrorAPIDisabled => {
-                    (Some(mail_kind), false, None, false, false, true, None)
+                    (None, false, None, false, false, true, None, false)
                 }
                 Err(e) => {
-                    eprintln!("[anymatter:detect] ax error (mail app): {}", e.msg);
-                    (Some(mail_kind), false, None, false, false, false, None)
+                    eprintln!("[anymatter:detect] ax error (browser): {}", e.msg);
+                    (None, false, None, false, false, false, None, false)
                 }
-            }
-        }
-        Some(ClientKind::Browser) => match unsafe { ax_window(pid) } {
-            Ok(w) => {
-                let element = w.element;
-                if !w.minimized && is_gmail(&w.title) {
-                    (
-                        Some(MailKind::GmailBrowser),
-                        true,
-                        Some(w.frame),
-                        w.fullscreen,
-                        true,
-                        false,
-                        element,
-                    )
-                } else {
-                    (None, false, None, false, true, false, element)
-                }
-            }
-            Err(e) if e.code == kAXErrorAPIDisabled => {
-                (None, false, None, false, false, true, None)
-            }
-            Err(e) => {
-                eprintln!("[anymatter:detect] ax error (browser): {}", e.msg);
-                (None, false, None, false, false, false, None)
-            }
-        },
-        None => (None, false, None, false, true, false, None),
-    };
+            },
+            None => (None, false, None, false, true, false, None, false),
+        };
 
     if trust_lost {
         eprintln!("[anymatter:detect] accessibility trust lost");
@@ -248,12 +276,33 @@ pub(super) fn evaluate(
     let Some(state) = app.try_state::<DetectServer>() else {
         return;
     };
-    let outcome = {
+    let (outcome, minimize) = {
         let mut g = state.0.lock().unwrap();
+        let (prev_pid, prev_detected) = (g.last_pid, g.detected);
+        // Minimize onset/restore from the fold itself (the evaluation
+        // sees the window's minimized flag; the guard poller only
+        // backstops this). Computed before `apply_evaluation` consumes
+        // `kind`; only applied when the fold actually landed. The
+        // motion write itself happens after the lock — its writer takes
+        // the same lock.
+        let minimize = minimize_fold(
+            prev_pid,
+            prev_detected,
+            pid,
+            kind.as_ref(),
+            ax_ok,
+            minimized,
+            detected,
+        );
         let outcome = apply_evaluation(
             &mut g, pid, &bundle_id, &app_name, kind, detected, frame, fullscreen, ax_ok,
             trust_lost, my_gen,
         );
+        let minimize = if matches!(outcome, ApplyOutcome::Updated) {
+            minimize
+        } else {
+            MinimizeFold::None
+        };
         match outcome {
             ApplyOutcome::Stale => eprintln!(
                 "[anymatter:detect] discarding stale evaluation (gen {my_gen} < {})",
@@ -277,8 +326,17 @@ pub(super) fn evaluate(
             }
             ApplyOutcome::NoChange => {}
         }
-        outcome
+        (outcome, minimize)
     };
+    match minimize {
+        MinimizeFold::Departure => {
+            set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
+        }
+        MinimizeFold::Restore => {
+            set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
+        }
+        MinimizeFold::None => {}
+    }
     if matches!(outcome, ApplyOutcome::DemotedTrust) {
         spawn_trust_poller(app.clone());
     }
@@ -339,19 +397,34 @@ fn spawn_watchdog(app: AppHandle) {
     });
 }
 
+/// Pure activation-gen policy: a real activation advances the
+/// generation — its evaluation will fold state, and older in-flight
+/// evaluations must not overwrite it. A self activation carries the
+/// current gen unchanged: its evaluation returns at the self check
+/// without writing, and bumping anyway would stale-discard every push
+/// evaluation of the still-attached app (their ctx gen is frozen at
+/// attach time) until some gen-current evaluation lands — with the
+/// popover holding focus, none does.
+fn activation_gen(current: u64, is_self: bool) -> u64 {
+    if is_self {
+        current
+    } else {
+        current + 1
+    }
+}
+
 /// Copy the running app's pid/bundle/name to owned values (thread-safe
 /// reads) and hand off to the worker thread.
 fn spawn_eval(app: &AppHandle, run: &NSRunningApplication) {
     let pid = run.processIdentifier();
     let bundle_id = run.bundleIdentifier().map(|s| s.to_string());
     let app_name = run.localizedName().map(|s| s.to_string());
-    // Bump the activation generation: in-flight evaluations for previously
-    // frontmost apps become stale and are discarded at write time.
+    let is_self = pid as u32 == std::process::id();
     let gen = app
         .try_state::<DetectServer>()
         .map(|s| {
             let mut g = s.0.lock().unwrap();
-            g.gen += 1;
+            g.gen = activation_gen(g.gen, is_self);
             g.gen
         })
         .unwrap_or(0);
@@ -459,4 +532,26 @@ pub(super) fn spawn_trust_poller(app: AppHandle) {
             return;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- activation_gen (self-activation gen policy) ----
+
+    #[test]
+    fn activation_gen_advances_for_real_activations() {
+        assert_eq!(activation_gen(0, false), 1);
+        assert_eq!(activation_gen(1, false), 2);
+    }
+
+    #[test]
+    fn activation_gen_self_carries_the_current_gen() {
+        // The self evaluation never writes state; bumping would strand
+        // every push evaluation of the attached app as permanently
+        // stale (their ctx gen is frozen at attach time).
+        assert_eq!(activation_gen(1, true), 1);
+        assert_eq!(activation_gen(7, true), 7);
+    }
 }

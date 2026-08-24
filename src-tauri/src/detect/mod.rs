@@ -164,10 +164,12 @@ struct DetectInner {
     /// DetectStatus::space_hidden). Written ONLY through
     /// `set_space_hidden` by the minimize guard thread.
     space_hidden: bool,
-    /// Monotonic activation generation. Bumped on every observer event;
-    /// evaluations carry the generation they were spawned with and stale
-    /// ones (older than the current state) are discarded — a slow AX query
-    /// for a previously-frontmost app must never overwrite newer state.
+    /// Monotonic activation generation. Bumped on every non-self
+    /// activation (self activations never write state — see
+    /// `activation_gen`); evaluations carry the generation they were
+    /// spawned with and stale ones (older than the current state) are
+    /// discarded — a slow AX query for a previously-frontmost app must
+    /// never overwrite newer state.
     gen: u64,
     /// Consecutive AX failures for `last_pid` (see AX_FAIL_LIMIT).
     fail_streak: u32,
@@ -401,6 +403,47 @@ fn emit_now(app: &AppHandle) {
     }
 }
 
+/// The minimize transition implied by one evaluation fold, for the
+/// detector to arm/clear its motion episode from (the guard poller is
+/// only a backstop — the evaluation sees the minimized flag directly).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MinimizeFold {
+    /// The mail window we were watching just minimized: hide.
+    Departure,
+    /// The same mail app's window came back (un-minimize, reopen): show.
+    Restore,
+    /// Not a minimize transition (app switch, AX failure, non-mail
+    /// frontmost, or no state change in either direction).
+    None,
+}
+
+/// Pure decision: does this evaluation result constitute a minimize
+/// departure or restore for the mail window the detector was watching?
+/// A departure requires the SAME pid's window, previously detected, now
+/// reporting minimized — a mail app activated with an already-minimized
+/// window while ANOTHER app was detected must not read as a minimize.
+/// A restore requires the same pid re-detected after being undetected.
+pub(super) fn minimize_fold(
+    prev_pid: Option<i32>,
+    prev_detected: bool,
+    pid: i32,
+    kind: Option<&MailKind>,
+    ax_ok: bool,
+    minimized: bool,
+    detected: bool,
+) -> MinimizeFold {
+    if !ax_ok || kind.is_none() || prev_pid != Some(pid) {
+        return MinimizeFold::None;
+    }
+    if prev_detected && minimized {
+        MinimizeFold::Departure
+    } else if !prev_detected && detected {
+        MinimizeFold::Restore
+    } else {
+        MinimizeFold::None
+    }
+}
+
 // ---- Tauri commands ----
 
 #[tauri::command]
@@ -526,6 +569,86 @@ mod tests {
         assert_eq!(
             motion_transition(false, MotionOwner::None, false, MotionOwner::Guard, false),
             None
+        );
+    }
+
+    // ---- minimize_fold (eval-driven minimize transitions) ----
+
+    #[test]
+    fn minimize_fold_detects_departure_and_restore_for_the_same_pid() {
+        // Watching a detected mail window that now reports minimized.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                true,
+                false
+            ),
+            MinimizeFold::Departure
+        );
+        // The same pid's window came back (un-minimize / reopen).
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                false,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                false,
+                true
+            ),
+            MinimizeFold::Restore
+        );
+    }
+
+    #[test]
+    fn minimize_fold_ignores_cross_app_ax_failure_and_non_mail_folds() {
+        // A mail app activated with an already-minimized window while a
+        // DIFFERENT app was detected: not our minimize.
+        assert_eq!(
+            minimize_fold(
+                Some(9),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                true,
+                false
+            ),
+            MinimizeFold::None
+        );
+        // AX failed or the frontmost is not a mail client.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                false,
+                true,
+                false
+            ),
+            MinimizeFold::None
+        );
+        assert_eq!(
+            minimize_fold(Some(7), true, 7, None, true, true, false),
+            MinimizeFold::None
+        );
+        // Same pid, detected before and after: an ordinary frame fold.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                false,
+                true
+            ),
+            MinimizeFold::None
         );
     }
     use super::*;
