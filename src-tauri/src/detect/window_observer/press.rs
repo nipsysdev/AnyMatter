@@ -184,6 +184,32 @@ fn apply_press_action(app: &AppHandle, action: PressAction, held_since: &mut Ins
     }
 }
 
+/// One tick of grip-drag servicing. Runs before the press decision:
+/// while a drag is active it owns the cursor and the press watcher
+/// must not arm (a rail drag crossing the mail title band would hide
+/// the rail mid-drag). Returns true while a drag is active.
+fn service_grip_drag(app: &AppHandle, mx: f64, my: f64, button_down: bool) -> bool {
+    crate::ui::overlay::drag_tick(app, mx, my, button_down)
+}
+
+/// Floating-panel click focus (rising edge): at floating level with
+/// the app inactive, AppKit delivers background clicks to the reply
+/// panel WITHOUT key/activation and the webview never sees the event —
+/// poll-detected here and stolen: activate + focus so the click lands
+/// where the user aimed.
+fn steal_reply_click_focus(
+    app: &AppHandle,
+    mx: f64,
+    my: f64,
+    button_down: bool,
+    prev_button_down: &mut bool,
+) {
+    if button_down && !*prev_button_down {
+        crate::ui::reply::maybe_grab_click_focus(app, mx, my);
+    }
+    *prev_button_down = button_down;
+}
+
 /// Title-bar press watcher driver: hides the rail the instant a left
 /// press lands on the mail window's title bar (follow's first frame
 /// change would already be several frames late). Arming is
@@ -192,8 +218,10 @@ fn apply_press_action(app: &AppHandle, action: PressAction, held_since: &mut Ins
 /// plain click clears on release (quick clicks read as a brief
 /// hide-flash — accepted). Also force-heals dead follow episodes
 /// (`scavenge_orphan`) and caps held episodes at PRESS_MAX_HOLD. All
-/// decisions live in `press_step`; this loop only samples inputs and
-/// applies actions.
+/// press decisions live in `press_step`; the loop samples inputs,
+/// applies actions, and interleaves two per-tick side jobs — grip-drag
+/// servicing (`service_grip_drag`) and reply-panel click-focus steal
+/// (`steal_reply_click_focus`).
 pub(super) fn press_watch(app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
@@ -214,10 +242,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
         };
         let button_down = left_mouse_down();
         let (mx, my) = mouse_position();
-        // Custom grip drag first: while active it owns the cursor and
-        // the press-watcher must not arm (a rail drag crossing the
-        // mail title band would hide the rail mid-drag).
-        let drag_active = crate::ui::overlay::drag_tick(&app, mx, my, button_down);
+        let drag_active = service_grip_drag(&app, mx, my, button_down);
         // Clicks/drags on OUR rail must not arm the press-hide: the
         // rail rect is excluded in BOTH modes (side mode never overlaps
         // the band anyway; docked mode floats over it, and a user drag
@@ -248,15 +273,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
             },
         );
         apply_press_action(&app, action, &mut held_since);
-        // Floating-panel click focus (rising edge): at floating level
-        // with the app inactive, AppKit delivers background clicks to
-        // the reply panel WITHOUT key/activation and the webview never
-        // sees the event — poll-detected here and stolen: activate +
-        // focus so the click lands where the user aimed.
-        if button_down && !prev_button_down {
-            crate::ui::reply::maybe_grab_click_focus(&app, mx, my);
-        }
-        prev_button_down = button_down;
+        steal_reply_click_focus(&app, mx, my, button_down, &mut prev_button_down);
         held = held_next;
     }
 }
