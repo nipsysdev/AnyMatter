@@ -24,6 +24,25 @@ pub(crate) struct RailDrag {
     pub(crate) h: f64,
 }
 
+impl RailDrag {
+    /// Pure drag target: the moving coordinate follows the cursor
+    /// (minus the grab offset) clamped to the bounds; the other axis
+    /// stays fixed.
+    pub(super) fn target(&self, cursor: (f64, f64)) -> (f64, f64) {
+        // Degenerate range (rail taller than the mail window): pin to lo.
+        let (lo, hi) = if self.lo <= self.hi {
+            (self.lo, self.hi)
+        } else {
+            (self.lo, self.lo)
+        };
+        if self.horizontal {
+            ((cursor.0 - self.grab_offset).clamp(lo, hi), self.fixed)
+        } else {
+            (self.fixed, (cursor.1 - self.grab_offset).clamp(lo, hi))
+        }
+    }
+}
+
 /// Double-click window for the grip reset gesture.
 pub(crate) const DBLCLICK_MS: u64 = 400;
 
@@ -143,7 +162,19 @@ pub(crate) fn emit_drag_end(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::geometry::drag_target;
+
+    fn drag(horizontal: bool, grab_offset: f64, fixed: f64, lo: f64, hi: f64) -> RailDrag {
+        RailDrag {
+            gen: 0,
+            horizontal,
+            grab_offset,
+            fixed,
+            lo,
+            hi,
+            w: 48.0,
+            h: 240.0,
+        }
+    }
 
     #[test]
     fn grip_gap_to_action_windows_correctly() {
@@ -192,35 +223,35 @@ mod tests {
         // the cursor clamped to the mail window's span (y 120..820 for
         // a 700pt window under a 240pt rail).
         assert_eq!(
-            drag_target(false, (1444.0, 300.0), 60.0, 1420.0, 120.0, 820.0),
+            drag(false, 60.0, 1420.0, 120.0, 820.0).target((1444.0, 300.0)),
             (1420.0, 240.0)
         );
         assert_eq!(
-            drag_target(false, (1444.0, 500.0), 60.0, 1420.0, 120.0, 820.0),
+            drag(false, 60.0, 1420.0, 120.0, 820.0).target((1444.0, 500.0)),
             (1420.0, 440.0)
         );
         // Above the window top: clamped to the top bound.
         assert_eq!(
-            drag_target(false, (1444.0, 0.0), 60.0, 1420.0, 120.0, 820.0),
+            drag(false, 60.0, 1420.0, 120.0, 820.0).target((1444.0, 0.0)),
             (1420.0, 120.0)
         );
         // Below the window bottom: clamped to bottom − rail height.
         assert_eq!(
-            drag_target(false, (1444.0, 2000.0), 60.0, 1420.0, 120.0, 820.0),
+            drag(false, 60.0, 1420.0, 120.0, 820.0).target((1444.0, 2000.0)),
             (1420.0, 820.0)
         );
         // Horizontal rail (docked): y stays fixed, x follows clamped
         // to the display span.
         assert_eq!(
-            drag_target(true, (1000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            drag(true, 40.0, 30.0, 0.0, 1692.0).target((1000.0, 60.0)),
             (960.0, 30.0)
         );
         assert_eq!(
-            drag_target(true, (5.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            drag(true, 40.0, 30.0, 0.0, 1692.0).target((5.0, 60.0)),
             (0.0, 30.0)
         );
         assert_eq!(
-            drag_target(true, (3000.0, 60.0), 40.0, 30.0, 0.0, 1692.0),
+            drag(true, 40.0, 30.0, 0.0, 1692.0).target((3000.0, 60.0)),
             (1692.0, 30.0)
         );
     }
@@ -230,7 +261,7 @@ mod tests {
         // Rail taller than the mail window: the range inverts — pin to
         // the window top rather than producing an inverted clamp.
         assert_eq!(
-            drag_target(false, (1444.0, 999.0), 60.0, 1420.0, 500.0, 300.0),
+            drag(false, 60.0, 1420.0, 500.0, 300.0).target((1444.0, 999.0)),
             (1420.0, 500.0)
         );
     }
