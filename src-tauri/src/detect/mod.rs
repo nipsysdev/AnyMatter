@@ -41,6 +41,26 @@ mod window_observer;
 /// shared sensor. overlay's grip-drag arming samples it.
 pub(crate) use window_observer::mouse_position;
 
+/// Hook signatures the detector polls the UI layer through (see
+/// `register_ui_hooks`): one tick of grip-drag servicing, and the
+/// rail's current on-screen rect.
+type DragTickFn = fn(&AppHandle, f64, f64, bool) -> bool;
+type RailFrameFn = fn(&AppHandle) -> Option<(f64, f64, f64, f64)>;
+
+/// One-shot wiring from the composition root (lib.rs setup, before
+/// detection starts): the UI callbacks the detector polls or fires.
+/// Detect drives UI behavior only through these hooks — never a
+/// direct ui import.
+pub(crate) fn register_ui_hooks(
+    drag_tick: DragTickFn,
+    grab_click_focus: fn(&AppHandle, f64, f64),
+    rail_frame: RailFrameFn,
+    on_app_activation: fn(&AppHandle, bool),
+) {
+    window_observer::register_ui_hooks(drag_tick, grab_click_focus, rail_frame);
+    observer::register_ui_hooks(on_app_activation);
+}
+
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;

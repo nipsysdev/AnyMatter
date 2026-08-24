@@ -5,11 +5,11 @@
 use tauri::Manager;
 
 use crate::detect;
+use crate::geometry::{containing_display, Slide};
 use crate::ui::drag::{
     emit_drag_end, grip_drag_plan, grip_gap_to_action, nudge_seeded_slide, nudge_stored_slide,
     GripAction, RailDrag,
 };
-use crate::ui::geometry::{containing_display, Slide};
 
 use super::detected_frame;
 use super::placement::{display_bounds, rail_logical_rect};

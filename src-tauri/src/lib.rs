@@ -4,6 +4,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::Manager;
 
 mod detect;
+mod geometry;
 mod mlx;
 mod ui;
 
@@ -112,6 +113,17 @@ pub fn run() {
             // Mail-client detection: the explicit popover button writes a
             // consent flag file; later launches auto-start quietly when it
             // exists — no prompt, no click.
+            //
+            // The detector drives UI behavior only through these
+            // registered hooks (detect never imports ui); wired once
+            // here, before autostart can start the activation
+            // observer and the watcher threads.
+            detect::register_ui_hooks(
+                ui::overlay::drag_tick,
+                ui::reply::maybe_grab_click_focus,
+                ui::overlay::rail_frame,
+                ui::reply::on_app_activation,
+            );
             app.manage(detect::DetectServer::new(
                 data_dir.join("detection.enabled"),
             ));

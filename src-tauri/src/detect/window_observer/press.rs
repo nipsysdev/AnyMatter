@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -5,8 +6,10 @@ use tauri::{AppHandle, Manager};
 
 use super::hub;
 use super::input::{left_mouse_down, mouse_position, title_bar_pressed};
-use crate::detect::{motion_owner, set_motion_owned, DetectServer, Frame, MotionOwner};
-use crate::ui::geometry::point_in_rect;
+use crate::detect::{
+    motion_owner, set_motion_owned, DetectServer, DragTickFn, Frame, MotionOwner, RailFrameFn,
+};
+use crate::geometry::point_in_rect;
 
 /// Press-watch poll cadence (one display frame). Each tick: one state
 /// read; CG queries run only on the un-held path.
@@ -184,12 +187,36 @@ fn apply_press_action(app: &AppHandle, action: PressAction, held_since: &mut Ins
     }
 }
 
+// UI hooks injected once by the composition root before this
+// module's watcher thread starts — detect never imports ui. A missing
+// hook degrades exactly like the callee's own absent-state path: no
+// drag serviced (press arming unaffected), focus steal and rail
+// exclusion inert.
+static DRAG_TICK: OnceLock<DragTickFn> = OnceLock::new();
+static GRAB_CLICK_FOCUS: OnceLock<fn(&AppHandle, f64, f64)> = OnceLock::new();
+static RAIL_FRAME: OnceLock<RailFrameFn> = OnceLock::new();
+
+/// One-shot registration from the composition root (lib.rs setup).
+/// Benign by construction: called once before the watcher thread
+/// exists, and a second `set` is ignored (first registration wins).
+pub(in crate::detect) fn register_ui_hooks(
+    drag_tick: DragTickFn,
+    grab_click_focus: fn(&AppHandle, f64, f64),
+    rail_frame: RailFrameFn,
+) {
+    let _ = DRAG_TICK.set(drag_tick);
+    let _ = GRAB_CLICK_FOCUS.set(grab_click_focus);
+    let _ = RAIL_FRAME.set(rail_frame);
+}
+
 /// One tick of grip-drag servicing. Runs before the press decision:
 /// while a drag is active it owns the cursor and the press watcher
 /// must not arm (a rail drag crossing the mail title band would hide
 /// the rail mid-drag). Returns true while a drag is active.
 fn service_grip_drag(app: &AppHandle, mx: f64, my: f64, button_down: bool) -> bool {
-    crate::ui::overlay::drag_tick(app, mx, my, button_down)
+    DRAG_TICK
+        .get()
+        .is_some_and(|tick| tick(app, mx, my, button_down))
 }
 
 /// Floating-panel click focus (rising edge): at floating level with
@@ -205,7 +232,9 @@ fn steal_reply_click_focus(
     prev_button_down: &mut bool,
 ) {
     if button_down && !*prev_button_down {
-        crate::ui::reply::maybe_grab_click_focus(app, mx, my);
+        if let Some(grab_click_focus) = GRAB_CLICK_FOCUS.get() {
+            grab_click_focus(app, mx, my);
+        }
     }
     *prev_button_down = button_down;
 }
@@ -247,9 +276,7 @@ pub(super) fn press_watch(app: AppHandle, band: f64) {
         // rail rect is excluded in BOTH modes (side mode never overlaps
         // the band anyway; docked mode floats over it, and a user drag
         // passes the cursor across it).
-        let rail_rect = app
-            .try_state::<crate::ui::overlay::OverlayState>()
-            .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame));
+        let rail_rect = RAIL_FRAME.get().and_then(|rail_frame| rail_frame(&app));
         let press_on_title_bar = press_on_mail_title_bar(
             frame.as_ref(),
             (mx, my),

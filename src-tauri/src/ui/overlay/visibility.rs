@@ -79,7 +79,7 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
         let Some(enabled) = enabled else {
             return;
         };
-        let margin = crate::ui::geometry::MARGIN;
+        let margin = crate::geometry::MARGIN;
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));

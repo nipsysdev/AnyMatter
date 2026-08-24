@@ -8,9 +8,9 @@ use crate::detect;
 use crate::ui::drag::{slide_applies, SlideUse};
 
 // Rail/panel geometry constants and pure helpers live in
-// ui/geometry.rs — the single source shared with reply.rs and pinned
+// geometry.rs — the single source shared across ui and detect, pinned
 // against the frontend CSS by a contract test.
-use crate::ui::geometry::{
+use crate::geometry::{
     containing_display, docked_anchor, rail_anchor, slide_x, slide_y, DisplayBounds, Slide,
     DOCKED_HEIGHT, DOCKED_WIDTH, RAIL_HEIGHT, RAIL_WIDTH,
 };
@@ -265,7 +265,7 @@ pub(super) fn rail_logical_rect(win: &tauri::WebviewWindow) -> Option<(f64, f64,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::geometry::DOCK_TOP_GAP;
+    use crate::geometry::DOCK_TOP_GAP;
 
     // ---- rail geometry ----
 

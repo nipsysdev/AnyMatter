@@ -47,8 +47,8 @@ use std::sync::Mutex;
 use tauri::{Listener, Manager};
 
 use super::drag::RailDrag;
-use super::geometry::{Slide, RAIL_HEIGHT, RAIL_WIDTH};
 use crate::detect;
+use crate::geometry::{Slide, RAIL_HEIGHT, RAIL_WIDTH};
 use visibility::DetectFeed;
 
 /// The detect module's status event name (its const is private).
@@ -129,6 +129,14 @@ pub(super) fn detected_frame(app: &tauri::AppHandle) -> Option<detect::Frame> {
     app.try_state::<detect::DetectServer>()
         .map(|s| detect::detect_status(s))
         .and_then(|st| st.frame)
+}
+
+/// The rail's current on-screen rect, polled each tick by the press
+/// watcher's rail exclusion through its registered hook — None while
+/// unplaced or the state is absent.
+pub(crate) fn rail_frame(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> {
+    app.try_state::<OverlayState>()
+        .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame))
 }
 
 // ---- tauri-facing drivers ----

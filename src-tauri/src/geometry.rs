@@ -211,7 +211,7 @@ mod tests {
     /// vice versa) fails here instead of silently shifting every slot.
     #[test]
     fn css_layout_matches_slot_y() {
-        let css = include_str!("../../../src/modules/overlay/OverlayRail.css");
+        let css = include_str!("../../src/modules/overlay/OverlayRail.css");
         // .rail vertical: `padding: <top>px <side>px <bottom>px;`
         let pad_line = css
             .lines()

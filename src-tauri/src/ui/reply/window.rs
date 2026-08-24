@@ -6,7 +6,7 @@ use tauri::{Emitter, Manager};
 
 use super::panel::{docked_panel_anchor, pair_anchor, panel_sync, PanelSync, ReplyState};
 use crate::detect::Frame;
-use crate::ui::geometry::{
+use crate::geometry::{
     containing_display, point_in_rect, DisplayBounds, DOCKED_HEIGHT, DOCKED_WIDTH, PANEL_H,
     PANEL_W, RAIL_HEIGHT, RAIL_WIDTH, SLOT_Y,
 };
