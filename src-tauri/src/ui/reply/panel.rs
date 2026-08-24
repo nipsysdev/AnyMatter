@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use tauri::Manager;
 
-use crate::ui::geometry::{DisplayBounds, DOCKED_HEIGHT, GAP, PAIR_W, RAIL_WIDTH};
+use crate::geometry::{DisplayBounds, DOCKED_HEIGHT, GAP, PAIR_W, RAIL_WIDTH};
 
 /// The slot whose toggle owns the reply panel (mirrors the frontend's
 /// REPLY_SLOT) — single Rust source for the routing check.
@@ -134,7 +134,7 @@ pub(super) fn panel_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::geometry::{DOCKED_WIDTH, PANEL_H, PANEL_W, RAIL_HEIGHT, SLOT_Y};
+    use crate::geometry::{DOCKED_WIDTH, PANEL_H, PANEL_W, RAIL_HEIGHT, SLOT_Y};
 
     fn display() -> DisplayBounds {
         DisplayBounds {

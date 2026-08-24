@@ -5,6 +5,7 @@
 //! Accessibility trust poller.
 
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -441,6 +442,18 @@ fn spawn_eval(app: &AppHandle, run: &NSRunningApplication) {
     thread::spawn(move || evaluate(app, pid, bundle_id, app_name, gen, false));
 }
 
+// UI hook injected once by the composition root before the
+// activation observer can fire — detect never imports ui. A missing
+// hook is the callee's own absent-state no-op.
+static ON_APP_ACTIVATION: OnceLock<fn(&AppHandle, bool)> = OnceLock::new();
+
+/// One-shot registration from the composition root (lib.rs setup).
+/// Benign by construction: called once before the observer registers,
+/// and a second `set` is ignored (first registration wins).
+pub(super) fn register_ui_hooks(on_app_activation: fn(&AppHandle, bool)) {
+    let _ = ON_APP_ACTIVATION.set(on_app_activation);
+}
+
 /// Main-thread callback for each app activation.
 fn handle_activation(app: &AppHandle, note: NonNull<NSNotification>) {
     // SAFETY: the notification object is alive for the duration of the callback.
@@ -458,13 +471,15 @@ fn handle_activation(app: &AppHandle, note: NonNull<NSNotification>) {
     let Some(run) = app_obj.downcast_ref::<NSRunningApplication>() else {
         return;
     };
-    // Level choreography for the over-mail reply panel (see
-    // ui::reply::on_app_activation): self-activation drops it to
+    // Level choreography for the over-mail reply panel (see the
+    // registered on_app_activation hook): self-activation drops it to
     // normal (active app, IME-safe); any other app activating floats
     // it back (visible above mail). Activation-only — the watchdog
     // poll never runs this.
     let is_self = run.processIdentifier() as u32 == std::process::id();
-    crate::ui::reply::on_app_activation(app, is_self);
+    if let Some(on_app_activation) = ON_APP_ACTIVATION.get() {
+        on_app_activation(app, is_self);
+    }
     spawn_eval(app, run);
 }
 

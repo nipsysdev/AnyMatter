@@ -26,6 +26,7 @@ mod press;
 
 pub(super) use eval::handle_eval_outcome;
 pub(crate) use input::mouse_position;
+pub(super) use press::register_ui_hooks;
 // The press_step seam exists for the detect::motion_sim simulator,
 // which is test-only.
 #[cfg(test)]
@@ -255,7 +256,7 @@ pub(super) fn start(app: &AppHandle) {
     thread::spawn(move || eval::eval_worker(worker_app, eval_rx));
     thread::spawn(move || guard::minimize_guard(guard_app));
     let press_app = app.clone();
-    let band = crate::ui::geometry::TITLE_BAND;
+    let band = crate::geometry::TITLE_BAND;
     thread::spawn(move || press::press_watch(press_app, band));
     *hub().eval_tx.lock().unwrap() = Some(eval_tx);
     *cmd_slot = Some(cmd_tx);

@@ -1,5 +1,5 @@
-use super::geometry::{DisplayBounds, Slide};
 use crate::detect;
+use crate::geometry::{DisplayBounds, Slide};
 
 /// One armed grip drag: AXIS-LOCKED and clamped. Vertical rail: moves
 /// vertically only, bounded by the mail window's top/bottom. Docked
