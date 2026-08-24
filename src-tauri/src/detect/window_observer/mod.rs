@@ -220,12 +220,13 @@ pub(super) struct SendElement(CFType);
 // for: a Mach-port-backed remote handle to the target app's AX server
 // whose CFRetain/CFRelease are thread-safe (CF refcounting is atomic)
 // and whose query IPC is explicitly cross-thread. The clone-held-by-two
-// -threads situation (runloop keep-alive + follow-loop poller) is safe
-// because the runloop thread only holds its clone for lifetime (never
-// queries it); the ONLY queryer is the follow loop's single thread.
-// Retarget/clear drop the runloop copy while follow may be mid-poll —
-// the follow clone's own +1 keeps the element alive until its RAII
-// drop, and a dead target then fails the query cleanly (never UAF:
+// -threads situation (runloop keep-alive + queryers) is safe because
+// the runloop thread only holds its clone for lifetime (never queries
+// it); queryers are the follow loop's thread and the minimize guard's
+// fresh-confirm read — each holds its own +1 clone for the duration of
+// a query. Retarget/clear drop the runloop copy while a queryer may be
+// mid-poll — the queryer clone's own +1 keeps the element alive until
+// its RAII drop, and a dead target then fails the query cleanly (never UAF:
 // the port, not memory, backs the element).
 unsafe impl Send for SendElement {}
 
