@@ -162,10 +162,6 @@ pub(super) fn minimize_guard(app: AppHandle) {
         let cg = ax_frame
             .as_ref()
             .and_then(|ax| unsafe { ax::cg_front_bounds(pid, ax) });
-        eprintln!(
-            "[anymatter:DBG] guard tick frame={:?} cg={cg:?} confirm={confirm}",
-            ax_frame.as_ref().map(|f| (f.x, f.y, f.width, f.height))
-        );
         // Space-hidden first (it also consumes cg): with the target
         // fullscreen and off-screen there is nothing for the departure
         // heuristic to compare against anyway.
