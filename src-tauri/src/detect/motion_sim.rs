@@ -26,7 +26,7 @@ enum Ev {
     Secs(u64),
     ButtonDown,
     ButtonUp,
-    /// One press_watch tick; `in_band` is the sampled cursor_in_band.
+    /// One press_watch tick; `in_band` is the sampled press_on_title_bar.
     PressPoll {
         in_band: bool,
     },
@@ -123,7 +123,7 @@ impl Sim {
                 detected: true,
                 space_hidden: false,
                 has_frame: true,
-                cursor_in_band: in_band,
+                press_on_title_bar: in_band,
             },
         );
         match action {

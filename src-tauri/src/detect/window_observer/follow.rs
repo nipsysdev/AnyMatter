@@ -6,7 +6,6 @@ use accessibility_sys::AXUIElementRef;
 use core_foundation::base::TCFType;
 use tauri::AppHandle;
 
-use super::eval::stable_next;
 use super::input::left_mouse_down;
 use super::{hub, FollowFlag, ReEval, FOLLOW_POLL};
 use crate::detect::ax;
@@ -161,6 +160,27 @@ pub(super) fn follow(
     }
 }
 
+/// Follow mode disarms after this many consecutive unchanged polls
+/// (~160ms): the drag has ended, the stream is idle again, and polling
+/// stops (zero idle cost — the loop only runs while armed).
+const FOLLOW_STABLE_POLLS: u32 = 20;
+
+/// Pure stability counter for the follow loop: `Some(next_count)` keeps
+/// polling, `None` means the unchanged-streak reached the exit limit.
+/// The caller resets to 0 on every Updated (one frame of motion
+/// restarts the exit timer); Skipped leaves the count alone (the caller
+/// exits to a full evaluation anyway).
+fn stable_next(outcome: FrameOutcome, stable: u32) -> Option<u32> {
+    match outcome {
+        FrameOutcome::Updated => Some(0),
+        FrameOutcome::NoChange => {
+            let next = stable + 1;
+            (next < FOLLOW_STABLE_POLLS).then_some(next)
+        }
+        FrameOutcome::Skipped => Some(stable),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +197,36 @@ mod tests {
         // Still moving, button irrelevant → hidden.
         assert!(!show_at_rest(false, false));
         assert!(!show_at_rest(false, true));
+    }
+
+    // ---- stable_next (follow stability counter) ----
+
+    #[test]
+    fn stable_next_updated_resets_the_counter() {
+        assert_eq!(stable_next(FrameOutcome::Updated, 0), Some(0));
+        assert_eq!(
+            stable_next(FrameOutcome::Updated, FOLLOW_STABLE_POLLS - 1),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn stable_next_nochange_counts_up_to_the_limit_then_exits() {
+        assert_eq!(stable_next(FrameOutcome::NoChange, 0), Some(1));
+        assert_eq!(
+            stable_next(FrameOutcome::NoChange, FOLLOW_STABLE_POLLS - 2),
+            Some(FOLLOW_STABLE_POLLS - 1)
+        );
+        // The poll that reaches the limit returns None: exit.
+        assert_eq!(
+            stable_next(FrameOutcome::NoChange, FOLLOW_STABLE_POLLS - 1),
+            None
+        );
+    }
+
+    #[test]
+    fn stable_next_skipped_leaves_the_counter_alone() {
+        // Caller exits to a full evaluation on Skipped regardless.
+        assert_eq!(stable_next(FrameOutcome::Skipped, 5), Some(5));
     }
 }

@@ -39,12 +39,12 @@ fn is_docked(app: &tauri::AppHandle) -> bool {
 /// window, and a layer-0 window of an inactive app composites BELOW
 /// the active app's windows — activation is the only way the panel
 /// renders above Mail there (the popover's launcher pattern). Main
-/// thread only; deprecated API, still the reliable pre-Scene-phase way.
+/// thread only.
 fn activate_app(app: &tauri::AppHandle) {
     let _ = app.run_on_main_thread(|| {
         #[cfg(target_os = "macos")]
         {
-            #[allow(deprecated)]
+            #[allow(deprecated)] // deprecated API, still the reliable pre-Scene-phase way
             if let Some(mtm) = objc2::MainThreadMarker::new() {
                 objc2_app_kit::NSApplication::sharedApplication(mtm)
                     .activateIgnoringOtherApps(true);

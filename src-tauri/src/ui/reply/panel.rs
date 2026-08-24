@@ -11,7 +11,7 @@ use crate::ui::geometry::{DisplayBounds, DOCKED_HEIGHT, GAP, PAIR_W, RAIL_WIDTH}
 /// REPLY_SLOT) — single Rust source for the routing check.
 pub(crate) const REPLY_SLOT: u8 = 3;
 
-pub(crate) struct ReplyInner {
+pub(super) struct ReplyInner {
     /// User intent: the slot toggle is on. The panel is visible iff
     /// wanted && rail visible (rail parity; see sync_with_rail).
     pub(super) wanted: bool,
@@ -22,7 +22,7 @@ pub(crate) struct ReplyInner {
     pub(super) docked_prev: bool,
 }
 
-pub(crate) struct ReplyState(pub(crate) Mutex<ReplyInner>);
+pub(crate) struct ReplyState(pub(super) Mutex<ReplyInner>);
 
 impl ReplyState {
     pub(crate) fn new() -> Self {
@@ -52,7 +52,7 @@ pub(crate) fn pair_extra(app: &tauri::AppHandle) -> f64 {
 /// Pure docked-out panel placement: right-aligned under the mini-rail
 /// (launcher dropdown). The panel is over the mail window here — legal
 /// ONLY while our app is active (z-order law); see open_from_rail.
-pub(crate) fn docked_panel_anchor(
+pub(super) fn docked_panel_anchor(
     rail_x: f64,
     rail_y: f64,
     rail_w: f64,
@@ -71,7 +71,7 @@ pub(crate) fn docked_panel_anchor(
 /// just extends away from the mail window at the open slot's height,
 /// y clamped to the display. `rail_right_of_window` says which side of
 /// the mail window the rail sits on.
-pub(crate) fn pair_anchor(
+pub(super) fn pair_anchor(
     rail_x: f64,
     rail_y: f64,
     slot_local_y: f64,
