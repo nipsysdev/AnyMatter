@@ -330,10 +330,22 @@ pub(super) fn evaluate(
     };
     match minimize {
         MinimizeFold::Departure => {
-            set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
+            set_motion_owned(
+                &app,
+                true,
+                MotionOwner::Guard,
+                false,
+                "minimize departure (eval fold)",
+            );
         }
         MinimizeFold::Restore => {
-            set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
+            set_motion_owned(
+                &app,
+                false,
+                MotionOwner::Guard,
+                false,
+                "minimize rest (eval fold)",
+            );
         }
         MinimizeFold::None => {}
     }

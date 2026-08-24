@@ -85,6 +85,37 @@ fn fresh_departure(pid: i32, cg: (f64, f64, f64, f64)) -> Option<bool> {
         .map(|(frame, _)| bounds_depart(&frame, cg))
 }
 
+/// The guard loop's per-tick departure decision, with the fresh live
+/// AX read injected as `fresh` (called only when the stored comparison
+/// already departs — steady-state ticks pay nothing). Three arms:
+/// bounds departure (fresh-confirmed), on-screen-list absence while
+/// the target is not fullscreen, and rest. The fullscreen-absence case
+/// belongs to space_step instead.
+fn guard_departure<F>(
+    ax_frame: Option<&Frame>,
+    cg: Option<(f64, f64, f64, f64)>,
+    target_fs: bool,
+    confirm: u32,
+    fresh: F,
+) -> (u32, bool)
+where
+    F: FnOnce((f64, f64, f64, f64)) -> Option<bool>,
+{
+    match (ax_frame, cg) {
+        (Some(ax), Some(cg)) => {
+            let stored_depart = bounds_depart(ax, cg);
+            let fresh_depart = if stored_depart { fresh(cg) } else { None };
+            depart_step(stored_depart, fresh_depart, confirm)
+        }
+        // No on-screen CG window while attached and detected: the
+        // window left the visible desktop — minimize on this OS (the
+        // bounds never animate; the window flips off-screen in one
+        // frame) or a space switch away from it.
+        (Some(_), None) if !target_fs => depart_step(true, None, confirm),
+        _ => depart_step(false, None, confirm),
+    }
+}
+
 /// The minimize guard's detector-state sample for one tick.
 struct GuardInputs {
     last_pid: Option<i32>,
@@ -125,12 +156,17 @@ fn guard_inputs(app: &AppHandle) -> Option<GuardInputs> {
 /// window is back at rest (a false positive can't wedge the overlay
 /// hidden; residual risk: a persistently-departing wrong CG pick would
 /// defer the rest-clear — bounded by detection folding on app switch).
-/// No 30s episode cap either (unlike press/follow): a wedged guard
-/// episode holds the rail hidden until the next rest or app switch —
-/// ACCEPTED RISK: guard episodes are poll-driven and self-clearing, so
+/// No 30s episode cap (unlike press/follow) — ACCEPTED RISK, with the
+/// clear paths named: an episode armed HERE clears on its own rest
+/// detection, and an episode armed by the EVAL fold (whose departure
+/// also drops detection) is released by the eval's restore fold —
+/// which always fires, because un-minimizing or un-hiding the mail app
+/// requires activating it — or by a re-detected guard tick at rest.
+/// While detection is absent the overlay is hidden-by-detection
+/// regardless of motion, so a stranded episode costs no visible state;
 /// the notification-loss fault classes that justified the press/follow
-/// caps don't apply. Also owns the space-hidden flag (see
-/// `space_step`).
+/// caps don't apply to poll-driven episodes. Also owns the space-hidden
+/// flag (see `space_step`).
 pub(super) fn minimize_guard(app: AppHandle) {
     let mut confirm: u32 = 0;
     let mut space_confirm: u32 = 0;
@@ -170,33 +206,31 @@ pub(super) fn minimize_guard(app: AppHandle) {
         if hidden_now != space_hidden {
             set_space_hidden(&app, hidden_now);
         }
-        let (next_confirm, departed) = match (ax_frame.as_ref(), cg) {
-            (Some(ax), Some(cg)) => {
-                let stored_depart = bounds_depart(ax, cg);
-                let fresh_depart = if stored_depart {
-                    fresh_departure(pid, cg)
-                } else {
-                    None
-                };
-                depart_step(stored_depart, fresh_depart, confirm)
-            }
-            // No on-screen CG window while attached and detected: the
-            // window left the visible desktop — minimize on this OS
-            // (the bounds never animate; the window flips off-screen
-            // in one frame) or a space switch away from it. Same
-            // two-poll confirm; the fullscreen case is space_step's.
-            (Some(_), None) if !target_fs => depart_step(true, None, confirm),
-            _ => depart_step(false, None, confirm),
-        };
+        let (next_confirm, departed) =
+            guard_departure(ax_frame.as_ref(), cg, target_fs, confirm, |cg| {
+                fresh_departure(pid, cg)
+            });
         confirm = next_confirm;
         // Two-poll confirmation both ways: enter/leave the hidden state
         // only on sustained departure / sustained rest.
         if departed && !motion {
-            set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
+            set_motion_owned(
+                &app,
+                true,
+                MotionOwner::Guard,
+                false,
+                "minimize departure (guard backstop)",
+            );
         } else if !departed && motion {
             // Bounds back at rest (false positive, or the animation
             // ended without the AX notifications landing): reshow.
-            set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
+            set_motion_owned(
+                &app,
+                false,
+                MotionOwner::Guard,
+                false,
+                "minimize rest (guard backstop)",
+            );
         }
     }
 }
@@ -271,6 +305,59 @@ mod tests {
         // block a genuine hide.
         assert_eq!(depart_step(true, None, 0), (1, false));
         assert_eq!(depart_step(true, None, 1), (2, true));
+    }
+
+    // ---- guard_departure (per-tick arm selection) ----
+
+    #[test]
+    fn guard_departure_confirms_absence_while_not_fullscreen() {
+        let ax = frame_at(100.0, 100.0, 800.0, 600.0);
+        // Window off the on-screen list, target not fullscreen: the
+        // absence arm counts toward the two-poll confirm without any
+        // fresh read.
+        assert_eq!(
+            guard_departure(Some(&ax), None, false, 0, |_| unreachable!()),
+            (1, false)
+        );
+        assert_eq!(
+            guard_departure(Some(&ax), None, false, 1, |_| unreachable!()),
+            (2, true)
+        );
+        // Fullscreen targets route through space_step instead — rest.
+        assert_eq!(
+            guard_departure(Some(&ax), None, true, 1, |_| unreachable!()),
+            (0, false)
+        );
+        // No stored frame at all: rest.
+        assert_eq!(
+            guard_departure(None, None, false, 1, |_| unreachable!()),
+            (0, false)
+        );
+    }
+
+    #[test]
+    fn guard_departure_gates_the_fresh_read_on_stored_departure() {
+        let ax = frame_at(100.0, 100.0, 800.0, 600.0);
+        let at_rest = (100.0, 100.0, 800.0, 600.0);
+        let departed = (200.0, 200.0, 700.0, 500.0);
+        // Stored comparison at rest: the fresh read must never run.
+        assert_eq!(
+            guard_departure(Some(&ax), Some(at_rest), false, 1, |_| unreachable!()),
+            (0, false)
+        );
+        // Stored departure confirmed/refuted by the injected read.
+        assert_eq!(
+            guard_departure(Some(&ax), Some(departed), false, 1, |_| Some(true)),
+            (2, true)
+        );
+        assert_eq!(
+            guard_departure(Some(&ax), Some(departed), false, 1, |_| Some(false)),
+            (0, false)
+        );
+        assert_eq!(
+            guard_departure(Some(&ax), Some(departed), false, 1, |_| None),
+            (2, true)
+        );
     }
 
     // ---- space_step (fullscreen space-hidden) ----

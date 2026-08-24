@@ -10,10 +10,11 @@
 # Scenarios: S1 anchoring (right anchor / left-flip / maximized →
 #   hidden / re-anchor), S2 rail click non-activation, S4 press-time
 #   hide/release, S5 fast-click strand, S6 release-gated re-show
-#   (held-button programmatic drag), S7 minimize onset/restore, S8
-#   fullscreen toggle + all_spaces membership, S9 reply-panel pair
-#   anchor/flip, S10 grip drag (slide/glue/double-click reset), S11
-#   docked pair + click-focus steal.
+#   (held-button programmatic drag), S7 minimize onset/restore,
+#   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
+#   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
+#   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
+#   click-focus steal, S12 popover self-activation gen hygiene.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
@@ -245,8 +246,8 @@ log_mark
 activate_mail
 sleep 0.6
 ax -e 'tell application "System Events" to keystroke "m" using {command down}'
-wait_for_log 'motion -> true (minimize departure)' 5 'minimize onset' \
-    || fail "S7: no minimize departure transition (guard missed genie onset?)"
+wait_for_log 'motion -> true (minimize departure (eval fold))' 5 'minimize onset' \
+    || fail "S7: no eval-fold minimize onset transition"
 assert_hidden_within 3
 sleep 1.2   # genie settles; detection drops (minimized = not detected)
 dock_click_mail
@@ -255,6 +256,27 @@ wait_for_log 'shown (mail frontmost, rail anchored)' 5 'restore show' \
 assert_visible_within 5
 assert_eq "$(mail_window_count)" "$MAIL_WINS_BASELINE" \
     "S7 window count stable"
+heartbeat
+
+# ---- S7b: app-hide onset via the guard backstop -----------------------------
+
+# cmd-H hides the whole app: the next app activates and its evaluation
+# folds detection away, so the rail hides through the ordinary
+# detection gate (the guard's CG-absence backstop is NOT what fires
+# here — it only becomes eligible while detection holds, which no
+# deterministic UI hide preserves; its wiring is unit-pinned instead).
+step "S7b: app hide drops detection; reactivation re-shows"
+log_mark
+activate_mail
+sleep 0.5
+ax -e 'tell application "System Events" to keystroke "h" using {command down}'
+assert_hidden_within 5
+sleep 1.0   # stay hidden: no spurious re-show while the app is away
+overlay_is_hidden || fail "S7b: overlay re-showed while app hidden"
+activate_mail
+wait_for_log 'shown (mail frontmost, rail anchored)' 5 'reactivation show' \
+    || fail "S7b: rail did not re-show after reactivation"
+assert_visible_within 5
 heartbeat
 
 # ---- S8: fullscreen toggle + all_spaces membership -------------------------
@@ -390,6 +412,36 @@ for _attempt in 1 2 3; do
     if wait_until 2 panel_is_closed; then S11_CLOSED=1; break; fi
 done
 (( S11_CLOSED )) || fail "S11: panel did not close"
+settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
+heartbeat
+
+# ---- S12: popover self-activation keeps push evals gen-current ---------------
+
+# Opening the popover activates the app itself. A self-activation's
+# evaluation writes no state, so it must not advance the detect
+# generation — if it did, every push evaluation of the still-attached
+# mail app would be stale-discarded, and the flip below (move+narrow,
+# the exact composition that once tripped it) would read as a false
+# minimize departure off the stale stored frame.
+step "S12: popover interaction does not poison the detect generation"
+activate_mail
+sleep 0.8
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the popover click"
+events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
+sleep 1.0   # popover opens; the app activates itself
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+sleep 1.0   # toggle closes; macOS re-activates the app underneath
+activate_mail
+sleep 0.5
+log_mark
+set_mail_frame "$BX" "$AY" "$FW_B" "$FH"
+wait_for_log 'motion -> true (follow arm)' 5 'follow arm after popover' \
+    || fail "S12: no follow arm after popover interaction (push evals dead?)"
+if print -r -- "$(log_new)" | grep -qF 'minimize departure'; then
+    fail "S12: false minimize departure after popover interaction (gen poisoned?)"
+fi
+assert_visible_within 5
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
 heartbeat
 
