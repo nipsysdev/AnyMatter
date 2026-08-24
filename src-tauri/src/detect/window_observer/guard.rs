@@ -1,6 +1,8 @@
 use std::sync::atomic::Ordering;
 use std::thread;
 
+use accessibility_sys::AXUIElementRef;
+use core_foundation::base::TCFType;
 use tauri::{AppHandle, Manager};
 
 use super::{hub, FOLLOW_POLL};
@@ -10,9 +12,13 @@ use crate::detect::{set_motion_owned, set_space_hidden, DetectServer, Frame, Mot
 // ---- minimize guard ----
 
 /// Bounds-departure threshold (points, any axis): CG window bounds vs
-/// the AX frame. Genie-onset motion moves tens of points within the
-/// first two 16ms polls; float jitter and a live resize the AX frame
-/// has not caught up with for a poll or two stay far below it.
+/// the AX frame. The minimize-onset PRIMARY signal is the evaluation
+/// fold (it reads the window's minimized flag directly); this polling
+/// path is a backstop for substrates where CG bounds visibly animate
+/// during the genie, so the threshold keeps its generous margin —
+/// resize/move false positives are refuted by the fresh-AX confirm in
+/// `depart_step`, not by this margin. Float jitter and in-flight
+/// resize lag stay far below it.
 const GUARD_DEPART_PT: f64 = 48.0;
 
 /// Pure onset heuristic: have the WindowServer-reported bounds visibly
@@ -43,6 +49,42 @@ fn space_step(target_fs: bool, cg_present: bool, confirm: u32) -> (u32, bool) {
     }
 }
 
+/// Pure departure step: two-poll confirmation of minimize onset. A
+/// departure counts when the stored frame departs AND the fresh live
+/// AX read of the window either departs too or is unavailable — during
+/// a real genie animation the AX frame is static, so a successful read
+/// departs alongside the stored one, while attribute reads can fail
+/// mid-animation and an unavailable read must not block a genuine
+/// hide. Only a SUCCESSFUL read that matches the CG bounds refutes:
+/// that is the stale-store signature (its updating evaluation was
+/// discarded; the window sits where the fresh read and CG agree), and
+/// refutation also clears a held hide so a stale store can never wedge
+/// the overlay hidden. Returns (next_confirm, confirmed).
+fn depart_step(stored_depart: bool, fresh_depart: Option<bool>, confirm: u32) -> (u32, bool) {
+    if !stored_depart || fresh_depart == Some(false) {
+        return (0, false);
+    }
+    let next = confirm.saturating_add(1);
+    (next, next >= 2)
+}
+
+/// The fresh confirm input for `depart_step`: a live AX frame read of
+/// the currently attached window, compared against the same CG bounds.
+/// Taken only when the stored comparison already departs, so steady
+/// state pays nothing. None when there is no attach for `pid` or the
+/// read fails — the guard then falls back to the stored comparison
+/// alone (an unavailable read is neither a refute nor a confirm).
+fn fresh_departure(pid: i32, cg: (f64, f64, f64, f64)) -> Option<bool> {
+    if hub().last_attach_pid.load(Ordering::Acquire) != pid {
+        return None;
+    }
+    let element = hub().attached_window.lock().unwrap().clone()?;
+    let raw = element.0.as_CFTypeRef() as AXUIElementRef;
+    unsafe { ax::ax_frame_of_element(raw) }
+        .ok()
+        .map(|(frame, _)| bounds_depart(&frame, cg))
+}
+
 /// The minimize guard's detector-state sample for one tick.
 struct GuardInputs {
     last_pid: Option<i32>,
@@ -69,19 +111,24 @@ fn guard_inputs(app: &AppHandle) -> Option<GuardInputs> {
     })
 }
 
-/// Minimize-onset guard: AX reports minimize only at genie-animation
-/// END, but the CG window bounds animate from the first frame —
-/// polling them detects onset within ~2-3 polls, hiding the overlay as
-/// the window starts shrinking. End-of-animation AX notifications
-/// drive the re-show, so this guard only ever fires the HIDE. It
-/// defers while follow runs and clears its own flag when bounds rest
-/// (a false positive can't wedge the overlay hidden; residual risk: a
-/// persistently-departing wrong CG pick would defer the rest-clear —
-/// bounded by detection folding on app switch). No 30s episode cap
-/// either (unlike press/follow): a wedged guard episode holds the rail
-/// hidden until the next bounds rest or app switch — ACCEPTED RISK:
-/// guard episodes are poll-driven and self-clearing, so the
-/// notification-loss fault classes that justified the press/follow
+/// Minimize-onset backstop poller. The PRIMARY onset/restore signal is
+/// the evaluation fold (it reads the window's minimized flag directly
+/// and drives the minimize departure/rest transitions); this guard
+/// covers what the eval pipeline cannot see and owns the space-hidden
+/// flag. It polls the WindowServer's on-screen CG list: a window that
+/// left the list while attached and detected (two-poll confirm) left
+/// the visible desktop, and where CG bounds DO depart from the stored
+/// AX frame, the departure must survive a fresh live AX read (see
+/// `depart_step`): the store is only as fresh as the last evaluation
+/// that folded, so a settled window can look departed through a stale
+/// store. It defers while follow runs and clears its own flag when the
+/// window is back at rest (a false positive can't wedge the overlay
+/// hidden; residual risk: a persistently-departing wrong CG pick would
+/// defer the rest-clear — bounded by detection folding on app switch).
+/// No 30s episode cap either (unlike press/follow): a wedged guard
+/// episode holds the rail hidden until the next rest or app switch —
+/// ACCEPTED RISK: guard episodes are poll-driven and self-clearing, so
+/// the notification-loss fault classes that justified the press/follow
 /// caps don't apply. Also owns the space-hidden flag (see
 /// `space_step`).
 pub(super) fn minimize_guard(app: AppHandle) {
@@ -115,6 +162,10 @@ pub(super) fn minimize_guard(app: AppHandle) {
         let cg = ax_frame
             .as_ref()
             .and_then(|ax| unsafe { ax::cg_front_bounds(pid, ax) });
+        eprintln!(
+            "[anymatter:DBG] guard tick frame={:?} cg={cg:?} confirm={confirm}",
+            ax_frame.as_ref().map(|f| (f.x, f.y, f.width, f.height))
+        );
         // Space-hidden first (it also consumes cg): with the target
         // fullscreen and off-screen there is nothing for the departure
         // heuristic to compare against anyway.
@@ -123,24 +174,33 @@ pub(super) fn minimize_guard(app: AppHandle) {
         if hidden_now != space_hidden {
             set_space_hidden(&app, hidden_now);
         }
-        let departing = match (ax_frame.as_ref(), cg) {
-            (Some(ax), Some(cg)) => bounds_depart(ax, cg),
-            _ => false,
+        let (next_confirm, departed) = match (ax_frame.as_ref(), cg) {
+            (Some(ax), Some(cg)) => {
+                let stored_depart = bounds_depart(ax, cg);
+                let fresh_depart = if stored_depart {
+                    fresh_departure(pid, cg)
+                } else {
+                    None
+                };
+                depart_step(stored_depart, fresh_depart, confirm)
+            }
+            // No on-screen CG window while attached and detected: the
+            // window left the visible desktop — minimize on this OS
+            // (the bounds never animate; the window flips off-screen
+            // in one frame) or a space switch away from it. Same
+            // two-poll confirm; the fullscreen case is space_step's.
+            (Some(_), None) if !target_fs => depart_step(true, None, confirm),
+            _ => depart_step(false, None, confirm),
         };
+        confirm = next_confirm;
         // Two-poll confirmation both ways: enter/leave the hidden state
         // only on sustained departure / sustained rest.
-        if departing {
-            confirm = confirm.saturating_add(1);
-            if confirm >= 2 && !motion {
-                set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
-            }
-        } else {
-            confirm = 0;
-            if motion {
-                // Bounds back at rest (false positive, or the animation
-                // ended without the AX notifications landing): reshow.
-                set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
-            }
+        if departed && !motion {
+            set_motion_owned(&app, true, MotionOwner::Guard, false, "minimize departure");
+        } else if !departed && motion {
+            // Bounds back at rest (false positive, or the animation
+            // ended without the AX notifications landing): reshow.
+            set_motion_owned(&app, false, MotionOwner::Guard, false, "minimize rest");
         }
     }
 }
@@ -187,6 +247,34 @@ mod tests {
         assert!(bounds_depart(&ax, (0.0, 48.1, 1000.0, 800.0)));
         assert!(bounds_depart(&ax, (0.0, 0.0, 1048.1, 800.0)));
         assert!(bounds_depart(&ax, (0.0, 0.0, 1000.0, 848.1)));
+    }
+
+    // ---- depart_step (two-poll departure confirm) ----
+
+    #[test]
+    fn depart_step_requires_stored_departure_or_refutes_on_fresh_rest() {
+        // Stored frame at rest: never departing, confirm reset.
+        assert_eq!(depart_step(false, Some(true), 2), (0, false));
+        // Stored frame departs but the fresh live read refutes it —
+        // the store is stale and the window sits where the CG bounds
+        // say: rest, so a stale store can never wedge a hide.
+        assert_eq!(depart_step(true, Some(false), 1), (0, false));
+    }
+
+    #[test]
+    fn depart_step_confirms_on_the_second_sustained_poll() {
+        assert_eq!(depart_step(true, Some(true), 0), (1, false));
+        assert_eq!(depart_step(true, Some(true), 1), (2, true));
+        assert_eq!(depart_step(true, Some(true), 2), (3, true));
+    }
+
+    #[test]
+    fn depart_step_treats_an_unavailable_fresh_read_as_stored_only() {
+        // Read failing mid-genie (or no attach): the stored comparison
+        // alone drives the confirm — an unavailable read must not
+        // block a genuine hide.
+        assert_eq!(depart_step(true, None, 0), (1, false));
+        assert_eq!(depart_step(true, None, 1), (2, true));
     }
 
     // ---- space_step (fullscreen space-hidden) ----
