@@ -265,4 +265,160 @@ mod tests {
             (1420.0, 500.0)
         );
     }
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> detect::Frame {
+        detect::Frame {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn display(x: f64, y: f64, width: f64, height: f64) -> DisplayBounds {
+        DisplayBounds {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn grip_drag_plan_vertical_bounds_come_from_the_mail_frame() {
+        // Side rail grabbed 40pt down its face: y slides inside the mail
+        // window's span (top .. bottom − rail height), x stays at the
+        // rail's column; the display is irrelevant on this axis.
+        let rail = frame(1420.0, 300.0, 48.0, 240.0);
+        let mail = frame(100.0, 120.0, 1000.0, 700.0);
+        let d = grip_drag_plan(
+            7,
+            false,
+            &rail,
+            (1450.0, 340.0),
+            Some(display(0.0, 0.0, 1920.0, 1080.0)),
+            Some(mail),
+        )
+        .expect("mail frame present");
+        assert_eq!(
+            (
+                d.gen,
+                d.horizontal,
+                d.grab_offset,
+                d.fixed,
+                d.lo,
+                d.hi,
+                d.w,
+                d.h
+            ),
+            (7, false, 40.0, 1420.0, 120.0, 580.0, 48.0, 240.0)
+        );
+        // Window shorter than the rail: the range inverts (hi < lo) and
+        // the drag pins to the window top.
+        let short = frame(100.0, 120.0, 1000.0, 100.0);
+        let d = grip_drag_plan(7, false, &rail, (1450.0, 340.0), None, Some(short))
+            .expect("mail frame present");
+        assert_eq!((d.lo, d.hi), (120.0, -20.0));
+        assert_eq!(d.target((1450.0, 999.0)), (1420.0, 120.0));
+    }
+
+    #[test]
+    fn grip_drag_plan_horizontal_bounds_come_from_the_display() {
+        // Docked rail grabbed 40pt in from its left edge: x slides across
+        // its whole display (left edge .. right − rail width), y stays at
+        // the rail's row; the mail frame is irrelevant on this axis.
+        let rail = frame(500.0, 30.0, 248.0, 52.0);
+        let d = grip_drag_plan(
+            3,
+            true,
+            &rail,
+            (540.0, 70.0),
+            Some(display(100.0, 50.0, 1280.0, 800.0)),
+            None,
+        )
+        .expect("display present");
+        assert_eq!(
+            (
+                d.gen,
+                d.horizontal,
+                d.grab_offset,
+                d.fixed,
+                d.lo,
+                d.hi,
+                d.w,
+                d.h
+            ),
+            (3, true, 40.0, 30.0, 100.0, 1132.0, 248.0, 52.0)
+        );
+        // Display narrower than the docked rail: inverted range, pinned
+        // to the display's left edge.
+        let d = grip_drag_plan(
+            3,
+            true,
+            &rail,
+            (540.0, 70.0),
+            Some(display(0.0, 0.0, 200.0, 1080.0)),
+            None,
+        )
+        .expect("display present");
+        assert_eq!((d.lo, d.hi), (0.0, -48.0));
+        assert_eq!(d.target((500.0, 70.0)), (0.0, 30.0));
+    }
+
+    #[test]
+    fn grip_drag_plan_requires_only_its_own_axis_input() {
+        let rail = frame(500.0, 30.0, 248.0, 52.0);
+        let mail = Some(frame(100.0, 120.0, 1000.0, 700.0));
+        let disp = display(0.0, 0.0, 1920.0, 1080.0);
+        // No containing display: a docked rail has nothing to slide along.
+        assert!(grip_drag_plan(0, true, &rail, (540.0, 70.0), None, mail.clone()).is_none());
+        // Detection gone (no mail frame): a side rail has no span.
+        assert!(grip_drag_plan(0, false, &rail, (540.0, 70.0), Some(disp), None).is_none());
+        // Each axis ignores the OTHER input's absence.
+        assert!(grip_drag_plan(0, true, &rail, (540.0, 70.0), Some(disp), None).is_some());
+        assert!(grip_drag_plan(0, false, &rail, (540.0, 70.0), None, mail).is_some());
+    }
+
+    #[test]
+    fn nudge_stored_slide_adds_delta_on_the_matching_axis() {
+        let slid = Some(Slide {
+            horizontal: false,
+            offset: 100.0,
+        });
+        let out = nudge_stored_slide(slid, false, 12.0).expect("same axis");
+        assert_eq!((out.horizontal, out.offset), (false, 112.0));
+        // Negative delta walks back up the window.
+        let out = nudge_stored_slide(slid, false, -30.0).expect("same axis");
+        assert_eq!(out.offset, 70.0);
+        // No clamp lives here: reconcile re-clamps through slide_y/slide_x.
+        let out = nudge_stored_slide(slid, false, 5000.0).expect("same axis");
+        assert_eq!(out.offset, 5100.0);
+    }
+
+    #[test]
+    fn nudge_stored_slide_rejects_axis_mismatch_and_absence() {
+        let v = Some(Slide {
+            horizontal: false,
+            offset: 100.0,
+        });
+        let h = Some(Slide {
+            horizontal: true,
+            offset: 100.0,
+        });
+        // A docked nudge with a vertical slide stored (or vice versa):
+        // the offset belongs to another axis — the caller must reseed.
+        assert!(nudge_stored_slide(v, true, 12.0).is_none());
+        assert!(nudge_stored_slide(h, false, 12.0).is_none());
+        assert!(nudge_stored_slide(None, false, 12.0).is_none());
+        assert!(nudge_stored_slide(None, true, 12.0).is_none());
+    }
+
+    #[test]
+    fn nudge_seeded_slide_seeds_from_current_relative_position() {
+        let out = nudge_seeded_slide(true, 12.0, 500.0);
+        assert_eq!((out.horizontal, out.offset), (true, 512.0));
+        // Unknown on-screen position (relative 0.0): the delta alone.
+        let out = nudge_seeded_slide(false, -8.0, 0.0);
+        assert_eq!((out.horizontal, out.offset), (false, -8.0));
+    }
 }

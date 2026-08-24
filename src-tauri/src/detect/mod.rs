@@ -309,7 +309,7 @@ fn frame_eq(a: Option<&Frame>, b: Option<&Frame>) -> bool {
 /// Result of folding one evaluation into the detector state — drives the
 /// caller's logging/emission so the state mutation itself stays pure and
 /// unit-testable.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum ApplyOutcome {
     /// Older than the current generation: discarded without mutation.
     Stale,
@@ -439,6 +439,19 @@ pub(super) fn minimize_fold(
         MinimizeFold::Departure
     } else if !prev_detected && detected {
         MinimizeFold::Restore
+    } else {
+        MinimizeFold::None
+    }
+}
+
+/// Pure admission gate: a minimize fold may only fire when its
+/// evaluation actually landed (Updated) — a fold computed against a
+/// stale, deduped, cleared, or demoted evaluation describes a
+/// transition that never became state and must not arm or clear a
+/// motion episode.
+fn gate_minimize(outcome: ApplyOutcome, fold: MinimizeFold) -> MinimizeFold {
+    if matches!(outcome, ApplyOutcome::Updated) {
+        fold
     } else {
         MinimizeFold::None
     }
@@ -651,6 +664,47 @@ mod tests {
             MinimizeFold::None
         );
     }
+
+    // ---- gate_minimize (fold admission) ----
+
+    #[test]
+    fn gate_minimize_passes_the_fold_through_only_on_updated() {
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::Departure),
+            MinimizeFold::Departure
+        );
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::Restore),
+            MinimizeFold::Restore
+        );
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::None),
+            MinimizeFold::None
+        );
+    }
+
+    #[test]
+    fn gate_minimize_suppresses_the_fold_on_every_non_updated_outcome() {
+        // A fold computed against an evaluation that did not land
+        // describes a transition that never became state — a Stale
+        // Departure must never hide the rail (phantom transition).
+        for outcome in [
+            ApplyOutcome::Stale,
+            ApplyOutcome::NoChange,
+            ApplyOutcome::ClearedAfterFailures,
+            ApplyOutcome::DemotedTrust,
+        ] {
+            assert_eq!(
+                gate_minimize(outcome, MinimizeFold::Departure),
+                MinimizeFold::None
+            );
+            assert_eq!(
+                gate_minimize(outcome, MinimizeFold::Restore),
+                MinimizeFold::None
+            );
+        }
+    }
+
     use super::*;
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
