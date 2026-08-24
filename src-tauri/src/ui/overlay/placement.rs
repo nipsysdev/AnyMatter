@@ -684,4 +684,167 @@ mod tests {
             None
         );
     }
+
+    // ---- rail_placement (side/docked mode + slide re-derivation) ----
+
+    #[test]
+    fn rail_placement_side_anchors_from_rail_anchor() {
+        // Room on the right: side mode at the auto anchor, and no
+        // stored slide can be stale without one existing.
+        let p = rail_placement(
+            &frame(100.0, 50.0, 1200.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            None,
+            12.0,
+            0.0,
+        );
+        assert!(!p.docked);
+        assert_eq!((p.x, p.y), (1312.0, 330.0));
+        assert!(!p.slide_stale);
+    }
+
+    #[test]
+    fn rail_placement_docks_out_when_no_side_room() {
+        // Maximized window (fullscreen is the same rule): no side fits →
+        // docked under the menu bar, right-aligned via the no-tray-rect
+        // fallback.
+        let p = rail_placement(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            None,
+            12.0,
+            0.0,
+        );
+        assert!(p.docked);
+        assert_eq!((p.x, p.y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));
+        assert!(!p.slide_stale);
+    }
+
+    #[test]
+    fn rail_placement_docked_out_centers_under_the_tray_mark() {
+        let p = rail_placement(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            Some(1549.0),
+            None,
+            12.0,
+            0.0,
+        );
+        assert!(p.docked);
+        assert_eq!((p.x, p.y), (1549.0 - DOCKED_WIDTH / 2.0, DOCK_TOP_GAP));
+    }
+
+    #[test]
+    fn rail_placement_keep_side_rederives_y_through_frame_changes() {
+        // Vertical slide stored at 300: y re-derives from the CURRENT
+        // window top, clamped into the current span — through both a
+        // move and a shrink. x keeps the auto anchor column.
+        let slid = Some(Slide {
+            horizontal: false,
+            offset: 300.0,
+        });
+        let p = rail_placement(
+            &frame(100.0, 120.0, 1000.0, 869.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            slid,
+            12.0,
+            0.0,
+        );
+        assert!(!p.docked);
+        assert_eq!(p.x, 1112.0);
+        assert_eq!(p.y, 420.0);
+        // Window moved: the slide follows the new top.
+        let p = rail_placement(
+            &frame(700.0, 300.0, 1000.0, 869.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            slid,
+            12.0,
+            0.0,
+        );
+        assert_eq!(p.y, 600.0);
+        // Window resized shorter (span 120..280): re-clamped, never
+        // left floating outside.
+        let p = rail_placement(
+            &frame(100.0, 120.0, 1000.0, 400.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            slid,
+            12.0,
+            0.0,
+        );
+        assert_eq!(p.y, 280.0);
+        assert!(!p.slide_stale);
+    }
+
+    #[test]
+    fn rail_placement_keep_docked_rederives_x_from_display() {
+        let p = rail_placement(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            Some(Slide {
+                horizontal: true,
+                offset: 500.0,
+            }),
+            12.0,
+            0.0,
+        );
+        assert!(p.docked);
+        assert_eq!(p.x, 500.0);
+        assert_eq!(p.y, DOCK_TOP_GAP);
+        assert!(!p.slide_stale);
+        // Offset beyond the display's right: re-clamped inside.
+        let p = rail_placement(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            Some(Slide {
+                horizontal: true,
+                offset: 5000.0,
+            }),
+            12.0,
+            0.0,
+        );
+        assert_eq!(p.x, 1920.0 - DOCKED_WIDTH);
+    }
+
+    #[test]
+    fn rail_placement_axis_mismatch_drops_slide_and_marks_stale() {
+        // Horizontal slide against a side-mode placement (the mode
+        // flipped since the slide was stored): auto anchor, and the
+        // caller learns to drop the stored slide.
+        let p = rail_placement(
+            &frame(100.0, 50.0, 1200.0, 800.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            Some(Slide {
+                horizontal: true,
+                offset: 500.0,
+            }),
+            12.0,
+            0.0,
+        );
+        assert!(!p.docked);
+        assert_eq!((p.x, p.y), (1312.0, 330.0));
+        assert!(p.slide_stale);
+        // The mirror: vertical slide while docked out.
+        let p = rail_placement(
+            &frame(0.0, 0.0, 1920.0, 1080.0),
+            &display(0.0, 0.0, 1920.0, 1080.0),
+            None,
+            Some(Slide {
+                horizontal: false,
+                offset: 300.0,
+            }),
+            12.0,
+            0.0,
+        );
+        assert!(p.docked);
+        assert_eq!((p.x, p.y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));
+        assert!(p.slide_stale);
+    }
 }

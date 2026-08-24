@@ -23,8 +23,9 @@ use super::ax::{ax_window, is_trusted};
 use super::classify::{classify, is_gmail, ClientKind};
 use super::window_observer;
 use super::{
-    apply_evaluation, emit_now, minimize_fold, set_motion_owned, status_of, ApplyOutcome,
-    DetectPhase, DetectServer, Frame, MailKind, MinimizeFold, MotionOwner, DETECT_EVENT,
+    apply_evaluation, emit_now, gate_minimize, minimize_fold, set_motion_owned, status_of,
+    ApplyOutcome, DetectPhase, DetectServer, Frame, MailKind, MinimizeFold, MotionOwner,
+    DETECT_EVENT,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -298,11 +299,7 @@ pub(super) fn evaluate(
             &mut g, pid, &bundle_id, &app_name, kind, detected, frame, fullscreen, ax_ok,
             trust_lost, my_gen,
         );
-        let minimize = if matches!(outcome, ApplyOutcome::Updated) {
-            minimize
-        } else {
-            MinimizeFold::None
-        };
+        let minimize = gate_minimize(outcome, minimize);
         match outcome {
             ApplyOutcome::Stale => eprintln!(
                 "[anymatter:detect] discarding stale evaluation (gen {my_gen} < {})",
