@@ -187,25 +187,6 @@ pub(crate) fn slide_x(display: &DisplayBounds, offset: f64, w: f64) -> f64 {
     (display.x + offset).clamp(display.x, hi)
 }
 
-/// Pure drag target: the moving coordinate follows the cursor (minus
-/// the grab offset) clamped to the bounds; the other axis stays fixed.
-pub(crate) fn drag_target(
-    horizontal: bool,
-    cursor: (f64, f64),
-    grab_offset: f64,
-    fixed: f64,
-    lo: f64,
-    hi: f64,
-) -> (f64, f64) {
-    // Degenerate range (rail taller than the mail window): pin to lo.
-    let (lo, hi) = if lo <= hi { (lo, hi) } else { (lo, lo) };
-    if horizontal {
-        ((cursor.0 - grab_offset).clamp(lo, hi), fixed)
-    } else {
-        (fixed, (cursor.1 - grab_offset).clamp(lo, hi))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
