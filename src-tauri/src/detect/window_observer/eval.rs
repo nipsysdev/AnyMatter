@@ -1,5 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -7,7 +8,7 @@ use core_foundation::base::CFType;
 use tauri::AppHandle;
 
 use super::follow::follow;
-use super::{floor_wait, hub, Cmd, ReEval, SendElement};
+use super::{floor_wait, shared, Cmd, Hub, ReEval, SendElement};
 use crate::detect::observer;
 use crate::detect::ApplyOutcome;
 
@@ -79,8 +80,11 @@ pub(in crate::detect) fn handle_eval_outcome(
     focus_pick: bool,
     identity: (&Option<String>, &Option<String>),
 ) {
-    let attached = hub().last_attach_pid.load(Ordering::Acquire);
-    let gen_ahead = gen > hub().attached_gen.load(Ordering::Acquire);
+    let Some(hub) = shared() else {
+        return; // observer never started — inert, the watchdog covers
+    };
+    let attached = hub.last_attach_pid.load(Ordering::Acquire);
+    let gen_ahead = gen > hub.attached_gen.load(Ordering::Acquire);
     let decision = eval_decision(
         outcome,
         element.is_some(),
@@ -92,7 +96,7 @@ pub(in crate::detect) fn handle_eval_outcome(
     if matches!(decision, Decision::None) {
         return;
     }
-    let Some(cmd_tx) = hub().cmd_tx.lock().unwrap().clone() else {
+    let Some(cmd_tx) = hub.cmd_tx.lock().unwrap().clone() else {
         return; // observer never started (or is shutting down) — watchdog covers
     };
     match decision {
@@ -120,7 +124,7 @@ pub(in crate::detect) fn handle_eval_outcome(
 /// picks, minimize/destroy semantics, watchdog path) keep the 16ms
 /// start-to-start floor; Change requests (move/resize) ARM follow mode
 /// instead — the drag fast path below. Runs for the process lifetime.
-pub(super) fn eval_worker(app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
+pub(super) fn eval_worker(hub: Arc<Hub>, app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
     let mut last_start: Option<Instant> = None;
     while let Ok(req) = eval_rx.recv() {
         // Latest-wins drain: a notification storm (window drag) collapses
@@ -146,7 +150,7 @@ pub(super) fn eval_worker(app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
         // the dispatch) — benign ONLY because the verbatim gen then
         // stale-discards the request inside apply_evaluation; the gen
         // gate is the correctness backstop for this pairing, by design.
-        let (bundle_id, app_name) = hub().last_identity.lock().unwrap().clone();
+        let (bundle_id, app_name) = hub.last_identity.lock().unwrap().clone();
         if !focus_pick {
             // Move/resize: enter follow mode rather than one full eval —
             // one full pipeline run answers ONE notification, and the
@@ -154,7 +158,7 @@ pub(super) fn eval_worker(app: AppHandle, eval_rx: mpsc::Receiver<ReEval>) {
             // documents no rate; treat the number as app- and
             // version-variable), which reads as visible lag at drag
             // speed.
-            follow(&app, &eval_rx, pid, gen, bundle_id, app_name);
+            follow(&hub, &app, &eval_rx, pid, gen, bundle_id, app_name);
             last_start = None;
             continue;
         }

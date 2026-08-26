@@ -35,7 +35,7 @@ pub(super) use press::{press_step, PressAction, PressTick};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,8 +67,8 @@ const FOLLOW_POLL: Duration = Duration::from_millis(8);
 /// superseded attaches (each callback compares it against its ctx),
 /// `last_attach_pid` feeds the pid-changed input of `eval_decision`,
 /// `attached_gen` feeds its gen-ahead input (the gen-refresh trigger —
-/// see `eval_decision`), the sender slots make `start` idempotent and
-/// connect callback → worker, `last_identity` carries the attached
+/// see `eval_decision`), the sender slots connect the callback and
+/// eval steering to the workers, `last_identity` carries the attached
 /// app's bundle/name from the runloop thread (writer, at retarget) to
 /// the eval worker (reader, at dispatch) so the callback ctx stays tiny
 /// and lock-free, and `attached_window` hands the follow loop a
@@ -89,36 +89,49 @@ struct Hub {
     attached_window: Mutex<Option<SendElement>>,
 }
 
-static HUB: OnceLock<Hub> = OnceLock::new();
+impl Hub {
+    fn new() -> Self {
+        Hub {
+            current_epoch: AtomicU64::new(0),
+            last_attach_pid: AtomicI32::new(0),
+            attached_gen: AtomicU64::new(0),
+            follow_active: AtomicBool::new(false),
+            cmd_tx: Mutex::new(None),
+            eval_tx: Mutex::new(None),
+            last_identity: Mutex::new((None, None)),
+            attached_window: Mutex::new(None),
+        }
+    }
+}
 
-fn hub() -> &'static Hub {
-    HUB.get_or_init(|| Hub {
-        current_epoch: AtomicU64::new(0),
-        last_attach_pid: AtomicI32::new(0),
-        attached_gen: AtomicU64::new(0),
-        follow_active: AtomicBool::new(false),
-        cmd_tx: Mutex::new(None),
-        eval_tx: Mutex::new(None),
-        last_identity: Mutex::new((None, None)),
-        attached_window: Mutex::new(None),
-    })
+/// Composition root: the one process-global, claimed by `start` and
+/// handed as `Arc` clones to every worker the observer spawns.
+static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
+
+/// The claimed hub for the one caller that cannot be handed the Arc —
+/// the eval-steering handoff from `observer::evaluate`. None before
+/// `start`, and the caller must stay inert then (the watchdog covers).
+fn shared() -> Option<Arc<Hub>> {
+    HUB.get().cloned()
 }
 
 /// RAII for `Hub::follow_active`: arms on construction, clears on every
 /// exit path of the follow loop — including early returns — so the
 /// minimize guard never stays deferred after a crash-adjacent exit.
-struct FollowFlag;
+struct FollowFlag {
+    hub: Arc<Hub>,
+}
 
 impl FollowFlag {
-    fn arm() -> Self {
-        hub().follow_active.store(true, Ordering::Release);
-        FollowFlag
+    fn arm(hub: &Arc<Hub>) -> Self {
+        hub.follow_active.store(true, Ordering::Release);
+        FollowFlag { hub: hub.clone() }
     }
 }
 
 impl Drop for FollowFlag {
     fn drop(&mut self) {
-        hub().follow_active.store(false, Ordering::Release);
+        self.hub.follow_active.store(false, Ordering::Release);
     }
 }
 
@@ -133,6 +146,7 @@ struct Ctx {
     gen: u64,
     pid: i32,
     eval_tx: mpsc::Sender<ReEval>,
+    hub: Arc<Hub>,
 }
 
 /// Commands to the runloop thread.
@@ -235,15 +249,18 @@ unsafe impl Send for SendElement {}
 /// later calls are no-ops). Called from `observer::watch` once detection
 /// starts; both threads run for the process lifetime.
 pub(super) fn start(app: &AppHandle) {
-    let mut cmd_slot = hub().cmd_tx.lock().unwrap();
-    if cmd_slot.is_some() {
+    let hub = Arc::new(Hub::new());
+    // The OnceLock claim is the start-once gate: only the first caller
+    // proceeds to spawn.
+    if HUB.set(hub.clone()).is_err() {
         return;
     }
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (eval_tx, eval_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
     let guard_app = app.clone();
-    thread::spawn(move || attach::runloop_thread(cmd_rx, ready_tx));
+    let runloop_hub = hub.clone();
+    thread::spawn(move || attach::runloop_thread(runloop_hub, cmd_rx, ready_tx));
     // Startup handshake: wait for the runloop thread to have entered its
     // loop before wiring the senders, so a startup failure leaves the
     // observer inert (watchdog covers) instead of queueing commands
@@ -253,13 +270,16 @@ pub(super) fn start(app: &AppHandle) {
         return;
     }
     let worker_app = app.clone();
-    thread::spawn(move || eval::eval_worker(worker_app, eval_rx));
-    thread::spawn(move || guard::minimize_guard(guard_app));
+    let worker_hub = hub.clone();
+    thread::spawn(move || eval::eval_worker(worker_hub, worker_app, eval_rx));
+    let guard_hub = hub.clone();
+    thread::spawn(move || guard::minimize_guard(guard_hub, guard_app));
     let press_app = app.clone();
     let band = crate::geometry::TITLE_BAND;
-    thread::spawn(move || press::press_watch(press_app, band));
-    *hub().eval_tx.lock().unwrap() = Some(eval_tx);
-    *cmd_slot = Some(cmd_tx);
+    let press_hub = hub.clone();
+    thread::spawn(move || press::press_watch(press_hub, press_app, band));
+    *hub.eval_tx.lock().unwrap() = Some(eval_tx);
+    *hub.cmd_tx.lock().unwrap() = Some(cmd_tx);
     eprintln!("[anymatter:detect] window observer started");
 }
 
@@ -299,9 +319,11 @@ unsafe extern "C" fn ax_notification_callback(
             gen: ctx.gen,
         },
     };
-    if let Some(req) =
-        dispatch_if_current(ctx.epoch, hub().current_epoch.load(Ordering::Acquire), req)
-    {
+    if let Some(req) = dispatch_if_current(
+        ctx.epoch,
+        ctx.hub.current_epoch.load(Ordering::Acquire),
+        req,
+    ) {
         let _ = ctx.eval_tx.send(req);
     }
 }
@@ -376,5 +398,33 @@ mod tests {
     fn dispatch_if_current_passes_current_epochs() {
         let req = ReEval::FocusPick { pid: 7, gen: 3 };
         assert_eq!(dispatch_if_current(5, 5, req.clone()), Some(req));
+    }
+
+    // ---- FollowFlag RAII ----
+
+    #[test]
+    fn follow_flag_arms_and_clears_at_scope_exit() {
+        let hub = Arc::new(Hub::new());
+        {
+            let _flag = FollowFlag::arm(&hub);
+            assert!(hub.follow_active.load(Ordering::Acquire));
+        }
+        assert!(!hub.follow_active.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn follow_flag_clears_on_early_return_too() {
+        fn armed_scope(hub: &Arc<Hub>, bail: bool) {
+            let _flag = FollowFlag::arm(hub);
+            if bail {
+                return;
+            }
+            assert!(hub.follow_active.load(Ordering::Acquire));
+        }
+        let hub = Arc::new(Hub::new());
+        armed_scope(&hub, true);
+        assert!(!hub.follow_active.load(Ordering::Acquire));
+        armed_scope(&hub, false);
+        assert!(!hub.follow_active.load(Ordering::Acquire));
     }
 }
