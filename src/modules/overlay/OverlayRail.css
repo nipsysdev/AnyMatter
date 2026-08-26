@@ -1,7 +1,6 @@
-/* OverlayRail: vertical icon rail in the overlay NSPanel (story #34
-   placement, #10 interaction, #11 slice: native material). The panel
+/* OverlayRail: vertical icon rail in the overlay NSPanel. The panel
    chrome — frosted blur, adaptive light/dark tint, 12pt rounded
-   corners — is the NATIVE NSVisualEffectView applied in
+   corners — is the native NSVisualEffectView applied in
    ui/overlay.rs (same Popover material as the tray popover); this CSS
    stays fully transparent and styles only the slots. CSS cannot
    reproduce the material: backdrop-filter inside WKWebView cannot see
@@ -36,10 +35,11 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Docked-out mode (story #37): the window resizes to a wide, short
-   strip (248×52 — 5×32 + 4×12 + 2×10 + 20pt brand clearance) and the layout flips horizontal. Aspect ratio is the
-   orientation signal — no IPC needed. Slots push right so the brand
-   cluster owns the left end. */
+/* Docked-out mode: the window resizes to a wide, short strip
+   (248×52 — 5×32 + 4×12 + 2×10 + 20pt brand clearance) and the
+   layout flips horizontal. Aspect ratio is the orientation signal —
+   no IPC needed. Slots push right so the brand cluster owns the left
+   end. */
 @media (min-aspect-ratio: 1/1) {
   .rail {
     flex-direction: row;
@@ -63,7 +63,6 @@ body,
   pointer-events: none; /* only the grip inside it interacts */
 }
 
-/* Docked (horizontal): brand owns the left end, fills the height. */
 @media (min-aspect-ratio: 1/1) {
   .rail-brand {
     top: 8px;
@@ -74,11 +73,9 @@ body,
 }
 
 /* Drag grip: ONE button containing the logo above the dots (vertical)
-   / logo left of the dots (docked). The logo is the app mark recolored
-   to currentColor via a mask — same color language as the dots, and
-   hover lights both. The BOX fills the rail's cross-section (content
-   stays centered — logo, dots, and gaps unchanged); only the hit and
-   hover area grows. */
+   / logo left of the dots (docked). The BOX fills the rail's
+   cross-section (content stays centered — logo, dots, and gaps
+   unchanged); only the hit and hover area grows. */
 .rail-grip {
   pointer-events: auto; /* re-enable inside the no-pointer brand */
   appearance: none;
@@ -87,11 +84,11 @@ body,
   background: transparent;
   font: inherit;
   box-sizing: border-box;
-  width: 100%; /* vertical rail: fill horizontally */
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px; /* breathing room between the mark and the drag dots */
+  gap: 6px;
   padding: 2px 4px;
   border-radius: 6px;
   color: rgba(124, 124, 128, 0.55);
@@ -99,8 +96,6 @@ body,
   transition: background 120ms ease;
 }
 
-/* Docked (horizontal): row — logo left, dots right; fills the height
-   instead of the width. */
 @media (min-aspect-ratio: 1/1) {
   .rail-grip {
     flex-direction: row;
@@ -112,8 +107,7 @@ body,
 /* Slots styled as macOS toolbar icon buttons: quiet at rest (the
    frosted material IS the panel), subtle fill on hover, darker fill
    while pressed, accent-tinted fill when selected (aria-pressed).
-   Icons are 18px line-art SVGs colored via currentColor (#39
-   direction; final art TBD). */
+   Icons are 18px line-art SVGs colored via currentColor. */
 .rail-slot {
   width: 32px;
   height: 32px;
@@ -145,8 +139,8 @@ body,
    WebKit's UA ring can render on mouse :focus, and the webview keeps
    DOM focus after the overlay window loses key (no blur event ever
    arrives — the window never sees Focused(false)), so a clicked
-   button would keep its ring forever (2026-08-23 report). The
-   :focus-visible rule below still wins for keyboard focus. */
+   button would keep its ring forever. The :focus-visible rule below
+   still wins for keyboard focus. */
 .rail-slot:focus,
 .rail-grip:focus {
   outline: none;
@@ -179,10 +173,9 @@ body,
    class — set on mousedown, cleared by the overlay://drag-end event.
    NO :hover background and no :active styling here: the non-key panel
    never receives mouse-exited (or a DOM mouseup), so hover/active
-   states STICK after the drag — the 2026-08-23 "stays focused"
-   report. No cursor rules: WKWebView doesn't render cursor changes in
-   a non-key panel (verified — the grab cursor never showed), so the
-   grey fill alone signals the grab. */
+   states STICK after the drag. No cursor rules: WKWebView doesn't
+   render cursor changes in a non-key panel, so the grey fill alone
+   signals the grab. */
 .rail-grip.dragging,
 .rail-grip.dragging:active {
   background: rgba(124, 124, 128, 0.22);

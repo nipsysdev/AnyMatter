@@ -1,8 +1,6 @@
-//! Shared geometry constants and pure helpers — the SINGLE home of the
-//! rail/panel size contract (story #37 review: it was triplicated
-//! across overlay.rs, reply.rs, and the frontend CSS, pinned only by
-//! comments). The CSS side is enforced by a contract test below that
-//! parses OverlayRail.css and recomputes the slot centers.
+//! Shared geometry constants and pure helpers — the single home of the
+//! rail/panel size contract. The CSS side is enforced by a contract
+//! test that parses OverlayRail.css and recomputes the slot centers.
 
 /// Rail window size in logical points — must mirror the `overlay`
 /// window entry in tauri.conf.json.
@@ -33,24 +31,19 @@ pub(crate) const SLOT_Y: [f64; 4] = [
 pub(crate) const DOCKED_WIDTH: f64 = 5.0 * SLOT_SIZE + 4.0 * SLOT_GAP + 2.0 * 10.0 + 20.0;
 pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
 
-/// Gap between the mail window's edge and the rail, in points
-/// (2026-08-23 spacing pass; equals the docked rail's menu-bar
-/// clearance — DOCK_TOP_GAP − 30). Pure code constant: the
-/// overlay.margin hand-edited knob was removed by user decision —
-/// tuning is a code change now.
+/// Gap between the mail window's edge and the rail, in points (equals
+/// the docked rail's menu-bar clearance — DOCK_TOP_GAP − 30).
 pub(crate) const MARGIN: f64 = 10.0;
 
 /// Press-band height: the macOS title bar — the top strip of the mail
 /// window where a left press hides the rail. A taller value could
-/// cover Safari's tab strip if it ever proves worth it (was the
-/// overlay.titlebar knob; constant now).
+/// cover Safari's tab strip if that ever proves worth it.
 pub(crate) const TITLE_BAND: f64 = 28.0;
 
 /// Docked-out anchor offsets: below the menu bar. 40pt = the ~30pt
 /// menu-bar bottom (macOS clamps y<30 there) plus 10pt of clearance —
 /// deliberately equal to MARGIN, so the docked rail breathes the same
-/// distance from the bar as the side rail does from the window
-/// (2026-08-23 spacing pass).
+/// distance from the bar as the side rail does from the window.
 pub(crate) const DOCK_TOP_GAP: f64 = 40.0;
 /// Fallback side gap (tray icon's rect unavailable): right-aligned
 /// with breathing room from the display edge.
@@ -105,8 +98,8 @@ impl DisplayBounds {
 }
 
 /// The display with the largest intersection with `frame` — the rail
-/// never spans screens. Ties keep the LAST max (matches the smoke
-/// suite's zsh tie-break).
+/// never spans screens. Ties keep the LAST max (the smoke suite's
+/// zsh tie-break mirrors this).
 pub(crate) fn containing_display(
     frame: &detect::Frame,
     displays: &[DisplayBounds],
@@ -194,25 +187,6 @@ pub(crate) fn slide_x(display: &DisplayBounds, offset: f64, w: f64) -> f64 {
     (display.x + offset).clamp(display.x, hi)
 }
 
-/// Pure drag target: the moving coordinate follows the cursor (minus
-/// the grab offset) clamped to the bounds; the other axis stays fixed.
-pub(crate) fn drag_target(
-    horizontal: bool,
-    cursor: (f64, f64),
-    grab_offset: f64,
-    fixed: f64,
-    lo: f64,
-    hi: f64,
-) -> (f64, f64) {
-    // Degenerate range (rail taller than the mail window): pin to lo.
-    let (lo, hi) = if lo <= hi { (lo, hi) } else { (lo, lo) };
-    if horizontal {
-        ((cursor.0 - grab_offset).clamp(lo, hi), fixed)
-    } else {
-        (fixed, (cursor.1 - grab_offset).clamp(lo, hi))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,7 +211,7 @@ mod tests {
     /// vice versa) fails here instead of silently shifting every slot.
     #[test]
     fn css_layout_matches_slot_y() {
-        let css = include_str!("../../../src/modules/overlay/OverlayRail.css");
+        let css = include_str!("../../src/modules/overlay/OverlayRail.css");
         // .rail vertical: `padding: <top>px <side>px <bottom>px;`
         let pad_line = css
             .lines()

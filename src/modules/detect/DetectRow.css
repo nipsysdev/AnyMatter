@@ -1,5 +1,3 @@
-/* DetectRow: mail-client detection row (gate button / permission / chip). */
-
 .detect {
   flex: 0 0 auto;
   display: flex;

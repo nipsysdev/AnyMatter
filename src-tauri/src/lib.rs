@@ -4,6 +4,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::Manager;
 
 mod detect;
+mod geometry;
 mod mlx;
 mod ui;
 
@@ -20,10 +21,10 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// Spike action for rail icon clicks: log the slot (number only —
-/// PII rule). Clicks take window key status; the app never
-/// activates. Slot 3 opens the reply panel (story #37): a text
-/// surface must live in its own normal-level window, never the rail.
+/// Rail icon click: log the slot number only — never window/tab
+/// titles (PII). Clicks take window key status; the app never
+/// activates. Slot 3 opens the reply panel: a text surface must live
+/// in its own normal-level window, never the rail.
 #[tauri::command]
 fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
     eprintln!(
@@ -109,9 +110,20 @@ pub fn run() {
             // Reply panel state (slot toggle ↔ rail attachment sync).
             app.manage(ui::reply::ReplyState::new());
 
-            // Mail-client detection: first enable is always the
-            // explicit popover button (writes a flag file); later launches
-            // auto-start quietly if the flag exists — no prompt, no click.
+            // Mail-client detection: the explicit popover button writes a
+            // consent flag file; later launches auto-start quietly when it
+            // exists — no prompt, no click.
+            //
+            // The detector drives UI behavior only through these
+            // registered hooks (detect never imports ui); wired once
+            // here, before autostart can start the activation
+            // observer and the watcher threads.
+            detect::register_ui_hooks(
+                ui::overlay::drag_tick,
+                ui::reply::maybe_grab_click_focus,
+                ui::overlay::rail_frame,
+                ui::reply::on_app_activation,
+            );
             app.manage(detect::DetectServer::new(
                 data_dir.join("detection.enabled"),
             ));

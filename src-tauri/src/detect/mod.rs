@@ -6,7 +6,7 @@
 //! Gmail window-title heuristic, then an AX query for the frontmost window's
 //! frame. App-level activation events miss in-app changes (e.g. switching
 //! browser tabs away from Gmail), so window-level push events lead: an
-//! AXObserver attached to the detected app's window (story #29) re-runs the
+//! AXObserver attached to the detected app's window re-runs the
 //! pipeline instantly on moves/resizes/title/focus changes, with a 750ms
 //! watchdog poller as a pure safety net (minimized windows, dead pids,
 //! missed push events) — detection state is a self-updating source of
@@ -24,7 +24,7 @@
 //!   pipeline, and the watchdog/trust pollers that drive this state machine.
 //! - `window_observer`: the push-based AXObserver — per-app window
 //!   notifications (move/resize/title/minimize/focus) feeding the same
-//!   evaluation pipeline (story #29).
+//!   evaluation pipeline.
 //!
 //! This file holds the shared state (`DetectServer`/`DetectInner`), the
 //! wire types, the pure `apply_evaluation` state machine, and the Tauri
@@ -41,6 +41,26 @@ mod window_observer;
 /// shared sensor. overlay's grip-drag arming samples it.
 pub(crate) use window_observer::mouse_position;
 
+/// Hook signatures the detector polls the UI layer through (see
+/// `register_ui_hooks`): one tick of grip-drag servicing, and the
+/// rail's current on-screen rect.
+type DragTickFn = fn(&AppHandle, f64, f64, bool) -> bool;
+type RailFrameFn = fn(&AppHandle) -> Option<(f64, f64, f64, f64)>;
+
+/// One-shot wiring from the composition root (lib.rs setup, before
+/// detection starts): the UI callbacks the detector polls or fires.
+/// Detect drives UI behavior only through these hooks — never a
+/// direct ui import.
+pub(crate) fn register_ui_hooks(
+    drag_tick: DragTickFn,
+    grab_click_focus: fn(&AppHandle, f64, f64),
+    rail_frame: RailFrameFn,
+    on_app_activation: fn(&AppHandle, bool),
+) {
+    window_observer::register_ui_hooks(drag_tick, grab_click_focus, rail_frame);
+    observer::register_ui_hooks(on_app_activation);
+}
+
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;
@@ -56,8 +76,8 @@ const AX_FAIL_LIMIT: u32 = 3;
 /// Window frame in points with a top-left origin — the same coordinate space
 /// as Tauri logical coordinates, so the overlay can use it without a Y flip.
 /// Serialized to the frontend's detect store; the overlay's rail anchoring
-/// (story #34) re-reads it LIVE from the server snapshot on the main thread
-/// instead of deserializing it out of the emitted payload.
+/// re-reads it LIVE from the server snapshot on the main thread instead of
+/// deserializing it out of the emitted payload.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -107,8 +127,8 @@ pub struct DetectStatus {
     /// directly over a window the user is moving — hiding is the only
     /// UX that doesn't fight that floor.
     pub motion_active: bool,
-    /// The detected mail window is in native macOS fullscreen (story #31).
-    /// Drives the overlay's dynamic canJoinAllSpaces toggle: the overlay
+    /// The detected mail window is in native macOS fullscreen. Drives
+    /// the overlay's dynamic canJoinAllSpaces toggle: the overlay
     /// must join the fullscreen space to stay visible, but must NOT keep
     /// the all-spaces behavior on normal spaces (it would float over
     /// every desktop — the #1 complaint pattern for this technique).
@@ -164,10 +184,12 @@ struct DetectInner {
     /// DetectStatus::space_hidden). Written ONLY through
     /// `set_space_hidden` by the minimize guard thread.
     space_hidden: bool,
-    /// Monotonic activation generation. Bumped on every observer event;
-    /// evaluations carry the generation they were spawned with and stale
-    /// ones (older than the current state) are discarded — a slow AX query
-    /// for a previously-frontmost app must never overwrite newer state.
+    /// Monotonic activation generation. Bumped on every non-self
+    /// activation (self activations never write state — see
+    /// `activation_gen`); evaluations carry the generation they were
+    /// spawned with and stale ones (older than the current state) are
+    /// discarded — a slow AX query for a previously-frontmost app must
+    /// never overwrite newer state.
     gen: u64,
     /// Consecutive AX failures for `last_pid` (see AX_FAIL_LIMIT).
     fail_streak: u32,
@@ -274,10 +296,9 @@ pub(super) fn motion_owner(app: &AppHandle) -> MotionOwner {
         .unwrap_or(MotionOwner::None)
 }
 
-/// Flip the target-space-not-active flag (story #31); owned by the
-/// minimize guard (the CG-bounds poller is the only component that
-/// sees the target's space come and go). Change-only, emits under the
-/// lock.
+/// Flip the target-space-not-active flag; owned by the minimize guard
+/// (the CG-bounds poller is the only component that sees the target's
+/// space come and go). Change-only, emits under the lock.
 pub(super) fn set_space_hidden(app: &AppHandle, on: bool) {
     if let Some(s) = app.try_state::<DetectServer>() {
         let mut g = s.0.lock().unwrap();
@@ -308,7 +329,7 @@ fn frame_eq(a: Option<&Frame>, b: Option<&Frame>) -> bool {
 /// Result of folding one evaluation into the detector state — drives the
 /// caller's logging/emission so the state mutation itself stays pure and
 /// unit-testable.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum ApplyOutcome {
     /// Older than the current generation: discarded without mutation.
     Stale,
@@ -399,6 +420,60 @@ fn apply_evaluation(
 fn emit_now(app: &AppHandle) {
     if let Some(s) = app.try_state::<DetectServer>() {
         let _ = app.emit(DETECT_EVENT, s.snapshot());
+    }
+}
+
+/// The minimize transition implied by one evaluation fold, for the
+/// detector to arm/clear its motion episode from (the guard poller is
+/// only a backstop — the evaluation sees the minimized flag directly).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MinimizeFold {
+    /// The mail window we were watching just minimized: hide.
+    Departure,
+    /// The same mail app's window came back (un-minimize, reopen): show.
+    Restore,
+    /// Not a minimize transition (app switch, AX failure, non-mail
+    /// frontmost, or no state change in either direction).
+    None,
+}
+
+/// Pure decision: does this evaluation result constitute a minimize
+/// departure or restore for the mail window the detector was watching?
+/// A departure requires the SAME pid's window, previously detected, now
+/// reporting minimized — a mail app activated with an already-minimized
+/// window while ANOTHER app was detected must not read as a minimize.
+/// A restore requires the same pid re-detected after being undetected.
+pub(super) fn minimize_fold(
+    prev_pid: Option<i32>,
+    prev_detected: bool,
+    pid: i32,
+    kind: Option<&MailKind>,
+    ax_ok: bool,
+    minimized: bool,
+    detected: bool,
+) -> MinimizeFold {
+    if !ax_ok || kind.is_none() || prev_pid != Some(pid) {
+        return MinimizeFold::None;
+    }
+    if prev_detected && minimized {
+        MinimizeFold::Departure
+    } else if !prev_detected && detected {
+        MinimizeFold::Restore
+    } else {
+        MinimizeFold::None
+    }
+}
+
+/// Pure admission gate: a minimize fold may only fire when its
+/// evaluation actually landed (Updated) — a fold computed against a
+/// stale, deduped, cleared, or demoted evaluation describes a
+/// transition that never became state and must not arm or clear a
+/// motion episode.
+fn gate_minimize(outcome: ApplyOutcome, fold: MinimizeFold) -> MinimizeFold {
+    if matches!(outcome, ApplyOutcome::Updated) {
+        fold
+    } else {
+        MinimizeFold::None
     }
 }
 
@@ -504,8 +579,8 @@ mod tests {
 
     #[test]
     fn motion_clear_requires_ownership() {
-        // THE BUG THIS PREVENTS (live 2026-08-21): the minimize guard's
-        // rest-clear wiping a press watcher's arm 8ms in.
+        // Ownership prevents the minimize guard's rest-clear from
+        // wiping a press watcher's freshly-armed motion.
         assert_eq!(
             motion_transition(true, MotionOwner::Press, false, MotionOwner::Guard, false),
             None
@@ -529,6 +604,127 @@ mod tests {
             None
         );
     }
+
+    // ---- minimize_fold (eval-driven minimize transitions) ----
+
+    #[test]
+    fn minimize_fold_detects_departure_and_restore_for_the_same_pid() {
+        // Watching a detected mail window that now reports minimized.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                true,
+                false
+            ),
+            MinimizeFold::Departure
+        );
+        // The same pid's window came back (un-minimize / reopen).
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                false,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                false,
+                true
+            ),
+            MinimizeFold::Restore
+        );
+    }
+
+    #[test]
+    fn minimize_fold_ignores_cross_app_ax_failure_and_non_mail_folds() {
+        // A mail app activated with an already-minimized window while a
+        // DIFFERENT app was detected: not our minimize.
+        assert_eq!(
+            minimize_fold(
+                Some(9),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                true,
+                false
+            ),
+            MinimizeFold::None
+        );
+        // AX failed or the frontmost is not a mail client.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                false,
+                true,
+                false
+            ),
+            MinimizeFold::None
+        );
+        assert_eq!(
+            minimize_fold(Some(7), true, 7, None, true, true, false),
+            MinimizeFold::None
+        );
+        // Same pid, detected before and after: an ordinary frame fold.
+        assert_eq!(
+            minimize_fold(
+                Some(7),
+                true,
+                7,
+                Some(&MailKind::AppleMail),
+                true,
+                false,
+                true
+            ),
+            MinimizeFold::None
+        );
+    }
+
+    // ---- gate_minimize (fold admission) ----
+
+    #[test]
+    fn gate_minimize_passes_the_fold_through_only_on_updated() {
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::Departure),
+            MinimizeFold::Departure
+        );
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::Restore),
+            MinimizeFold::Restore
+        );
+        assert_eq!(
+            gate_minimize(ApplyOutcome::Updated, MinimizeFold::None),
+            MinimizeFold::None
+        );
+    }
+
+    #[test]
+    fn gate_minimize_suppresses_the_fold_on_every_non_updated_outcome() {
+        // A fold computed against an evaluation that did not land
+        // describes a transition that never became state — a Stale
+        // Departure must never hide the rail (phantom transition).
+        for outcome in [
+            ApplyOutcome::Stale,
+            ApplyOutcome::NoChange,
+            ApplyOutcome::ClearedAfterFailures,
+            ApplyOutcome::DemotedTrust,
+        ] {
+            assert_eq!(
+                gate_minimize(outcome, MinimizeFold::Departure),
+                MinimizeFold::None
+            );
+            assert_eq!(
+                gate_minimize(outcome, MinimizeFold::Restore),
+                MinimizeFold::None
+            );
+        }
+    }
+
     use super::*;
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
@@ -790,7 +986,7 @@ mod tests {
         assert_eq!(g.gen, 0);
     }
 
-    // ---- apply_evaluation: fullscreen (story #31) ----
+    // ---- apply_evaluation: fullscreen ----
 
     #[test]
     fn apply_fullscreen_flip_with_identical_frame_is_updated() {

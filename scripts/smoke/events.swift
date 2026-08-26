@@ -1,6 +1,6 @@
 // Synthesized mouse events + display geometry for the overlay smoke
-// suite (story #40). All coordinates are global display points with a
-// TOP-LEFT origin — the same space as AX frames and AppleScript
+// suite. All coordinates are global display points with a TOP-LEFT
+// origin — the same space as AX frames and AppleScript
 // `click at`.
 //
 // Modes:

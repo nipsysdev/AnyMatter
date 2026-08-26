@@ -12,8 +12,8 @@ export default defineConfig(() => ({
   plugins: [react()],
 
   // Three entries: the tray popover (index.html), the Mail overlay
-  // (overlay.html), and the reply panel (reply.html — story #37's
-  // normal-level text surface). Tauri windows point at these by URL.
+  // (overlay.html), and the reply panel (reply.html — the normal-level
+  // text surface). Tauri windows point at these by URL.
   build: {
     rollupOptions: {
       input: {
