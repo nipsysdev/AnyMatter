@@ -1,23 +1,26 @@
 #!/bin/zsh
-# Overlay smoke suite v2 (story #40): dev-machine regression checks for
-# the rail behaviors manually verified during #10. Substrate: Apple
-# Mail — native client, bundle-id detection (no title heuristic), real
-# chrome in the title band. Probes are the app's why-tagged stderr
-# transition log + System Events AX geometry ONLY — never window/tab
-# titles (PII). No GUI E2E framework; runs local-only (the
-# app-under-test cannot get TCC grants on CI).
+# Overlay smoke suite: dev-machine regression checks for the rail
+# behaviors. Substrate: Apple Mail — native client, bundle-id
+# detection (no title heuristic), real chrome in the title band.
+# Probes are the app's why-tagged stderr transition log + System
+# Events AX geometry ONLY — never window/tab titles (PII). No GUI E2E
+# framework; runs local-only (the app-under-test cannot get TCC
+# grants on CI).
 #
-# Scenarios (v2): S1 anchoring (right anchor / left-flip / maximized →
+# Scenarios: S1 anchoring (right anchor / left-flip / maximized →
 #   hidden / re-anchor), S2 rail click non-activation, S4 press-time
 #   hide/release, S5 fast-click strand, S6 release-gated re-show
-#   (held-button programmatic drag), S7 minimize onset/restore, S8
-#   fullscreen toggle + all_spaces membership.
+#   (held-button programmatic drag), S7 minimize onset/restore,
+#   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
+#   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
+#   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
+#   click-focus steal, S12 popover self-activation gen hygiene.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
-#   field's AXValue reads hang while focused and auto-clear on blur
-#   (verified 2026-08-23). No stable readable native text target
-#   exists; the original address-bar recipe was Safari-specific.
+#   field's AXValue reads hang while focused and auto-clear on blur.
+#   No stable readable native text target exists — the address-bar
+#   typing recipe only applies to a browser substrate.
 #
 # Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, flags off, no
@@ -59,7 +62,7 @@ start_stack
 # observer to be live, THEN cycle Mail's activation (switch away and
 # back). The return activation re-evaluates a freshly keyed window —
 # an initial-eval-only path reads frame=- on windows restored from a
-# minimized start (verified live).
+# minimized start.
 log_mark
 wait_for_log 'observer registered' 5 'detect observer registration' \
     || skip "app did not register its detect observer within 5s"
@@ -92,7 +95,7 @@ FW_B=$(( FW > 700 ? 700 : FW ))
 # Docked-out anchor (maximized/fullscreen → no side room anywhere):
 # the rail centers UNDER THE TRAY ICON (mirrors overlay.rs
 # docked_anchor: TrayIcon rect → center, clamp; fallback right-aligned
-# with a 12pt side gap). Top gap 30 = the taller-menu-bar clamp.
+# with a 12pt side gap).
 TRAY_CX="$(tray_center_x)"
 if [[ "$TRAY_CX" == <-> ]]; then
     DX=$(( TRAY_CX - 124 ))
@@ -101,8 +104,8 @@ if [[ "$TRAY_CX" == <-> ]]; then
 else
     DX=$(( MDX + MDW - 248 - 12 ))
 fi
-# (DOCKED 248×52, side gap 8→12 fallback, top gap 40 = menu-bar bottom
-# + the same 10pt clearance as the mail↔rail margin).
+# (DOCKED 248×52; fallback side gap 12; top gap 40 = menu-bar bottom +
+# the same 10pt clearance as the mail↔rail margin).
 DOCKED="$DX,$(( MDY + 40 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
@@ -209,10 +212,9 @@ DY=$(( F6[2] + 40 ))         # below the press band, still inside the
 log_mark
 events --down "$DX" "$DY"
 sleep 0.3
-# Synthetic CGEvent drags do not move app windows (verified for Safari;
-# Mail is the same class), so the drag is composed synthetically: real
-# button-down + programmatic stepwise moves (the verified recipe that
-# arms follow).
+# Synthetic CGEvent drags do not move app windows (Safari behaves the
+# same way), so the drag is composed synthetically: real button-down +
+# programmatic stepwise moves (the recipe that arms follow).
 M0=("${(@s:,:)$(mail_frame)}")
 for i in 1 2 3 4 5 6 7 8; do
     set_mail_position $(( M0[1] + 30 * i )) "$M0[2]"
@@ -244,8 +246,8 @@ log_mark
 activate_mail
 sleep 0.6
 ax -e 'tell application "System Events" to keystroke "m" using {command down}'
-wait_for_log 'motion -> true (minimize departure)' 5 'minimize onset' \
-    || fail "S7: no minimize departure transition (guard missed genie onset?)"
+wait_for_log 'motion -> true (minimize departure (eval fold))' 5 'minimize onset' \
+    || fail "S7: no eval-fold minimize onset transition"
 assert_hidden_within 3
 sleep 1.2   # genie settles; detection drops (minimized = not detected)
 dock_click_mail
@@ -254,6 +256,27 @@ wait_for_log 'shown (mail frontmost, rail anchored)' 5 'restore show' \
 assert_visible_within 5
 assert_eq "$(mail_window_count)" "$MAIL_WINS_BASELINE" \
     "S7 window count stable"
+heartbeat
+
+# ---- S7b: app-hide onset via the guard backstop -----------------------------
+
+# cmd-H hides the whole app: the next app activates and its evaluation
+# folds detection away, so the rail hides through the ordinary
+# detection gate (the guard's CG-absence backstop is NOT what fires
+# here — it only becomes eligible while detection holds, which no
+# deterministic UI hide preserves; its wiring is unit-pinned instead).
+step "S7b: app hide drops detection; reactivation re-shows"
+log_mark
+activate_mail
+sleep 0.5
+ax -e 'tell application "System Events" to keystroke "h" using {command down}'
+assert_hidden_within 5
+sleep 1.0   # stay hidden: no spurious re-show while the app is away
+overlay_is_hidden || fail "S7b: overlay re-showed while app hidden"
+activate_mail
+wait_for_log 'shown (mail frontmost, rail anchored)' 5 'reactivation show' \
+    || fail "S7b: rail did not re-show after reactivation"
+assert_visible_within 5
 heartbeat
 
 # ---- S8: fullscreen toggle + all_spaces membership -------------------------
@@ -389,6 +412,36 @@ for _attempt in 1 2 3; do
     if wait_until 2 panel_is_closed; then S11_CLOSED=1; break; fi
 done
 (( S11_CLOSED )) || fail "S11: panel did not close"
+settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
+heartbeat
+
+# ---- S12: popover self-activation keeps push evals gen-current ---------------
+
+# Opening the popover activates the app itself. A self-activation's
+# evaluation writes no state, so it must not advance the detect
+# generation — if it did, every push evaluation of the still-attached
+# mail app would be stale-discarded, and the flip below (move+narrow,
+# the exact composition that once tripped it) would read as a false
+# minimize departure off the stale stored frame.
+step "S12: popover interaction does not poison the detect generation"
+activate_mail
+sleep 0.8
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the popover click"
+events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
+sleep 1.0   # popover opens; the app activates itself
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+sleep 1.0   # toggle closes; macOS re-activates the app underneath
+activate_mail
+sleep 0.5
+log_mark
+set_mail_frame "$BX" "$AY" "$FW_B" "$FH"
+wait_for_log 'motion -> true (follow arm)' 5 'follow arm after popover' \
+    || fail "S12: no follow arm after popover interaction (push evals dead?)"
+if print -r -- "$(log_new)" | grep -qF 'minimize departure'; then
+    fail "S12: false minimize departure after popover interaction (gen poisoned?)"
+fi
+assert_visible_within 5
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
 heartbeat
 

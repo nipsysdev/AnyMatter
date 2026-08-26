@@ -4,8 +4,8 @@ import PopoverPanel from "../modules/popover/PopoverPanel";
 import { initMlx } from "../modules/mlx/store";
 import { initDetect } from "../modules/detect/store";
 
-// Subscriptions live for the app lifetime: initialize before rendering so
-// StrictMode's double render can no longer double-subscribe.
+// Subscriptions live for the app lifetime: initialize before rendering
+// so StrictMode's double render cannot double-subscribe.
 initMlx();
 initDetect();
 

@@ -23,7 +23,7 @@ describe("StatusHeader event flow", () => {
     // binds the listener to whichever mock event system is live right now.
     mockCommands((cmd) => (cmd === COMMANDS.mlxStatus ? startingStatus : null));
     initMlx();
-    initMlx(); // second call is a no-op
+    initMlx();
 
     const { container } = render(<StatusHeader />);
     await act(async () => {}); // let listen + the one-shot invoke settle

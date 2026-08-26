@@ -145,8 +145,8 @@ mod tests {
 
     #[test]
     fn probe_healthy_rejects_status_healthy() {
-        // Post-cleanup SwiftLM contract: only "ok" counts; "healthy" was the
-        // old mlx_vlm status and must no longer pass.
+        // Only status "ok" counts as healthy; any other status string
+        // (e.g. "healthy") must not pass.
         let port = spawn_fake_server(HEALTH_STATUS_HEALTHY);
         let base = format!("http://127.0.0.1:{port}");
         assert!(!probe_healthy(&base, TEST_MODEL));

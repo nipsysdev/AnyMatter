@@ -110,9 +110,9 @@ mod tests {
 
     #[test]
     fn sse_data_without_space_is_skipped() {
-        // Strict "data: " prefix (single space): "data:{...}" without the space
-        // is skipped. WHATWG SSE also allows the no-space form; tolerance is
-        // deferred, this pins the current behavior.
+        // Strict "data: " prefix (single space): "data:{...}" without the
+        // space is skipped. WHATWG SSE also allows the no-space form;
+        // this test pins the strict behavior.
         let mut full = String::new();
         let step = feed_sse_line("data:{\"no-space-prefix\":true}", &mut full);
         assert_eq!(step, Ok(SseStep::Continue));

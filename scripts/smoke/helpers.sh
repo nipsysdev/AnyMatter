@@ -1,5 +1,5 @@
-# Shared probes, assertions, and lifecycle for the overlay smoke suite
-# (story #40). Sourced by smoke.sh (zsh only).
+# Shared probes, assertions, and lifecycle for the overlay smoke suite.
+# Sourced by smoke.sh (zsh only).
 #
 # Substrate: Apple Mail — a native client, so detection is bundle-id
 # based (no title heuristic) and the title band is real chrome. The
@@ -41,7 +41,7 @@ step() { print -u2 -- ""; print -u2 -- "smoke: ===== $*" }
 
 dump_tail() {
     # The app log is why-tagged and PII-free by convention; the tail is
-    # the failure evidence (story #40: fail → dump why-tag tail).
+    # the failure evidence.
     if [[ -r "$APP_LOG" ]]; then
         note "--- app.log tail ---"
         tail -n 40 "$APP_LOG" >&2
@@ -56,10 +56,9 @@ fail() {
 }
 skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
-# Geometry constants — mirror ui/geometry.rs (the hand-edited knob
-# files were removed 2026-08-23; pure code constants now). Keep in
-# sync with geometry.rs (the cargo CSS contract test pins the Rust
-# side; these are the smoke-side copies).
+# Geometry constants — mirror ui/geometry.rs. Keep in sync with
+# geometry.rs (the cargo CSS contract test pins the Rust side; these
+# are the smoke-side copies).
 MARGIN=10
 TITLE_BAND=28
 
@@ -163,8 +162,8 @@ set_mail_minimized() { # true|false
 activate_mail() {
     # Real NSWorkspace activation (emits did-activate, which the app's
     # detector needs) via AppleEvents — Mail automation is granted to
-    # the dev shell (verified story #8). SE `set frontmost` is NOT
-    # enough: it flips the property without an activation event.
+    # the dev shell. SE `set frontmost` is NOT enough: it flips the
+    # property without an activation event.
     osascript -e 'tell application "Mail" to activate' 2>/dev/null
 }
 
@@ -215,10 +214,10 @@ bump_mail_activation() {
     # Clicking Mail's Dock tile AFTER the app's observer registers is
     # the canonical user gesture: it un-minimizes, activates, AND keys
     # the window in one action, so the did-activate re-evaluation picks
-    # a healthy window in every starting state (verified live). The
-    # AppleScript alternatives fail: reopen/AXMinimized writes restore
-    # into an unkeyed limbo the app's focused/main pick reads as
-    # frame=- forever; a Finder/Mail activation cycle is unreliable.
+    # a healthy window in every starting state. The AppleScript
+    # alternatives fail: reopen/AXMinimized writes restore into an
+    # unkeyed limbo the app's focused/main pick reads as frame=-
+    # forever; a Finder/Mail activation cycle is unreliable.
     dock_click_mail
     sleep 1.0
     note "post-dock-click: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)]"
@@ -228,12 +227,12 @@ mail_is_unminimized() { ! mail_is_minimized }
 mail_is_not_fullscreen() { ! mail_is_fullscreen }
 
 reminimize_mail() {
-    # Best-effort (documented limitation): ⌘M is the right gesture —
-    # Mail windows expose no reliable AXMinimize action (-1728), and a
-    # bare attribute write can report minimized without docking the
-    # window — but even app-dead it is unreliable from the teardown
-    # trap context (works manually, fails in-suite). Failure leaves
-    # Mail un-minimized with its frame restored: benign.
+    # Best-effort: ⌘M is the right gesture — Mail windows expose no
+    # reliable AXMinimize action (-1728), and a bare attribute write
+    # can report minimized without docking the window — but even
+    # app-dead it is unreliable from the teardown trap context.
+    # Failure leaves Mail un-minimized with its frame restored:
+    # benign.
     local -i tries=0
     while (( tries++ < 3 )); do
         activate_mail
@@ -310,10 +309,10 @@ end tell'
 # ---- press-point safety (S4/S5) ------------------------------------------
 
 # Toolbar elements span the title band's full height from the window's
-# top pixel — a blind band click can land on live Mail UI (seen live
-# 2026-08-22: a click at the toolbar center opened a message window,
-# detection re-targeted to it, and S5 wedged). Press X must come from a
-# verified gap between toolbar elements; geometry only, never titles.
+# top pixel — a blind band click can land on live Mail UI (a click at
+# the toolbar center can open a message window, detection re-targets
+# to it, and S5 wedges). Press X must come from a verified gap between
+# toolbar elements; geometry only, never titles.
 
 mail_toolbar_rects() {
     # One "x,y,w,h" line per toolbar element of Mail window 1.
@@ -374,45 +373,6 @@ pick_press_x() { # fx fy fw -> inert x inside the title band, or empty
         (( $(toolbar_hits "$cx" $(( fy + TITLE_BAND / 2 ))) == 0 )) && { print -r -- "$cx"; return; }
     done
     return 1
-}
-
-# ---- events.swift bridge ------------------------------------------------
-
-events() { swift "$SMOKE_DIR/events.swift" "$@" }
-
-dock_click_mail() {
-    # The canonical Mail activation/restore gesture (see bump_mail_activation).
-    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
-}
-
-set_mail_position() { # x y
-    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
-}
-
-# ---- events.swift bridge ------------------------------------------------
-
-events() { swift "$SMOKE_DIR/events.swift" "$@" }
-
-dock_click_mail() {
-    # The canonical Mail activation/restore gesture (see bump_mail_activation).
-    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
-}
-
-set_mail_position() { # x y
-    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
-}
-
-# ---- events.swift bridge ------------------------------------------------
-
-events() { swift "$SMOKE_DIR/events.swift" "$@" }
-
-dock_click_mail() {
-    # The canonical Mail activation/restore gesture (see bump_mail_activation).
-    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
-}
-
-set_mail_position() { # x y
-    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
 }
 
 # ---- events.swift bridge ------------------------------------------------
@@ -624,7 +584,7 @@ teardown() {
     # Kill the stack BEFORE restoring Mail: a live window observer
     # poisons Mail's AX state (the minimized attribute goes
     # missing-value and ⌘M lands in an unverifiable limbo) — every
-    # restore gesture is reliable only app-dead (verified live).
+    # restore gesture is reliable only app-dead.
     [[ -n "$APP_PID" ]] && kill "$APP_PID" 2>/dev/null
     pkill -x anymatter 2>/dev/null
     [[ -n "$VITE_PID" ]] && kill "$VITE_PID" 2>/dev/null

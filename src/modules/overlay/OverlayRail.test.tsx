@@ -5,12 +5,12 @@ import { emit } from "@tauri-apps/api/event";
 import OverlayRail from "./OverlayRail";
 import { mockCommands } from "../../testing/mock-commands";
 
-// Stories #10/#37: slots are TOOL TOGGLES with icon glyphs; the reply
-// slot's pressed state mirrors the PANEL (Rust-owned — driven by the
-// reply://state event, not local clicks). Tests run under mockIPC
-// (shared helper). Order matters: cleanup() unmounts while mocks are
-// live, THEN clearMocks() tears them down — reversed, an in-flight
-// unlisten crashes (see the tauri-vitest mocking skill).
+// Slots are TOOL TOGGLES with icon glyphs; the reply slot's pressed
+// state mirrors the PANEL (Rust-owned — driven by the reply://state
+// event, not local clicks). Tests run under mockIPC (shared helper).
+// Order matters: cleanup() unmounts while mocks are live, THEN
+// clearMocks() tears them down — reversed, an in-flight unlisten
+// crashes.
 afterEach(() => {
   cleanup();
   clearMocks();
@@ -137,7 +137,7 @@ describe("OverlayRail", () => {
   it("grip shows the grabbing look only while a drag is live", async () => {
     // Mousedown arms the drag (class + command); the webview never
     // sees the mouseup (non-key panel), so Rust's overlay://drag-end
-    // is what clears it — the sticky-hover bug's fix (2026-08-23).
+    // is what clears it.
     const { calls } = setup();
     render(<OverlayRail />);
     const grip = screen.getByRole("button", { name: "Move AnyMatter" });
@@ -189,7 +189,6 @@ describe("OverlayRail", () => {
     expect(calls).toContain("rail_grip_drag");
     fireEvent.keyDown(grip, { key: "ArrowDown" });
     expect(calls).toContain("rail_grip_nudge");
-    // Non-movement keys do nothing.
     calls.length = 0;
     fireEvent.keyDown(grip, { key: "Escape" });
     expect(calls).toHaveLength(0);
