@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use accessibility_sys::{
@@ -14,7 +15,7 @@ use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop, CFRunLoopSource};
 use core_foundation::string::CFString;
 
-use super::{ax_notification_callback, hub, Cmd, Ctx, SendElement};
+use super::{ax_notification_callback, Cmd, Ctx, Hub, SendElement};
 
 // ---- runloop thread ----
 
@@ -36,7 +37,7 @@ struct AttachState {
     app_element: Option<CFType>,
 }
 
-pub(super) fn runloop_thread(cmd_rx: mpsc::Receiver<Cmd>, ready: mpsc::Sender<()>) {
+pub(super) fn runloop_thread(hub: Arc<Hub>, cmd_rx: mpsc::Receiver<Cmd>, ready: mpsc::Sender<()>) {
     let rl = CFRunLoop::get_current();
     let mut st = AttachState {
         observer: None,
@@ -64,8 +65,8 @@ pub(super) fn runloop_thread(cmd_rx: mpsc::Receiver<Cmd>, ready: mpsc::Sender<()
                     window,
                     bundle_id,
                     app_name,
-                } => retarget(&rl, &mut st, pid, gen, window, bundle_id, app_name),
-                Cmd::Clear => clear(&rl, &mut st),
+                } => retarget(&hub, &rl, &mut st, pid, gen, window, bundle_id, app_name),
+                Cmd::Clear => clear(&hub, &rl, &mut st),
             }
         }
         let _ = CFRunLoop::run_in_mode(
@@ -93,16 +94,20 @@ fn detach(rl: &CFRunLoop, st: &mut AttachState) {
 /// Zero the hub's attach bookkeeping (pid, gen, follow window): the
 /// shared tail of `clear` and of `retarget`'s failure paths, both of
 /// which must leave the no-attach state behind them.
-fn reset_attach_slots() {
-    hub().last_attach_pid.store(0, Ordering::Release);
-    hub().attached_gen.store(0, Ordering::Release);
-    *hub().attached_window.lock().unwrap() = None;
+fn reset_attach_slots(hub: &Hub) {
+    hub.last_attach_pid.store(0, Ordering::Release);
+    hub.attached_gen.store(0, Ordering::Release);
+    *hub.attached_window.lock().unwrap() = None;
 }
 
 /// Invalidate the old attach and build a fresh one for `pid` around the
 /// owned `window` element. Change-only logging: exactly one line per
 /// successful retarget (pid only — titles are PII).
+// One flat parameter per input keeps the Retarget arm greppable (same
+// rationale as apply_evaluation).
+#[allow(clippy::too_many_arguments)]
 fn retarget(
+    hub: &Arc<Hub>,
     rl: &CFRunLoop,
     st: &mut AttachState,
     pid: i32,
@@ -111,12 +116,12 @@ fn retarget(
     bundle_id: Option<String>,
     app_name: Option<String>,
 ) {
-    let Some(eval_tx) = hub().eval_tx.lock().unwrap().clone() else {
+    let Some(eval_tx) = hub.eval_tx.lock().unwrap().clone() else {
         return; // worker gone (shutdown) — nothing to attach for
     };
     // Invalidate old callbacks FIRST: anything already in flight from the
     // superseded attach fails the epoch check and no-ops.
-    let epoch = hub().current_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+    let epoch = hub.current_epoch.fetch_add(1, Ordering::AcqRel) + 1;
     detach(rl, st);
     // Per-attach refcon, leaked for the process lifetime (see Ctx).
     let ctx: &Ctx = Box::leak(Box::new(Ctx {
@@ -124,6 +129,7 @@ fn retarget(
         gen,
         pid,
         eval_tx,
+        hub: hub.clone(),
     }));
     let refcon: *mut c_void = ctx as *const Ctx as *mut c_void;
 
@@ -134,7 +140,7 @@ fn retarget(
         // Leave the no-observer state: the watchdog still covers the app,
         // and the next focus pick or app switch retries the attach.
         eprintln!("[anymatter:detect] window observer create failed (pid {pid}, ax error {err})");
-        reset_attach_slots();
+        reset_attach_slots(hub);
         return;
     }
     // +1 from Create → RAII owns the observer from here.
@@ -164,7 +170,7 @@ fn retarget(
     let app_raw = unsafe { AXUIElementCreateApplication(pid) };
     if app_raw.is_null() {
         eprintln!("[anymatter:detect] window observer: app element create failed (pid {pid})");
-        reset_attach_slots();
+        reset_attach_slots(hub);
         return;
     }
     let app_wrap = unsafe { CFType::wrap_under_create_rule(app_raw as CFTypeRef) };
@@ -193,17 +199,35 @@ fn retarget(
     st.source = Some(source);
     st.window = Some(window.clone());
     st.app_element = Some(app_wrap);
-    hub().last_attach_pid.store(pid, Ordering::Release);
-    hub().attached_gen.store(gen, Ordering::Release);
-    *hub().attached_window.lock().unwrap() = Some(window);
-    *hub().last_identity.lock().unwrap() = (bundle_id, app_name);
+    hub.last_attach_pid.store(pid, Ordering::Release);
+    hub.attached_gen.store(gen, Ordering::Release);
+    *hub.attached_window.lock().unwrap() = Some(window);
+    *hub.last_identity.lock().unwrap() = (bundle_id, app_name);
     eprintln!("[anymatter:detect] window observer attached (pid {pid})");
 }
 
 /// Drop the attach entirely (target gone / non-candidate frontmost).
-fn clear(rl: &CFRunLoop, st: &mut AttachState) {
+fn clear(hub: &Hub, rl: &CFRunLoop, st: &mut AttachState) {
     // Invalidate in-flight callbacks from the dying attach.
-    let _ = hub().current_epoch.fetch_add(1, Ordering::AcqRel);
+    let _ = hub.current_epoch.fetch_add(1, Ordering::AcqRel);
     detach(rl, st);
-    reset_attach_slots();
+    reset_attach_slots(hub);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_attach_slots_zeroes_pid_gen_and_window() {
+        let hub = Arc::new(Hub::new());
+        hub.last_attach_pid.store(4242, Ordering::Release);
+        hub.attached_gen.store(7, Ordering::Release);
+        // Any retained CF object stands in for an attached element.
+        *hub.attached_window.lock().unwrap() = Some(SendElement(CFString::new("x").as_CFType()));
+        reset_attach_slots(&hub);
+        assert_eq!(hub.last_attach_pid.load(Ordering::Acquire), 0);
+        assert_eq!(hub.attached_gen.load(Ordering::Acquire), 0);
+        assert!(hub.attached_window.lock().unwrap().is_none());
+    }
 }

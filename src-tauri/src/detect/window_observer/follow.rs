@@ -1,4 +1,5 @@
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use core_foundation::base::TCFType;
 use tauri::AppHandle;
 
 use super::input::left_mouse_down;
-use super::{hub, FollowFlag, ReEval, FOLLOW_POLL};
+use super::{FollowFlag, Hub, ReEval, FOLLOW_POLL};
 use crate::detect::ax;
 use crate::detect::observer::{self, FrameOutcome};
 use crate::detect::{set_motion_owned, MotionOwner};
@@ -40,6 +41,7 @@ fn follow_exit(app: &AppHandle, full_eval: &dyn Fn(&AppHandle), force: bool, why
 /// a query error exits to a full evaluation. Polling runs only while
 /// armed — zero idle cost.
 pub(super) fn follow(
+    hub: &Arc<Hub>,
     app: &AppHandle,
     eval_rx: &mpsc::Receiver<ReEval>,
     pid: i32,
@@ -47,7 +49,7 @@ pub(super) fn follow(
     bundle_id: Option<String>,
     app_name: Option<String>,
 ) {
-    let Some(element) = hub().attached_window.lock().unwrap().clone() else {
+    let Some(element) = hub.attached_window.lock().unwrap().clone() else {
         // No usable attach (e.g. the AXWindows[0] borrowed path): one
         // full evaluation is the best a notification can buy.
         observer::evaluate(app.clone(), pid, bundle_id, app_name, gen, false);
@@ -65,7 +67,7 @@ pub(super) fn follow(
         )
     };
     // RAII: defers the minimize guard for the whole episode.
-    let _flag = FollowFlag::arm();
+    let _flag = FollowFlag::arm(hub);
     let mut armed = false;
     let mut stable: u32 = 0;
     // Episode cap: a stream that never settles, or a button that

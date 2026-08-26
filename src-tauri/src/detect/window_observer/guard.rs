@@ -1,11 +1,12 @@
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::thread;
 
 use accessibility_sys::AXUIElementRef;
 use core_foundation::base::TCFType;
 use tauri::{AppHandle, Manager};
 
-use super::{hub, FOLLOW_POLL};
+use super::{Hub, FOLLOW_POLL};
 use crate::detect::ax;
 use crate::detect::{set_motion_owned, set_space_hidden, DetectServer, Frame, MotionOwner};
 
@@ -74,11 +75,11 @@ fn depart_step(stored_depart: bool, fresh_depart: Option<bool>, confirm: u32) ->
 /// state pays nothing. None when there is no attach for `pid` or the
 /// read fails — the guard then falls back to the stored comparison
 /// alone (an unavailable read is neither a refute nor a confirm).
-fn fresh_departure(pid: i32, cg: (f64, f64, f64, f64)) -> Option<bool> {
-    if hub().last_attach_pid.load(Ordering::Acquire) != pid {
+fn fresh_departure(hub: &Hub, pid: i32, cg: (f64, f64, f64, f64)) -> Option<bool> {
+    if hub.last_attach_pid.load(Ordering::Acquire) != pid {
         return None;
     }
-    let element = hub().attached_window.lock().unwrap().clone()?;
+    let element = hub.attached_window.lock().unwrap().clone()?;
     let raw = element.0.as_CFTypeRef() as AXUIElementRef;
     unsafe { ax::ax_frame_of_element(raw) }
         .ok()
@@ -167,12 +168,12 @@ fn guard_inputs(app: &AppHandle) -> Option<GuardInputs> {
 /// the notification-loss fault classes that justified the press/follow
 /// caps don't apply to poll-driven episodes. Also owns the space-hidden
 /// flag (see `space_step`).
-pub(super) fn minimize_guard(app: AppHandle) {
+pub(super) fn minimize_guard(hub: Arc<Hub>, app: AppHandle) {
     let mut confirm: u32 = 0;
     let mut space_confirm: u32 = 0;
     loop {
         thread::sleep(FOLLOW_POLL);
-        if hub().follow_active.load(Ordering::Acquire) {
+        if hub.follow_active.load(Ordering::Acquire) {
             confirm = 0;
             space_confirm = 0;
             continue;
@@ -208,7 +209,7 @@ pub(super) fn minimize_guard(app: AppHandle) {
         }
         let (next_confirm, departed) =
             guard_departure(ax_frame.as_ref(), cg, target_fs, confirm, |cg| {
-                fresh_departure(pid, cg)
+                fresh_departure(&hub, pid, cg)
             });
         confirm = next_confirm;
         // Two-poll confirmation both ways: enter/leave the hidden state

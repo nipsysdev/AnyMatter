@@ -1,11 +1,11 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
-use super::hub;
 use super::input::{left_mouse_down, mouse_position, title_bar_pressed};
+use super::Hub;
 use crate::detect::{
     motion_owner, set_motion_owned, DetectServer, DragTickFn, Frame, MotionOwner, RailFrameFn,
 };
@@ -251,15 +251,13 @@ fn steal_reply_click_focus(
 /// applies actions, and interleaves two per-tick side jobs — grip-drag
 /// servicing (`service_grip_drag`) and reply-panel click-focus steal
 /// (`steal_reply_click_focus`).
-pub(super) fn press_watch(app: AppHandle, band: f64) {
+pub(super) fn press_watch(hub: Arc<Hub>, app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
     let mut prev_button_down = false;
     loop {
         thread::sleep(PRESS_POLL);
-        let follow = hub()
-            .follow_active
-            .load(std::sync::atomic::Ordering::Acquire);
+        let follow = hub.follow_active.load(std::sync::atomic::Ordering::Acquire);
         let Some(PressInputs {
             detected,
             motion,
