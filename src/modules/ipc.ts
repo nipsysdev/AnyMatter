@@ -5,6 +5,7 @@ import type { WritableAtom } from "nanostores";
 export const EVENTS = {
   mlxStatus: "mlx://status",
   detectStatus: "detect://status",
+  ingestStatus: "ingest://status",
 } as const;
 
 export const COMMANDS = {
@@ -14,6 +15,9 @@ export const COMMANDS = {
   detectStatus: "detect_status",
   detectStart: "detect_start",
   openAccessibilitySettings: "open_accessibility_settings",
+  ingestStatus: "ingest_status",
+  ingestStart: "ingest_start",
+  openFullDiskAccessSettings: "open_full_disk_access_settings",
 } as const;
 
 const inited = new Set<string>();
