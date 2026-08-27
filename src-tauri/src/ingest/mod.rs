@@ -1,0 +1,241 @@
+//! Mail ingestion: reads Apple Mail's Envelope Index SQLite database
+//! (live, read-only, WAL-concurrent) and exposes aggregate counts to
+//! the frontend. Feature-gated behind Full Disk Access with the same
+//! consent-flag pattern as detect: `ingest_start` writes a one-time
+//! flag file; later launches auto-start quietly from it.
+//!
+//! PRIVACY: the emitted status never carries message-derived PII —
+//! phases, a static detail string, and aggregate counts only.
+//!
+//! Submodules:
+//! - `access`: Full Disk Access + Mail-data presence probing.
+//! - `envelope`: the read-only SQLite layer (open, schema check, counts).
+//! - `poll`: the 2s poll loop — access re-probe, change detection, sync.
+//! - `fixture`: the synthetic test database (test builds only).
+
+mod access;
+mod envelope;
+#[cfg(test)]
+mod fixture;
+mod poll;
+
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use access::AccessProbe;
+
+const INGEST_EVENT: &str = "ingest://status";
+const MAIL_ABSENT_DETAIL: &str = "apple mail Envelope Index not found";
+
+/// Ingest phase — serialized snake_case on the wire, matching the
+/// frontend `IngestPhase` union.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IngestPhase {
+    #[default]
+    Off,
+    NeedsPermission,
+    Reading,
+    Unavailable,
+    Error,
+}
+
+/// Aggregate counts — the only data ever read out of the database.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestStats {
+    pub message_count: u64,
+    pub mailbox_count: u64,
+    pub conversation_count: u64,
+    pub address_count: u64,
+    pub last_sync_unix_ms: u64,
+}
+
+/// Flat, frontend-friendly snapshot of the ingest state.
+///
+/// PRIVACY: never carries message-derived PII — phases, a static detail
+/// string, and aggregate counts only.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestStatus {
+    pub started: bool,
+    pub phase: IngestPhase,
+    pub detail: String,
+    #[serde(flatten)]
+    pub stats: IngestStats,
+}
+
+#[derive(Default)]
+struct IngestInner {
+    started: bool,
+    phase: IngestPhase,
+    detail: String,
+    stats: IngestStats,
+    /// Flag file recording the user's explicit one-time consent to ingest.
+    flag_path: PathBuf,
+}
+
+pub struct IngestServer(Mutex<IngestInner>);
+
+impl IngestServer {
+    pub fn new(flag_path: PathBuf) -> Self {
+        Self(Mutex::new(IngestInner {
+            flag_path,
+            ..IngestInner::default()
+        }))
+    }
+
+    fn snapshot(&self) -> IngestStatus {
+        status_of(&self.0.lock().unwrap())
+    }
+}
+
+/// Build the frontend snapshot from a held lock, so emits serialize
+/// with writes (the poll loop cannot emit out of order).
+fn status_of(g: &IngestInner) -> IngestStatus {
+    IngestStatus {
+        started: g.started,
+        phase: g.phase,
+        detail: g.detail.clone(),
+        stats: g.stats,
+    }
+}
+
+/// Change-only phase write under the lock: set phase+detail, log
+/// `line`, emit the snapshot. `line` is a static template —
+/// interpolated values are counts or error codes, never message
+/// content.
+fn set_phase(app: &AppHandle, phase: IngestPhase, detail: &str, line: &str) {
+    if let Some(s) = app.try_state::<IngestServer>() {
+        let mut g = s.0.lock().unwrap();
+        if g.phase == phase && g.detail == detail {
+            return;
+        }
+        g.phase = phase;
+        g.detail = detail.to_string();
+        eprintln!("[anymatter:ingest] {line}");
+        let _ = app.emit(INGEST_EVENT, status_of(&g));
+    }
+}
+
+fn phase_now(app: &AppHandle) -> IngestPhase {
+    app.try_state::<IngestServer>()
+        .map(|s| s.0.lock().unwrap().phase)
+        .unwrap_or(IngestPhase::Off)
+}
+
+/// Fold one access probe into the phase state (change-only) — shared
+/// by the start path and the poll loop so transitions log/emit from a
+/// single place.
+fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
+    match probe {
+        AccessProbe::Granted(_) => set_phase(app, IngestPhase::Reading, "", "reading started"),
+        AccessProbe::Denied => {
+            if phase_now(app) == IngestPhase::Reading {
+                set_phase(
+                    app,
+                    IngestPhase::NeedsPermission,
+                    "",
+                    "permission lost — needs Full Disk Access",
+                );
+            } else {
+                set_phase(
+                    app,
+                    IngestPhase::NeedsPermission,
+                    "",
+                    "access denied — Full Disk Access required",
+                );
+            }
+        }
+        AccessProbe::MailAbsent => set_phase(
+            app,
+            IngestPhase::Unavailable,
+            MAIL_ABSENT_DETAIL,
+            "mail data unavailable (Envelope Index not found)",
+        ),
+    }
+}
+
+/// Shared start path. `allow_prompt` only affects one log line — Full
+/// Disk Access has no programmatic prompt; the popover's Open Settings
+/// action is the path.
+fn start_internal(app: &AppHandle, allow_prompt: bool) {
+    eprintln!("[anymatter:ingest] start requested");
+    let probe = access::probe();
+    if allow_prompt && matches!(probe, AccessProbe::Denied) {
+        eprintln!("[anymatter:ingest] grant Full Disk Access manually in System Settings");
+    }
+    apply_access_probe(app, &probe);
+    poll::spawn(app.clone());
+}
+
+// ---- Tauri commands ----
+
+#[tauri::command]
+pub fn ingest_status(state: tauri::State<'_, IngestServer>) -> IngestStatus {
+    state.snapshot()
+}
+
+/// The gate: start ingestion (idempotent) and persist the user's consent.
+#[tauri::command]
+pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
+    {
+        let mut g = state.0.lock().unwrap();
+        if g.started {
+            return;
+        }
+        g.started = true;
+    }
+    // Persist consent OUTSIDE the state lock (disk IO must not block the
+    // poll loop) and user-private (0600).
+    let flag = state.0.lock().unwrap().flag_path.clone();
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&flag)
+        .and_then(|mut f| f.write_all(b"1"));
+    start_internal(&app, true);
+}
+
+/// Launch-time auto-start when the persisted consent flag exists. Never
+/// prompts — Full Disk Access is granted manually if missing.
+pub fn autostart(app: AppHandle) {
+    {
+        let Some(state) = app.try_state::<IngestServer>() else {
+            return;
+        };
+        let mut g = state.0.lock().unwrap();
+        if g.started || !g.flag_path.exists() {
+            return;
+        }
+        g.started = true;
+    }
+    start_internal(&app, false);
+}
+
+/// One-shot live read for the envelope_probe dev bin: resolve, open,
+/// schema-check, count — counts only, never message content.
+pub fn probe_live() -> Result<IngestStats, String> {
+    let path = access::resolve_envelope_index()
+        .ok_or("apple mail Envelope Index not found".to_string())?;
+    let conn = envelope::open_read_only(&path).map_err(|e| e.to_string())?;
+    envelope::schema_check(&conn)?;
+    envelope::read_snapshot(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_full_disk_access_settings() -> Result<String, String> {
+    // Absolute path: never resolve `open` through a manipulable PATH.
+    std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        .spawn()
+        .map(|_| "opened".to_string())
+        .map_err(|e| format!("failed to open Full Disk Access settings: {e}"))
+}
