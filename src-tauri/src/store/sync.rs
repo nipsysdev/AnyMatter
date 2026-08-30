@@ -11,10 +11,9 @@
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
-use tauri::{AppHandle, Manager};
 
 use crate::ingest::envelope::percent_encode_path;
-use crate::store::Store;
+use crate::store::{now_unix_ms, Store};
 
 const BATCH: i64 = 5000;
 const CHUNK: i64 = 2000;
@@ -68,7 +67,9 @@ pub(crate) fn sync_with(
         (phase, range_count(&tx, watermark, hi)?)
     } else {
         let start = state_get(&tx, KEY_RECONCILE_CURSOR)?.max(1);
-        let end = start.saturating_add(chunk.max(1)).min(mail_max + 1);
+        let end = start
+            .saturating_add(chunk.max(1))
+            .min(mail_max.saturating_add(1));
         upsert_messages(&tx, start - 1, end - 1, true)?;
         orphan_delete(&tx, start, end)?;
         let next = start.saturating_add(chunk.max(1));
@@ -128,15 +129,26 @@ fn range_count(conn: &Connection, gt: i64, le: i64) -> Result<i64, SyncError> {
     )
 }
 
-/// Full refresh of the small mailbox table. `change_identifier` is
-/// TEXT in the mail schema (numeric when present) — normalized to an
-/// integer, -1 when absent or non-numeric.
+/// Full refresh of the small mailbox table. Rows whose ROWID vanished
+/// from the mail database are swept first — messages, then mailboxes
+/// (FK order) — because a mailbox renumbered in place under the same
+/// URL would otherwise abort the upsert below on UNIQUE(url).
+/// `change_identifier` is TEXT in the mail schema (numeric when
+/// present) — normalized to an integer, -1 when absent or non-numeric.
 fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
     let mut select = conn.prepare("SELECT ROWID, url, change_identifier FROM mail.mailboxes")?;
     let rows: Vec<(i64, String, Option<String>)> = select
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     drop(select);
+    conn.execute(
+        "DELETE FROM messages WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        [],
+    )?;
+    conn.execute(
+        "DELETE FROM mailboxes WHERE mail_rowid NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        [],
+    )?;
     let mut upsert = conn.prepare(
         "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -160,7 +172,9 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
 /// Copy one ROWID range with the value-table joins done inside
 /// SQLite. `refresh_all` also refreshes mutable text and placement
 /// columns (the reconcile path); the insert path keeps only the flag
-/// columns fresh.
+/// columns fresh. The reconcile clause carries a change WHERE so
+/// unchanged rows skip the update — otherwise every reconcile pass
+/// rewrites every visited row and fires the FTS update trigger.
 fn upsert_messages(
     conn: &Connection,
     gt: i64,
@@ -179,7 +193,18 @@ fn upsert_messages(
            read = excluded.read,
            flagged = excluded.flagged,
            deleted = excluded.deleted,
-           conversation_id = excluded.conversation_id"
+           conversation_id = excluded.conversation_id
+         WHERE mailbox_id IS NOT excluded.mailbox_id
+            OR remote_id IS NOT excluded.remote_id
+            OR subject IS NOT excluded.subject
+            OR summary IS NOT excluded.summary
+            OR sender IS NOT excluded.sender
+            OR date_sent IS NOT excluded.date_sent
+            OR date_received IS NOT excluded.date_received
+            OR read IS NOT excluded.read
+            OR flagged IS NOT excluded.flagged
+            OR deleted IS NOT excluded.deleted
+            OR conversation_id IS NOT excluded.conversation_id"
     } else {
         "DO UPDATE SET
            read = excluded.read,
@@ -355,13 +380,14 @@ fn hex_val(byte: u8) -> Option<u8> {
     }
 }
 
-/// One bounded mirror step on the poll thread. Best-effort by design:
-/// errors land in the store's last_sync_error and the fixed log line
-/// never carries the error text (it can embed SQL).
-pub(crate) fn sync_tick(app: &AppHandle, mail_db: &Path) {
-    let Some(store) = app.try_state::<Store>() else {
+/// One bounded mirror step on the poll thread. Self-heals a closed
+/// store (opens it) before syncing. Best-effort by design: errors
+/// land in the store's last_sync_error and the fixed log line never
+/// carries the error text (it can embed SQL).
+pub(crate) fn sync_tick(store: &Store, mail_db: &Path) {
+    if store.ensure_open(now_unix_ms()).is_err() {
         return;
-    };
+    }
     let Ok(mut guard) = store.inner.lock() else {
         return;
     };
@@ -385,19 +411,18 @@ pub(crate) fn sync_tick(app: &AppHandle, mail_db: &Path) {
 }
 
 /// The mail database was rebuilt or replaced: wipe the mirror and
-/// sync cursors, drop the read-only attachment (the next tick attaches
-/// the new file), and leave the classification ledger untouched —
-/// message ids re-associate as the mirror refills.
-pub(crate) fn on_mail_rebuild(app: &AppHandle) {
-    let Some(store) = app.try_state::<Store>() else {
-        return;
-    };
+/// sync cursors, detach the read-only attachment first so a mid-reset
+/// failure cannot strand a stale alias onto the replaced file (the
+/// next tick attaches fresh), and leave the classification ledger
+/// untouched — message ids re-associate as the mirror refills.
+pub(crate) fn on_mail_rebuild(store: &Store) {
     let Ok(mut guard) = store.inner.lock() else {
         return;
     };
     let Some(conn) = guard.conn.as_ref() else {
         return;
     };
+    let _ = conn.execute("DETACH DATABASE mail", []);
     let outcome = reset_mirror(conn);
     match outcome {
         Ok(()) => eprintln!("[anymatter:store] mail rebuild — mirror reset"),
@@ -595,6 +620,169 @@ mod tests {
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mailbox keeps its URL but is renumbered to a new ROWID by a
+    /// mail-database rebuild: without the stale-mailbox sweep the
+    /// successor row aborts the upsert on UNIQUE(url).
+    #[test]
+    fn sweeps_mailboxes_renumbered_in_place() {
+        let dir = scratch("sweep");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute("UPDATE messages SET mailbox = 21 WHERE mailbox = 1", [])
+                .unwrap();
+            writer
+                .execute("DELETE FROM mailboxes WHERE ROWID = 1", [])
+                .unwrap();
+            writer
+                .execute(
+                    "INSERT INTO mailboxes (ROWID, url) VALUES (21, 'imap://FD0BACE8-1111-2222-3333-444455556666/INBOX')",
+                    [],
+                )
+                .unwrap();
+        }
+        let stats = sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let mailbox = |rowid: i64| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM mailboxes WHERE mail_rowid = ?1",
+                [rowid],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(mailbox(21), 1);
+        assert_eq!(mailbox(1), 0);
+        assert_eq!(stats.mirrored, 4);
+        let under_21: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE mailbox_id = 21",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(under_21, 3);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sync_tick_self_heals_closed_store_and_populates() {
+        let dir = scratch("self-heal");
+        let store = Store::new(dir.join("anymatter.db"));
+        assert!(!store.status().active);
+        let fix = fixture::build();
+
+        sync_tick(&store, &fix.db);
+
+        let st = store.status();
+        assert!(st.active);
+        assert_eq!(st.messages, 4);
+        assert!(st.last_sync_error.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rebuild_replaces_attachment_and_resyncs_new_file() {
+        let dir = scratch("rebuild-attach");
+        let store = Store::new(dir.join("anymatter.db"));
+        let fix_a = fixture::build();
+        sync_tick(&store, &fix_a.db);
+        assert_eq!(store.status().messages, 4);
+
+        let fix_b = fixture::build();
+        {
+            let writer = Connection::open(&fix_b.db).unwrap();
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, subject, date_sent, date_received,
+                        mailbox, flags, read, flagged, deleted, size, conversation_id)
+                     VALUES (1005, 2005, 1, 1740001000, 1740001100, 1, 0, 0, 0, 0, 512, 1)",
+                    [],
+                )
+                .unwrap();
+        }
+        // New inode at the old path: the live attachment still reads
+        // the replaced file.
+        std::fs::rename(&fix_b.db, &fix_a.db).unwrap();
+        sync_tick(&store, &fix_a.db);
+        assert_eq!(store.status().messages, 4);
+
+        on_mail_rebuild(&store);
+        sync_tick(&store, &fix_a.db);
+        assert_eq!(store.status().messages, 5);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn attached_mail_alias_is_read_only() {
+        let dir = scratch("ro-attach");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let err = conn
+            .execute("INSERT INTO mail.messages (message_id) VALUES (999999)", [])
+            .unwrap_err();
+        assert!(err.to_string().to_lowercase().contains("read"), "{err}");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn change_identifier_normalizes_numeric_text_and_defaults_the_rest() {
+        let dir = scratch("change-id");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute(
+                    "UPDATE mailboxes SET change_identifier = ' 4321 ' WHERE ROWID = 1",
+                    [],
+                )
+                .unwrap();
+            writer
+                .execute(
+                    "UPDATE mailboxes SET change_identifier = 'nope' WHERE ROWID = 2",
+                    [],
+                )
+                .unwrap();
+        }
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let ids: Vec<(i64, i64)> = {
+            let mut stmt = conn
+                .prepare("SELECT mail_rowid, change_identifier FROM mailboxes ORDER BY mail_rowid")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(ids, vec![(1, 4321), (2, -1)]);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn percent_decode_passes_malformed_escapes_through() {
+        assert_eq!(percent_decode("Sent%"), "Sent%");
+        assert_eq!(percent_decode("%G41"), "%G41");
+        assert_eq!(percent_decode("a%2fb"), "a/b");
     }
 
     #[test]

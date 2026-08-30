@@ -156,6 +156,21 @@ mod tests {
     }
 
     #[test]
+    fn sender_only_match_returns_expected_hits_and_null_summary_snippet() {
+        let h = synced();
+        let hits = search(&h.conn, "example", 50).unwrap();
+        let mut ids: Vec<&str> = hits.iter().map(|hit| hit.message_id.as_str()).collect();
+        ids.sort_unstable();
+        // Rows 2 and 3 carry @example.test senders; row 4 does too but
+        // is soft-deleted, and row 1 matches nothing.
+        assert_eq!(ids, vec!["1002", "1003"]);
+        // The snippet column is summary: a NULL summary degrades to "".
+        assert!(hits.iter().any(|hit| hit.snippet.is_empty()));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
     fn empty_query_returns_no_hits() {
         let h = synced();
         assert!(search(&h.conn, "   ", 50).unwrap().is_empty());

@@ -128,6 +128,7 @@ mod tests {
     fn percent_encode_escapes_uri_and_percent_bytes() {
         assert_eq!(percent_encode_path("a#b?c%d e"), "a%23b%3Fc%25d%20e");
         assert_eq!(percent_encode_path("héllo"), "h%C3%A9llo");
+        assert_eq!(percent_encode_path("it's"), "it%27s");
     }
 
     #[test]

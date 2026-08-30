@@ -18,6 +18,7 @@ use super::envelope::{self, Fingerprint};
 use super::{
     apply_access_probe, set_phase, status_of, IngestPhase, IngestServer, IngestStats, INGEST_EVENT,
 };
+use crate::store::Store;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -92,7 +93,9 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
             Ok(fresh) => {
                 *reader = Some(fresh);
                 if mirror_rebuild {
-                    crate::store::sync::on_mail_rebuild(app);
+                    if let Some(store) = app.try_state::<Store>() {
+                        crate::store::sync::on_mail_rebuild(&store);
+                    }
                 }
             }
             Err(e) => {
@@ -125,9 +128,11 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
             r.data_version = data_version;
             r.dirty = false;
             apply_stats(app, stats);
-            // The mail data just changed — mirror it. Cheap no-op when
-            // the store is closed.
-            crate::store::sync::sync_tick(app, path);
+            // The mail data just changed — mirror it. Self-heals a
+            // closed store.
+            if let Some(store) = app.try_state::<Store>() {
+                crate::store::sync::sync_tick(&store, path);
+            }
         }
         Err(e) => {
             if !handle_read_error(app, &ReadError::Sqlite(e)) {
