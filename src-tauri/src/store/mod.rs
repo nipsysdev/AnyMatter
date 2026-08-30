@@ -8,6 +8,7 @@
 
 // The ledger read/write API is the contract the sync engine and FTS
 // search layer are built against; kept even while nothing calls it.
+pub(crate) mod body_sync;
 #[allow(dead_code)]
 pub(crate) mod ledger;
 pub(crate) mod schema;
