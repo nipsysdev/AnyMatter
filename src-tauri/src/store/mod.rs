@@ -1,0 +1,339 @@
+//! The AnyMatter-owned store: one SQLite database holding the mail
+//! mirror, FTS index, and classification ledger. Its lifecycle rides
+//! ingest's consent flag — `ensure_enabled` (called from ingest start)
+//! opens or creates it; there is no separate flag file or permission.
+//!
+//! PRIVACY: `StoreStatus` carries counts, ids, and error strings only —
+//! never message-derived text.
+
+// The ledger read/write API is the contract the sync engine and FTS
+// search layer are built against; kept even while nothing calls it.
+#[allow(dead_code)]
+pub(crate) mod ledger;
+pub(crate) mod schema;
+pub(crate) mod search;
+pub(crate) mod sync;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+struct StoreInner {
+    conn: Option<rusqlite::Connection>,
+    db_path: PathBuf,
+    last_error: Option<String>,
+    last_sync_error: Option<String>,
+    last_open_ms: u64,
+}
+
+pub struct Store {
+    inner: Mutex<StoreInner>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreStatus {
+    pub active: bool,
+    pub schema_version: i32,
+    pub messages: i64,
+    pub classifications: i64,
+    pub last_open_unix_ms: u64,
+    pub last_error: Option<String>,
+    pub last_sync_error: Option<String>,
+}
+
+impl Store {
+    pub fn new(db_path: PathBuf) -> Self {
+        Self {
+            inner: Mutex::new(StoreInner {
+                conn: None,
+                db_path,
+                last_error: None,
+                last_sync_error: None,
+                last_open_ms: 0,
+            }),
+        }
+    }
+
+    /// Open (creating if needed) on first call; a no-op afterwards.
+    pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        if g.conn.is_some() {
+            return Ok(());
+        }
+        match schema::open(&g.db_path) {
+            Ok(conn) => {
+                g.conn = Some(conn);
+                g.last_open_ms = now_ms;
+                g.last_error = None;
+                g.last_sync_error = None;
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                g.last_error = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Full reset: drop the connection, delete the database files,
+    /// reopen empty (migrations re-run). The ledger is wiped too.
+    pub(crate) fn reset(&self, now_ms: u64) -> Result<StoreStatus, String> {
+        let mut g = self.inner.lock().unwrap();
+        g.conn = None;
+        reset_files(&g.db_path).map_err(|e| e.to_string())?;
+        match schema::open(&g.db_path) {
+            Ok(conn) => {
+                g.conn = Some(conn);
+                g.last_open_ms = now_ms;
+                g.last_error = None;
+                g.last_sync_error = None;
+                Ok(status_of(&g))
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                g.last_error = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    pub(crate) fn status(&self) -> StoreStatus {
+        status_of(&self.inner.lock().unwrap())
+    }
+}
+
+/// Counts and ids only — errors degrade to zero, never panic (the
+/// release profile aborts on panic).
+fn status_of(g: &StoreInner) -> StoreStatus {
+    let Some(conn) = g.conn.as_ref() else {
+        return StoreStatus {
+            active: false,
+            schema_version: 0,
+            messages: 0,
+            classifications: 0,
+            last_open_unix_ms: g.last_open_ms,
+            last_error: g.last_error.clone(),
+            last_sync_error: g.last_sync_error.clone(),
+        };
+    };
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap_or(0);
+    StoreStatus {
+        active: true,
+        schema_version: version as i32,
+        messages: count("SELECT COUNT(*) FROM messages"),
+        classifications: count("SELECT COUNT(*) FROM classifications"),
+        last_open_unix_ms: g.last_open_ms,
+        last_error: g.last_error.clone(),
+        last_sync_error: g.last_sync_error.clone(),
+    }
+}
+
+/// Remove the database and its WAL/SHM siblings. Absent files are not
+/// an error.
+pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = std::ffi::OsString::from(db_path.as_os_str());
+        name.push(suffix);
+        match std::fs::remove_file(&name) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Lifecycle hook for the rest of the app (ingest start): open the
+/// store if it is not open yet. Cheap when already open.
+pub(crate) fn ensure_enabled(app: &AppHandle) -> Result<(), String> {
+    let store = app
+        .try_state::<Store>()
+        .ok_or_else(|| "store not managed".to_string())?;
+    store.ensure_open(now_unix_ms())
+}
+
+// ---- Tauri commands ----
+
+/// Read-only: never creates or opens the database — reports zeros
+/// until the store has been opened by the ingest lifecycle.
+#[tauri::command]
+pub fn store_status(state: tauri::State<'_, Store>) -> StoreStatus {
+    state.status()
+}
+
+/// The "reset AnyMatter data" escape hatch: mirror and ledger are
+/// wiped; a later ingest start re-syncs.
+#[tauri::command]
+pub fn store_reset(state: tauri::State<'_, Store>) -> Result<StoreStatus, String> {
+    state.reset(now_unix_ms())
+}
+
+/// FTS search over the mirror. Error strings are fixed on purpose:
+/// rusqlite messages can embed SQL, and the query itself must never
+/// leak into logs or payloads.
+#[tauri::command]
+pub fn store_search(
+    state: tauri::State<'_, Store>,
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<search::SearchHit>, String> {
+    let guard = state.inner.lock().unwrap();
+    let Some(conn) = guard.conn.as_ref() else {
+        return Err("store inactive".to_string());
+    };
+    search::search(conn, &query, limit.unwrap_or(20)).map_err(|_| "search failed".to_string())
+}
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Clock granularity on macOS is ~1µs, so pid+nanos alone collides
+    /// when parallel test threads grab scratch dirs in the same tick —
+    /// an atomic counter keeps every dir unique.
+    static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn scratch(tag: &str) -> PathBuf {
+        let seq = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-store-{tag}-{}-{}-{seq}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::ledger::{self, ClassificationSource};
+    use crate::store::schema;
+    use crate::store::testutil::scratch;
+
+    const MAILBOX: &str = "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')";
+    const MESSAGE: &str =
+        "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (10, 1, 1001)";
+
+    #[test]
+    fn ensure_open_is_idempotent_and_reports_counts() {
+        let dir = scratch("lifecycle");
+        let db = dir.join("anymatter.db");
+        let store = Store::new(db.clone());
+
+        let closed = store.status();
+        assert!(!closed.active);
+        assert_eq!(closed.schema_version, 0);
+        assert_eq!(closed.messages, 0);
+        assert_eq!(closed.last_open_unix_ms, 0);
+
+        store.ensure_open(1_000).unwrap();
+        store.ensure_open(1_100).unwrap();
+
+        let writer = schema::open(&db).unwrap();
+        writer.execute(MAILBOX, []).unwrap();
+        writer.execute(MESSAGE, []).unwrap();
+        ledger::set_classification(
+            &writer,
+            1001,
+            "receipts",
+            ClassificationSource::Model,
+            Some("gemma"),
+            Some("v1"),
+            Some(0.8),
+            1_234,
+        )
+        .unwrap();
+        drop(writer);
+
+        let st = store.status();
+        assert!(st.active);
+        assert!(st.schema_version > 0);
+        assert_eq!(st.messages, 1);
+        assert_eq!(st.classifications, 1);
+        assert_eq!(st.last_open_unix_ms, 1_000);
+        assert!(st.last_error.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ensure_open_failure_is_recorded_not_fatal() {
+        let dir = scratch("open-fail");
+        let store = Store::new(dir.join("missing-dir").join("anymatter.db"));
+        let err = store.ensure_open(1_000).unwrap_err();
+        assert!(!err.is_empty());
+
+        let st = store.status();
+        assert!(!st.active);
+        assert_eq!(st.messages, 0);
+        assert_eq!(st.classifications, 0);
+        assert_eq!(st.last_open_unix_ms, 0);
+        assert_eq!(st.last_error.as_deref(), Some(err.as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reset_files_removes_db_wal_and_shm() {
+        let dir = scratch("reset-files");
+        let db = dir.join("anymatter.db");
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = std::ffi::OsString::from(db.as_os_str());
+            name.push(suffix);
+            std::fs::write(&name, b"x").unwrap();
+        }
+        reset_files(&db).unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = std::ffi::OsString::from(db.as_os_str());
+            name.push(suffix);
+            assert!(!Path::new(&name).exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_reset_wipes_files_and_reopens_empty() {
+        let dir = scratch("store-reset");
+        let db = dir.join("anymatter.db");
+        let store = Store::new(db.clone());
+        store.ensure_open(1_000).unwrap();
+        let writer = schema::open(&db).unwrap();
+        writer.execute(MAILBOX, []).unwrap();
+        writer.execute(MESSAGE, []).unwrap();
+        drop(writer);
+        assert_eq!(store.status().messages, 1);
+
+        let st = store.reset(2_000).unwrap();
+        assert!(st.active);
+        assert!(st.schema_version > 0);
+        assert_eq!(st.messages, 0);
+        assert_eq!(st.classifications, 0);
+
+        let st2 = store.status();
+        assert_eq!(st2.last_open_unix_ms, 2_000);
+        assert!(st2.last_error.is_none());
+        assert!(db.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -14,9 +14,9 @@
 //! - `fixture`: the synthetic test database (test builds only).
 
 mod access;
-mod envelope;
+pub(crate) mod envelope;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 mod poll;
 
 use std::io::Write;
@@ -170,7 +170,12 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     if allow_prompt && matches!(probe, AccessProbe::Denied) {
         eprintln!("[anymatter:ingest] grant Full Disk Access manually in System Settings");
     }
+    let granted = matches!(probe, AccessProbe::Granted(_));
     apply_access_probe(app, &probe);
+    // The store is best-effort: a failed open never blocks ingestion.
+    if granted && crate::store::ensure_enabled(app).is_err() {
+        eprintln!("[anymatter:store] open failed");
+    }
     poll::spawn(app.clone());
 }
 
