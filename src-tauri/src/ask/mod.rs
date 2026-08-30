@@ -195,6 +195,7 @@ fn ask_once(
             c.total,
             c.unread,
             decision.sender.as_deref(),
+            decision.to.as_deref(),
             decision.since_days,
         )),
         Retrieval::Hits(hits) if hits.is_empty() => Ok(NO_MATCH_REPLY.to_string()),
@@ -225,13 +226,20 @@ fn stream_answer(
 mod tests {
     use super::*;
 
-    fn hit(id: &str, sender: Option<&str>, date: i64, subject: &str) -> SearchHit {
+    fn hit(
+        id: &str,
+        sender: Option<&str>,
+        date: i64,
+        subject: &str,
+        recipients: Option<&str>,
+    ) -> SearchHit {
         SearchHit {
             message_id: id.to_string(),
             mail_rowid: format!("r{id}"),
             subject: Some(subject.to_string()),
             sender: sender.map(str::to_string),
             summary: None,
+            recipients: recipients.map(str::to_string),
             date_received: Some(date),
             rank: -1.0,
             snippet: format!("snippet-{id}"),
@@ -319,8 +327,14 @@ mod tests {
             "what did sarah send about the contract?",
             &mut |_| {
                 Ok(Retrieval::Hits(vec![
-                    hit("1", Some("sarah@x.test"), 1_740_000_000, "Contract"),
-                    hit("2", Some("sarah@x.test"), 1_740_008_600, "Re: Contract"),
+                    hit("1", Some("sarah@x.test"), 1_740_000_000, "Contract", None),
+                    hit(
+                        "2",
+                        Some("me@x.test"),
+                        1_740_008_600,
+                        "Re: Contract",
+                        Some("sarah@x.test"),
+                    ),
                 ]))
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
@@ -333,6 +347,9 @@ mod tests {
         assert!(responder
             .prompt
             .contains("[1] from: sarah@x.test | 2025-02-19 | Contract"));
+        assert!(responder
+            .prompt
+            .contains("[2] from: me@x.test | to: sarah@x.test | 2025-02-19 | Re: Contract"));
         assert!(responder.prompt.contains("RETRIEVED_MAIL_END>>>"));
         assert!(responder
             .prompt
@@ -423,6 +440,7 @@ mod tests {
                     Some("b@x.test"),
                     1_740_000_000,
                     "Quarterly report",
+                    None,
                 )]))
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
@@ -459,6 +477,7 @@ mod tests {
                     None,
                     1_740_000_000,
                     "Quarterly report",
+                    None,
                 )]))
             },
             &mut || Err("completion request failed".to_string()),

@@ -7,6 +7,7 @@ use crate::store::search::SearchHit;
 const MAX_RECORDS: usize = 8;
 const MAX_SUBJECT: usize = 120;
 const MAX_SENDER: usize = 80;
+const MAX_RECIPIENTS: usize = 100;
 const MAX_SNIPPET: usize = 200;
 
 /// Howard Hinnant's civil-from-days: days since 1970-01-01 -> (y, m, d).
@@ -65,10 +66,18 @@ pub(crate) fn context_card(hits: &[SearchHit], total_matched: usize) -> String {
             .filter(|s| !s.is_empty())
             .map(|s| truncate(s, MAX_SUBJECT))
             .unwrap_or_else(|| "(no subject)".to_string());
+        let to = hit
+            .recipients
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("to: {} | ", truncate(s, MAX_RECIPIENTS)))
+            .unwrap_or_default();
         card.push_str(&format!(
-            "[{}] from: {} | {} | {}\n",
+            "[{}] from: {} | {}{} | {}\n",
             idx + 1,
             sender,
+            to,
             date,
             subject
         ));
@@ -110,11 +119,14 @@ pub(crate) fn counts_sentence(
     total: i64,
     unread: i64,
     sender: Option<&str>,
+    to: Option<&str>,
     since_days: Option<u32>,
 ) -> String {
     let mut sentence = String::new();
     if let Some(sender) = sender {
         sentence.push_str(&format!("From {sender}: "));
+    } else if let Some(to) = to {
+        sentence.push_str(&format!("To {to}: "));
     }
     sentence.push_str(&format!(
         "{unread} unread of {total} messages in your local mirror."
@@ -135,6 +147,7 @@ mod tests {
         subject: Option<&str>,
         summary: Option<&str>,
         snippet: &str,
+        recipients: Option<&str>,
     ) -> SearchHit {
         SearchHit {
             message_id: "1".to_string(),
@@ -142,6 +155,7 @@ mod tests {
             subject: subject.map(str::to_string),
             sender: sender.map(str::to_string),
             summary: summary.map(str::to_string),
+            recipients: recipients.map(str::to_string),
             date_received: date,
             rank: -1.0,
             snippet: snippet.to_string(),
@@ -167,15 +181,24 @@ mod tests {
                 Some("Q3 report"),
                 Some("numbers inside"),
                 "report attached",
+                None,
             ),
-            hit(None, None, None, None, ""),
+            hit(
+                Some("me@example.com"),
+                None,
+                None,
+                None,
+                "",
+                Some("bob@example.com carol@example.com"),
+            ),
         ];
         let card = context_card(&hits, 5);
         assert!(card.starts_with("Retrieved mail messages (2 of 5 matches, most relevant first):"));
         assert!(card.contains(
             "[1] from: alice@example.com | 2025-02-19 | Q3 report\n    report attached\n"
         ));
-        assert!(card.contains("[2] from: unknown | unknown-date | (no subject)\n"));
+        assert!(card
+            .contains("[2] from: me@example.com | to: bob@example.com carol@example.com | unknown-date | (no subject)\n"));
     }
 
     #[test]
@@ -183,7 +206,14 @@ mod tests {
         let subject = "s".repeat(300);
         let sender = "p".repeat(200);
         let snippet = "b".repeat(300);
-        let hits = vec![hit(Some(&sender), Some(0), Some(&subject), None, &snippet)];
+        let hits = vec![hit(
+            Some(&sender),
+            Some(0),
+            Some(&subject),
+            None,
+            &snippet,
+            None,
+        )];
         let card = context_card(&hits, 1);
         let record = card.lines().nth(1).unwrap();
         assert!(record.contains(&format!("{}…", "p".repeat(MAX_SENDER - 1))));
@@ -195,7 +225,7 @@ mod tests {
     #[test]
     fn card_caps_at_eight_records() {
         let hits: Vec<SearchHit> = (0..9)
-            .map(|i| hit(None, None, Some(&format!("s{i}")), None, ""))
+            .map(|i| hit(None, None, Some(&format!("s{i}")), None, "", None))
             .collect();
         let card = context_card(&hits, 9);
         assert!(card.contains("(8 of 9 matches"));
@@ -206,8 +236,8 @@ mod tests {
     #[test]
     fn card_preserves_input_order() {
         let hits = vec![
-            hit(None, None, Some("first"), None, ""),
-            hit(None, None, Some("second"), None, ""),
+            hit(None, None, Some("first"), None, "", None),
+            hit(None, None, Some("second"), None, "", None),
         ];
         let card = context_card(&hits, 2);
         assert!(card.find("first").unwrap() < card.find("second").unwrap());
@@ -226,6 +256,7 @@ mod tests {
             Some("hello"),
             Some("summary text"),
             "",
+            None,
         )];
         let card = context_card(&hits, 1);
         assert!(card.contains("\n    summary text\n"));
@@ -256,7 +287,7 @@ mod tests {
     #[test]
     fn counts_sentence_plain() {
         assert_eq!(
-            counts_sentence(120, 3, None, None),
+            counts_sentence(120, 3, None, None, None),
             "3 unread of 120 messages in your local mirror."
         );
     }
@@ -264,7 +295,7 @@ mod tests {
     #[test]
     fn counts_sentence_with_sender() {
         assert_eq!(
-            counts_sentence(10, 2, Some("Alice"), None),
+            counts_sentence(10, 2, Some("Alice"), None, None),
             "From Alice: 2 unread of 10 messages in your local mirror."
         );
     }
@@ -272,7 +303,7 @@ mod tests {
     #[test]
     fn counts_sentence_with_since() {
         assert_eq!(
-            counts_sentence(10, 2, None, Some(7)),
+            counts_sentence(10, 2, None, None, Some(7)),
             "2 unread of 10 messages in your local mirror. (last 7 days)"
         );
     }
@@ -280,8 +311,16 @@ mod tests {
     #[test]
     fn counts_sentence_with_sender_and_since() {
         assert_eq!(
-            counts_sentence(10, 2, Some("bob@x.com"), Some(30)),
+            counts_sentence(10, 2, Some("bob@x.com"), None, Some(30)),
             "From bob@x.com: 2 unread of 10 messages in your local mirror. (last 30 days)"
+        );
+    }
+
+    #[test]
+    fn counts_sentence_with_to() {
+        assert_eq!(
+            counts_sentence(10, 2, None, Some("Alice"), None),
+            "To Alice: 2 unread of 10 messages in your local mirror."
         );
     }
 }

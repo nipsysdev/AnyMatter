@@ -14,6 +14,17 @@ pub(crate) enum Action {
     Counts,
 }
 
+/// Folder hint extracted from the question. Unknown values coerce to
+/// Any — it is a soft scoping hint, not a hard enum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Mailbox {
+    #[default]
+    Any,
+    Inbox,
+    Sent,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct RouterDecision {
     pub action: Action,
@@ -21,6 +32,10 @@ pub(crate) struct RouterDecision {
     pub terms: Vec<String>,
     #[serde(default)]
     pub sender: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub mailbox: Mailbox,
     #[serde(default)]
     pub since_days: Option<u32>,
     #[serde(default)]
@@ -33,6 +48,8 @@ impl Default for RouterDecision {
             action: Action::Search,
             terms: Vec::new(),
             sender: None,
+            to: None,
+            mailbox: Mailbox::Any,
             since_days: None,
             unread_only: false,
         }
@@ -44,18 +61,24 @@ pub(crate) fn router_prompt(question: &str) -> String {
         "You convert a question about the user's email into a JSON lookup decision.
 
 Reply with a single JSON object of exactly this shape:
-{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"since_days\": null, \"unread_only\": false}}
+{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false}}
 
 Field semantics:
 - action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email.
 - terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
-- sender: the name or email address, but only if the question names one; otherwise null.
+- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null.
+- to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null.
+- mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
 - since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
 - unread_only: true only for questions about unread mail; otherwise false.
 
 Example:
 Question: how many unread emails are from Alice this week?
-{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"since_days\": 7, \"unread_only\": true}}
+{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"to\": null, \"mailbox\": \"any\", \"since_days\": 7, \"unread_only\": true}}
+
+Example:
+Question: what did I send to Bob about the contract last month?
+{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": null, \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"unread_only\": false}}
 
 Question: {question}
 Respond with only the JSON object, no other text."
@@ -82,6 +105,8 @@ fn sanitize(decision: RouterDecision) -> RouterDecision {
         action: decision.action,
         terms: clean_terms(decision.terms.iter().map(String::as_str)),
         sender: decision.sender.as_deref().and_then(clean_sender),
+        to: decision.to.as_deref().and_then(clean_sender),
+        mailbox: decision.mailbox,
         since_days: decision.since_days.map(|d| clamp_since_days(d as f64)),
         unread_only: decision.unread_only,
     }
@@ -103,6 +128,15 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         .get("sender")
         .and_then(|v| v.as_str())
         .and_then(clean_sender);
+    let to = value
+        .get("to")
+        .and_then(|v| v.as_str())
+        .and_then(clean_sender);
+    let mailbox = match value.get("mailbox").and_then(|v| v.as_str()) {
+        Some("inbox") => Mailbox::Inbox,
+        Some("sent") => Mailbox::Sent,
+        _ => Mailbox::Any,
+    };
     let since_days = value
         .get("since_days")
         .and_then(|v| v.as_f64())
@@ -115,6 +149,8 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         action,
         terms,
         sender,
+        to,
+        mailbox,
         since_days,
         unread_only,
     })
@@ -186,7 +222,7 @@ mod tests {
     #[test]
     fn strict_json_parses_to_decision() {
         let d = parse_router_output(
-            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","since_days":30,"unread_only":true}"#,
+            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","to":null,"mailbox":"any","since_days":30,"unread_only":true}"#,
         )
         .unwrap();
         assert_eq!(
@@ -195,10 +231,27 @@ mod tests {
                 action: Action::Search,
                 terms: vec!["invoice".to_string(), "acme".to_string()],
                 sender: Some("billing@acme.com".to_string()),
+                to: None,
+                mailbox: Mailbox::Any,
                 since_days: Some(30),
                 unread_only: true,
             }
         );
+    }
+
+    #[test]
+    fn to_and_mailbox_parse_and_coerce() {
+        let d = parse_router_output(
+            "Sure! {\"action\":\"search\",\"terms\":[\"contract\"],\"to\":\"Bob\",\"mailbox\":\"sent\"} done",
+        )
+        .unwrap();
+        assert_eq!(d.to.as_deref(), Some("Bob"));
+        assert_eq!(d.mailbox, Mailbox::Sent);
+
+        // Unknown mailbox values are a soft hint: coerce to Any.
+        let d =
+            parse_router_output(r#"{"action":"search","terms":["x"],"mailbox":"drafts"}"#).unwrap();
+        assert_eq!(d.mailbox, Mailbox::Any);
     }
 
     #[test]
@@ -300,7 +353,7 @@ mod tests {
         ));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Respond with only the JSON object, no other text."));
-        assert_eq!(p.matches("Question:").count(), 2);
+        assert_eq!(p.matches("Question:").count(), 3);
     }
 
     #[test]

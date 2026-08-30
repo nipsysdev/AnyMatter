@@ -133,7 +133,8 @@ INSERT INTO messages (message_id, global_message_id, sender, subject, summary, d
  (1004, 2004, 2, 2, NULL, 1740000600, 1740000700, 1, 0, 0, 0, 1, 8192, 2);
 INSERT INTO recipients (message, address, type, position) VALUES
  (1, 1, 0, 0),
- (1, 2, 1, 0);
+ (1, 2, 1, 0),
+ (3, 1, 0, 0);
 INSERT INTO conversation_id_message_id (conversation_id, message_id, date_sent) VALUES
  (1, 1001, 1740000000),
  (1, 1002, 1740000200),
