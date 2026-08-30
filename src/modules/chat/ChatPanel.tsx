@@ -2,7 +2,7 @@ import "./ChatPanel.css";
 import { useRef, type ChangeEvent, type KeyboardEvent } from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
-import { $error, $input, $reply, $sending, send, setInput } from "./store";
+import { $error, $input, $phase, $reply, $sending, send, setInput } from "./store";
 
 function ChatPanel() {
   const status = useStore($mlxStatus);
@@ -10,6 +10,7 @@ function ChatPanel() {
   const reply = useStore($reply);
   const sending = useStore($sending);
   const error = useStore($error);
+  const phase = useStore($phase);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const ready = !!status?.ready;
@@ -56,6 +57,8 @@ function ChatPanel() {
               <span className="err">{error}</span>
             ) : reply ? (
               reply
+            ) : sending && phase === "searching_mail" ? (
+              <span className="muted">Searching your mail…</span>
             ) : sending ? (
               <span className="muted">…</span>
             ) : (

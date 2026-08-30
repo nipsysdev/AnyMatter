@@ -13,8 +13,9 @@ use std::time::Duration;
 use rusqlite::Connection;
 use rusqlite_migration::{Migrations, M};
 
-const MIGRATION_ARRAY: &[M] = &[M::up(
-    r#"
+const MIGRATION_ARRAY: &[M] = &[
+    M::up(
+        r#"
 CREATE TABLE sync_state (
   k TEXT PRIMARY KEY,
   v INTEGER NOT NULL
@@ -107,7 +108,39 @@ CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
   VALUES (new.mail_rowid, new.subject, new.summary, new.sender);
 END;
 "#,
-)];
+    ),
+    M::up(
+        r#"
+ALTER TABLE messages ADD COLUMN recipients TEXT;
+
+DROP TRIGGER messages_fts_ai;
+DROP TRIGGER messages_fts_ad;
+DROP TRIGGER messages_fts_au;
+DROP TABLE messages_fts;
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  subject, summary, sender, recipients,
+  content='messages', content_rowid='mail_rowid'
+);
+INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, subject, summary, sender, recipients)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.recipients);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, recipients)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.recipients);
+END;
+CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, recipients)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.recipients);
+  INSERT INTO messages_fts(rowid, subject, summary, sender, recipients)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.recipients);
+END;
+"#,
+    ),
+];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
 
@@ -305,8 +338,8 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, summary, sender)
-             VALUES (10, 1, 1001, 'quarterly fixture report', 'numbers only', 'a@example.test')",
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, summary, sender, recipients)
+             VALUES (10, 1, 1001, 'quarterly fixture report', 'numbers only', 'a@example.test', 'b@example.test c@example.test')",
             [],
         )
         .unwrap();
@@ -319,9 +352,65 @@ mod tests {
             .unwrap()
         };
         assert_eq!(match_count("quarterly"), 1);
+        assert_eq!(match_count("\"c@example.test\""), 1);
         conn.execute("DELETE FROM messages WHERE mail_rowid = 10", [])
             .unwrap();
         assert_eq!(match_count("quarterly"), 0);
+        assert_eq!(match_count("\"c@example.test\""), 0);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A v1 database upgraded to v2: the recipients column arrives, the
+    /// FTS table is rebuilt over existing rows, and trigger bookkeeping
+    /// stays consistent.
+    #[test]
+    fn v1_upgrade_adds_recipients_and_rebuilds_fts() {
+        let dir = scratch("v1-upgrade");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 1).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+             VALUES (10, 1, 1001, 'legacy row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 2).unwrap();
+        assert_eq!(user_version(&conn), 2);
+
+        let recipients: Option<String> = conn
+            .query_row(
+                "SELECT recipients FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(recipients, None);
+        let match_count = |term: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+                [term],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        // Rebuild preserved v1 content; recipients arrive as NULL.
+        assert_eq!(match_count("legacy"), 1);
+        conn.execute(
+            "UPDATE messages SET recipients = 'b@example.test' WHERE mail_rowid = 10",
+            [],
+        )
+        .unwrap();
+        assert_eq!(match_count("\"b@example.test\""), 1);
+        assert_eq!(match_count("legacy"), 1);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

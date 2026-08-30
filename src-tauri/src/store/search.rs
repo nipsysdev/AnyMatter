@@ -14,19 +14,27 @@ pub struct SearchHit {
     pub subject: Option<String>,
     pub sender: Option<String>,
     pub summary: Option<String>,
+    pub recipients: Option<String>,
     pub date_received: Option<i64>,
+    /// True when the message lives in a sent mailbox — sent-ness comes
+    /// from the folder, not from matching a configured From address
+    /// (accounts with aliases send from several).
+    pub sent: bool,
     pub rank: f64,
     pub snippet: String,
 }
 
-/// Column weights follow the vtable order (subject, summary, sender):
-/// a subject match outranks a sender match, which outranks a summary
-/// match. The fetch window is fixed; `limit` only truncates further.
+/// Column weights follow the vtable order (subject, summary, sender,
+/// recipients): a subject match outranks a sender or recipient match,
+/// which outranks a summary match. The fetch window is fixed; `limit`
+/// only truncates further.
 const SEARCH_SQL: &str = "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
-                m.date_received,
+                m.recipients, m.date_received,
+                COALESCE(mb.kind = 'sent', 0),
                 snippet(messages_fts, 1, '', '', '…', 16),
-                bm25(messages_fts, 10.0, 3.0, 6.0) AS rank
+                bm25(messages_fts, 10.0, 3.0, 6.0, 6.0) AS rank
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
+         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE messages_fts MATCH ?1 AND m.deleted = 0
          ORDER BY rank
          LIMIT 200";
@@ -60,11 +68,13 @@ fn query_hits(conn: &Connection, query: &str) -> Result<Vec<SearchHit>, rusqlite
             subject: row.get(2)?,
             sender: row.get(3)?,
             summary: row.get(4)?,
-            date_received: row.get(5)?,
+            recipients: row.get(5)?,
+            date_received: row.get(6)?,
+            sent: row.get(7)?,
             // NULL when the snippet column (summary) is NULL — the row
             // may have matched through subject or sender instead.
-            snippet: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
-            rank: row.get(7)?,
+            snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+            rank: row.get(9)?,
         })
     })?;
     rows.collect()
@@ -161,9 +171,9 @@ mod tests {
         let hits = search(&h.conn, "example", 50).unwrap();
         let mut ids: Vec<&str> = hits.iter().map(|hit| hit.message_id.as_str()).collect();
         ids.sort_unstable();
-        // Rows 2 and 3 carry @example.test senders; row 4 does too but
-        // is soft-deleted, and row 1 matches nothing.
-        assert_eq!(ids, vec!["1002", "1003"]);
+        // Rows 2 and 3 carry @example.test senders, row 1 an
+        // @example.test recipient; row 4 does both but is soft-deleted.
+        assert_eq!(ids, vec!["1001", "1002", "1003"]);
         // The snippet column is summary: a NULL summary degrades to "".
         assert!(hits.iter().any(|hit| hit.snippet.is_empty()));
         drop(h.conn);
