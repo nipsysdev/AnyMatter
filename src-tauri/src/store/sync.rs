@@ -727,7 +727,7 @@ mod tests {
         assert!(!store.status().active);
         let fix = fixture::build();
 
-        sync_tick(&store, &fix.db);
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
 
         let st = store.status();
         assert!(st.active);
@@ -737,11 +737,28 @@ mod tests {
     }
 
     #[test]
+    fn sync_tick_on_non_sqlite_mail_db_fails_and_records_error() {
+        let dir = scratch("sync-fail");
+        let store = Store::new(dir.join("anymatter.db"));
+        let junk = dir.join("junk.db");
+        std::fs::write(&junk, b"not a database").unwrap();
+        assert!(matches!(sync_tick(&store, &junk), SyncTick::Failed));
+        assert!(store.status().last_sync_error.is_some());
+
+        // The failed attach left no alias behind — a good tick runs
+        // and clears the recorded error.
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert!(store.status().last_sync_error.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn rebuild_replaces_attachment_and_resyncs_new_file() {
         let dir = scratch("rebuild-attach");
         let store = Store::new(dir.join("anymatter.db"));
         let fix_a = fixture::build();
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
         let fix_b = fixture::build();
@@ -760,11 +777,11 @@ mod tests {
         // New inode at the old path: the live attachment still reads
         // the replaced file.
         std::fs::rename(&fix_b.db, &fix_a.db).unwrap();
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
         on_mail_rebuild(&store);
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 5);
 
         std::fs::remove_dir_all(&dir).unwrap();
