@@ -16,6 +16,10 @@ pub struct SearchHit {
     pub summary: Option<String>,
     pub recipients: Option<String>,
     pub date_received: Option<i64>,
+    /// True when the message lives in a sent mailbox — sent-ness comes
+    /// from the folder, not from matching a configured From address
+    /// (accounts with aliases send from several).
+    pub sent: bool,
     pub rank: f64,
     pub snippet: String,
 }
@@ -26,9 +30,11 @@ pub struct SearchHit {
 /// only truncates further.
 const SEARCH_SQL: &str = "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
+                COALESCE(mb.kind = 'sent', 0),
                 snippet(messages_fts, 1, '', '', '…', 16),
                 bm25(messages_fts, 10.0, 3.0, 6.0, 6.0) AS rank
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
+         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE messages_fts MATCH ?1 AND m.deleted = 0
          ORDER BY rank
          LIMIT 200";
@@ -64,10 +70,11 @@ fn query_hits(conn: &Connection, query: &str) -> Result<Vec<SearchHit>, rusqlite
             summary: row.get(4)?,
             recipients: row.get(5)?,
             date_received: row.get(6)?,
+            sent: row.get(7)?,
             // NULL when the snippet column (summary) is NULL — the row
             // may have matched through subject or sender instead.
-            snippet: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
-            rank: row.get(8)?,
+            snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+            rank: row.get(9)?,
         })
     })?;
     rows.collect()
