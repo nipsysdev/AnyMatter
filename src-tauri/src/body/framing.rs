@@ -1,6 +1,7 @@
 //! Split an `.emlx` file into its RFC5322 message bytes and plist
-//! trailer: a decimal byte-count line, exactly that many message bytes
-//! (LF line endings), then an ignorable XML plist trailer.
+//! trailer: a decimal byte-count line (left-justified in a 10-char
+//! space-padded field), exactly that many message bytes (LF line
+//! endings), then an ignorable XML plist trailer.
 //!
 //! Zero-copy: the returned slice borrows from the input. Error strings
 //! carry numbers only — never file content — and this module logs
@@ -36,13 +37,26 @@ impl std::fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
-/// Parse the length line: one or more ASCII digits and nothing else.
-/// A digit run too large for `usize` counts as unparsable.
+/// Parse the length line: one or more ASCII digits, optionally
+/// padded with trailing spaces (Apple writes the count left-justified
+/// in a 10-character field). A digit run too large for `usize` counts
+/// as unparsable.
 fn parse_length(line: &[u8]) -> Option<usize> {
-    if line.is_empty() || !line.iter().all(u8::is_ascii_digit) {
+    let digits: &[u8] = match line.iter().position(|&b| b == b' ') {
+        Some(0) | None => line,
+        Some(i) => {
+            let (digits, pad) = line.split_at(i);
+            if pad.iter().all(|&b| b == b' ') {
+                digits
+            } else {
+                return None;
+            }
+        }
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    std::str::from_utf8(line).ok()?.parse().ok()
+    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 pub(crate) fn split(bytes: &[u8]) -> Result<&[u8], FramingError> {
@@ -100,6 +114,17 @@ mod tests {
     #[test]
     fn exact_length_without_trailer_is_ok() {
         assert_eq!(split(b"5\nhello").unwrap(), b"hello");
+    }
+
+    #[test]
+    fn space_padded_length_line_is_accepted() {
+        // Apple writes the count left-justified in a 10-char field.
+        assert_eq!(split(b"5         \nhello").unwrap(), b"hello");
+        assert_eq!(split(b"3         \nhi!").unwrap(), b"hi!");
+        // Padding must be spaces only, after the digits.
+        assert_eq!(split(b"5 x       \nxx"), Err(FramingError::NotANumber));
+        assert_eq!(split(b"5\t        \nxx"), Err(FramingError::NotANumber));
+        assert_eq!(split(b" 5        \nxx"), Err(FramingError::NotANumber));
     }
 
     #[test]
