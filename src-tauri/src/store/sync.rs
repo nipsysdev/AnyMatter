@@ -188,6 +188,7 @@ fn upsert_messages(
            subject = excluded.subject,
            summary = excluded.summary,
            sender = excluded.sender,
+           recipients = excluded.recipients,
            date_sent = excluded.date_sent,
            date_received = excluded.date_received,
            read = excluded.read,
@@ -199,6 +200,7 @@ fn upsert_messages(
             OR subject IS NOT excluded.subject
             OR summary IS NOT excluded.summary
             OR sender IS NOT excluded.sender
+            OR recipients IS NOT excluded.recipients
             OR date_sent IS NOT excluded.date_sent
             OR date_received IS NOT excluded.date_received
             OR read IS NOT excluded.read
@@ -213,11 +215,14 @@ fn upsert_messages(
     };
     let sql = format!(
         "INSERT INTO messages
-           (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender,
+           (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender, recipients,
             date_sent, date_received, read, flagged, deleted, conversation_id)
          SELECT m.ROWID, m.mailbox, m.message_id, m.remote_id,
                 COALESCE(m.subject_prefix, '') || COALESCE(s.subject, ''),
                 su.summary, a.address,
+                (SELECT GROUP_CONCAT(ra.address, ' ')
+                 FROM mail.recipients r JOIN mail.addresses ra ON ra.ROWID = r.address
+                 WHERE r.message = m.ROWID),
                 m.date_sent, m.date_received, m.read, m.flagged, m.deleted, m.conversation_id
          FROM mail.messages m
          LEFT JOIN mail.subjects s ON s.ROWID = m.subject
@@ -334,6 +339,11 @@ pub(crate) fn parse_mailbox_url(url: &str) -> (String, String, &'static str) {
 fn classify_mailbox(segments: &[String]) -> &'static str {
     if segments.len() == 1 && segments[0].eq_ignore_ascii_case("INBOX") {
         return "inbox";
+    }
+    // Bare "Sent" is a sent folder only at the account root — a nested
+    // segment of that name is an ordinary user folder.
+    if segments.len() == 1 && segments[0] == "Sent" {
+        return "sent";
     }
     if segments.iter().any(|s| SENT_SEGMENTS.contains(&s.as_str())) {
         return "sent";
@@ -900,6 +910,7 @@ mod tests {
         assert_eq!(parse("Inbox"), ("Inbox".to_string(), "inbox"));
         assert_eq!(parse("INBOX/Sub"), ("INBOX/Sub".to_string(), "other"));
 
+        assert_eq!(parse("Sent"), ("Sent".to_string(), "sent"));
         assert_eq!(
             parse("Sent%20Messages"),
             ("Sent Messages".to_string(), "sent")
@@ -961,5 +972,71 @@ mod tests {
             parse_mailbox_url("imap://FD0BACE8-1111-2222-3333-444455556666/R%26D%2FSent");
         assert_eq!(path, "R&D/Sent");
         assert_eq!(kind, "other");
+    }
+
+    /// GROUP_CONCAT order is unspecified — compare as a sorted set.
+    fn sorted_recipients(conn: &Connection, rowid: i64) -> Vec<String> {
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT recipients FROM messages WHERE mail_rowid = ?1",
+                [rowid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut parts: Vec<String> = raw
+            .unwrap_or_default()
+            .split(' ')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect();
+        parts.sort();
+        parts
+    }
+
+    #[test]
+    fn backfill_mirrors_recipients() {
+        let dir = scratch("recipients");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        // Message ROWID 1 has a to- and a cc-recipient; ROWID 3 the
+        // sent-mailbox message has a to-recipient; ROWID 2 has none.
+        assert_eq!(
+            sorted_recipients(&conn, 1),
+            vec!["a@example.test".to_string(), "b@example.test".to_string()]
+        );
+        assert_eq!(
+            sorted_recipients(&conn, 3),
+            vec!["a@example.test".to_string()]
+        );
+        assert_eq!(sorted_recipients(&conn, 2), Vec::<String>::new());
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Rows mirrored before recipients existed arrive as NULL; the
+    /// rotating reconcile scan restores them through the normal
+    /// change-guarded update — no special backfill phase.
+    #[test]
+    fn reconcile_restores_recipients_on_legacy_rows() {
+        let dir = scratch("recipients-reconcile");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+        conn.execute("UPDATE messages SET recipients = NULL", [])
+            .unwrap();
+        assert_eq!(sorted_recipients(&conn, 1), Vec::<String>::new());
+
+        let stats = sync_with(&conn, &fix.db, 100, 100).unwrap();
+        assert_eq!(stats.phase, SyncPhase::Reconcile);
+        assert_eq!(
+            sorted_recipients(&conn, 1),
+            vec!["a@example.test".to_string(), "b@example.test".to_string()]
+        );
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
