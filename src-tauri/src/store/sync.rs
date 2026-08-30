@@ -13,6 +13,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::ingest::envelope::percent_encode_path;
+use crate::jobs::JobPhase;
 use crate::store::{now_unix_ms, Store};
 
 const BATCH: i64 = 5000;
@@ -35,6 +36,9 @@ pub(crate) struct SyncStats {
     pub rows: u64,
     pub watermark: i64,
     pub mirrored: i64,
+    /// Message count of the attached mail database — the honest
+    /// denominator for mirror progress.
+    pub mail_total: i64,
 }
 
 pub(crate) fn sync_with(
@@ -79,6 +83,7 @@ pub(crate) fn sync_with(
     };
 
     let mirrored: i64 = tx.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+    let mail_total: i64 = tx.query_row("SELECT COUNT(*) FROM mail.messages", [], |r| r.get(0))?;
     let watermark = state_get(&tx, KEY_WATERMARK)?;
     tx.commit()?;
     Ok(SyncStats {
@@ -86,6 +91,7 @@ pub(crate) fn sync_with(
         rows: rows as u64,
         watermark,
         mirrored,
+        mail_total,
     })
 }
 
@@ -390,19 +396,31 @@ fn hex_val(byte: u8) -> Option<u8> {
     }
 }
 
+/// One `sync_tick` step's outcome for callers feeding the jobs
+/// registry.
+pub(crate) enum SyncTick {
+    /// A bounded step committed; the stats describe it.
+    Ran(SyncStats),
+    /// The store was closed or its lock unavailable — nothing ran,
+    /// nothing failed.
+    Skipped,
+    /// The step failed; the error text is in `last_sync_error`.
+    Failed,
+}
+
 /// One bounded mirror step on the poll thread. Self-heals a closed
 /// store (opens it) before syncing. Best-effort by design: errors
 /// land in the store's last_sync_error and the fixed log line never
 /// carries the error text (it can embed SQL).
-pub(crate) fn sync_tick(store: &Store, mail_db: &Path) {
+pub(crate) fn sync_tick(store: &Store, mail_db: &Path) -> SyncTick {
     if store.ensure_open(now_unix_ms()).is_err() {
-        return;
+        return SyncTick::Skipped;
     }
     let Ok(mut guard) = store.inner.lock() else {
-        return;
+        return SyncTick::Skipped;
     };
     let Some(conn) = guard.conn.as_ref() else {
-        return;
+        return SyncTick::Skipped;
     };
     let outcome = sync_with(conn, mail_db, BATCH, CHUNK);
     match outcome {
@@ -412,11 +430,28 @@ pub(crate) fn sync_tick(store: &Store, mail_db: &Path) {
                 "[anymatter:store] sync ({:?} rows={} watermark={} mirrored={})",
                 stats.phase, stats.rows, stats.watermark, stats.mirrored
             );
+            SyncTick::Ran(stats)
         }
         Err(e) => {
             guard.last_sync_error = Some(e.to_string());
             eprintln!("[anymatter:store] sync error");
+            SyncTick::Failed
         }
+    }
+}
+
+/// Mirror-sync slot decision for one completed step, phase-agnostic:
+/// a real gap (mirrored below the mail database's message count) is
+/// Running with honest counts; caught up — including the final
+/// catch-up batch that reports Incremental — is an idempotent Done
+/// (change-only emission makes re-reporting free). Only a sync that
+/// never ran leaves the slot Idle.
+pub(crate) fn mirror_progress(stats: &SyncStats) -> (JobPhase, u64, u64) {
+    let (mirrored, total) = (stats.mirrored as u64, stats.mail_total as u64);
+    if mirrored < total {
+        (JobPhase::Running, mirrored, total)
+    } else {
+        (JobPhase::Done, total, total)
     }
 }
 
@@ -484,6 +519,7 @@ mod tests {
         assert_eq!(first.rows, 2);
         assert_eq!(first.watermark, 2);
         assert_eq!(first.mirrored, 2);
+        assert_eq!(first.mail_total, 4);
         assert_eq!(count(&conn, "mailboxes"), 2);
 
         let second = sync_with(&conn, &fix.db, 2, 2).unwrap();
@@ -491,6 +527,7 @@ mod tests {
         assert_eq!(second.rows, 2);
         assert_eq!(second.watermark, 4);
         assert_eq!(second.mirrored, 4);
+        assert_eq!(second.mail_total, 4);
 
         let third = sync_with(&conn, &fix.db, 2, 2).unwrap();
         assert_eq!(third.phase, SyncPhase::Reconcile);
@@ -690,7 +727,7 @@ mod tests {
         assert!(!store.status().active);
         let fix = fixture::build();
 
-        sync_tick(&store, &fix.db);
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
 
         let st = store.status();
         assert!(st.active);
@@ -700,11 +737,28 @@ mod tests {
     }
 
     #[test]
+    fn sync_tick_on_non_sqlite_mail_db_fails_and_records_error() {
+        let dir = scratch("sync-fail");
+        let store = Store::new(dir.join("anymatter.db"));
+        let junk = dir.join("junk.db");
+        std::fs::write(&junk, b"not a database").unwrap();
+        assert!(matches!(sync_tick(&store, &junk), SyncTick::Failed));
+        assert!(store.status().last_sync_error.is_some());
+
+        // The failed attach left no alias behind — a good tick runs
+        // and clears the recorded error.
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert!(store.status().last_sync_error.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn rebuild_replaces_attachment_and_resyncs_new_file() {
         let dir = scratch("rebuild-attach");
         let store = Store::new(dir.join("anymatter.db"));
         let fix_a = fixture::build();
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
         let fix_b = fixture::build();
@@ -723,11 +777,11 @@ mod tests {
         // New inode at the old path: the live attachment still reads
         // the replaced file.
         std::fs::rename(&fix_b.db, &fix_a.db).unwrap();
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
         on_mail_rebuild(&store);
-        sync_tick(&store, &fix_a.db);
+        assert!(matches!(sync_tick(&store, &fix_a.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 5);
 
         std::fs::remove_dir_all(&dir).unwrap();
@@ -893,6 +947,43 @@ mod tests {
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mirror_progress_runs_on_gap_and_done_when_caught_up() {
+        let stats = |phase, mirrored, mail_total| SyncStats {
+            phase,
+            rows: 1,
+            watermark: 1,
+            mirrored,
+            mail_total,
+        };
+        // Real gap, whatever the phase: Running with honest counts.
+        assert_eq!(
+            mirror_progress(&stats(SyncPhase::Backfill, 3, 4)),
+            (JobPhase::Running, 3, 4)
+        );
+        assert_eq!(
+            mirror_progress(&stats(SyncPhase::Incremental, 3, 4)),
+            (JobPhase::Running, 3, 4)
+        );
+        // The final catch-up batch reports Incremental — it must close
+        // the lingering Running into Done, not leave it stale forever.
+        assert_eq!(
+            mirror_progress(&stats(SyncPhase::Incremental, 4, 4)),
+            (JobPhase::Done, 4, 4)
+        );
+        // Steady reconcile, caught up: Done, and re-reporting the same
+        // step yields the same tuple, so apply_slot sees no diff.
+        let steady = stats(SyncPhase::Reconcile, 4, 4);
+        assert_eq!(mirror_progress(&steady), (JobPhase::Done, 4, 4));
+        assert_eq!(mirror_progress(&steady), mirror_progress(&steady));
+        // Mirror rows pending deletion reconcile: Done, never a
+        // negative gap.
+        assert_eq!(
+            mirror_progress(&stats(SyncPhase::Reconcile, 5, 4)),
+            (JobPhase::Done, 4, 4)
+        );
     }
 
     #[test]

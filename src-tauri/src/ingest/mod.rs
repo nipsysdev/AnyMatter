@@ -30,6 +30,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::jobs::{self, JobId};
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -211,10 +212,27 @@ fn spawn_body_backfill(app: AppHandle) {
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::store::body_sync::body_backfill_tick(&store, mail_root)
         }));
-        if !matches!(tick, Ok(Ok(()))) {
-            eprintln!("[anymatter:store] body backfill error");
+        match tick {
+            Ok(Ok(())) => report_body_progress(&app, &store),
+            _ => {
+                eprintln!("[anymatter:store] body backfill error");
+                jobs::report_error(&app, JobId::BodyBackfill);
+            }
         }
     });
+}
+
+/// Body-backfill slot feed, run after each tick: counts come from SQL
+/// (the honest cumulative source), and the store guard inside
+/// `body_state_counts` is released before the jobs lock is taken.
+fn report_body_progress(app: &AppHandle, store: &Store) {
+    let Some(counts) = crate::store::body_sync::body_state_counts(store) else {
+        return;
+    };
+    let Some((phase, processed, total)) = crate::store::body_sync::body_progress(&counts) else {
+        return;
+    };
+    jobs::update(app, JobId::BodyBackfill, phase, processed, total);
 }
 
 // ---- Tauri commands ----
