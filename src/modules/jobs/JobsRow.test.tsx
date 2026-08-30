@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import JobsRow, { DWELL_MS } from "./JobsRow";
+import JobsRow, { DWELL_MS, selectVisibleJob } from "./JobsRow";
 import { jobsStatus } from "./fixtures";
 import { $jobs } from "./store";
 
@@ -50,6 +50,9 @@ describe("JobsRow", () => {
     );
     const dot = container.querySelector(".jobs .dot") as HTMLElement;
     expect(dot.getAttribute("data-state")).toBe("loading");
+    expect(dot.getAttribute("aria-label")).toBe(
+      `${fr.format(1789)} / ${fr.format(11806)} Message bodies`,
+    );
   });
 
   it("prefers the most recently updated running job", () => {
@@ -128,6 +131,78 @@ describe("JobsRow", () => {
     expect(screen.queryByText("Extraction done")).toBeNull();
   });
 
+  it("re-arms the dwell timer so a second staggered done job also hides", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const now = Date.now();
+    $jobs.set(
+      jobsStatus({
+        extraction_backfill: {
+          phase: "done",
+          processed: 42,
+          total: 42,
+          updatedAtUnixMs: now - 2000,
+        },
+        mirror_sync: {
+          phase: "done",
+          processed: 7,
+          total: 7,
+          updatedAtUnixMs: now,
+        },
+      }),
+    );
+    render(<JobsRow />);
+
+    expect(screen.getByText("Mail mirror done")).toBeDefined();
+
+    act(() => {
+      vi.advanceTimersByTime(DWELL_MS - 2000 + 1);
+    });
+    expect(screen.getByText("Mail mirror done")).toBeDefined();
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByText("Mail mirror done")).toBeNull();
+  });
+
+  it("hides the completion after a running job transitions to done in place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    $jobs.set(
+      jobsStatus({
+        mirror_sync: {
+          phase: "running",
+          processed: 7,
+          total: 7,
+          updatedAtUnixMs: Date.now(),
+        },
+      }),
+    );
+    render(<JobsRow />);
+
+    expect(
+      screen.getByText(`${fr.format(7)} / ${fr.format(7)} Mail mirror`),
+    ).toBeDefined();
+
+    await act(async () => {
+      $jobs.set(
+        jobsStatus({
+          mirror_sync: {
+            phase: "done",
+            processed: 7,
+            total: 7,
+            updatedAtUnixMs: Date.now(),
+          },
+        }),
+      );
+    });
+    expect(screen.getByText("Mail mirror done")).toBeDefined();
+
+    act(() => {
+      vi.advanceTimersByTime(DWELL_MS + 1);
+    });
+    expect(screen.queryByText("Mail mirror done")).toBeNull();
+  });
+
   it("never shows a done line that is already stale on first render", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $jobs.set(
@@ -196,5 +271,64 @@ describe("JobsRow", () => {
 
     expect(screen.getByText("Message bodies error")).toBeDefined();
     expect(screen.queryByText(/Mail mirror/)).toBeNull();
+  });
+});
+
+describe("selectVisibleJob", () => {
+  it("keeps a done job visible exactly at the dwell boundary and hides it one ms later", () => {
+    const updatedAtUnixMs = 1_000_000;
+    const status = jobsStatus({
+      extraction_backfill: {
+        phase: "done",
+        processed: 3,
+        total: 3,
+        updatedAtUnixMs,
+      },
+    });
+
+    expect(selectVisibleJob(status, updatedAtUnixMs + DWELL_MS)?.id).toBe(
+      "extraction_backfill",
+    );
+    expect(selectVisibleJob(status, updatedAtUnixMs + DWELL_MS + 1)).toBeNull();
+  });
+
+  it("prefers an error over a fresh done job", () => {
+    const now = 5_000_000;
+    const status = jobsStatus({
+      mirror_sync: {
+        phase: "error",
+        processed: 1,
+        total: 9,
+        updatedAtUnixMs: now - 60_000,
+      },
+      body_backfill: {
+        phase: "done",
+        processed: 5,
+        total: 5,
+        updatedAtUnixMs: now,
+      },
+    });
+
+    expect(selectVisibleJob(status, now)?.id).toBe("mirror_sync");
+  });
+
+  it("breaks an error tie by the most recent update", () => {
+    const now = 5_000_000;
+    const status = jobsStatus({
+      mirror_sync: {
+        phase: "error",
+        processed: 1,
+        total: 9,
+        updatedAtUnixMs: now - 30_000,
+      },
+      body_backfill: {
+        phase: "error",
+        processed: 2,
+        total: 9,
+        updatedAtUnixMs: now - 5_000,
+      },
+    });
+
+    expect(selectVisibleJob(status, now)?.id).toBe("body_backfill");
   });
 });

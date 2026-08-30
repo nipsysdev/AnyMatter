@@ -7,6 +7,9 @@ import { readyStatus } from "../mlx/fixtures";
 import { $detectStatus } from "../detect/store";
 import { EXPECTED_LABEL, watchingDetect } from "../detect/fixtures";
 import { $jobs } from "../jobs/store";
+import { jobsStatus } from "../jobs/fixtures";
+import { $ingestStatus } from "../ingest/store";
+import { EXPECTED_COUNTS_LABEL, readingIngest } from "../ingest/fixtures";
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -30,5 +33,15 @@ describe("PopoverPanel composition", () => {
     expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
     expect(screen.getByText("Ask me anything.")).toBeDefined();
     expect(screen.getByRole("textbox")).toBeDefined();
+  });
+
+  it("falls back to the ingest counts line when every job slot is idle", () => {
+    $mlxStatus.set(readyStatus);
+    $ingestStatus.set(readingIngest());
+    $jobs.set(jobsStatus());
+    const { container } = render(<PopoverPanel />);
+
+    expect(screen.getByText(EXPECTED_COUNTS_LABEL)).toBeDefined();
+    expect(container.querySelector(".jobs")).toBeNull();
   });
 });
