@@ -91,23 +91,30 @@ pub(crate) fn context_card(hits: &[SearchHit], total_matched: usize) -> String {
             }
         };
         card.push_str(&format!("[{}] {} | {} | {}\n", idx + 1, who, date, subject));
-        if let Some(body) = snippet_line(hit) {
-            card.push_str(&format!("    {}\n", truncate(&body, MAX_SNIPPET)));
+        for line in content_lines(hit) {
+            card.push_str(&format!("    {}\n", truncate(&line, MAX_SNIPPET)));
         }
     }
     card
 }
 
-fn snippet_line(hit: &SearchHit) -> Option<String> {
-    let snippet = hit.snippet.trim();
-    if !snippet.is_empty() {
-        return Some(snippet.to_string());
-    }
-    hit.summary
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+/// What the model learns about a hit's content. The FTS snippet
+/// anchors WHY a message matched — but on metadata matches (recipient
+/// terms) it is just an address, so the body excerpt rides along too.
+/// Identical lines collapse; summary is the last resort.
+fn content_lines(hit: &SearchHit) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut push = |text: Option<&str>| {
+        if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
+            if !lines.iter().any(|existing| existing == t) {
+                lines.push(t.to_string());
+            }
+        }
+    };
+    push(Some(hit.snippet.as_str()));
+    push(hit.body_excerpt.as_deref());
+    push(hit.summary.as_deref());
+    lines
 }
 
 pub(crate) fn answer_prompt(question: &str, card: &str, own_addresses: &[String]) -> String {
@@ -180,6 +187,7 @@ mod tests {
             sent,
             rank: -1.0,
             snippet: snippet.to_string(),
+            body_excerpt: None,
         }
     }
 
@@ -355,5 +363,53 @@ mod tests {
             counts_sentence(10, 2, None, Some("Alice"), None),
             "To Alice: 2 unread of 10 messages in your local mirror."
         );
+    }
+
+    #[test]
+    fn body_excerpt_grounds_the_card_when_no_snippet() {
+        let mut h = hit(
+            Some("alice@example.org"),
+            Some(0),
+            Some("subject"),
+            None,
+            "",
+            Some("bob@example.org"),
+            false,
+        );
+        h.body_excerpt = Some("here is what the message actually said".to_string());
+        let card = context_card(&[h], 1);
+        assert!(card.contains("here is what the message actually said"));
+    }
+
+    #[test]
+    fn metadata_snippet_does_not_suppress_body_excerpt() {
+        let mut h = hit(
+            Some("alice@example.org"),
+            Some(0),
+            Some("subject"),
+            None,
+            "correspondent@example.com",
+            Some("correspondent@example.com"),
+            true,
+        );
+        h.body_excerpt = Some("the actual reply content".to_string());
+        let card = context_card(&[h], 1);
+        assert!(card.contains("correspondent@example.com"));
+        assert!(card.contains("the actual reply content"));
+    }
+
+    #[test]
+    fn summary_still_used_when_neither_snippet_nor_body() {
+        let h = hit(
+            Some("alice@example.org"),
+            Some(0),
+            Some("subject"),
+            Some("apple summary"),
+            "",
+            Some("bob@example.org"),
+            false,
+        );
+        let card = context_card(&[h], 1);
+        assert!(card.contains("apple summary"));
     }
 }
