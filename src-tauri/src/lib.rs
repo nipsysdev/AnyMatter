@@ -4,6 +4,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::Manager;
 
 mod ask;
+mod body;
 mod detect;
 mod geometry;
 pub mod ingest;
