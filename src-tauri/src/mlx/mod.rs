@@ -15,11 +15,14 @@
 //!
 //! Submodules:
 //!   chat      — chat streaming: SSE event types + SSE line parsing.
+//!   complete  — one-shot non-streaming chat completion (router-style calls).
 //!   health    — /health probing: one-shot checks + the readiness poll loop.
 //!   lifecycle — SwiftLM child process: spawn, pidfile adoption, group kill.
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
 
 pub mod chat;
+// One-shot completion for router-style decisions; nothing calls it yet.
+pub(crate) mod complete;
 pub mod health;
 pub mod lifecycle;
 pub mod runtime;
@@ -107,13 +110,13 @@ impl MlxServer {
     fn pidfile(&self) -> PathBuf {
         self.0.lock().unwrap().pidfile.clone()
     }
-    fn base_url(&self) -> Option<String> {
+    pub(crate) fn base_url(&self) -> Option<String> {
         self.0.lock().unwrap().base_url.clone()
     }
-    fn model(&self) -> Option<String> {
+    pub(crate) fn model(&self) -> Option<String> {
         self.0.lock().unwrap().model.clone()
     }
-    fn is_ready(&self) -> bool {
+    pub(crate) fn is_ready(&self) -> bool {
         self.0.lock().unwrap().ready
     }
     fn has_child(&self) -> bool {
@@ -327,47 +330,65 @@ pub async fn mlx_chat(
         "stream": true,
     });
 
-    // No overall timeout: it would kill long SSE streams. Connect timeout to
-    // fail fast if the server is gone; read timeout as an idle watchdog.
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(120))
-        .build();
-
     tauri::async_runtime::spawn_blocking(move || {
-        let resp = agent
-            .post(&format!("{base}/v1/chat/completions"))
-            .send_json(body)
-            .map_err(|e| format!("request failed: {e}"))?;
-        let mut reader = BufReader::new(resp.into_reader());
-        let mut full = String::new();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = reader
-                .read_line(&mut line)
-                .map_err(|e| format!("stream failed: {e}"))?;
-            if n == 0 {
-                break; // EOF: server closed the stream
-            }
-            let before = full.len();
-            match feed_sse_line(&line, &mut full) {
-                Err(e) => return Err(e),
-                Ok(SseStep::Done) => break,
-                Ok(SseStep::Continue) => {
-                    if full.len() > before {
-                        let _ = on_event.send(ChatEvent::Delta {
-                            text: full[before..].to_string(),
-                        });
-                    }
-                }
-            }
-        }
+        let mut sender = |text: &str| {
+            let _ = on_event.send(ChatEvent::Delta {
+                text: text.to_string(),
+            });
+        };
+        let full = stream_completion(&base, body, &mut sender)?;
         let _ = on_event.send(ChatEvent::Done { text: full.clone() });
         Ok(full)
     })
     .await
     .map_err(|e| format!("stream task failed: {e}"))?
+}
+
+/// Blocking streaming chat completion shared by the chat command and
+/// the ask responder: POSTs stream=true, feeds SSE lines through the
+/// parser, and forwards each newly appended slice to `on_delta`.
+/// Returns the assembled full text. Callers run it inside
+/// spawn_blocking.
+pub(crate) fn stream_completion(
+    base_url: &str,
+    body: serde_json::Value,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<String, String> {
+    // No overall timeout: it would kill long SSE streams. Connect
+    // timeout to fail fast if the server is gone; read timeout as an
+    // idle watchdog.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+
+    let resp = agent
+        .post(&format!("{base_url}/v1/chat/completions"))
+        .send_json(body)
+        .map_err(|e| format!("request failed: {e}"))?;
+    let mut reader = BufReader::new(resp.into_reader());
+    let mut full = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("stream failed: {e}"))?;
+        if n == 0 {
+            break; // EOF: server closed the stream
+        }
+        let before = full.len();
+        match feed_sse_line(&line, &mut full) {
+            Err(e) => return Err(e),
+            Ok(SseStep::Done) => break,
+            Ok(SseStep::Continue) => {
+                if full.len() > before {
+                    on_delta(&full[before..]);
+                }
+            }
+        }
+    }
+    Ok(full)
 }
 
 #[cfg(test)]
