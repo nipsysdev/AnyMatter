@@ -204,7 +204,14 @@ fn spawn_body_backfill(app: AppHandle) {
         let Some(store) = app.try_state::<Store>() else {
             continue;
         };
-        if crate::store::body_sync::body_backfill_tick(&store, mail_root).is_err() {
+        // SAFETY: a panic anywhere in one tick (poison message, parser
+        // bug) must not kill this thread — the next tick re-claims the
+        // same batch and the per-row containment in extract_clean_body
+        // turns the poison row terminal.
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::store::body_sync::body_backfill_tick(&store, mail_root)
+        }));
+        if !matches!(tick, Ok(Ok(()))) {
             eprintln!("[anymatter:store] body backfill error");
         }
     });
