@@ -483,6 +483,72 @@ mod tests {
     }
 
     #[test]
+    fn v2_upgrade_adds_body_columns_and_rebuilds_fts() {
+        let dir = scratch("v2-upgrade");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 2).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender, recipients)
+             VALUES (10, 1, 1001, 'legacy upgrade row', 'a@example.test', 'b@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 3).unwrap();
+        assert_eq!(user_version(&conn), 3);
+
+        let (state, text): (String, Option<String>) = conn
+            .query_row(
+                "SELECT body_state, body_text FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+        assert_eq!(text, None);
+        let rank: String = conn
+            .query_row(
+                "SELECT v FROM messages_fts_config WHERE k = 'rank'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 1.0)");
+        // Rebuild preserved v2 content; the trigger reindexes new writes.
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'legacy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 1);
+        conn.execute(
+            "UPDATE messages SET body_text = 'upgrade term xenonflax', body_state = 'ready'
+             WHERE mail_rowid = 10",
+            [],
+        )
+        .unwrap();
+        let body_term: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'xenonflax'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(body_term, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn v3_persists_bm25_rank_config_with_body_weight() {
         let dir = scratch("v3-rank");
         let conn = open(&dir.join("anymatter.db")).unwrap();

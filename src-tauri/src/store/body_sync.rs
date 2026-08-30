@@ -23,10 +23,16 @@ use crate::store::{now_unix_ms, Store};
 pub(crate) const BODY_CURSOR_KEY: &str = "body_cursor";
 const BODY_BATCH: i64 = 200;
 
+/// `.emlx` files beyond this are pathological (inline base64 media,
+/// not prose) and would spike batch memory — the row goes without a
+/// body instead.
+const MAX_EMLX_BYTES: u64 = 5 * 1024 * 1024;
+
 /// A pending mirror row plus the already-extracted body of a duplicate
 /// (same `message_id` in another mailbox), when one exists.
 struct ClaimedRow {
     mail_rowid: i64,
+    message_id: i64,
     deleted: i64,
     account_uuid: String,
     mailbox_path: String,
@@ -97,8 +103,7 @@ pub(crate) fn body_backfill_tick(store: &Store, mail_root: &Path) -> Result<(), 
     Ok(())
 }
 
-// Lazy single-row extraction for the classification stage; kept while
-// nothing calls it.
+/// Single-row lazy extraction, reserved for the classification stage.
 #[allow(dead_code)]
 pub(crate) fn ensure_body(store: &Store, mail_root: &Path, mail_rowid: i64) -> Option<String> {
     if store.ensure_open(now_unix_ms()).is_err() {
@@ -147,6 +152,7 @@ fn claim_batch(conn: &Connection) -> Result<Vec<ClaimedRow>, SyncError> {
             .query_map(params![cursor, BODY_BATCH], |row| {
                 Ok(ClaimedRow {
                     mail_rowid: row.get(0)?,
+                    message_id: row.get(1)?,
                     deleted: row.get(2)?,
                     account_uuid: row.get(3)?,
                     mailbox_path: row.get(4)?,
@@ -194,6 +200,9 @@ fn process_row(row: &ClaimedRow, mail_root: &Path) -> BodyOutcome {
     ) else {
         return BodyOutcome::Unavailable;
     };
+    if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_EMLX_BYTES) {
+        return BodyOutcome::Unavailable;
+    }
     match std::fs::read(&file) {
         Ok(bytes) => match body::extract_clean_body(&bytes) {
             Some(text) => BodyOutcome::Ready {
@@ -220,6 +229,40 @@ fn write_outcomes(
             "UPDATE messages SET body_text = ?1, body_state = 'ready'
              WHERE mail_rowid = ?2 AND body_state = 'pending'",
         )?;
+        for (row, outcome) in processed {
+            if let BodyOutcome::Ready { text, .. } = outcome {
+                set_ready.execute(params![text, row.mail_rowid])?;
+            }
+        }
+    }
+    // Duplicates claimed together can't see each other at claim time;
+    // once one carries a ready body, propagate it to the still-pending
+    // copies in the same transaction so a fileless duplicate never
+    // lands in terminal `unavailable` next to a ready twin. This runs
+    // BEFORE the terminal marks — their pending-guard then skips
+    // propagated rows naturally.
+    {
+        let mut ids: Vec<i64> = processed.iter().map(|(row, _)| row.message_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let mut propagate = tx.prepare(&format!(
+            "UPDATE messages
+                SET body_text = (SELECT b.body_text FROM messages b
+                                  WHERE b.message_id = messages.message_id
+                                    AND b.body_state = 'ready'
+                                    AND b.body_text IS NOT NULL LIMIT 1),
+                    body_state = 'ready'
+              WHERE body_state = 'pending'
+                AND message_id IN ({placeholders})
+                AND EXISTS (SELECT 1 FROM messages b
+                             WHERE b.message_id = messages.message_id
+                               AND b.body_state = 'ready'
+                               AND b.body_text IS NOT NULL)"
+        ))?;
+        propagate.execute(rusqlite::params_from_iter(ids.iter()))?;
+    }
+    {
         let mut mark_unavailable = tx.prepare(
             "UPDATE messages SET body_state = 'unavailable'
              WHERE mail_rowid = ?1 AND body_state = 'pending'",
@@ -230,15 +273,13 @@ fn write_outcomes(
         )?;
         for (row, outcome) in processed {
             match outcome {
-                BodyOutcome::Ready { text, .. } => {
-                    set_ready.execute(params![text, row.mail_rowid])?;
-                }
                 BodyOutcome::Unavailable => {
                     mark_unavailable.execute(params![row.mail_rowid])?;
                 }
                 BodyOutcome::SkippedDeleted => {
                     mark_skipped.execute(params![row.mail_rowid])?;
                 }
+                BodyOutcome::Ready { .. } => {}
             }
         }
     }
@@ -285,7 +326,7 @@ enum SingleFetch {
 fn fetch_single(conn: &Connection, mail_rowid: i64) -> Result<SingleFetch, SyncError> {
     let row = conn
         .query_row(
-            "SELECT m.mail_rowid, m.deleted, m.body_state, m.body_text,
+            "SELECT m.mail_rowid, m.message_id, m.deleted, m.body_state, m.body_text,
                     mb.account_uuid, mb.path,
                     (SELECT b.body_text FROM messages b
                       WHERE b.message_id = m.message_id AND b.body_state = 'ready'
@@ -297,17 +338,26 @@ fn fetch_single(conn: &Connection, mail_rowid: i64) -> Result<SingleFetch, SyncE
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                     row.get::<_, String>(5)?,
-                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((mail_rowid, deleted, state, body_text, account_uuid, mailbox_path, sibling_body)) =
-        row
+    let Some((
+        mail_rowid,
+        message_id,
+        deleted,
+        state,
+        body_text,
+        account_uuid,
+        mailbox_path,
+        sibling_body,
+    )) = row
     else {
         return Ok(SingleFetch::Missing);
     };
@@ -315,6 +365,7 @@ fn fetch_single(conn: &Connection, mail_rowid: i64) -> Result<SingleFetch, SyncE
         "ready" => SingleFetch::Ready(body_text),
         "pending" => SingleFetch::Pending(ClaimedRow {
             mail_rowid,
+            message_id,
             deleted,
             account_uuid,
             mailbox_path,
@@ -575,6 +626,32 @@ mod tests {
         assert_eq!(body_state(&h, 5), "ready");
         assert_eq!(body_text(&h, 5).as_deref(), Some("shared duplicate body"));
         assert_eq!(body_text(&h, 5), body_text(&h, 3));
+        cleanup(h);
+    }
+
+    /// Two copies of one message claimed in the SAME batch: the
+    /// fileless duplicate is rescued by within-batch propagation, not
+    /// lost to terminal `unavailable`.
+    #[test]
+    fn within_batch_sibling_is_propagated_not_lost() {
+        let h = harness("body-batch-sibling");
+        insert_into_mailbox(&h, 1003, 1);
+        write_emlx(&h, 2, 3, "batch shared body");
+        // One tick claims both rows (5 > 3, same descending batch).
+        tick(&h);
+        assert_eq!(body_state(&h, 3), "ready");
+        assert_eq!(body_state(&h, 5), "ready");
+        assert_eq!(body_text(&h, 5), body_text(&h, 3));
+        cleanup(h);
+    }
+
+    #[test]
+    fn oversized_emlx_file_is_skipped() {
+        let h = harness("body-oversize");
+        write_emlx(&h, 1, 1, &"x".repeat(6_000_000));
+        drain(&h);
+        assert_eq!(body_state(&h, 1), "unavailable");
+        assert_eq!(body_text(&h, 1), None);
         cleanup(h);
     }
 

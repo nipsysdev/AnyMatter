@@ -7,10 +7,6 @@
 //! carry numbers only — never file content — and this module logs
 //! nothing.
 
-// The split contract the downstream body stages build against; kept
-// even while nothing calls it.
-#![allow(dead_code)]
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FramingError {
     NoNewline,
