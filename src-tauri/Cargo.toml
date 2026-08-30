@@ -3,6 +3,7 @@ name = "anymatter"
 version = "0.1.0"
 edition = "2021"
 description = "Local-first AI inbox intelligence companion for macOS"
+default-run = "anymatter"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -15,6 +16,7 @@ name = "anymatter_lib"
 
 [dependencies]
 libc = "0.2"
+rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }

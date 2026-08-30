@@ -1,0 +1,52 @@
+.ingest {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 15px;
+}
+
+.ingest-label {
+  flex: 1 1 auto;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingest-start,
+.ingest-open,
+.ingest-retry {
+  border: none;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.ingest-start:hover,
+.ingest-open:hover,
+.ingest-retry:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.7);
+}
+
+@media (prefers-color-scheme: dark) {
+  .ingest-label {
+    color: rgba(255, 255, 255, 0.62);
+  }
+  .ingest-start,
+  .ingest-open,
+  .ingest-retry {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .ingest-start:hover,
+  .ingest-open:hover,
+  .ingest-retry:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.8);
+  }
+}
