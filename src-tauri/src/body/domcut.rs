@@ -8,10 +8,6 @@
 //! actual cut re-serializes. Message-derived HTML never reaches logs
 //! from this module — it logs nothing.
 
-// The cut contract the body-cleaning cascade builds against; kept
-// even while nothing calls it.
-#![allow(dead_code)]
-
 use std::sync::LazyLock;
 
 use scraper::{ElementRef, Html, Node, Selector};
@@ -160,19 +156,31 @@ fn guard_passes(body: ElementRef, cut_child: ElementRef) -> bool {
 /// Visible-text length of everything under `el`, stopping at the
 /// optional body child (exclusive). Whitespace carries no signal;
 /// script and style text is not visible.
+/// Visible-text length of a subtree. Iterative with a depth cap: mail
+/// HTML can nest arbitrarily deep and recursion would overflow the
+/// stack (which no catch_unwind survives). The guard's numerator and
+/// denominator use the same rule, so the ratio stays meaningful.
 fn subtree_visible_len(el: ElementRef, stop_before: Option<ElementRef>) -> usize {
-    if matches!(el.value().name(), "script" | "style") {
-        return 0;
-    }
+    const MAX_DEPTH: usize = 256;
     let mut len = 0;
-    for child in el.children() {
-        if stop_before.is_some_and(|cut| ElementRef::wrap(child) == Some(cut)) {
-            break;
+    let mut stack = vec![(el, 0usize)];
+    while let Some((el, depth)) = stack.pop() {
+        if depth >= MAX_DEPTH || matches!(el.value().name(), "script" | "style") {
+            continue;
         }
-        len += match child.value() {
-            Node::Text(text) => count_visible(text),
-            _ => ElementRef::wrap(child).map_or(0, |child| subtree_visible_len(child, None)),
-        };
+        for child in el.children() {
+            if depth == 0 && stop_before.is_some_and(|cut| ElementRef::wrap(child) == Some(cut)) {
+                break;
+            }
+            match child.value() {
+                Node::Text(text) => len += count_visible(text),
+                _ => {
+                    if let Some(child_el) = ElementRef::wrap(child) {
+                        stack.push((child_el, depth + 1));
+                    }
+                }
+            }
+        }
     }
     len
 }

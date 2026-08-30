@@ -2,8 +2,6 @@
 //! (vendored EmailReplyParser algorithm, augmented with
 //! talon-style splitter rules).
 
-#![allow(dead_code)] // no callers until the extraction pipeline lands
-
 const WROTE_SUFFIXES: [&str; 4] = ["wrote:", "a écrit :", "a écrit:", "schrieb:"];
 
 const HEADER_PREFIXES: [&str; 6] = ["from:", "sent:", "to:", "subject:", "date:", "reply-to:"];
@@ -104,7 +102,10 @@ fn classify(lines: &[String]) -> Vec<LineKind> {
                 LineKind::Empty
             } else if line.trim_start().starts_with('>') {
                 LineKind::Quoted
-            } else if ends_with_wrote_suffix(line) || is_bare_attribution(line) {
+            } else if ends_with_wrote_suffix(line)
+                || is_bare_attribution(line)
+                || is_verb_before_name_attribution(line)
+            {
                 LineKind::Attribution
             } else if is_original_message_marker(line) || header_run_member(i, &header_member) {
                 LineKind::StructuralSplitter
@@ -218,12 +219,20 @@ fn ends_with_wrote_suffix(line: &str) -> bool {
     let trimmed = line.trim_end().to_ascii_lowercase();
     WROTE_SUFFIXES.iter().any(|s| trimmed.ends_with(s))
 }
-
 fn is_bare_attribution(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.len() <= 80 && trimmed.to_ascii_lowercase().starts_with("on ") && trimmed.contains('@')
 }
 
+/// German/French style puts the verb before the name:
+/// "Am So, ... schrieb Alice <a@example.com>:". The line-end suffix
+/// check misses these, so recognize a wrote-verb plus an address.
+fn is_verb_before_name_attribution(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower.len() <= 120
+        && lower.contains('@')
+        && (lower.contains(" schrieb ") || lower.contains(" a écrit "))
+}
 fn is_original_message_marker(line: &str) -> bool {
     let trimmed: String = line.trim().trim_matches('-').trim().to_ascii_lowercase();
     trimmed == "original message"
@@ -366,6 +375,19 @@ mod tests {
     fn wrapped_attribution_lines_are_joined() {
         let input = "Reply top.\n\nOn Sun, Aug 30, 2026 at 9:04 AM\nAlice <alice@example.com> wrote:\n> Quoted line.\n";
         assert_eq!(strip_quoted(input), "Reply top.");
+    }
+
+    #[test]
+    fn french_attribution_is_recognized() {
+        let input = "Réponse ici.\n\nLe dim. 30 août 2026, Alice <alice@example.com> a écrit :\n> Texte cité.\n";
+        assert_eq!(strip_quoted(input), "Réponse ici.");
+    }
+
+    #[test]
+    fn german_attribution_is_recognized() {
+        let input =
+            "Antwort hier.\n\nAm So, 30.08.2026 schrieb Alice <alice@example.com>:\n> Zitiert.\n";
+        assert_eq!(strip_quoted(input), "Antwort hier.");
     }
 
     #[test]

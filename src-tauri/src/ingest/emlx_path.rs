@@ -3,8 +3,6 @@
 //! Mail materialized under the V-store. Probing only — no mutation,
 //! and never logs (paths carry account UUIDs and mailbox names).
 
-#![allow(dead_code)] // no callers until the body-reading pipeline lands
-
 use std::path::{Path, PathBuf};
 
 /// Path of the message file on disk: `<rowid>.emlx` or

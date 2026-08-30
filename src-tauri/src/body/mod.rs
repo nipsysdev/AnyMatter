@@ -10,15 +10,20 @@
 //! the store DB only — never in logs, errors, or events. Log counts,
 //! phases, and row ids exclusively.
 
-// The extraction contract the mirror worker builds against; kept even
-// while nothing calls it.
-#![allow(dead_code)]
-
 pub(crate) mod domcut;
 pub(crate) mod framing;
 pub(crate) mod reply;
 
 use mail_parser::{ContentType, Message, MessageParser, MimeHeaders};
+
+/// Stored bodies are capped: beyond this the tail is noise for search,
+/// grounding, and extraction alike.
+const MAX_BODY_CHARS: usize = 100_000;
+
+/// html2text renders recursively; hostile nesting deeper than this
+/// would overflow the stack (which no catch_unwind survives). Deeply
+/// nested mail falls back to mail-parser's flat converter instead.
+const MAX_DOM_DEPTH: usize = 512;
 
 /// Extract and clean a message body from raw `.emlx` bytes.
 /// None = no usable body (malformed framing, unparseable MIME, or
@@ -33,21 +38,35 @@ pub(crate) fn extract_clean_body(emlx: &[u8]) -> Option<String> {
         let message_bytes = framing::split(emlx).ok()?;
         let message = MessageParser::default().parse(message_bytes)?;
         let text = first_plain_text(&message).or_else(|| html_body_text(&message))?;
-        non_blank(reply::strip_quoted(&text))
+        non_blank(reply::strip_quoted(&text)).map(truncate_chars)
     }))
     .ok()
     .flatten()
 }
 
+/// Truncate on a char boundary — bodies can contain multi-byte text.
+fn truncate_chars(text: String) -> String {
+    match text.char_indices().nth(MAX_BODY_CHARS) {
+        Some((idx, _)) => text[..idx].to_string(),
+        None => text,
+    }
+}
+
 /// Text of the first `text/plain` part carrying non-whitespace
-/// content. A missing Content-Type header defaults to text/plain
-/// (RFC 2045), which mail-parser honors when classifying bare
-/// RFC5322 bodies as text.
+/// content. Parts marked as attachments are skipped — a `notes.txt`
+/// attached to an HTML mail is not the body. A missing Content-Type
+/// header defaults to text/plain (RFC 2045), which mail-parser honors
+/// when classifying bare RFC5322 bodies as text.
 fn first_plain_text(message: &Message) -> Option<String> {
     message
         .parts
         .iter()
-        .filter(|part| is_plain_text(part.content_type()))
+        .filter(|part| {
+            is_plain_text(part.content_type())
+                && part
+                    .content_disposition()
+                    .is_none_or(|d| !d.is_attachment())
+        })
         .find_map(|part| part.text_contents().filter(|text| !text.trim().is_empty()))
         .map(str::to_owned)
 }
@@ -66,12 +85,37 @@ fn is_plain_text(content_type: Option<&ContentType>) -> bool {
 }
 
 /// HTML branch: cut client quote structures in the DOM, then convert
-/// the surviving markup to text. A conversion failure yields empty
-/// text, which the final blank check turns into None.
+/// the surviving markup to text. Hostile nesting beyond
+/// [`MAX_DOM_DEPTH`] uses mail-parser's flat converter (naive but
+/// non-recursive) rather than risk html2text's stack. A conversion
+/// failure yields empty text, which the final blank check turns into
+/// None.
 fn html_body_text(message: &Message) -> Option<String> {
     let html = message.body_html(0)?;
     let kept = domcut::cut(&html).html;
+    if dom_depth_exceeds(&kept, MAX_DOM_DEPTH) {
+        return Some(message.body_text(0).unwrap_or_default().to_string());
+    }
     Some(html2text::from_read(kept.as_bytes(), 1_000_000).unwrap_or_default())
+}
+
+/// Iterative max-depth probe with early exit — parsing itself is
+/// stack-safe in html5ever; only our traversal must avoid recursion.
+fn dom_depth_exceeds(html: &str, limit: usize) -> bool {
+    let doc = scraper::Html::parse_document(html);
+    let root = doc.root_element();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((el, depth)) = stack.pop() {
+        if depth > limit {
+            return true;
+        }
+        for child in el.children() {
+            if let Some(child_el) = scraper::ElementRef::wrap(child) {
+                stack.push((child_el, depth + 1));
+            }
+        }
+    }
+    false
 }
 
 fn non_blank(text: String) -> Option<String> {
@@ -141,6 +185,56 @@ mod tests {
         let body = extract_clean_body(&file).expect("plain branch used");
         assert!(body.contains("PLAIN MARKER"), "{body}");
         assert!(!body.contains("HTML MARKER"), "{body}");
+    }
+
+    #[test]
+    fn text_plain_attachment_is_not_the_body() {
+        let file = emlx(
+            "Content-Type: multipart/mixed; boundary=BOUND\r\n\
+            \r\n\
+            --BOUND\r\n\
+            Content-Type: text/html; charset=utf-8\r\n\
+            \r\n\
+            <p>The real body lives here.</p>\r\n\
+            --BOUND\r\n\
+            Content-Type: text/plain; name=notes.txt\r\n\
+            Content-Disposition: attachment; filename=notes.txt\r\n\
+            \r\n\
+            ATTACHED NOTES MARKER\r\n\
+            --BOUND--\r\n",
+        );
+        let body = extract_clean_body(&file).expect("html body used");
+        assert!(body.contains("The real body lives here."), "{body}");
+        assert!(!body.contains("ATTACHED NOTES MARKER"), "{body}");
+    }
+
+    #[test]
+    fn deeply_nested_html_falls_back_to_flat_conversion() {
+        let mut html = String::from("<html><body>");
+        for _ in 0..5_000 {
+            html.push_str("<div>");
+        }
+        html.push_str("innermost text");
+        for _ in 0..5_000 {
+            html.push_str("</div>");
+        }
+        html.push_str("</body></html>");
+        let file = emlx(&format!(
+            "Content-Type: text/html; charset=utf-8\r\n\r\n{html}"
+        ));
+        let body = extract_clean_body(&file).expect("fallback conversion used");
+        assert!(body.contains("innermost text"), "{body}");
+    }
+
+    #[test]
+    fn oversized_body_is_truncated_on_a_char_boundary() {
+        let body_text = "é".repeat(super::MAX_BODY_CHARS + 500);
+        let file = emlx(&format!(
+            "Content-Type: text/plain; charset=utf-8\r\n\r\n{body_text}"
+        ));
+        let cleaned = extract_clean_body(&file).expect("parses");
+        assert_eq!(cleaned.chars().count(), super::MAX_BODY_CHARS);
+        assert!(cleaned.ends_with('é'));
     }
 
     #[test]
