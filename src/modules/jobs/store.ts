@@ -1,0 +1,22 @@
+import { atom } from "nanostores";
+import { COMMANDS, EVENTS, initStatusStream } from "../ipc";
+
+export type JobId = "mirror_sync" | "body_backfill" | "extraction_backfill";
+
+export type JobPhase = "idle" | "running" | "done" | "error";
+
+export type JobProgress = {
+  id: JobId;
+  phase: JobPhase;
+  processed: number;
+  total: number;
+  updatedAtUnixMs: number;
+};
+
+export type JobsStatus = { jobs: JobProgress[] };
+
+export const $jobs = atom<JobsStatus | null>(null);
+
+export function initJobs(): void {
+  initStatusStream(EVENTS.jobsStatus, COMMANDS.jobsStatus, $jobs);
+}

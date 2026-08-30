@@ -6,10 +6,12 @@ import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { $detectStatus } from "../detect/store";
 import { EXPECTED_LABEL, watchingDetect } from "../detect/fixtures";
+import { $jobs } from "../jobs/store";
 
 beforeEach(() => {
   $mlxStatus.set(null);
   $detectStatus.set(null);
+  $jobs.set(null);
 });
 
 afterEach(() => {

@@ -6,6 +6,7 @@ export const EVENTS = {
   mlxStatus: "mlx://status",
   detectStatus: "detect://status",
   ingestStatus: "ingest://status",
+  jobsStatus: "jobs://status",
 } as const;
 
 export const COMMANDS = {
@@ -19,6 +20,7 @@ export const COMMANDS = {
   ingestStatus: "ingest_status",
   ingestStart: "ingest_start",
   openFullDiskAccessSettings: "open_full_disk_access_settings",
+  jobsStatus: "jobs_status",
 } as const;
 
 const inited = new Set<string>();
