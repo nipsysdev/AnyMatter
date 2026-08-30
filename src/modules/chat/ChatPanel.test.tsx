@@ -18,12 +18,12 @@ import {
   readyStatus,
   startingStatus,
 } from "../mlx/fixtures";
-import { $error, $input, $reply, $sending, setInput } from "./store";
-import type { ChatEvent } from "./store";
+import { $error, $input, $phase, $reply, $sending, setInput } from "./store";
+import type { AskEvent } from "./store";
 
-type ChatInvokePayload = {
-  prompt: string;
-  onEvent: { onmessage?: (msg: ChatEvent) => void };
+type AskInvokePayload = {
+  question: string;
+  onEvent: { onmessage?: (msg: AskEvent) => void };
 };
 
 beforeEach(() => {
@@ -32,6 +32,7 @@ beforeEach(() => {
   $reply.set("");
   $sending.set(false);
   $error.set(null);
+  $phase.set(null);
 });
 
 afterEach(() => {
@@ -48,6 +49,17 @@ describe("ChatPanel not-ready states", () => {
     expect((input as HTMLInputElement).value).toBe("");
     expect(screen.getByText("Ask me anything.")).toBeDefined();
     expect(container.querySelector(".progress")).toBeNull();
+  });
+
+  it("shows the idle placeholder on a non-sending panel with no reply", () => {
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+
+    expect($sending.get()).toBe(false);
+    expect($reply.get()).toBe("");
+    expect(screen.getByText("Ask me anything.")).toBeDefined();
+    expect(screen.queryByText("…")).toBeNull();
+    expect(screen.queryByText("Searching your mail…")).toBeNull();
   });
 
   it("shows progress text while the model is starting", () => {
@@ -72,17 +84,17 @@ describe("ChatPanel not-ready states", () => {
 });
 
 describe("ChatPanel send", () => {
-  it("streams the reply over the Channel: deltas append, done replaces, prompt clears immediately", async () => {
-    let chatPrompt: string | null = null;
-    let channel: { onmessage?: (msg: ChatEvent) => void } | null = null;
+  it("streams the reply over the Channel: searching status, deltas append, done replaces, prompt clears immediately", async () => {
+    let askQuestion: string | null = null;
+    let channel: { onmessage?: (msg: AskEvent) => void } | null = null;
     let finish!: (value: string) => void;
     const pending = new Promise<string>((resolve) => {
       finish = resolve;
     });
     mockCommands((cmd, payload) => {
-      if (cmd === COMMANDS.mlxChat) {
-        const p = payload as ChatInvokePayload;
-        chatPrompt = p.prompt;
+      if (cmd === COMMANDS.ask) {
+        const p = payload as AskInvokePayload;
+        askQuestion = p.question;
         channel = p.onEvent;
         return pending;
       }
@@ -95,12 +107,19 @@ describe("ChatPanel send", () => {
 
     await user.type(input, "hello{Enter}");
 
-    expect(chatPrompt).toBe("hello");
+    expect(askQuestion).toBe("hello");
     expect(input.value).toBe(""); // cleared before the invoke resolves
-    expect(screen.getByText("…")).toBeDefined(); // sending hint, no reply yet
+    expect(screen.getByText("…")).toBeDefined(); // no phase reported yet
+
+    act(() =>
+      channel?.onmessage?.({ event: "status", data: { phase: "searching_mail" } }),
+    );
+    expect(screen.getByText("Searching your mail…")).toBeDefined();
+    expect(screen.queryByText("…")).toBeNull();
 
     act(() => channel?.onmessage?.({ event: "delta", data: { text: "Hel" } }));
     expect(screen.getByText("Hel").textContent).toBe("Hel");
+    expect(screen.queryByText("Searching your mail…")).toBeNull();
 
     act(() => channel?.onmessage?.({ event: "delta", data: { text: "lo" } }));
     expect(screen.getByText("Hello").textContent).toBe("Hello");
@@ -114,14 +133,39 @@ describe("ChatPanel send", () => {
     });
     expect(screen.getByText("Hello!").textContent).toBe("Hello!");
     expect(screen.queryByText("Generating…")).toBeNull();
+    expect(screen.queryByText("Searching your mail…")).toBeNull();
 
     // focus returns to the input once the send settles
     expect(document.activeElement).toBe(input);
   });
 
-  it("clears the prompt and shows the error when mlx_chat rejects with a string", async () => {
+  it("passes the question as `question` (not `prompt`) alongside the Channel", async () => {
+    const captured: { payload?: AskInvokePayload } = {};
+    mockCommands((cmd, p) => {
+      if (cmd === COMMANDS.ask) {
+        captured.payload = p as AskInvokePayload;
+        return Promise.resolve("ok");
+      }
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const user = userEvent.setup();
+
+    await user.type(input, "hello{Enter}");
+
+    expect(captured.payload?.question).toBe("hello");
+    expect(captured.payload?.onEvent).toBeDefined();
+    expect(Object.keys(captured.payload ?? {}).sort()).toEqual([
+      "onEvent",
+      "question",
+    ]);
+  });
+
+  it("clears the prompt and shows the error when ask rejects with a string", async () => {
     mockCommands((cmd) => {
-      if (cmd === COMMANDS.mlxChat) return Promise.reject("MLX server is not ready");
+      if (cmd === COMMANDS.ask) return Promise.reject("store inactive");
       return null;
     });
     $mlxStatus.set(readyStatus);
@@ -134,19 +178,21 @@ describe("ChatPanel send", () => {
     // send() clears the prompt before invoking, regardless of the outcome
     expect(input.value).toBe("");
     await waitFor(() =>
-      expect(screen.getByText("MLX server is not ready")).toBeDefined(),
+      expect(screen.getByText("store inactive")).toBeDefined(),
     );
     expect(screen.queryByText("Ask me anything.")).toBeNull();
+    expect(screen.queryByText("…")).toBeNull();
+    expect($sending.get()).toBe(false);
 
     // focus returns to the input even on the error path
     expect(document.activeElement).toBe(input);
 
     // typing again clears the error (setInput clears a non-null $error)
     await user.type(input, "again");
-    expect(screen.queryByText("MLX server is not ready")).toBeNull();
+    expect(screen.queryByText("store inactive")).toBeNull();
   });
 
-  it("does not invoke mlx_chat when Enter is pressed on an empty input", async () => {
+  it("does not invoke ask when Enter is pressed on an empty input", async () => {
     const calls = mockCommands(() => null);
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
@@ -157,7 +203,7 @@ describe("ChatPanel send", () => {
     expect(send.disabled).toBe(true);
 
     await user.type(screen.getByRole("textbox"), "{Enter}");
-    expect(calls).not.toContain(COMMANDS.mlxChat);
+    expect(calls).not.toContain(COMMANDS.ask);
   });
 
   it("does not send when Enter confirms an IME composition (isComposing guard)", async () => {
@@ -170,13 +216,13 @@ describe("ChatPanel send", () => {
     await user.type(input, "hi");
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
 
-    expect(calls).not.toContain(COMMANDS.mlxChat);
+    expect(calls).not.toContain(COMMANDS.ask);
     expect(input.value).toBe("hi");
   });
 
   it("sends via the Send button when the input is non-empty", async () => {
     const calls = mockCommands((cmd) =>
-      cmd === COMMANDS.mlxChat ? Promise.resolve("ok") : null,
+      cmd === COMMANDS.ask ? Promise.resolve("ok") : null,
     );
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
@@ -186,7 +232,7 @@ describe("ChatPanel send", () => {
     await user.type(input, "hi");
     await user.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(calls).toContain(COMMANDS.mlxChat);
+    expect(calls).toContain(COMMANDS.ask);
     expect(input.value).toBe("");
   });
 });
