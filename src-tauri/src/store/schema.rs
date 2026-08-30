@@ -151,12 +151,19 @@ impl fmt::Display for OpenStoreError {
 /// transactions. WAL is persistent in the file header; the rest are
 /// per-connection.
 pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
+    // Pre-create 0600: SQLite's own create honors the process umask,
+    // and a mirror holding message-derived PII must never exist
+    // group- or world-readable, even briefly.
+    if !path.exists() {
+        drop(std::fs::File::create(path)?);
+        set_private(path)?;
+    }
     let mut conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_millis(5000))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     MIGRATIONS.to_latest(&mut conn)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.busy_timeout(Duration::from_millis(5000))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     enforce_private(path)?;
     Ok(conn)

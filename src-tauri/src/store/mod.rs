@@ -170,16 +170,25 @@ pub(crate) fn ensure_enabled(app: &AppHandle) -> Result<(), String> {
 // ---- Tauri commands ----
 
 /// Read-only: never creates or opens the database — reports zeros
-/// until the store has been opened by the ingest lifecycle.
+/// until the store has been opened by the ingest lifecycle. Result is
+/// static: async commands taking a reference must return Result, and
+/// this one cannot fail.
 #[tauri::command]
-pub fn store_status(state: tauri::State<'_, Store>) -> StoreStatus {
-    state.status()
+pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus, String> {
+    Ok(state.status())
 }
 
 /// The "reset AnyMatter data" escape hatch: mirror and ledger are
-/// wiped; a later ingest start re-syncs.
+/// wiped; a later ingest start re-syncs. Popover-only — a destructive
+/// reset must not be triggerable from the overlay windows.
 #[tauri::command]
-pub fn store_reset(state: tauri::State<'_, Store>) -> Result<StoreStatus, String> {
+pub async fn store_reset(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Store>,
+) -> Result<StoreStatus, String> {
+    if window.label() != "popover" {
+        return Err("store commands are popover-only".to_string());
+    }
     state.reset(now_unix_ms())
 }
 
@@ -187,11 +196,12 @@ pub fn store_reset(state: tauri::State<'_, Store>) -> Result<StoreStatus, String
 /// rusqlite messages can embed SQL, and the query itself must never
 /// leak into logs or payloads.
 #[tauri::command]
-pub fn store_search(
+pub async fn store_search(
     state: tauri::State<'_, Store>,
     query: String,
     limit: Option<u32>,
 ) -> Result<Vec<search::SearchHit>, String> {
+    let query: String = query.chars().take(512).collect();
     let guard = state.inner.lock().unwrap();
     let Some(conn) = guard.conn.as_ref() else {
         return Err("store inactive".to_string());
