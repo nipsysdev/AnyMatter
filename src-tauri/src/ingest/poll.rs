@@ -18,6 +18,7 @@ use super::envelope::{self, Fingerprint};
 use super::{
     apply_access_probe, set_phase, status_of, IngestPhase, IngestServer, IngestStats, INGEST_EVENT,
 };
+use crate::store::Store;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -78,15 +79,25 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
     let Some(fp_main) = envelope::file_fingerprint(path) else {
         return; // vanished between probe and now; next tick reclassifies
     };
-    // Reopen on a rebuilt/moved store (dev/inode change) — stat()-only,
-    // never opened directly while a connection is alive.
+    // Reopen on any main-file fingerprint change (rebuild, move, or
+    // in-place checkpoint rewrite) — stat()-only, never opened
+    // directly while a connection is alive. A rebuilt or moved file
+    // additionally resets the store mirror before the resync below.
     let reopen = match reader {
         Some(r) => r.path != path || r.fp_main != fp_main,
         None => true,
     };
+    let mirror_rebuild = rebuild_detected(reader.as_ref(), path, &fp_main);
     if reopen {
         match open_reader(path, fp_main) {
-            Ok(fresh) => *reader = Some(fresh),
+            Ok(fresh) => {
+                *reader = Some(fresh);
+                if mirror_rebuild {
+                    if let Some(store) = app.try_state::<Store>() {
+                        crate::store::sync::on_mail_rebuild(&store);
+                    }
+                }
+            }
             Err(e) => {
                 if !handle_read_error(app, &e) {
                     *reader = None;
@@ -117,6 +128,11 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
             r.data_version = data_version;
             r.dirty = false;
             apply_stats(app, stats);
+            // The mail data just changed — mirror it. Self-heals a
+            // closed store.
+            if let Some(store) = app.try_state::<Store>() {
+                crate::store::sync::sync_tick(&store, path);
+            }
         }
         Err(e) => {
             if !handle_read_error(app, &ReadError::Sqlite(e)) {
@@ -217,4 +233,51 @@ fn wal_path(db: &Path) -> PathBuf {
     let mut wal = db.as_os_str().to_os_string();
     wal.push("-wal");
     PathBuf::from(wal)
+}
+
+/// A rebuild replaces the file (dev/ino change) or moves it; an
+/// in-place mtime/size change is a checkpoint, not a rebuild — the
+/// mirror must survive those.
+fn rebuild_detected(reader: Option<&Reader>, path: &Path, fp_main: &Fingerprint) -> bool {
+    match reader {
+        Some(r) => r.path != path || (r.fp_main.0, r.fp_main.1) != (fp_main.0, fp_main.1),
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader_with(fp: Fingerprint) -> Reader {
+        Reader {
+            path: PathBuf::from("/tmp/mail/Envelope Index"),
+            conn: Connection::open_in_memory().unwrap(),
+            fp_main: fp,
+            fp_wal: None,
+            data_version: 0,
+            dirty: true,
+        }
+    }
+
+    #[test]
+    fn rebuild_detected_only_on_identity_or_path_change() {
+        let path = Path::new("/tmp/mail/Envelope Index");
+        let fp = (1, 2, 3, 4);
+        assert!(!rebuild_detected(None, path, &fp));
+        let r = reader_with(fp);
+        assert!(!rebuild_detected(Some(&r), path, &fp));
+        // Checkpoint: same file rewritten, mtime/size moved.
+        assert!(!rebuild_detected(Some(&r), path, &(1, 2, 90, 90)));
+        // Rebuild: new inode, same device.
+        assert!(rebuild_detected(Some(&r), path, &(1, 7, 3, 4)));
+        // Replaced from another volume/device.
+        assert!(rebuild_detected(Some(&r), path, &(9, 2, 3, 4)));
+        // Moved.
+        assert!(rebuild_detected(
+            Some(&r),
+            Path::new("/tmp/mail/Other"),
+            &fp
+        ));
+    }
 }
