@@ -30,7 +30,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::jobs::{self, JobId, JobPhase};
+use crate::jobs::{self, JobId};
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -225,29 +225,14 @@ fn spawn_body_backfill(app: AppHandle) {
 /// Body-backfill slot feed, run after each tick: counts come from SQL
 /// (the honest cumulative source), and the store guard inside
 /// `body_state_counts` is released before the jobs lock is taken.
-/// pending>0 is Running, pending==0 is Done; Done persists — new
-/// pending rows flip it back to Running, a real change that re-emits.
 fn report_body_progress(app: &AppHandle, store: &Store) {
     let Some(counts) = crate::store::body_sync::body_state_counts(store) else {
         return;
     };
-    // An empty mirror has nothing to say yet — the slot stays Idle
-    // instead of flashing Done 0/0 before the first sync lands rows.
-    if counts.total() == 0 {
+    let Some((phase, processed, total)) = crate::store::body_sync::body_progress(&counts) else {
         return;
-    }
-    let phase = if counts.pending > 0 {
-        JobPhase::Running
-    } else {
-        JobPhase::Done
     };
-    jobs::update(
-        app,
-        JobId::BodyBackfill,
-        phase,
-        counts.processed(),
-        counts.total(),
-    );
+    jobs::update(app, JobId::BodyBackfill, phase, processed, total);
 }
 
 // ---- Tauri commands ----

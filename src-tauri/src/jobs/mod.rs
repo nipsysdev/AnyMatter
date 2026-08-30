@@ -124,6 +124,17 @@ fn apply_slot(
     Some(status_of(slots))
 }
 
+/// Pure registry reset: drive every slot to its initial state. The
+/// returned snapshot (when anything moved) is taken after the last
+/// applied slot, so it already reflects all three.
+fn apply_reset(slots: &mut [JobProgress; 3], now_ms: u64) -> Option<JobsStatus> {
+    let mut status = None;
+    for id in JobId::ALL {
+        status = apply_slot(slots, id, JobPhase::Idle, 0, 0, now_ms).or(status);
+    }
+    status
+}
+
 /// Change-only slot write under the lock: apply, log the transition
 /// (counts only), emit the full snapshot.
 fn slot_write(
@@ -158,6 +169,20 @@ pub fn report_error(app: &AppHandle, id: JobId) {
         (slot.processed, slot.total)
     };
     slot_write(app, &server, id, JobPhase::Error, processed, total);
+}
+
+/// Registry-wide reset for a wiped store: the slots described data
+/// that no longer exists, so every slot returns to its initial state.
+/// A registry that is already fresh emits nothing.
+pub fn reset(app: &AppHandle) {
+    let Some(server) = app.try_state::<JobsServer>() else {
+        return;
+    };
+    let mut g = server.0.lock().unwrap();
+    if let Some(status) = apply_reset(&mut g.slots, now_unix_ms()) {
+        eprintln!("[anymatter:jobs] reset");
+        let _ = app.emit(JOBS_EVENT, status);
+    }
 }
 
 fn now_unix_ms() -> u64 {
@@ -289,6 +314,40 @@ mod tests {
         assert_eq!(snap.jobs[0].phase, JobPhase::Error);
         assert_eq!((snap.jobs[0].processed, snap.jobs[0].total), (3, 4));
         assert!(apply_slot(&mut slots, JobId::MirrorSync, JobPhase::Error, 3, 4, 300).is_none());
+    }
+
+    #[test]
+    fn reset_drives_every_slot_to_initial_and_rereset_is_no_diff() {
+        let mut slots = initial_slots();
+        assert!(apply_reset(&mut slots, 50).is_none());
+
+        apply_slot(&mut slots, JobId::MirrorSync, JobPhase::Error, 3, 4, 100);
+        apply_slot(
+            &mut slots,
+            JobId::BodyBackfill,
+            JobPhase::Running,
+            1,
+            9,
+            100,
+        );
+        apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Done,
+            7,
+            7,
+            100,
+        );
+        let snap = apply_reset(&mut slots, 500).unwrap();
+        for job in &snap.jobs {
+            assert_eq!(job.phase, JobPhase::Idle);
+            assert_eq!(
+                (job.processed, job.total, job.updated_at_unix_ms),
+                (0, 0, 500)
+            );
+        }
+        assert!(apply_reset(&mut slots, 999).is_none());
+        assert_eq!(slots[0].updated_at_unix_ms, 500);
     }
 
     #[test]
