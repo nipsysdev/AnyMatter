@@ -113,6 +113,20 @@ fn like_pattern(value: &str) -> String {
     )
 }
 
+/// Addresses the user sends from: distinct senders inside sent
+/// mailboxes. Derived from the data, so account aliases and secondary
+/// addresses are covered without knowing the Mail configuration.
+pub(crate) fn own_addresses(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT m.sender FROM messages m
+         JOIN mailboxes b ON b.mail_rowid = m.mailbox_id
+         WHERE b.kind = 'sent' AND m.sender IS NOT NULL AND m.sender != ''
+         ORDER BY m.sender LIMIT 5",
+    )?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    rows.collect()
+}
+
 fn fts_rows(
     conn: &Connection,
     query: &str,
@@ -122,9 +136,11 @@ fn fts_rows(
     let mut sql = String::from(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
+                COALESCE(mb.kind = 'sent', 0),
                 snippet(messages_fts, 1, '', '', '…', 16),
                 bm25(messages_fts, 10.0, 3.0, 6.0, 6.0) AS rank
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
+         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE messages_fts MATCH ? AND m.deleted = 0",
     );
     let mut values = vec![Value::Text(query.to_string())];
@@ -144,8 +160,11 @@ fn recent_rows(
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut sql = String::from(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
-                m.recipients, m.date_received, NULL, 0.0
-         FROM messages m WHERE m.deleted = 0",
+                m.recipients, m.date_received,
+                COALESCE(mb.kind = 'sent', 0),
+                NULL, 0.0
+         FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+         WHERE m.deleted = 0",
     );
     let mut values: Vec<Value> = Vec::new();
     append_filters(&mut sql, &mut values, decision, cutoff);
@@ -195,10 +214,11 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
         summary: row.get(4)?,
         recipients: row.get(5)?,
         date_received: row.get(6)?,
+        sent: row.get(7)?,
         // NULL when the snippet column (summary) is NULL — the row may
         // have matched through subject or sender instead.
-        snippet: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
-        rank: row.get(8)?,
+        snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+        rank: row.get(9)?,
     })
 }
 
@@ -425,6 +445,18 @@ mod tests {
         };
         let hits = search_decision(&h.conn, &d, NOW, 10).unwrap();
         assert_eq!(ids(&hits), vec!["1003"]);
+        assert!(hits.iter().all(|hit| hit.sent));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn own_addresses_derived_from_sent_mailbox_senders() {
+        let h = synced();
+        assert_eq!(
+            own_addresses(&h.conn).unwrap(),
+            vec!["b@example.test".to_string()]
+        );
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

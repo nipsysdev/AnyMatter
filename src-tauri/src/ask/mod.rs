@@ -145,7 +145,10 @@ impl Responder for StreamResponder {
 }
 
 enum Retrieval {
-    Hits(Vec<SearchHit>),
+    Hits {
+        hits: Vec<SearchHit>,
+        own_addresses: Vec<String>,
+    },
     Counts(executor::CountsSummary),
 }
 
@@ -158,11 +161,15 @@ fn execute(
         Action::Counts => Ok(Retrieval::Counts(executor::counts(
             conn, decision, now_unix,
         )?)),
-        Action::Search => Ok(Retrieval::Hits(executor::search_decision(
-            conn, decision, now_unix, HIT_LIMIT,
-        )?)),
+        Action::Search => Ok(Retrieval::Hits {
+            hits: executor::search_decision(conn, decision, now_unix, HIT_LIMIT)?,
+            own_addresses: executor::own_addresses(conn)?,
+        }),
         // ask_once answers "none" questions without retrieving.
-        Action::None => Ok(Retrieval::Hits(Vec::new())),
+        Action::None => Ok(Retrieval::Hits {
+            hits: Vec::new(),
+            own_addresses: Vec::new(),
+        }),
     }
 }
 
@@ -198,12 +205,15 @@ fn ask_once(
             decision.to.as_deref(),
             decision.since_days,
         )),
-        Retrieval::Hits(hits) if hits.is_empty() => Ok(NO_MATCH_REPLY.to_string()),
-        Retrieval::Hits(hits) => {
+        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(NO_MATCH_REPLY.to_string()),
+        Retrieval::Hits {
+            hits,
+            own_addresses,
+        } => {
             emit(AskEvent::Status {
                 phase: AskPhase::Generating,
             });
-            let prompt = answer_prompt(question, &context_card(&hits, hits.len()));
+            let prompt = answer_prompt(question, &context_card(&hits, hits.len()), &own_addresses);
             stream_answer(&prompt, responder, emit)
         }
     }
@@ -232,6 +242,7 @@ mod tests {
         date: i64,
         subject: &str,
         recipients: Option<&str>,
+        sent: bool,
     ) -> SearchHit {
         SearchHit {
             message_id: id.to_string(),
@@ -241,6 +252,7 @@ mod tests {
             summary: None,
             recipients: recipients.map(str::to_string),
             date_received: Some(date),
+            sent,
             rank: -1.0,
             snippet: format!("snippet-{id}"),
         }
@@ -326,16 +338,27 @@ mod tests {
         let result = ask_once(
             "what did sarah send about the contract?",
             &mut |_| {
-                Ok(Retrieval::Hits(vec![
-                    hit("1", Some("sarah@x.test"), 1_740_000_000, "Contract", None),
-                    hit(
-                        "2",
-                        Some("me@x.test"),
-                        1_740_008_600,
-                        "Re: Contract",
-                        Some("sarah@x.test"),
-                    ),
-                ]))
+                Ok(Retrieval::Hits {
+                    hits: vec![
+                        hit(
+                            "1",
+                            Some("sarah@x.test"),
+                            1_740_000_000,
+                            "Contract",
+                            None,
+                            false,
+                        ),
+                        hit(
+                            "2",
+                            Some("me@x.test"),
+                            1_740_008_600,
+                            "Re: Contract",
+                            Some("sarah@x.test"),
+                            true,
+                        ),
+                    ],
+                    own_addresses: vec!["me@x.test".to_string()],
+                })
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
             &mut responder,
@@ -349,7 +372,11 @@ mod tests {
             .contains("[1] from: sarah@x.test | 2025-02-19 | Contract"));
         assert!(responder
             .prompt
-            .contains("[2] from: me@x.test | to: sarah@x.test | 2025-02-19 | Re: Contract"));
+            .contains("[2] sent to: sarah@x.test | 2025-02-19 | Re: Contract"));
+        assert!(responder
+            .prompt
+            .contains("The user's own mail addresses are me@x.test"));
+
         assert!(responder.prompt.contains("RETRIEVED_MAIL_END>>>"));
         assert!(responder
             .prompt
@@ -380,7 +407,12 @@ mod tests {
         let mut emit = |ev: AskEvent| events.push(ev);
         let result = ask_once(
             "anything about ninjas?",
-            &mut |_| Ok(Retrieval::Hits(Vec::new())),
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    own_addresses: Vec::new(),
+                })
+            },
             &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
             &mut responder,
             &mut emit,
@@ -409,7 +441,10 @@ mod tests {
             "who are you?",
             &mut |_| {
                 exec_called = true;
-                Ok(Retrieval::Hits(Vec::new()))
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    own_addresses: Vec::new(),
+                })
             },
             &mut || Ok(r#"{"action":"none"}"#.to_string()),
             &mut responder,
@@ -435,13 +470,17 @@ mod tests {
             "quarterly numbers overview",
             &mut |decision: &RouterDecision| {
                 captured_decision = Some(decision.clone());
-                Ok(Retrieval::Hits(vec![hit(
-                    "1",
-                    Some("b@x.test"),
-                    1_740_000_000,
-                    "Quarterly report",
-                    None,
-                )]))
+                Ok(Retrieval::Hits {
+                    hits: vec![hit(
+                        "1",
+                        Some("b@x.test"),
+                        1_740_000_000,
+                        "Quarterly report",
+                        None,
+                        false,
+                    )],
+                    own_addresses: Vec::new(),
+                })
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
             &mut responder,
@@ -472,13 +511,17 @@ mod tests {
         let result = ask_once(
             "quarterly numbers",
             &mut |_| {
-                Ok(Retrieval::Hits(vec![hit(
-                    "1",
-                    None,
-                    1_740_000_000,
-                    "Quarterly report",
-                    None,
-                )]))
+                Ok(Retrieval::Hits {
+                    hits: vec![hit(
+                        "1",
+                        None,
+                        1_740_000_000,
+                        "Quarterly report",
+                        None,
+                        false,
+                    )],
+                    own_addresses: Vec::new(),
+                })
             },
             &mut || Err("completion request failed".to_string()),
             &mut responder,
