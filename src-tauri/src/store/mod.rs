@@ -6,8 +6,10 @@
 //! PRIVACY: `StoreStatus` carries counts, ids, and error strings only —
 //! never message-derived text.
 
+pub(crate) mod body_sync;
+
 // The ledger read/write API is the contract the sync engine and FTS
-// search layer are built against; kept even while nothing calls it.
+// search layer are built against; kept while nothing calls it.
 #[allow(dead_code)]
 pub(crate) mod ledger;
 pub(crate) mod schema;

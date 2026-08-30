@@ -140,6 +140,39 @@ CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
 END;
 "#,
     ),
+    M::up(
+        r#"
+ALTER TABLE messages ADD COLUMN body_text TEXT;
+ALTER TABLE messages ADD COLUMN body_state TEXT NOT NULL DEFAULT 'pending';
+
+DROP TRIGGER IF EXISTS messages_fts_ai;
+DROP TRIGGER IF EXISTS messages_fts_ad;
+DROP TRIGGER IF EXISTS messages_fts_au;
+DROP TABLE IF EXISTS messages_fts;
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  subject, summary, sender, recipients, body_text,
+  content='messages', content_rowid='mail_rowid'
+);
+INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+INSERT INTO messages_fts(messages_fts, rank) VALUES ('rank', 'bm25(10.0, 3.0, 6.0, 6.0, 1.0)');
+
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, subject, summary, sender, recipients, body_text)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.recipients, new.body_text);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, recipients, body_text)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.recipients, old.body_text);
+END;
+CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, recipients, body_text)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.recipients, old.body_text);
+  INSERT INTO messages_fts(rowid, subject, summary, sender, recipients, body_text)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.recipients, new.body_text);
+END;
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -229,6 +262,8 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::ingest::fixture;
+    use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
 
     fn table_count(conn: &Connection, name: &str) -> i64 {
@@ -411,6 +446,134 @@ mod tests {
         .unwrap();
         assert_eq!(match_count("\"b@example.test\""), 1);
         assert_eq!(match_count("legacy"), 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn v3_fresh_open_defaults_rows_to_pending_body_state() {
+        let dir = scratch("v3-pending");
+        let conn = open(&dir.join("anymatter.db")).unwrap();
+        assert_eq!(user_version(&conn), 3);
+        let fix = fixture::build();
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        let pending: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE body_state = 'pending'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(total > 0);
+        assert_eq!(pending, total);
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT body_text FROM messages WHERE mail_rowid = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(text, None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn v2_upgrade_adds_body_columns_and_rebuilds_fts() {
+        let dir = scratch("v2-upgrade");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 2).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender, recipients)
+             VALUES (10, 1, 1001, 'legacy upgrade row', 'a@example.test', 'b@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 3).unwrap();
+        assert_eq!(user_version(&conn), 3);
+
+        let (state, text): (String, Option<String>) = conn
+            .query_row(
+                "SELECT body_state, body_text FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+        assert_eq!(text, None);
+        let rank: String = conn
+            .query_row(
+                "SELECT v FROM messages_fts_config WHERE k = 'rank'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 1.0)");
+        // Rebuild preserved v2 content; the trigger reindexes new writes.
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'legacy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 1);
+        conn.execute(
+            "UPDATE messages SET body_text = 'upgrade term xenonflax', body_state = 'ready'
+             WHERE mail_rowid = 10",
+            [],
+        )
+        .unwrap();
+        let body_term: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'xenonflax'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(body_term, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn v3_persists_bm25_rank_config_with_body_weight() {
+        let dir = scratch("v3-rank");
+        let conn = open(&dir.join("anymatter.db")).unwrap();
+        let rank: String = conn
+            .query_row(
+                "SELECT v FROM messages_fts_config WHERE k = 'rank'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 1.0)");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn v3_fts_table_exposes_body_text_column() {
+        let dir = scratch("v3-column");
+        let conn = open(&dir.join("anymatter.db")).unwrap();
+        let names: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(messages_fts)").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert!(names.contains(&"body_text".to_string()), "{names:?}");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

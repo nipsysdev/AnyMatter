@@ -4,6 +4,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::Manager;
 
 mod ask;
+mod body;
 mod detect;
 mod geometry;
 pub mod ingest;
@@ -41,6 +42,15 @@ fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Panic payloads can embed message-derived text (std slicing
+    // panics quote the offending string). Keep the location, drop the
+    // payload — unwinding containment in the body pipeline still
+    // catches the panic itself.
+    std::panic::set_hook(Box::new(|info| match info.location() {
+        Some(loc) => eprintln!("[anymatter] panic at {loc}"),
+        None => eprintln!("[anymatter] panic"),
+    }));
+
     tauri::Builder::default()
         .setup(|app| {
             #[cfg(target_os = "macos")]
