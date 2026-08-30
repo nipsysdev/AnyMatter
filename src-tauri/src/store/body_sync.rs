@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::body;
 use crate::ingest::emlx_path::resolve_message_file;
+use crate::jobs::JobPhase;
 use crate::store::sync::SyncError;
 use crate::store::{now_unix_ms, Store};
 
@@ -101,6 +102,73 @@ pub(crate) fn body_backfill_tick(store: &Store, mail_root: &Path) -> Result<(), 
         next_cursor
     );
     Ok(())
+}
+
+/// Cumulative body-state counts for progress reporting — the honest
+/// source is the table itself, not per-tick deltas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BodyStateCounts {
+    pub pending: u64,
+    pub ready: u64,
+    pub unavailable: u64,
+    pub skipped_deleted: u64,
+    /// Rows in a state this build does not know — counted as
+    /// processed, never pending, so a future state cannot vanish from
+    /// totals or false-trigger the empty-mirror skip.
+    pub other: u64,
+}
+
+impl BodyStateCounts {
+    pub(crate) fn total(&self) -> u64 {
+        self.pending + self.ready + self.unavailable + self.skipped_deleted + self.other
+    }
+
+    /// Every non-pending state is finished with the row.
+    pub(crate) fn processed(&self) -> u64 {
+        self.total() - self.pending
+    }
+}
+
+/// None when the store is closed — nothing honest to report.
+pub(crate) fn body_state_counts(store: &Store) -> Option<BodyStateCounts> {
+    store.with_conn(count_body_states).and_then(|r| r.ok())
+}
+
+fn count_body_states(conn: &Connection) -> Result<BodyStateCounts, SyncError> {
+    let mut counts = BodyStateCounts::default();
+    let mut stmt = conn.prepare("SELECT body_state, COUNT(*) FROM messages GROUP BY body_state")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    for row in rows {
+        let (state, n) = row?;
+        let n = n as u64;
+        match state.as_str() {
+            "pending" => counts.pending = n,
+            "ready" => counts.ready = n,
+            "unavailable" => counts.unavailable = n,
+            "skipped_deleted" => counts.skipped_deleted = n,
+            _ => counts.other += n,
+        }
+    }
+    Ok(counts)
+}
+
+/// Body-backfill slot decision from cumulative counts: pending>0 is
+/// Running with honest counts, a drained mirror is an idempotent Done
+/// (change-only emission makes re-reporting free). None when there is
+/// nothing to say yet — an empty mirror keeps the slot Idle instead
+/// of flashing Done 0/0 before the first sync lands rows.
+pub(crate) fn body_progress(counts: &BodyStateCounts) -> Option<(JobPhase, u64, u64)> {
+    let total = counts.total();
+    if total == 0 {
+        return None;
+    }
+    if counts.pending > 0 {
+        Some((JobPhase::Running, counts.processed(), total))
+    } else {
+        Some((JobPhase::Done, total, total))
+    }
 }
 
 /// Single-row lazy extraction, reserved for the classification stage.
@@ -396,7 +464,7 @@ mod tests {
     use super::*;
     use crate::body::framing::build_emlx;
     use crate::ingest::fixture;
-    use crate::store::sync::sync_tick;
+    use crate::store::sync::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
 
@@ -414,7 +482,7 @@ mod tests {
         let dir = scratch(tag);
         let store = Store::new(dir.join("anymatter.db"));
         let fix = fixture::build();
-        sync_tick(&store, &fix.db);
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
         let mail_root = dir.join("mail-root");
         std::fs::create_dir_all(&mail_root).unwrap();
@@ -467,7 +535,7 @@ mod tests {
             )
             .unwrap();
         drop(writer);
-        sync_tick(&h.store, &h.fix.db);
+        assert!(matches!(sync_tick(&h.store, &h.fix.db), SyncTick::Ran(_)));
     }
 
     fn tick(h: &Harness) {
@@ -692,11 +760,95 @@ mod tests {
             .execute("UPDATE messages SET read = 1 WHERE ROWID = 1", [])
             .unwrap();
         drop(writer);
-        sync_tick(&h.store, &h.fix.db);
+        assert!(matches!(sync_tick(&h.store, &h.fix.db), SyncTick::Ran(_)));
 
         assert_eq!(body_state(&h, 1), "ready");
         assert_eq!(body_text(&h, 1).as_deref(), Some("durable body"));
         cleanup(h);
+    }
+
+    #[test]
+    fn body_state_counts_derives_totals_and_processed() {
+        let h = harness("body-counts");
+        write_emlx(&h, 1, 1, "ready one");
+        write_emlx(&h, 2, 3, "ready two");
+        drain(&h);
+        // Row 2 never gets a file; row 4 is the soft-deleted zombie.
+        let c = body_state_counts(&h.store).unwrap();
+        assert_eq!(
+            (
+                c.pending,
+                c.ready,
+                c.unavailable,
+                c.skipped_deleted,
+                c.other
+            ),
+            (0, 2, 1, 1, 0)
+        );
+        assert_eq!((c.processed(), c.total()), (4, 4));
+
+        // A state this build doesn't know lands in `other`: counted in
+        // total and processed, never pending, and never a phantom
+        // empty mirror.
+        h.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages (mail_rowid, mailbox_id, message_id, body_state)
+                     VALUES (9001, 1, 9001, 'teleported')",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let c = body_state_counts(&h.store).unwrap();
+        assert_eq!(c.other, 1);
+        assert_eq!((c.processed(), c.total()), (5, 5));
+
+        insert_into_mailbox(&h, 1005, 1);
+        let c = body_state_counts(&h.store).unwrap();
+        assert_eq!(c.pending, 1);
+        assert_eq!((c.processed(), c.total()), (5, 6));
+        cleanup(h);
+    }
+
+    #[test]
+    fn body_progress_runs_on_pending_done_when_drained_none_when_empty() {
+        let counts = |pending, ready, unavailable, skipped_deleted, other| BodyStateCounts {
+            pending,
+            ready,
+            unavailable,
+            skipped_deleted,
+            other,
+        };
+        assert_eq!(
+            body_progress(&counts(2, 1, 0, 0, 0)),
+            Some((JobPhase::Running, 1, 3))
+        );
+        // Unknown states are processed, not pending.
+        assert_eq!(
+            body_progress(&counts(1, 0, 0, 0, 2)),
+            Some((JobPhase::Running, 2, 3))
+        );
+        assert_eq!(
+            body_progress(&counts(0, 2, 1, 1, 0)),
+            Some((JobPhase::Done, 4, 4))
+        );
+        assert_eq!(body_progress(&BodyStateCounts::default()), None);
+    }
+
+    #[test]
+    fn body_state_counts_on_empty_table_is_zero_and_closed_store_is_none() {
+        let dir = scratch("body-counts-empty");
+        let store = Store::new(dir.join("anymatter.db"));
+        assert!(body_state_counts(&store).is_none());
+        store.ensure_open(1_000).unwrap();
+        let c = body_state_counts(&store).unwrap();
+        assert_eq!(
+            (c.pending, c.ready, c.unavailable, c.skipped_deleted),
+            (0, 0, 0, 0)
+        );
+        assert_eq!((c.processed(), c.total()), (0, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

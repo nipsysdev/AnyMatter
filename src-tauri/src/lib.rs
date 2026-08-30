@@ -8,6 +8,7 @@ mod body;
 mod detect;
 mod geometry;
 pub mod ingest;
+mod jobs;
 mod mlx;
 mod store;
 mod ui;
@@ -153,6 +154,11 @@ pub fn run() {
             // that first call finds it.
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
 
+            // Aggregated background-job progress: one slot per static
+            // job id, fed by the ingest loops at their tick
+            // boundaries. Managed before autostart spawns them.
+            app.manage(jobs::JobsServer::new());
+
             ingest::autostart(app.handle().clone());
 
             // Overlay (after detect: visibility is driven by the detect
@@ -206,6 +212,7 @@ pub fn run() {
             ingest::ingest_status,
             ingest::ingest_start,
             ingest::open_full_disk_access_settings,
+            jobs::jobs_status,
             store::store_status,
             store::store_reset,
             store::store_search
