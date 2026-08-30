@@ -22,6 +22,9 @@ pub struct SearchHit {
     pub sent: bool,
     pub rank: f64,
     pub snippet: String,
+    /// Head of the cleaned body — the only body text non-MATCH paths
+    /// (recency/filters) can carry, since FTS snippets need a match.
+    pub body_excerpt: Option<String>,
 }
 
 /// Shared core of both FTS consumers — store search and the ask
@@ -36,7 +39,8 @@ pub(crate) const FTS_MATCH_SQL: &str =
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
                 snippet(messages_fts, -1, '', '', '…', 24),
-                messages_fts.rank AS rank
+                messages_fts.rank AS rank,
+                substr(m.body_text, 1, 300)
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
          LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE messages_fts MATCH ?1 AND m.deleted = 0";
@@ -84,6 +88,7 @@ pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
         sent: row.get(7)?,
         snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
         rank: row.get(9)?,
+        body_excerpt: row.get(10)?,
     })
 }
 

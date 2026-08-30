@@ -143,7 +143,8 @@ fn fts_rows(
 /// No terms, sender, or recipient: the decision is pure filters, so
 /// relevance ordering is impossible — recency stands in, scoped to the
 /// hinted mailbox. NULL/0.0 placeholders keep one row mapper for both
-/// paths.
+/// paths; the body excerpt is real so filter-only questions can still
+/// ground in content.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
@@ -153,7 +154,7 @@ fn recent_rows(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
-                NULL, 0.0
+                NULL, 0.0, substr(m.body_text, 1, 300)
          FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE m.deleted = 0",
     );
@@ -335,6 +336,26 @@ mod tests {
         assert!(hits
             .iter()
             .all(|hit| hit.rank == 0.0 && hit.snippet.is_empty()));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn filter_only_path_carries_body_excerpt() {
+        let h = synced();
+        h.conn
+            .execute(
+                "UPDATE messages SET body_text = 'the cleaned body of the newest message',
+                        body_state = 'ready' WHERE message_id = 1003",
+                [],
+            )
+            .unwrap();
+        let hits = search_decision(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
+        assert_eq!(
+            hits[0].body_excerpt.as_deref(),
+            Some("the cleaned body of the newest message")
+        );
+        assert_eq!(hits[1].body_excerpt, None);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

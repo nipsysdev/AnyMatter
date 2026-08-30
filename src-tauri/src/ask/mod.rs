@@ -255,6 +255,7 @@ mod tests {
             sent,
             rank: -1.0,
             snippet: format!("snippet-{id}"),
+            body_excerpt: None,
         }
     }
 
