@@ -36,11 +36,14 @@ export function selectVisibleJob(
   return freshDone[0] ?? null;
 }
 
-function nextDwellExpiryMs(status: JobsStatus): number | null {
+function nextDwellExpiryMs(
+  status: JobsStatus,
+  now: number,
+): number | null {
   let earliest: number | null = null;
   for (const job of status.jobs) {
     if (job.phase !== "done") continue;
-    if (Date.now() - job.updatedAtUnixMs > DWELL_MS) continue;
+    if (now - job.updatedAtUnixMs > DWELL_MS) continue;
     const expiry = job.updatedAtUnixMs + DWELL_MS;
     earliest = earliest === null ? expiry : Math.min(earliest, expiry);
   }
@@ -59,25 +62,27 @@ function jobLine(job: JobProgress): string {
 
 function JobsRow() {
   const status = useStore($jobs);
-  const [, reevaluate] = useState(0);
+  const [tick, reevaluate] = useState(0);
+  const now = Date.now();
 
   // Auto-hide is level-triggered: stale done jobs are filtered at render
-  // time, and this timer only forces a re-render once the newest one
-  // expires — so a popover reopened later never shows an old completion.
+  // time, so a popover reopened later never shows an old completion. The
+  // timer re-arms on every expiry until no fresh done job remains — done
+  // jobs landing less than DWELL_MS apart each get their own hide.
   useEffect(() => {
     if (status === null) return;
-    const expiry = nextDwellExpiryMs(status);
+    const expiry = nextDwellExpiryMs(status, now);
     if (expiry === null) return;
     const timer = setTimeout(
       () => reevaluate((n) => n + 1),
       Math.max(expiry - Date.now(), 0),
     );
     return () => clearTimeout(timer);
-  }, [status]);
+  }, [status, tick]);
 
   if (status === null) return null;
 
-  const job = selectVisibleJob(status, Date.now());
+  const job = selectVisibleJob(status, now);
   if (job === null) return null;
 
   return (
@@ -86,7 +91,7 @@ function JobsRow() {
         className="dot"
         data-state={dotState(job.phase)}
         role="status"
-        aria-label={JOB_LABELS[job.id]}
+        aria-label={jobLine(job)}
       />
       <span className="jobs-label">{jobLine(job)}</span>
     </div>
