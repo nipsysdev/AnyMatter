@@ -18,6 +18,8 @@ use super::envelope::{self, Fingerprint};
 use super::{
     apply_access_probe, set_phase, status_of, IngestPhase, IngestServer, IngestStats, INGEST_EVENT,
 };
+use crate::jobs::{self, JobId};
+use crate::store::sync::{mirror_progress, sync_tick, SyncTick};
 use crate::store::Store;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -131,7 +133,14 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
             // The mail data just changed — mirror it. Self-heals a
             // closed store.
             if let Some(store) = app.try_state::<Store>() {
-                crate::store::sync::sync_tick(&store, path);
+                match sync_tick(&store, path) {
+                    SyncTick::Ran(stats) => {
+                        let (phase, processed, total) = mirror_progress(&stats);
+                        jobs::update(app, JobId::MirrorSync, phase, processed, total);
+                    }
+                    SyncTick::Failed => jobs::report_error(app, JobId::MirrorSync),
+                    SyncTick::Skipped => {}
+                }
             }
         }
         Err(e) => {
