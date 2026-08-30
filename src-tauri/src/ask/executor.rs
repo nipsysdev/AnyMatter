@@ -4,10 +4,10 @@
 //! on `&Connection` with caller-supplied time (ledger contract).
 //! Nothing logs: queries and rows are message-derived data.
 
-use rusqlite::{params_from_iter, types::Value, Connection, Row};
+use rusqlite::{params_from_iter, types::Value, Connection};
 
 use crate::ask::router::{Mailbox, RouterDecision};
-use crate::store::search::SearchHit;
+use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL};
 
 pub(crate) struct CountsSummary {
     pub(crate) total: i64,
@@ -133,26 +133,18 @@ fn fts_rows(
     cutoff: Option<i64>,
     decision: &RouterDecision,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    let mut sql = String::from(
-        "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
-                m.recipients, m.date_received,
-                COALESCE(mb.kind = 'sent', 0),
-                snippet(messages_fts, 1, '', '', '…', 16),
-                bm25(messages_fts, 10.0, 3.0, 6.0, 6.0) AS rank
-         FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
-         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-         WHERE messages_fts MATCH ? AND m.deleted = 0",
-    );
+    let mut sql = String::from(FTS_MATCH_SQL);
     let mut values = vec![Value::Text(query.to_string())];
     append_filters(&mut sql, &mut values, decision, cutoff);
-    sql.push_str(&format!(" ORDER BY rank LIMIT {FETCH}"));
+    sql.push_str(&format!(" ORDER BY messages_fts.rank LIMIT {FETCH}"));
     query_hits(conn, &sql, values)
 }
 
 /// No terms, sender, or recipient: the decision is pure filters, so
 /// relevance ordering is impossible — recency stands in, scoped to the
 /// hinted mailbox. NULL/0.0 placeholders keep one row mapper for both
-/// paths.
+/// paths; the body excerpt is real so filter-only questions can still
+/// ground in content.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
@@ -162,7 +154,7 @@ fn recent_rows(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
-                NULL, 0.0
+                NULL, 0.0, substr(m.body_text, 1, 300)
          FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE m.deleted = 0",
     );
@@ -201,25 +193,8 @@ fn query_hits(
     values: Vec<Value>,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map(params_from_iter(values.iter()), hit)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), map_hit)?;
     rows.collect()
-}
-
-fn hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
-    Ok(SearchHit {
-        mail_rowid: row.get::<_, i64>(0)?.to_string(),
-        message_id: row.get::<_, i64>(1)?.to_string(),
-        subject: row.get(2)?,
-        sender: row.get(3)?,
-        summary: row.get(4)?,
-        recipients: row.get(5)?,
-        date_received: row.get(6)?,
-        sent: row.get(7)?,
-        // NULL when the snippet column (summary) is NULL — the row may
-        // have matched through subject or sender instead.
-        snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-        rank: row.get(9)?,
-    })
 }
 
 fn dedup_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
@@ -361,6 +336,26 @@ mod tests {
         assert!(hits
             .iter()
             .all(|hit| hit.rank == 0.0 && hit.snippet.is_empty()));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn filter_only_path_carries_body_excerpt() {
+        let h = synced();
+        h.conn
+            .execute(
+                "UPDATE messages SET body_text = 'the cleaned body of the newest message',
+                        body_state = 'ready' WHERE message_id = 1003",
+                [],
+            )
+            .unwrap();
+        let hits = search_decision(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
+        assert_eq!(
+            hits[0].body_excerpt.as_deref(),
+            Some("the cleaned body of the newest message")
+        );
+        assert_eq!(hits[1].body_excerpt, None);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

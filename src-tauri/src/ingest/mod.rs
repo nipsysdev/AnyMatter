@@ -14,6 +14,7 @@
 //! - `fixture`: the synthetic test database (test builds only).
 
 mod access;
+pub(crate) mod emlx_path;
 pub(crate) mod envelope;
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -21,16 +22,20 @@ mod poll;
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::store::Store;
 use access::AccessProbe;
 
 const INGEST_EVENT: &str = "ingest://status";
 const MAIL_ABSENT_DETAIL: &str = "apple mail Envelope Index not found";
+const BODY_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Ingest phase — serialized snake_case on the wire, matching the
 /// frontend `IngestPhase` union.
@@ -177,6 +182,39 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
         eprintln!("[anymatter:store] open failed");
     }
     poll::spawn(app.clone());
+    spawn_body_backfill(app.clone());
+}
+
+/// Body backfill loop: every tick re-probes access like the poll loop,
+/// then drains one bounded batch of pending body rows. Denied and
+/// MailAbsent skip the tick silently; errors are a fixed-string log —
+/// SQLite messages can embed SQL and paths carry account UUIDs.
+fn spawn_body_backfill(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(BODY_BACKFILL_INTERVAL);
+        let AccessProbe::Granted(path) = access::probe() else {
+            continue;
+        };
+        // The Envelope Index is at <V-store>/MailData/Envelope Index and
+        // the account .mbox tree roots at the V-store dir — two parents
+        // up from the database file.
+        let Some(mail_root) = path.parent().and_then(Path::parent) else {
+            continue;
+        };
+        let Some(store) = app.try_state::<Store>() else {
+            continue;
+        };
+        // SAFETY: a panic anywhere in one tick (poison message, parser
+        // bug) must not kill this thread — the next tick re-claims the
+        // same batch and the per-row containment in extract_clean_body
+        // turns the poison row terminal.
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::store::body_sync::body_backfill_tick(&store, mail_root)
+        }));
+        if !matches!(tick, Ok(Ok(()))) {
+            eprintln!("[anymatter:store] body backfill error");
+        }
+    });
 }
 
 // ---- Tauri commands ----

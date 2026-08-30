@@ -3,7 +3,7 @@
 //! message id keeping the best (lowest) rank. Ids serialize as JSON
 //! strings — message ids are 63-bit and lose precision as JS numbers.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -22,22 +22,28 @@ pub struct SearchHit {
     pub sent: bool,
     pub rank: f64,
     pub snippet: String,
+    /// Head of the cleaned body — the only body text non-MATCH paths
+    /// (recency/filters) can carry, since FTS snippets need a match.
+    pub body_excerpt: Option<String>,
 }
 
-/// Column weights follow the vtable order (subject, summary, sender,
-/// recipients): a subject match outranks a sender or recipient match,
-/// which outranks a summary match. The fetch window is fixed; `limit`
-/// only truncates further.
-const SEARCH_SQL: &str = "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
+/// Shared core of both FTS consumers — store search and the ask
+/// executor: the hit columns, the mirror join, and the MATCH term.
+/// Column weights live in the table's persistent rank config (subject
+/// 10, sender/recipients 6, summary 3, body 1), so the rank value is
+/// the `messages_fts.rank` hidden column; snippet(-1) auto-selects the
+/// best-matching column. Both stay table-qualified because callers
+/// append filters, ordering, and LIMIT around the join.
+pub(crate) const FTS_MATCH_SQL: &str =
+    "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
-                snippet(messages_fts, 1, '', '', '…', 16),
-                bm25(messages_fts, 10.0, 3.0, 6.0, 6.0) AS rank
+                snippet(messages_fts, -1, '', '', '…', 24),
+                messages_fts.rank AS rank,
+                substr(m.body_text, 1, 300)
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
          LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-         WHERE messages_fts MATCH ?1 AND m.deleted = 0
-         ORDER BY rank
-         LIMIT 200";
+         WHERE messages_fts MATCH ?1 AND m.deleted = 0";
 
 pub(crate) fn search(
     conn: &Connection,
@@ -59,25 +65,31 @@ pub(crate) fn search(
         .collect())
 }
 
+/// The fetch window is fixed; `limit` only truncates further.
 fn query_hits(conn: &Connection, query: &str) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    let mut stmt = conn.prepare(SEARCH_SQL)?;
-    let rows = stmt.query_map(params![query], |row| {
-        Ok(SearchHit {
-            mail_rowid: row.get::<_, i64>(0)?.to_string(),
-            message_id: row.get::<_, i64>(1)?.to_string(),
-            subject: row.get(2)?,
-            sender: row.get(3)?,
-            summary: row.get(4)?,
-            recipients: row.get(5)?,
-            date_received: row.get(6)?,
-            sent: row.get(7)?,
-            // NULL when the snippet column (summary) is NULL — the row
-            // may have matched through subject or sender instead.
-            snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-            rank: row.get(9)?,
-        })
-    })?;
+    let sql = format!("{FTS_MATCH_SQL} ORDER BY messages_fts.rank LIMIT 200");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![query], map_hit)?;
     rows.collect()
+}
+
+/// Maps the shared FTS column list onto a hit. The ask executor's
+/// recency path selects a literal NULL snippet and 0.0 rank, so one
+/// mapper serves both paths.
+pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
+    Ok(SearchHit {
+        mail_rowid: row.get::<_, i64>(0)?.to_string(),
+        message_id: row.get::<_, i64>(1)?.to_string(),
+        subject: row.get(2)?,
+        sender: row.get(3)?,
+        summary: row.get(4)?,
+        recipients: row.get(5)?,
+        date_received: row.get(6)?,
+        sent: row.get(7)?,
+        snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+        rank: row.get(9)?,
+        body_excerpt: row.get(10)?,
+    })
 }
 
 /// Rebuild a MATCH expression that cannot fail to parse: every
@@ -166,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn sender_only_match_returns_expected_hits_and_null_summary_snippet() {
+    fn sender_only_match_snippets_the_matched_column() {
         let h = synced();
         let hits = search(&h.conn, "example", 50).unwrap();
         let mut ids: Vec<&str> = hits.iter().map(|hit| hit.message_id.as_str()).collect();
@@ -174,8 +186,54 @@ mod tests {
         // Rows 2 and 3 carry @example.test senders, row 1 an
         // @example.test recipient; row 4 does both but is soft-deleted.
         assert_eq!(ids, vec!["1001", "1002", "1003"]);
-        // The snippet column is summary: a NULL summary degrades to "".
-        assert!(hits.iter().any(|hit| hit.snippet.is_empty()));
+        // snippet(-1) auto-selects the best-matching column, so a
+        // sender- or recipient-only hit still yields usable text.
+        assert!(hits
+            .iter()
+            .all(|hit| hit.snippet.to_lowercase().contains("example")));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Any UPDATE on messages fires the au trigger, reindexing the row
+    /// into FTS — the direct-set body stands in for a backfill write.
+    fn set_body(h: &Harness, mail_rowid: i64, body: &str) {
+        h.conn
+            .execute(
+                "UPDATE messages SET body_text = ?1, body_state = 'ready'
+                 WHERE mail_rowid = ?2",
+                params![body, mail_rowid],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn body_only_term_matches_and_snippets_body_text() {
+        let h = synced();
+        set_body(&h, 2, "the xenonflax quokka digest landed today");
+        let hits = search(&h.conn, "xenonflax", 50).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, "1002");
+        let snippet = hits[0].snippet.to_lowercase();
+        assert!(snippet.contains("xenonflax"));
+        // "quokka" exists only in the body — the snippet's text
+        // provably comes from body_text, not subject or summary.
+        assert!(snippet.contains("quokka"));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn subject_hit_outranks_body_only_hit() {
+        let h = synced();
+        set_body(&h, 2, "a quarterly note buried in the body only");
+        let hits = search(&h.conn, "quarterly", 50).unwrap();
+        // The persistent rank config weights subject (10) above
+        // summary (3) above body (1), so 1003 and 1001 keep beating
+        // the body-only hit.
+        let ids: Vec<&str> = hits.iter().map(|hit| hit.message_id.as_str()).collect();
+        assert_eq!(ids, vec!["1003", "1001", "1002"]);
+        assert!(hits[0].rank < hits[2].rank);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

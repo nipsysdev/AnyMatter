@@ -26,7 +26,7 @@ pub(crate) fn resolve_envelope_index() -> Option<PathBuf> {
     resolve_envelope_index_in(&mail_root())
 }
 
-fn mail_root() -> PathBuf {
+pub(crate) fn mail_root() -> PathBuf {
     let home = std::env::var_os("HOME").unwrap_or_default();
     Path::new(&home).join("Library").join("Mail")
 }
@@ -62,7 +62,7 @@ fn resolve_envelope_index_in(mail_root: &Path) -> Option<PathBuf> {
 
 /// Version directories sorted newest-first. Numeric suffix sort —
 /// lexicographic would rank V9 above V10.
-fn version_dirs(entries: std::fs::ReadDir) -> Vec<PathBuf> {
+pub(crate) fn version_dirs(entries: std::fs::ReadDir) -> Vec<PathBuf> {
     let mut versions: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
