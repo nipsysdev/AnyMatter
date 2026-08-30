@@ -1,0 +1,328 @@
+//! Schema + lifecycle for the AnyMatter-owned database: WAL for
+//! concurrent HUD reads, per-connection FK enforcement, migrations via
+//! `rusqlite_migration`, and 0600 file permissions — the mirror holds
+//! message-derived PII, same discipline as the consent flag files.
+
+use std::fmt;
+use std::fs::Permissions;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::Connection;
+use rusqlite_migration::{Migrations, M};
+
+const MIGRATION_ARRAY: &[M] = &[M::up(
+    r#"
+CREATE TABLE sync_state (
+  k TEXT PRIMARY KEY,
+  v INTEGER NOT NULL
+);
+
+CREATE TABLE mailboxes (
+  mail_rowid INTEGER PRIMARY KEY,
+  url TEXT NOT NULL UNIQUE,
+  account_uuid TEXT NOT NULL,
+  path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  change_identifier INTEGER
+);
+
+CREATE TABLE messages (
+  mail_rowid INTEGER PRIMARY KEY,
+  mailbox_id INTEGER NOT NULL REFERENCES mailboxes(mail_rowid),
+  message_id INTEGER NOT NULL,
+  remote_id INTEGER,
+  subject TEXT,
+  summary TEXT,
+  sender TEXT,
+  date_sent INTEGER,
+  date_received INTEGER,
+  read INTEGER NOT NULL DEFAULT 0,
+  flagged INTEGER NOT NULL DEFAULT 0,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  conversation_id INTEGER
+);
+CREATE INDEX idx_messages_message_id ON messages(message_id);
+
+CREATE TABLE conversations (
+  conversation_id INTEGER PRIMARY KEY,
+  message_count INTEGER NOT NULL DEFAULT 0,
+  last_date_sent INTEGER
+);
+
+CREATE TABLE conversation_members (
+  conversation_id INTEGER NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL,
+  date_sent INTEGER,
+  PRIMARY KEY (conversation_id, message_id)
+) WITHOUT ROWID;
+
+CREATE TABLE contacts (
+  address TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  message_count INTEGER NOT NULL DEFAULT 0
+);
+
+-- ledger: AnyMatter-generated data; deliberately NO foreign key to messages so
+-- user classifications survive mirror rebuilds (messages table can be wiped and re-synced)
+CREATE TABLE classifications (
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL,
+  category TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('model','user')),
+  model_id TEXT,
+  prompt_version TEXT,
+  confidence REAL,
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_classifications_message ON classifications(message_id);
+
+CREATE TABLE classification_current (
+  message_id INTEGER PRIMARY KEY,
+  category TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('model','user')),
+  updated_at_unix_ms INTEGER NOT NULL
+);
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  subject, summary, sender,
+  content='messages', content_rowid='mail_rowid'
+);
+
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, subject, summary, sender)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender);
+END;
+CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender);
+  INSERT INTO messages_fts(rowid, subject, summary, sender)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender);
+END;
+"#,
+)];
+
+pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
+
+#[derive(Debug)]
+pub(crate) enum OpenStoreError {
+    Sqlite(rusqlite::Error),
+    Migration(rusqlite_migration::Error),
+    Io(io::Error),
+}
+
+impl From<rusqlite::Error> for OpenStoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+
+impl From<rusqlite_migration::Error> for OpenStoreError {
+    fn from(e: rusqlite_migration::Error) -> Self {
+        Self::Migration(e)
+    }
+}
+
+impl From<io::Error> for OpenStoreError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl fmt::Display for OpenStoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sqlite(e) => write!(f, "sqlite: {e}"),
+            Self::Migration(e) => write!(f, "migration: {e}"),
+            Self::Io(e) => write!(f, "io: {e}"),
+        }
+    }
+}
+
+/// Open (creating if needed) and migrate the store. Pragmas live
+/// outside the migrations — they are no-ops inside migration
+/// transactions. WAL is persistent in the file header; the rest are
+/// per-connection.
+pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
+    // Pre-create 0600: SQLite's own create honors the process umask,
+    // and a mirror holding message-derived PII must never exist
+    // group- or world-readable, even briefly.
+    if !path.exists() {
+        drop(std::fs::File::create(path)?);
+        set_private(path)?;
+    }
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_millis(5000))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    MIGRATIONS.to_latest(&mut conn)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    enforce_private(path)?;
+    Ok(conn)
+}
+
+/// The database holds message-derived PII: keep it and its WAL/SHM
+/// siblings user-private. Siblings may not exist yet (they appear on
+/// first write) — skipping them is fine; SQLite copies the main
+/// file's permissions when it creates them.
+fn enforce_private(db: &Path) -> io::Result<()> {
+    set_private(db)?;
+    for suffix in ["-wal", "-shm"] {
+        let _ = set_private(&sibling(db, suffix));
+    }
+    Ok(())
+}
+
+fn set_private(path: &Path) -> io::Result<()> {
+    std::fs::set_permissions(path, Permissions::from_mode(0o600))
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = std::ffi::OsString::from(path.as_os_str());
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::store::testutil::scratch;
+
+    fn table_count(conn: &Connection, name: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn trigger_count(conn: &Connection, name: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn open_creates_file_with_full_schema() {
+        let dir = scratch("schema");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        assert!(db.is_file());
+        assert!(user_version(&conn) > 0);
+        for name in [
+            "sync_state",
+            "mailboxes",
+            "messages",
+            "conversations",
+            "conversation_members",
+            "contacts",
+            "classifications",
+            "classification_current",
+            "messages_fts",
+        ] {
+            assert_eq!(table_count(&conn, name), 1, "table {name}");
+        }
+        for name in ["messages_fts_ai", "messages_fts_ad", "messages_fts_au"] {
+            assert_eq!(trigger_count(&conn, name), 1, "trigger {name}");
+        }
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reopen_is_idempotent() {
+        let dir = scratch("reopen");
+        let db = dir.join("anymatter.db");
+        let first = open(&db).unwrap();
+        let version = user_version(&first);
+        drop(first);
+        let second = open(&db).unwrap();
+        assert_eq!(user_version(&second), version);
+        drop(second);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn open_enforces_0600_on_db_and_wal() {
+        let dir = scratch("perms");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        conn.execute("INSERT INTO sync_state (k, v) VALUES ('hw', 7)", [])
+            .unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&db), 0o600);
+        assert_eq!(mode(&sibling(&db, "-wal")), 0o600);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reopened_connection_keeps_pragmas() {
+        let dir = scratch("pragmas");
+        let db = dir.join("anymatter.db");
+        drop(open(&db).unwrap());
+        let conn = open(&db).unwrap();
+        let fk: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        assert_eq!(journal.to_lowercase(), "wal");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fts_triggers_track_message_rows() {
+        let dir = scratch("fts");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, summary, sender)
+             VALUES (10, 1, 1001, 'quarterly fixture report', 'numbers only', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+        let match_count = |term: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+                [term],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(match_count("quarterly"), 1);
+        conn.execute("DELETE FROM messages WHERE mail_rowid = 10", [])
+            .unwrap();
+        assert_eq!(match_count("quarterly"), 0);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -7,6 +7,7 @@ mod detect;
 mod geometry;
 pub mod ingest;
 mod mlx;
+mod store;
 mod ui;
 
 /// Tear down the MLX server. Called from every exit path so we never leak it.
@@ -134,6 +135,13 @@ pub fn run() {
             // for Full Disk Access (the Envelope Index read). `pub mod`
             // so the envelope_probe dev bin can reach it.
             app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
+
+            // The app-owned store (mail mirror + FTS + classification
+            // ledger) has no flag of its own: ingest start opens it
+            // via store::ensure_enabled. Managed before autostart so
+            // that first call finds it.
+            app.manage(store::Store::new(data_dir.join("anymatter.db")));
+
             ingest::autostart(app.handle().clone());
 
             // Overlay (after detect: visibility is driven by the detect
@@ -185,7 +193,10 @@ pub fn run() {
             detect::open_accessibility_settings,
             ingest::ingest_status,
             ingest::ingest_start,
-            ingest::open_full_disk_access_settings
+            ingest::open_full_disk_access_settings,
+            store::store_status,
+            store::store_reset,
+            store::store_search
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
