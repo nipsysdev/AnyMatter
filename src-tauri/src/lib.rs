@@ -5,6 +5,7 @@ use tauri::Manager;
 
 mod detect;
 mod geometry;
+pub mod ingest;
 mod mlx;
 mod ui;
 
@@ -129,6 +130,12 @@ pub fn run() {
             ));
             detect::autostart(app.handle().clone());
 
+            // Mail ingestion: same consent-flag gating as detect, but
+            // for Full Disk Access (the Envelope Index read). `pub mod`
+            // so the envelope_probe dev bin can reach it.
+            app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
+            ingest::autostart(app.handle().clone());
+
             // Overlay (after detect: visibility is driven by the detect
             // feed). Managed with the flag-backed enable state; the
             // listener's first event shows the window on its own when
@@ -175,7 +182,10 @@ pub fn run() {
             mlx::mlx_chat,
             detect::detect_status,
             detect::detect_start,
-            detect::open_accessibility_settings
+            detect::open_accessibility_settings,
+            ingest::ingest_status,
+            ingest::ingest_start,
+            ingest::open_full_disk_access_settings
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
