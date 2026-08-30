@@ -24,11 +24,19 @@ use mail_parser::{ContentType, Message, MessageParser, MimeHeaders};
 /// None = no usable body (malformed framing, unparseable MIME, or
 /// blank body) — callers record a terminal "unavailable" state,
 /// never an error.
+///
+/// SAFETY: html2text 0.17.1 has input-driven slicing panics (multibyte
+/// characters at wrap boundaries). A poison message unwinds to None
+/// here instead of killing the backfill thread.
 pub(crate) fn extract_clean_body(emlx: &[u8]) -> Option<String> {
-    let message_bytes = framing::split(emlx).ok()?;
-    let message = MessageParser::default().parse(message_bytes)?;
-    let text = first_plain_text(&message).or_else(|| html_body_text(&message))?;
-    non_blank(reply::strip_quoted(&text))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let message_bytes = framing::split(emlx).ok()?;
+        let message = MessageParser::default().parse(message_bytes)?;
+        let text = first_plain_text(&message).or_else(|| html_body_text(&message))?;
+        non_blank(reply::strip_quoted(&text))
+    }))
+    .ok()
+    .flatten()
 }
 
 /// Text of the first `text/plain` part carrying non-whitespace
