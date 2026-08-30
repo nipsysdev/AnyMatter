@@ -105,6 +105,14 @@ impl Store {
     pub(crate) fn status(&self) -> StoreStatus {
         status_of(&self.inner.lock().unwrap())
     }
+
+    /// Run `f` against the open connection, if any. The lock is held
+    /// only for `f`'s duration — callers must never hold it across
+    /// slow work (LLM calls, network).
+    pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Option<T> {
+        let guard = self.inner.lock().unwrap();
+        guard.conn.as_ref().map(f)
+    }
 }
 
 /// Counts and ids only — errors degrade to zero, never panic (the
@@ -319,6 +327,16 @@ mod tests {
             name.push(suffix);
             assert!(!Path::new(&name).exists());
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn with_conn_requires_an_open_store() {
+        let dir = scratch("with-conn");
+        let store = Store::new(dir.join("anymatter.db"));
+        assert!(store.with_conn(|_| 1).is_none());
+        store.ensure_open(1_000).unwrap();
+        assert_eq!(store.with_conn(|_| 1), Some(1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

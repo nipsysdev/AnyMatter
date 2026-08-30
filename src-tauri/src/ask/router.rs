@@ -1,0 +1,336 @@
+//! Router stage of ask: the prompt that turns a user question into a
+//! small JSON lookup decision, defensive parsing of the model's reply,
+//! and a no-LLM fallback. Only the question itself ever enters the
+//! prompt — never mail content. Parse failures surface as `None`;
+//! raw model output is never logged or embedded in error strings.
+
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Action {
+    None,
+    Search,
+    Counts,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(crate) struct RouterDecision {
+    pub action: Action,
+    #[serde(default)]
+    pub terms: Vec<String>,
+    #[serde(default)]
+    pub sender: Option<String>,
+    #[serde(default)]
+    pub since_days: Option<u32>,
+    #[serde(default)]
+    pub unread_only: bool,
+}
+
+impl Default for RouterDecision {
+    fn default() -> Self {
+        Self {
+            action: Action::Search,
+            terms: Vec::new(),
+            sender: None,
+            since_days: None,
+            unread_only: false,
+        }
+    }
+}
+
+pub(crate) fn router_prompt(question: &str) -> String {
+    format!(
+        "You convert a question about the user's email into a JSON lookup decision.
+
+Reply with a single JSON object of exactly this shape:
+{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"since_days\": null, \"unread_only\": false}}
+
+Field semantics:
+- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email.
+- terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
+- sender: the name or email address, but only if the question names one; otherwise null.
+- since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
+- unread_only: true only for questions about unread mail; otherwise false.
+
+Example:
+Question: how many unread emails are from Alice this week?
+{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"since_days\": 7, \"unread_only\": true}}
+
+Question: {question}
+Respond with only the JSON object, no other text."
+    )
+}
+
+pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
+    let trimmed = raw.trim();
+    if let Ok(decision) = serde_json::from_str::<RouterDecision>(trimmed) {
+        return Some(sanitize(decision));
+    }
+    let body = strip_markdown_fences(trimmed);
+    let start = body.find('{')?;
+    let end = body.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(&body[start..=end]).ok()?;
+    coerce(&value)
+}
+
+fn sanitize(decision: RouterDecision) -> RouterDecision {
+    RouterDecision {
+        action: decision.action,
+        terms: clean_terms(decision.terms.iter().map(String::as_str)),
+        sender: decision.sender.as_deref().and_then(clean_sender),
+        since_days: decision.since_days.map(|d| clamp_since_days(d as f64)),
+        unread_only: decision.unread_only,
+    }
+}
+
+fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
+    let action = match value.get("action")?.as_str()? {
+        "none" => Action::None,
+        "search" => Action::Search,
+        "counts" => Action::Counts,
+        _ => return None,
+    };
+    let terms = value
+        .get("terms")
+        .and_then(|v| v.as_array())
+        .map(|items| clean_terms(items.iter().filter_map(|item| item.as_str())))
+        .unwrap_or_default();
+    let sender = value
+        .get("sender")
+        .and_then(|v| v.as_str())
+        .and_then(clean_sender);
+    let since_days = value
+        .get("since_days")
+        .and_then(|v| v.as_f64())
+        .map(clamp_since_days);
+    let unread_only = value
+        .get("unread_only")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Some(RouterDecision {
+        action,
+        terms,
+        sender,
+        since_days,
+        unread_only,
+    })
+}
+
+fn strip_markdown_fences(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.first().is_some_and(|l| l.trim().starts_with("```")) {
+        lines.remove(0);
+    }
+    if lines.last().is_some_and(|l| l.trim().starts_with("```")) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn clean_terms<'a, I: IntoIterator<Item = &'a str>>(terms: I) -> Vec<String> {
+    terms
+        .into_iter()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .take(6)
+        .map(|t| t.chars().take(64).collect())
+        .collect()
+}
+
+fn clean_sender(sender: &str) -> Option<String> {
+    let trimmed = sender.trim();
+    (!trimmed.is_empty() && trimmed.chars().count() <= 120).then(|| trimmed.to_string())
+}
+
+fn clamp_since_days(n: f64) -> u32 {
+    if n <= 0.0 || n.fract() != 0.0 {
+        1
+    } else {
+        n.clamp(1.0, 365.0) as u32
+    }
+}
+
+const STOPWORDS: &[&str] = &[
+    "the", "a", "an", "of", "from", "about", "any", "me", "my", "i", "is", "are", "was", "what",
+    "when", "who", "how", "in", "on", "for", "to", "and", "or", "with", "last", "this", "that",
+    "do", "does", "did", "mail", "email",
+];
+
+pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
+    let terms = question
+        .split_whitespace()
+        .filter(|token| {
+            !STOPWORDS.contains(&token.to_lowercase().as_str())
+                && token
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '@' | '.' | '-' | '_'))
+        })
+        .take(6)
+        .map(str::to_string)
+        .collect();
+    RouterDecision {
+        action: Action::Search,
+        terms,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_json_parses_to_decision() {
+        let d = parse_router_output(
+            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","since_days":30,"unread_only":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            d,
+            RouterDecision {
+                action: Action::Search,
+                terms: vec!["invoice".to_string(), "acme".to_string()],
+                sender: Some("billing@acme.com".to_string()),
+                since_days: Some(30),
+                unread_only: true,
+            }
+        );
+    }
+
+    #[test]
+    fn json_fenced_with_language_tag_parses() {
+        let raw = "```json\n{\"action\":\"counts\"}\n```";
+        let d = parse_router_output(raw).unwrap();
+        assert_eq!(
+            d,
+            RouterDecision {
+                action: Action::Counts,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn json_in_bare_fences_parses() {
+        let raw = "```\n{\"action\":\"none\"}\n```";
+        assert_eq!(parse_router_output(raw).unwrap().action, Action::None);
+    }
+
+    #[test]
+    fn json_wrapped_in_prose_parses() {
+        let raw =
+            "Sure, here it is: {\"action\":\"search\",\"terms\":[\"report\"]} Hope that helps!";
+        let d = parse_router_output(raw).unwrap();
+        assert_eq!(d.action, Action::Search);
+        assert_eq!(d.terms, vec!["report".to_string()]);
+    }
+
+    #[test]
+    fn unknown_action_is_none() {
+        assert!(parse_router_output(r#"{"action":"delete"}"#).is_none());
+    }
+
+    #[test]
+    fn missing_action_is_none() {
+        assert!(parse_router_output(r#"{"terms":["x"]}"#).is_none());
+    }
+
+    #[test]
+    fn optional_fields_default() {
+        let d = parse_router_output(r#"{"action":"counts"}"#).unwrap();
+        assert_eq!(
+            d,
+            RouterDecision {
+                action: Action::Counts,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn non_string_terms_are_dropped() {
+        let raw = r#"{"action":"search","terms":["keep",42,null,"also"]}"#;
+        let d = parse_router_output(raw).unwrap();
+        assert_eq!(d.terms, vec!["keep".to_string(), "also".to_string()]);
+    }
+
+    #[test]
+    fn since_days_above_365_clamps() {
+        let d = parse_router_output(r#"{"action":"counts","since_days":400}"#).unwrap();
+        assert_eq!(d.since_days, Some(365));
+    }
+
+    #[test]
+    fn truncated_json_is_none() {
+        assert!(parse_router_output(r#"{"action":"sea"#).is_none());
+        assert!(parse_router_output("{\"action\": \"search\", \"terms\": [\"a").is_none());
+    }
+
+    #[test]
+    fn empty_output_is_none() {
+        assert!(parse_router_output("").is_none());
+        assert!(parse_router_output("   \n  ").is_none());
+    }
+
+    #[test]
+    fn long_terms_are_truncated_to_64_chars() {
+        let long = "x".repeat(80);
+        let raw = format!(r#"{{"action":"search","terms":["{long}"]}}"#);
+        let d = parse_router_output(&raw).unwrap();
+        assert_eq!(d.terms, vec!["x".repeat(64)]);
+    }
+
+    #[test]
+    fn oversized_sender_becomes_none() {
+        let long = "s".repeat(121);
+        let raw = format!(r#"{{"action":"search","sender":"{long}"}}"#);
+        let d = parse_router_output(&raw).unwrap();
+        assert_eq!(d.sender, None);
+    }
+
+    #[test]
+    fn router_prompt_places_question_and_final_instruction() {
+        let p = router_prompt("what did Bob send me");
+        assert!(p.contains(
+            "You convert a question about the user's email into a JSON lookup decision."
+        ));
+        assert!(p.contains("what did Bob send me"));
+        assert!(p.ends_with("Respond with only the JSON object, no other text."));
+        assert_eq!(p.matches("Question:").count(), 2);
+    }
+
+    #[test]
+    fn fallback_extracts_terms_and_drops_stopwords() {
+        let d = fallback_decision("mail from alice about the q3 invoice");
+        assert_eq!(
+            d,
+            RouterDecision {
+                action: Action::Search,
+                terms: vec!["alice".to_string(), "q3".to_string(), "invoice".to_string()],
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn fallback_caps_terms_at_six() {
+        let d = fallback_decision("t1 t2 t3 t4 t5 t6 t7 t8");
+        assert_eq!(
+            d.terms,
+            vec!["t1", "t2", "t3", "t4", "t5", "t6"]
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn fallback_keeps_address_like_tokens_and_drops_punctuated_ones() {
+        let d = fallback_decision("from alice@example.com (urgent)");
+        assert_eq!(d.terms, vec!["alice@example.com".to_string()]);
+    }
+}
