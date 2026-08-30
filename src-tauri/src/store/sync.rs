@@ -1,0 +1,777 @@
+//! Incremental mirror engine. Each tick attaches the live Envelope
+//! Index read-only and runs one bounded transaction against the store:
+//! new rows arrive through a MAX(ROWID) watermark (the mail database's
+//! AUTOINCREMENT ids are never reused), while flag flips and deletions
+//! are picked up by a rotating reconcile scan. A mail-database rebuild
+//! wipes the mirror but never the classification ledger.
+//!
+//! PRIVACY: log lines carry phases and counts only — never
+//! message-derived text.
+
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use tauri::{AppHandle, Manager};
+
+use crate::ingest::envelope::percent_encode_path;
+use crate::store::Store;
+
+const BATCH: i64 = 5000;
+const CHUNK: i64 = 2000;
+const KEY_WATERMARK: &str = "messages_max_rowid";
+const KEY_RECONCILE_CURSOR: &str = "reconcile_cursor";
+
+pub(crate) type SyncError = rusqlite::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyncPhase {
+    Backfill,
+    Incremental,
+    Reconcile,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SyncStats {
+    pub phase: SyncPhase,
+    pub rows: u64,
+    pub watermark: i64,
+    pub mirrored: i64,
+}
+
+pub(crate) fn sync_with(
+    conn: &Connection,
+    mail_db: &Path,
+    batch: i64,
+    chunk: i64,
+) -> Result<SyncStats, SyncError> {
+    ensure_attached(conn, mail_db)?;
+    let tx = conn.unchecked_transaction()?;
+    refresh_mailboxes(&tx)?;
+    let mail_max: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(ROWID), 0) FROM mail.messages",
+        [],
+        |r| r.get(0),
+    )?;
+    let watermark = state_get(&tx, KEY_WATERMARK)?;
+
+    let (phase, rows) = if mail_max > watermark {
+        let hi = watermark.saturating_add(batch.max(1)).min(mail_max);
+        upsert_messages(&tx, watermark, hi, false)?;
+        rollup_contacts(&tx, watermark, hi)?;
+        rollup_conversations(&tx, watermark, hi)?;
+        state_set(&tx, KEY_WATERMARK, hi)?;
+        let phase = if hi < mail_max {
+            SyncPhase::Backfill
+        } else {
+            SyncPhase::Incremental
+        };
+        (phase, range_count(&tx, watermark, hi)?)
+    } else {
+        let start = state_get(&tx, KEY_RECONCILE_CURSOR)?.max(1);
+        let end = start.saturating_add(chunk.max(1)).min(mail_max + 1);
+        upsert_messages(&tx, start - 1, end - 1, true)?;
+        orphan_delete(&tx, start, end)?;
+        let next = start.saturating_add(chunk.max(1));
+        let cursor = if next > mail_max { 1 } else { next };
+        state_set(&tx, KEY_RECONCILE_CURSOR, cursor)?;
+        (SyncPhase::Reconcile, range_count(&tx, start - 1, end - 1)?)
+    };
+
+    let mirrored: i64 = tx.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+    let watermark = state_get(&tx, KEY_WATERMARK)?;
+    tx.commit()?;
+    Ok(SyncStats {
+        phase,
+        rows: rows as u64,
+        watermark,
+        mirrored,
+    })
+}
+
+/// ATTACH is per-connection runtime state, never persisted: every tick
+/// after the first re-attempts it and folds the "already in use"
+/// failure into success. The percent-encoded URI keeps the alias
+/// read-only at the VFS level.
+fn ensure_attached(conn: &Connection, mail_db: &Path) -> Result<(), SyncError> {
+    let uri = format!(
+        "file:{}?mode=ro",
+        percent_encode_path(&mail_db.to_string_lossy())
+    );
+    match conn.execute(&format!("ATTACH DATABASE '{uri}' AS mail"), []) {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().contains("already in use") => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
+    let v: Option<i64> = conn
+        .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
+        .optional()?;
+    Ok(v.unwrap_or(0))
+}
+
+fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "INSERT INTO sync_state (k, v) VALUES (?1, ?2)
+         ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn range_count(conn: &Connection, gt: i64, le: i64) -> Result<i64, SyncError> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM mail.messages WHERE ROWID > ?1 AND ROWID <= ?2",
+        params![gt, le],
+        |r| r.get(0),
+    )
+}
+
+/// Full refresh of the small mailbox table. `change_identifier` is
+/// TEXT in the mail schema (numeric when present) — normalized to an
+/// integer, -1 when absent or non-numeric.
+fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
+    let mut select = conn.prepare("SELECT ROWID, url, change_identifier FROM mail.mailboxes")?;
+    let rows: Vec<(i64, String, Option<String>)> = select
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(select);
+    let mut upsert = conn.prepare(
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(mail_rowid) DO UPDATE SET
+           url = excluded.url,
+           account_uuid = excluded.account_uuid,
+           path = excluded.path,
+           kind = excluded.kind,
+           change_identifier = excluded.change_identifier",
+    )?;
+    for (rowid, url, raw_change_id) in rows {
+        let (account_uuid, path, kind) = parse_mailbox_url(&url);
+        let change_id = raw_change_id
+            .and_then(|raw| raw.trim().parse::<i64>().ok())
+            .unwrap_or(-1);
+        upsert.execute(params![rowid, url, account_uuid, path, kind, change_id])?;
+    }
+    Ok(())
+}
+
+/// Copy one ROWID range with the value-table joins done inside
+/// SQLite. `refresh_all` also refreshes mutable text and placement
+/// columns (the reconcile path); the insert path keeps only the flag
+/// columns fresh.
+fn upsert_messages(
+    conn: &Connection,
+    gt: i64,
+    le: i64,
+    refresh_all: bool,
+) -> Result<(), SyncError> {
+    let conflict = if refresh_all {
+        "DO UPDATE SET
+           mailbox_id = excluded.mailbox_id,
+           remote_id = excluded.remote_id,
+           subject = excluded.subject,
+           summary = excluded.summary,
+           sender = excluded.sender,
+           date_sent = excluded.date_sent,
+           date_received = excluded.date_received,
+           read = excluded.read,
+           flagged = excluded.flagged,
+           deleted = excluded.deleted,
+           conversation_id = excluded.conversation_id"
+    } else {
+        "DO UPDATE SET
+           read = excluded.read,
+           flagged = excluded.flagged,
+           deleted = excluded.deleted"
+    };
+    let sql = format!(
+        "INSERT INTO messages
+           (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender,
+            date_sent, date_received, read, flagged, deleted, conversation_id)
+         SELECT m.ROWID, m.mailbox, m.message_id, m.remote_id,
+                COALESCE(m.subject_prefix, '') || COALESCE(s.subject, ''),
+                su.summary, a.address,
+                m.date_sent, m.date_received, m.read, m.flagged, m.deleted, m.conversation_id
+         FROM mail.messages m
+         LEFT JOIN mail.subjects s ON s.ROWID = m.subject
+         LEFT JOIN mail.summaries su ON su.ROWID = m.summary
+         LEFT JOIN mail.addresses a ON a.ROWID = m.sender
+         WHERE m.ROWID > ?1 AND m.ROWID <= ?2
+         ON CONFLICT(mail_rowid) {conflict}"
+    );
+    conn.execute(&sql, params![gt, le])?;
+    Ok(())
+}
+
+fn rollup_contacts(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "INSERT INTO contacts (address, first_seen, last_seen, message_count)
+         SELECT sender,
+                COALESCE(MIN(date_received), 0),
+                COALESCE(MAX(date_received), 0),
+                COUNT(*)
+         FROM messages
+         WHERE mail_rowid > ?1 AND mail_rowid <= ?2
+           AND sender IS NOT NULL AND sender != ''
+         GROUP BY sender
+         ON CONFLICT(address) DO UPDATE SET
+           last_seen = MAX(last_seen, excluded.last_seen),
+           first_seen = MIN(first_seen, excluded.first_seen),
+           message_count = message_count + excluded.message_count",
+        params![gt, le],
+    )?;
+    Ok(())
+}
+
+/// Conversation membership in the mail database is many-to-many: a
+/// member row may reference a conversation no mirrored message points
+/// at, so the touched set is the union of both sources — inserting
+/// members for a conversation that was never inserted would otherwise
+/// violate the foreign key. The outer `WHERE true` disambiguates the
+/// upsert clause after INSERT...SELECT.
+const TOUCHED_CONVERSATIONS: &str = "SELECT DISTINCT conversation_id FROM (
+           SELECT conversation_id FROM messages
+           WHERE mail_rowid > ?1 AND mail_rowid <= ?2 AND conversation_id IS NOT NULL
+           UNION
+           SELECT c.conversation_id FROM mail.conversation_id_message_id c
+           WHERE c.message_id IN (
+             SELECT message_id FROM messages WHERE mail_rowid > ?1 AND mail_rowid <= ?2
+           )
+         ) WHERE true";
+
+const INSERT_MEMBERS_SQL: &str =
+    "INSERT INTO conversation_members (conversation_id, message_id, date_sent)
+         SELECT c.conversation_id, c.message_id, c.date_sent
+         FROM mail.conversation_id_message_id c
+         WHERE c.message_id IN (
+           SELECT message_id FROM messages WHERE mail_rowid > ?1 AND mail_rowid <= ?2
+         )
+         ON CONFLICT DO NOTHING";
+
+fn rollup_conversations(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncError> {
+    conn.execute(
+        &format!(
+            "INSERT INTO conversations (conversation_id) {TOUCHED_CONVERSATIONS}
+             ON CONFLICT DO NOTHING"
+        ),
+        params![gt, le],
+    )?;
+    conn.execute(INSERT_MEMBERS_SQL, params![gt, le])?;
+    conn.execute(
+        &format!(
+            "UPDATE conversations SET
+               message_count = (SELECT COUNT(*) FROM conversation_members cm
+                                WHERE cm.conversation_id = conversations.conversation_id),
+               last_date_sent = (SELECT MAX(date_sent) FROM conversation_members cm
+                                 WHERE cm.conversation_id = conversations.conversation_id)
+             WHERE conversation_id IN ({TOUCHED_CONVERSATIONS})"
+        ),
+        params![gt, le],
+    )?;
+    Ok(())
+}
+
+fn orphan_delete(conn: &Connection, start: i64, end: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "DELETE FROM messages
+         WHERE mail_rowid >= ?1 AND mail_rowid < ?2
+           AND mail_rowid NOT IN (
+             SELECT ROWID FROM mail.messages WHERE ROWID >= ?1 AND ROWID < ?2
+           )",
+        params![start, end],
+    )?;
+    Ok(())
+}
+
+const SENT_SEGMENTS: [&str; 4] = ["Sent Messages", "Sent Mail", "Sent Items", "已发送邮件"];
+const TRASH_SEGMENTS: [&str; 3] = ["Trash", "Deleted Messages", "Bin"];
+const JUNK_SEGMENTS: [&str; 2] = ["Junk", "Spam"];
+
+/// url = `<scheme>://<account-uuid>/<percent-encoded-path>`. The raw
+/// path is split on '/' BEFORE percent-decoding — an encoded slash
+/// (%2F) is part of one segment, never a separator — and only a
+/// single-segment root INBOX folds case (RFC 3501).
+pub(crate) fn parse_mailbox_url(url: &str) -> (String, String, &'static str) {
+    let (account_uuid, raw_path) = match url.split_once("://") {
+        Some((_, rest)) => match rest.split_once('/') {
+            Some((authority, path)) => (authority.to_string(), path.to_string()),
+            None => (rest.to_string(), String::new()),
+        },
+        None => (String::new(), url.to_string()),
+    };
+    let segments: Vec<String> = raw_path.split('/').map(percent_decode).collect();
+    let kind = classify_mailbox(&segments);
+    (account_uuid, segments.join("/"), kind)
+}
+
+fn classify_mailbox(segments: &[String]) -> &'static str {
+    if segments.len() == 1 && segments[0].eq_ignore_ascii_case("INBOX") {
+        return "inbox";
+    }
+    if segments.iter().any(|s| SENT_SEGMENTS.contains(&s.as_str())) {
+        return "sent";
+    }
+    if segments
+        .iter()
+        .any(|s| TRASH_SEGMENTS.contains(&s.as_str()))
+    {
+        return "trash";
+    }
+    if segments.iter().any(|s| JUNK_SEGMENTS.contains(&s.as_str())) {
+        return "junk";
+    }
+    if segments.iter().any(|s| s == "Archive") || segments.last().is_some_and(|s| s == "All Mail") {
+        return "archive";
+    }
+    "other"
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// One bounded mirror step on the poll thread. Best-effort by design:
+/// errors land in the store's last_sync_error and the fixed log line
+/// never carries the error text (it can embed SQL).
+pub(crate) fn sync_tick(app: &AppHandle, mail_db: &Path) {
+    let Some(store) = app.try_state::<Store>() else {
+        return;
+    };
+    let Ok(mut guard) = store.inner.lock() else {
+        return;
+    };
+    let Some(conn) = guard.conn.as_ref() else {
+        return;
+    };
+    let outcome = sync_with(conn, mail_db, BATCH, CHUNK);
+    match outcome {
+        Ok(stats) => {
+            guard.last_sync_error = None;
+            eprintln!(
+                "[anymatter:store] sync ({:?} rows={} watermark={} mirrored={})",
+                stats.phase, stats.rows, stats.watermark, stats.mirrored
+            );
+        }
+        Err(e) => {
+            guard.last_sync_error = Some(e.to_string());
+            eprintln!("[anymatter:store] sync error");
+        }
+    }
+}
+
+/// The mail database was rebuilt or replaced: wipe the mirror and
+/// sync cursors, drop the read-only attachment (the next tick attaches
+/// the new file), and leave the classification ledger untouched —
+/// message ids re-associate as the mirror refills.
+pub(crate) fn on_mail_rebuild(app: &AppHandle) {
+    let Some(store) = app.try_state::<Store>() else {
+        return;
+    };
+    let Ok(mut guard) = store.inner.lock() else {
+        return;
+    };
+    let Some(conn) = guard.conn.as_ref() else {
+        return;
+    };
+    let outcome = reset_mirror(conn);
+    match outcome {
+        Ok(()) => eprintln!("[anymatter:store] mail rebuild — mirror reset"),
+        Err(e) => {
+            guard.last_sync_error = Some(e.to_string());
+            eprintln!("[anymatter:store] sync error");
+        }
+    }
+}
+
+pub(crate) fn reset_mirror(conn: &Connection) -> Result<(), SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM conversation_members", [])?;
+    tx.execute("DELETE FROM messages", [])?;
+    tx.execute("DELETE FROM conversations", [])?;
+    tx.execute("DELETE FROM contacts", [])?;
+    tx.execute("DELETE FROM mailboxes", [])?;
+    tx.execute("DELETE FROM sync_state", [])?;
+    tx.commit()?;
+    let _ = conn.execute("DETACH DATABASE mail", []);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ingest::fixture;
+    use crate::store::ledger::{self, ClassificationSource};
+    use crate::store::schema;
+    use crate::store::testutil::scratch;
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn backfill(conn: &Connection, mail_db: &Path) -> SyncStats {
+        sync_with(conn, mail_db, 100, 100).unwrap()
+    }
+
+    #[test]
+    fn backfill_advances_in_batches_then_settles_into_reconcile() {
+        let dir = scratch("backfill");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+
+        let first = sync_with(&conn, &fix.db, 2, 2).unwrap();
+        assert_eq!(first.phase, SyncPhase::Backfill);
+        assert_eq!(first.rows, 2);
+        assert_eq!(first.watermark, 2);
+        assert_eq!(first.mirrored, 2);
+        assert_eq!(count(&conn, "mailboxes"), 2);
+
+        let second = sync_with(&conn, &fix.db, 2, 2).unwrap();
+        assert_eq!(second.phase, SyncPhase::Incremental);
+        assert_eq!(second.rows, 2);
+        assert_eq!(second.watermark, 4);
+        assert_eq!(second.mirrored, 4);
+
+        let third = sync_with(&conn, &fix.db, 2, 2).unwrap();
+        assert_eq!(third.phase, SyncPhase::Reconcile);
+        assert_eq!(third.rows, 2);
+        assert_eq!(third.watermark, 4);
+        assert_eq!(third.mirrored, 4);
+        assert_eq!(count(&conn, "sync_state"), 2);
+
+        let (subject, summary, sender): (Option<String>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT subject, summary, sender FROM messages WHERE mail_rowid = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(subject.as_deref(), Some("Hello"));
+        assert_eq!(summary.as_deref(), Some("quarterly numbers overview"));
+        assert_eq!(sender.as_deref(), None);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mailboxes_refresh_with_parsed_urls() {
+        let dir = scratch("mailboxes");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        let (kind, path, account): (String, String, String) = conn
+            .query_row(
+                "SELECT kind, path, account_uuid FROM mailboxes WHERE mail_rowid = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(kind, "inbox");
+        assert_eq!(path, "INBOX");
+        assert_eq!(account, "FD0BACE8-1111-2222-3333-444455556666");
+
+        let (kind, path): (String, String) = conn
+            .query_row(
+                "SELECT kind, path FROM mailboxes WHERE mail_rowid = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kind, "sent");
+        assert_eq!(path, "Sent Messages");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn incremental_tick_pulls_only_new_rows() {
+        let dir = scratch("incremental");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, subject, date_sent, date_received,
+                        mailbox, flags, read, flagged, deleted, size, conversation_id)
+                     VALUES (1005, 2005, 1, 1740001000, 1740001100, 1, 0, 0, 0, 0, 512, 1)",
+                    [],
+                )
+                .unwrap();
+        }
+        let stats = sync_with(&conn, &fix.db, 100, 100).unwrap();
+        assert_eq!(stats.phase, SyncPhase::Incremental);
+        assert_eq!(stats.rows, 1);
+        assert_eq!(stats.watermark, 5);
+        assert_eq!(stats.mirrored, 5);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reconcile_refreshes_flag_flips() {
+        let dir = scratch("flag-flip");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute("UPDATE messages SET read = 1 WHERE ROWID = 1", [])
+                .unwrap();
+        }
+        let stats = sync_with(&conn, &fix.db, 100, 4).unwrap();
+        assert_eq!(stats.phase, SyncPhase::Reconcile);
+
+        let read: i64 = conn
+            .query_row("SELECT read FROM messages WHERE mail_rowid = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(read, 1);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reconcile_drops_mirror_rows_deleted_from_mail() {
+        let dir = scratch("orphan");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute("DELETE FROM messages WHERE ROWID = 2", [])
+                .unwrap();
+        }
+        let stats = sync_with(&conn, &fix.db, 100, 4).unwrap();
+        assert_eq!(stats.phase, SyncPhase::Reconcile);
+        assert_eq!(stats.mirrored, 3);
+
+        let present: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE mail_rowid = 2",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(present, 0);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn contacts_and_conversations_rollup_after_backfill() {
+        let dir = scratch("rollups");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        assert_eq!(count(&conn, "contacts"), 2);
+        let (a_count,): (i64,) = conn
+            .query_row(
+                "SELECT message_count FROM contacts WHERE address = 'a@example.test'",
+                [],
+                |r| Ok((r.get(0)?,)),
+            )
+            .unwrap();
+        assert_eq!(a_count, 1);
+        let (b_count, b_first, b_last): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT message_count, first_seen, last_seen
+                 FROM contacts WHERE address = 'b@example.test'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(b_count, 2);
+        assert_eq!(b_first, 1_740_000_500);
+        assert_eq!(b_last, 1_740_000_700);
+
+        assert_eq!(count(&conn, "conversations"), 2);
+        assert_eq!(count(&conn, "conversation_members"), 3);
+        let (c1_count, c1_last): (i64, i64) = conn
+            .query_row(
+                "SELECT message_count, last_date_sent FROM conversations WHERE conversation_id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((c1_count, c1_last), (2, 1_740_000_200));
+        let (c2_count, c2_last): (i64, i64) = conn
+            .query_row(
+                "SELECT message_count, last_date_sent FROM conversations WHERE conversation_id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((c2_count, c2_last), (1, 1_740_000_400));
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reset_mirror_wipes_mirror_but_preserves_ledger_and_resyncs() {
+        let dir = scratch("rebuild");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        ledger::set_classification(
+            &conn,
+            1001,
+            "receipts",
+            ClassificationSource::User,
+            None,
+            None,
+            None,
+            9_999,
+        )
+        .unwrap();
+
+        reset_mirror(&conn).unwrap();
+
+        for table in [
+            "messages",
+            "mailboxes",
+            "contacts",
+            "conversations",
+            "conversation_members",
+            "sync_state",
+        ] {
+            assert_eq!(count(&conn, table), 0, "table {table} should be empty");
+        }
+        assert_eq!(count(&conn, "classifications"), 1);
+        assert_eq!(count(&conn, "classification_current"), 1);
+        assert!(ledger::effective_classification(&conn, 1001)
+            .unwrap()
+            .is_some());
+
+        let stats = backfill(&conn, &fix.db);
+        assert_eq!(stats.phase, SyncPhase::Incremental);
+        assert_eq!(stats.mirrored, 4);
+        assert_eq!(count(&conn, "classifications"), 1);
+        assert!(ledger::effective_classification(&conn, 1001)
+            .unwrap()
+            .is_some());
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parse_mailbox_url_kinds_and_paths() {
+        let uuid = "FD0BACE8-1111-2222-3333-444455556666";
+        let parse = |path: &str| {
+            let url = format!("imap://{uuid}/{path}");
+            let (account, decoded, kind) = parse_mailbox_url(&url);
+            assert_eq!(account, uuid);
+            (decoded, kind)
+        };
+
+        assert_eq!(parse("INBOX"), ("INBOX".to_string(), "inbox"));
+        // RFC 3501: only a single-segment root INBOX folds case.
+        assert_eq!(parse("Inbox"), ("Inbox".to_string(), "inbox"));
+        assert_eq!(parse("INBOX/Sub"), ("INBOX/Sub".to_string(), "other"));
+
+        assert_eq!(
+            parse("Sent%20Messages"),
+            ("Sent Messages".to_string(), "sent")
+        );
+        assert_eq!(
+            parse("%5BGmail%5D/Sent%20Mail"),
+            ("[Gmail]/Sent Mail".to_string(), "sent")
+        );
+        assert_eq!(parse("Sent%20Items"), ("Sent Items".to_string(), "sent"));
+        assert_eq!(
+            parse("%E5%B7%B2%E5%8F%91%E9%80%81%E9%82%AE%E4%BB%B6"),
+            ("已发送邮件".to_string(), "sent")
+        );
+
+        assert_eq!(parse("Trash"), ("Trash".to_string(), "trash"));
+        assert_eq!(
+            parse("Deleted%20Messages"),
+            ("Deleted Messages".to_string(), "trash")
+        );
+        assert_eq!(parse("Bin"), ("Bin".to_string(), "trash"));
+
+        assert_eq!(parse("Junk"), ("Junk".to_string(), "junk"));
+        assert_eq!(parse("Spam"), ("Spam".to_string(), "junk"));
+
+        assert_eq!(parse("Archive"), ("Archive".to_string(), "archive"));
+        assert_eq!(
+            parse("Work/Archive"),
+            ("Work/Archive".to_string(), "archive")
+        );
+        assert_eq!(
+            parse("%5BGmail%5D/All%20Mail"),
+            ("[Gmail]/All Mail".to_string(), "archive")
+        );
+        assert_eq!(
+            parse("All%20Mail/Sub"),
+            ("All Mail/Sub".to_string(), "other")
+        );
+
+        assert_eq!(
+            parse("Projects/2026"),
+            ("Projects/2026".to_string(), "other")
+        );
+        // Empty path segments are meaningful, not trimmed.
+        assert_eq!(parse("A//B"), ("A//B".to_string(), "other"));
+    }
+
+    #[test]
+    fn parse_mailbox_url_splits_before_decoding_embedded_slashes() {
+        // %2F inside a segment decodes to a literal '/', it must not
+        // act as a separator — decode-first would classify both of
+        // these from the wrong segment list.
+        let (account, path, kind) =
+            parse_mailbox_url("imap://FD0BACE8-1111-2222-3333-444455556666/Acme%2FAll%20Mail");
+        assert_eq!(account, "FD0BACE8-1111-2222-3333-444455556666");
+        assert_eq!(path, "Acme/All Mail");
+        assert_eq!(kind, "other");
+
+        let (_, path, kind) =
+            parse_mailbox_url("imap://FD0BACE8-1111-2222-3333-444455556666/R%26D%2FSent");
+        assert_eq!(path, "R&D/Sent");
+        assert_eq!(kind, "other");
+    }
+}

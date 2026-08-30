@@ -16,9 +16,10 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::IngestStats;
 
-/// (dev, mtime_ns, size) — detects a rebuild (dev/inode change) or a
-/// checkpoint/WAL era change without opening the file.
-pub(crate) type Fingerprint = (u64, u64, u64);
+/// (dev, ino, mtime_ns, size) — detects a rebuilt/replaced file
+/// (dev/ino change), a move, or an in-place rewrite such as a
+/// checkpoint (mtime/size change) without opening the file.
+pub(crate) type Fingerprint = (u64, u64, u64, u64);
 
 /// Percent-encode a filesystem path for a SQLite URI: keep unreserved
 /// characters (and `/`), encode everything else as `%XX` UTF-8 bytes —
@@ -99,7 +100,12 @@ pub(crate) fn data_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
 
 pub(crate) fn file_fingerprint(path: &Path) -> Option<Fingerprint> {
     let meta = fs::metadata(path).ok()?;
-    Some((meta.dev(), meta.mtime_nsec() as u64, meta.size()))
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.mtime_nsec() as u64,
+        meta.size(),
+    ))
 }
 
 #[cfg(test)]

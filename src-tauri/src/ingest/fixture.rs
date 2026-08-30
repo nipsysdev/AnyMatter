@@ -3,15 +3,16 @@
 //! real data in tests, ever.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
 /// `db` lives under `dir/MailData/` like the real store (exercises the
 /// percent-encoded read-only open). Removes the temp dir on drop.
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     dir: PathBuf,
-    pub(super) db: PathBuf,
+    pub(crate) db: PathBuf,
 }
 
 impl Drop for Fixture {
@@ -20,9 +21,15 @@ impl Drop for Fixture {
     }
 }
 
-pub(super) fn build() -> Fixture {
+/// Clock granularity on macOS is ~1µs, so pid+nanos alone collides
+/// when parallel test threads build fixtures in the same tick — an
+/// atomic counter keeps every dir unique.
+static BUILD_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn build() -> Fixture {
+    let seq = BUILD_COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "anymatter-ingest-fixture-{}-{}",
+        "anymatter-ingest-fixture-{}-{}-{seq}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -104,23 +111,26 @@ UNIQUE(message, type, position) ON CONFLICT ABORT);
 CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY AUTOINCREMENT,
 subject TEXT COLLATE RTRIM NOT NULL,
 UNIQUE(subject) ON CONFLICT ABORT);
+CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
 "#;
 
-/// Two mailboxes, four messages (one soft-deleted zombie), two
-/// conversations linked through conversation_id_message_id, recipients
-/// of type 0 (to) and 1 (cc), unix-epoch dates, fake addresses only.
+/// Two mailboxes, four messages (one soft-deleted zombie; senders on
+/// three of them, Apple-style summaries on two), two conversations
+/// linked through conversation_id_message_id, recipients of type 0
+/// (to) and 1 (cc), unix-epoch dates, fake addresses only.
 const SEED: &str = r#"
 INSERT INTO subjects (subject) VALUES ('Hello'), ('Quarterly report');
+INSERT INTO summaries (summary) VALUES ('quarterly numbers overview'), ('lunch on friday');
 INSERT INTO addresses (address, comment) VALUES ('a@example.test', ''), ('b@example.test', '');
 INSERT INTO mailboxes (url) VALUES
  ('imap://FD0BACE8-1111-2222-3333-444455556666/INBOX'),
  ('imap://FD0BACE8-1111-2222-3333-444455556666/Sent%20Messages');
 INSERT INTO conversations (flags, sync_key) VALUES (0, 'c1'), (0, 'c2');
-INSERT INTO messages (message_id, global_message_id, subject, date_sent, date_received, mailbox, flags, read, flagged, deleted, size, conversation_id) VALUES
- (1001, 2001, 1, 1740000000, 1740000100, 1, 0, 0, 0, 0, 1024, 1),
- (1002, 2002, 1, 1740000200, 1740000300, 1, 0, 1, 0, 0, 2048, 1),
- (1003, 2003, 2, 1740000400, 1740000500, 2, 0, 0, 0, 0, 4096, 2),
- (1004, 2004, 2, 1740000600, 1740000700, 1, 0, 0, 0, 1, 8192, 2);
+INSERT INTO messages (message_id, global_message_id, sender, subject, summary, date_sent, date_received, mailbox, flags, read, flagged, deleted, size, conversation_id) VALUES
+ (1001, 2001, NULL, 1, 1, 1740000000, 1740000100, 1, 0, 0, 0, 0, 1024, 1),
+ (1002, 2002, 1, 1, NULL, 1740000200, 1740000300, 1, 0, 1, 0, 0, 2048, 1),
+ (1003, 2003, 2, 2, 2, 1740000400, 1740000500, 2, 0, 0, 0, 0, 4096, 2),
+ (1004, 2004, 2, 2, NULL, 1740000600, 1740000700, 1, 0, 0, 0, 1, 8192, 2);
 INSERT INTO recipients (message, address, type, position) VALUES
  (1, 1, 0, 0),
  (1, 2, 1, 0);
