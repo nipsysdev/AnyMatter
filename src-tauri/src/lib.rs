@@ -3,6 +3,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
+mod ask;
 mod detect;
 mod geometry;
 pub mod ingest;
@@ -186,6 +187,7 @@ pub fn run() {
             rail_icon_clicked,
             ui::overlay::rail_grip_drag,
             ui::overlay::rail_grip_nudge,
+            ask::ask,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,
