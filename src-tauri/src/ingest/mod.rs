@@ -14,6 +14,7 @@
 //! - `fixture`: the synthetic test database (test builds only).
 
 mod access;
+pub(crate) mod emlx_path;
 pub(crate) mod envelope;
 #[cfg(test)]
 pub(crate) mod fixture;
