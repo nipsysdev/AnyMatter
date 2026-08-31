@@ -21,6 +21,7 @@ export const COMMANDS = {
   ingestStart: "ingest_start",
   openFullDiskAccessSettings: "open_full_disk_access_settings",
   jobsStatus: "jobs_status",
+  storeStatus: "store_status",
 } as const;
 
 const inited = new Set<string>();
