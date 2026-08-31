@@ -32,16 +32,21 @@ use rusqlite_migration::{Migrations, M};
 ///
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
-/// `classification_current` pointers; `meta` (the mirror stamp + wipe
-/// bookkeeping). Off-DB authored surfaces for completeness: consent
-/// flag files (ingest/detection/overlay), in-memory overlay placement.
+/// `classification_current` pointers; `facts` rows with
+/// source='user'; `meta` (the mirror stamp + wipe bookkeeping).
+/// Off-DB authored surfaces for completeness: consent flag files
+/// (ingest/detection/overlay), in-memory overlay placement.
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
 /// `classifications` rows with source='model' — model output,
 /// derived-in-principle, but no background job re-derives
 /// classifications so deletion would be permanent; per-row
 /// prompt_version/model_id enable selective distrust; any future
-/// re-derivation requires a user-wins source guard first.
+/// re-derivation requires a user-wins source guard first. `facts`
+/// rows with source='model' and `message_extractions` follow the
+/// same law: no FK to the mirror so they survive wipes, per-row
+/// extraction_version enables selective distrust, and re-extraction
+/// supersedes displaced model rows without ever touching user rows.
 const MIGRATION_ARRAY: &[M] = &[
     M::up(
         r#"
@@ -215,6 +220,42 @@ CREATE TABLE meta (
 ALTER TABLE messages ADD COLUMN body_version INTEGER;
 ",
     ),
+    M::up(
+        r#"
+-- facts: extracted knowledge with provenance; deliberately NO foreign key to
+-- messages/mailboxes so knowledge survives mirror rebuilds (keyed on the
+-- stable mail message_id, never mail_rowid). 'superseded' marks displaced
+-- model rows during re-extraction — rows are never deleted (audit trail).
+CREATE TABLE facts (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  value TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('candidate','auto_accepted','user_confirmed','user_rejected','user_override','superseded')),
+  source TEXT NOT NULL CHECK (source IN ('model','user')),
+  model_id TEXT,
+  extraction_version INTEGER NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '[]',
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_facts_kind_subject ON facts(kind, subject);
+CREATE INDEX idx_facts_subject_predicate_status ON facts(subject, predicate, status);
+
+-- raw_output persists the full model output for audit: store-only, never
+-- logged; fail_reason is a fixed code string, never message-derived text
+CREATE TABLE message_extractions (
+  message_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','extracted','terminal_failed')),
+  extraction_version INTEGER NOT NULL,
+  model TEXT,
+  raw_output TEXT,
+  fail_reason TEXT,
+  created_at_unix_ms INTEGER NOT NULL,
+  updated_at_unix_ms INTEGER NOT NULL
+);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -349,6 +390,8 @@ mod tests {
             "classification_current",
             "messages_fts",
             "meta",
+            "facts",
+            "message_extractions",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -497,7 +540,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 5);
+        assert_eq!(user_version(&conn), 6);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -545,8 +588,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 5).unwrap();
-        assert_eq!(user_version(&conn), 5);
+        MIGRATIONS.to_version(&mut conn, 6).unwrap();
+        assert_eq!(user_version(&conn), 6);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(

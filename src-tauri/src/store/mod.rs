@@ -8,6 +8,11 @@
 
 pub(crate) mod body_sync;
 
+// The facts read/write API is the contract the extraction pipeline and
+// knowledge views are built against; kept while nothing calls it.
+#[allow(dead_code)]
+pub(crate) mod facts;
+
 // The ledger read/write API is the contract the sync engine and FTS
 // search layer are built against; kept while nothing calls it.
 #[allow(dead_code)]
