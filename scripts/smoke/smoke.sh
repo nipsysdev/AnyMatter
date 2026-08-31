@@ -71,6 +71,27 @@ wait_for_log 'window observer attached' 10 'Mail detection' \
     || skip "no Mail detection within 10s (Mail frontmost with a visible window?)"
 note "preconditions ok ($(frontmost_name) frontmost; displays: ${#DISPLAYS[@]})"
 
+# ---- overlay readiness gate -----------------------------------------------
+# The overlay's show trigger is a change-only detect event, so an
+# initial emit lost to the listener-registration race leaves the rail
+# hidden with zero overlay log lines while detection looks healthy.
+# The app's startup pull closes that gap; this gate proves a placement
+# happened (any 'docked' line since the observer mark), with ONE
+# fresh-boot retry (the race coin re-flips) before failing on the
+# race pattern itself instead of a confusing S1a anchor miss.
+if ! wait_for_log 'docked' 8 'overlay placement'; then
+    note "overlay not placed on first boot — relaunching the stack once (startup race retry)"
+    start_stack
+    log_mark   # fresh boot truncated the log: rebase before the retries
+    wait_for_log 'observer registered' 5 'detect observer registration (retry)' \
+        || fail "overlay never became ready after relaunch — startup pull or detect emit lost"
+    bump_mail_activation
+    wait_for_log 'window observer attached' 10 'Mail detection (retry)' \
+        || fail "overlay never became ready after relaunch — startup pull or detect emit lost"
+    wait_for_log 'docked' 8 'overlay placement (retry)' \
+        || fail "overlay never became ready after relaunch — startup pull or detect emit lost"
+fi
+
 # Main display (CG origin 0,0) and the scenario frames. Even heights
 # keep the predicted rail y an integer.
 main_display=""
@@ -110,8 +131,16 @@ DOCKED="$DX,$(( MDY + 40 ))"
 
 # Mail clamps windows to a minimum size, so predictions always come
 # from the ACTUAL settled frame (read back after the move), never the
-# requested one.
+# requested one. The settle must also be a REAL move: landing on the
+# already-held frame is a no-op that produces no window event for the
+# rail to track, so an equal current frame gets stirred first — a
+# small offset, brief pause, then the target. Predictions read back
+# the settled frame either way.
 settle_frame() { # requested x y w h -> echoes "x,y,w,h" actual
+    if [[ "$(mail_frame)" == "$1,$2,$3,$4" ]]; then
+        set_mail_frame "$(( $1 + 9 ))" "$2" "$3" "$4"
+        sleep 0.3
+    fi
     set_mail_frame "$1" "$2" "$3" "$4"
     sleep 1.0
     mail_frame
