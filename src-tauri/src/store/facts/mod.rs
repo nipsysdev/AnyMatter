@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod extraction;
 #[cfg(test)]
 pub(crate) mod golden;
+pub(crate) mod lang;
 pub(crate) mod layer0;
 pub(crate) mod layer1;
 

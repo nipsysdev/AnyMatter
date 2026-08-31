@@ -5,6 +5,11 @@
 //! `record_aggregate_facts`, so a re-run is idempotent and other
 //! layers writing the same keys are never clobbered.
 //!
+//! The core owns structure and arithmetic only — line shapes, sighting
+//! weights, promotion thresholds. Every language or script judgment
+//! (lexicon, name shape, greeting and sign-off conventions) comes from
+//! the injected [`LanguageKit`].
+//!
 //! PRIVACY: names, addresses, and evidence spans are message-derived —
 //! they live in the store and never reach logs, errors, or events;
 //! `Layer0Counts` carries counts only.
@@ -14,18 +19,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rusqlite::Connection;
 use unicode_normalization::UnicodeNormalization;
 
+use super::lang::LanguageKit;
 use super::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
 use crate::ask::executor::own_addresses;
 
-pub(crate) const LAYER0_MODEL_ID: &str = "builtin/layer0-v1";
 pub(crate) const LAYER0_VERSION: u64 = 1;
 
 const KIND_CONTACT_NAME: &str = "contact_name";
 const KIND_OWN_IDENTITY: &str = "own_identity";
 const PREDICATE_DISPLAY_NAME: &str = "display_name";
 
-const SIGNATURE_TAIL_LINES: usize = 4;
-const SALUTATION_MAX_NAME_TOKENS: usize = 4;
+/// The body-tail window (non-empty, non-'>'-quoted lines) the core
+/// hands a kit for signature mining — a kit judges a bounded region,
+/// never the whole body.
+const SIGNATURE_WINDOW_LINES: usize = 12;
 const MAX_EVIDENCE_SPANS: usize = 3;
 
 /// Weight added to a message's contribution when the contact replied
@@ -38,46 +45,12 @@ const ECHO_BONUS: f64 = 0.5;
 /// Total sighting weight one message may contribute to a name key.
 const SIGHTING_CAP: f64 = 2.0;
 
-const PARTICLES: [&str; 9] = ["de", "du", "del", "della", "van", "von", "da", "la", "le"];
-
-const HONORIFICS: [&str; 15] = [
-    "madame",
-    "monsieur",
-    "messieurs",
-    "sir",
-    "madam",
-    "team",
-    "équipe",
-    "all",
-    "tous",
-    "à tous",
-    "tous les deux",
-    "both",
-    "mr",
-    "mme",
-    "dr",
-];
-
-const SALUTATION_CUES: [&str; 12] = [
-    "bonjour", "bonsoir", "salut", "coucou", "hello", "hey", "hi", "cher", "chère", "chers",
-    "chères", "dear",
-];
-
-const SIGNOFF_CUES: [&str; 13] = [
-    "cordialement",
-    "bien cordialement",
-    "bien à vous",
-    "bonne journée",
-    "amitiés",
-    "bises",
-    "best",
-    "best regards",
-    "regards",
-    "thanks",
-    "cheers",
-    "sincerely",
-    "warm regards",
-];
+/// The provenance stamp of one run: the layer plus the kit that made
+/// the judgments. Supersede is model_id-scoped, so each kit's facts
+/// retire only their own rows — two kits coexist.
+fn layer0_model_id(kit_id: &str) -> String {
+    format!("builtin/layer0-v1/{kit_id}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum CandidateSource {
@@ -122,86 +95,11 @@ fn fold(s: &str) -> String {
     s.nfc().collect::<String>().to_lowercase()
 }
 
-/// The shared person-shape guard: 1–4 tokens of 2–20 letters
-/// (Unicode), hyphens, or apostrophes, at least one capitalized token,
-/// no address/http noise, not an honorific, and not the bare local
-/// part or domain of `address`.
-fn person_shaped(name: &str, address: &str) -> bool {
-    let normalized = nfc(name);
-    let trimmed = normalized.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('@')
-        || trimmed.contains('/')
-        || fold(trimmed).contains("http")
-    {
-        return false;
-    }
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    if !(1..=4).contains(&tokens.len()) {
-        return false;
-    }
-    for (i, token) in tokens.iter().enumerate() {
-        let count = token.chars().count();
-        if !(2..=20).contains(&count) {
-            return false;
-        }
-        if !token
-            .chars()
-            .all(|c| c.is_alphabetic() || c == '-' || c == '\'' || c == '’')
-        {
-            return false;
-        }
-        if i == 0 && PARTICLES.contains(&token.to_lowercase().as_str()) {
-            return false;
-        }
-    }
-    if !tokens
-        .iter()
-        .any(|t| t.chars().next().is_some_and(|c| c.is_uppercase()))
-    {
-        return false;
-    }
-    let folded = fold(trimmed);
-    if HONORIFICS.contains(&folded.as_str()) {
-        return false;
-    }
-    if let Some((local, domain)) = address.split_once('@') {
-        if folded == local.to_lowercase() || folded == domain.to_lowercase() {
-            return false;
-        }
-    }
-    true
-}
-
-/// Drop quoted-reply header lines a mail client may have stuffed into
-/// a display-name field: EN "On … wrote", FR "Le … a écrit", and the
-/// "De : … / Envoyé : …" forward-header block (one line or several),
-/// plus '>'-quoted lines.
-fn strip_quoted_reply_prefix(raw: &str) -> String {
-    let kept: Vec<&str> = raw
-        .lines()
-        .filter(|line| {
-            let trimmed = line.trim();
-            let lower = trimmed.to_lowercase();
-            !(trimmed.starts_with('>')
-                || (lower.starts_with("on ") && lower.contains("wrote"))
-                || (lower.starts_with("le ")
-                    && (lower.contains("a écrit") || lower.contains("a ecrit")))
-                || lower.starts_with("de :")
-                || lower.starts_with("de:")
-                || lower.starts_with("envoyé :")
-                || lower.starts_with("envoyé:")
-                || lower.starts_with("envoyé "))
-        })
-        .collect();
-    kept.join(" ").trim().to_string()
-}
-
-fn header_names(row: &MirrorRow) -> Option<NameCandidate> {
+fn header_names(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandidate> {
     let sender = row.sender.as_deref()?;
     let raw = row.sender_name.as_deref()?;
-    let name = nfc(strip_quoted_reply_prefix(raw).trim());
-    if name.is_empty() || !person_shaped(&name, sender) {
+    let name = nfc(kit.clean_sender_display_name(raw).trim());
+    if name.is_empty() || !kit.person_name_plausible(&name, sender) {
         return None;
     }
     Some(NameCandidate {
@@ -213,46 +111,28 @@ fn header_names(row: &MirrorRow) -> Option<NameCandidate> {
     })
 }
 
-fn is_signoff_cue(line: &str) -> bool {
-    let stripped = line
-        .trim()
-        .trim_end_matches(|c: char| ".,;:!…?".contains(c))
-        .trim_end();
-    SIGNOFF_CUES.contains(&stripped.to_lowercase().as_str())
-}
-
-/// The name after the last sign-off cue, ignoring '>'-quoted lines:
-/// within the first few non-empty, non-quoted lines after the cue, the
-/// first line that is itself a person-shaped name.
-fn signature_names(row: &MirrorRow) -> Option<NameCandidate> {
+/// Signature candidates: structure only — a content line is non-empty
+/// and not '>'-quoted (quoting is a structural marker, not lexicon),
+/// and the window is capped to the body's last content lines. Where
+/// the sign-off region starts inside that window, and what counts as a
+/// name within it, is the kit's judgment.
+fn signature_names(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandidate> {
     let body = row.body_text.as_deref()?;
     let sender = row.sender.as_deref()?;
-    let lines: Vec<&str> = body.lines().collect();
-    let last_cue = lines
-        .iter()
-        .rposition(|line| !line.trim_start().starts_with('>') && is_signoff_cue(line))?;
-    let mut scanned = 0;
-    for line in lines.iter().skip(last_cue + 1) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('>') {
-            continue;
-        }
-        scanned += 1;
-        if scanned > SIGNATURE_TAIL_LINES {
-            break;
-        }
-        let name = nfc(trimmed.trim_end_matches(|c: char| ",.;".contains(c)));
-        if person_shaped(&name, sender) {
-            return Some(NameCandidate {
-                address: sender.to_string(),
-                span: trimmed.to_string(),
-                name,
-                source: CandidateSource::Signature,
-                message_id: row.message_id,
-            });
-        }
-    }
-    None
+    let content: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('>'))
+        .collect();
+    let window_start = content.len().saturating_sub(SIGNATURE_WINDOW_LINES);
+    let name = kit.signature_name(&content[window_start..], sender)?;
+    Some(NameCandidate {
+        address: sender.to_string(),
+        span: name.clone(),
+        name,
+        source: CandidateSource::Signature,
+        message_id: row.message_id,
+    })
 }
 
 /// The addressee when a sent message has exactly one To recipient and
@@ -278,56 +158,14 @@ fn sole_to_recipient(row: &MirrorRow) -> Option<String> {
     Some(sole)
 }
 
-/// The greeted name from a salutation line: leading cue word, then up
-/// to 4 tokens ending at a comma/colon/semicolon/!/¿/. boundary (a
-/// bare newline ends the no-comma form). Honorifics — as the whole
-/// name or as its first token ("Monsieur Dupont") — yield nothing.
-fn salutation_name(line: &str, address: &str) -> Option<String> {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    let cue = tokens
-        .first()?
-        .trim_end_matches(|c: char| ".,;:!?".contains(c))
-        .to_lowercase();
-    if !SALUTATION_CUES.contains(&cue.as_str()) {
-        return None;
-    }
-    let mut name_tokens: Vec<&str> = Vec::new();
-    for token in tokens.iter().skip(1) {
-        if name_tokens.len() == SALUTATION_MAX_NAME_TOKENS {
-            break;
-        }
-        if let Some(boundary) = token.find(|c: char| ",:;!?.".contains(c)) {
-            let head = &token[..boundary];
-            if !head.is_empty() {
-                name_tokens.push(head);
-            }
-            break;
-        }
-        name_tokens.push(token);
-    }
-    if name_tokens.is_empty() {
-        return None;
-    }
-    let name = nfc(&name_tokens.join(" "));
-    if HONORIFICS.contains(&fold(&name).as_str())
-        || HONORIFICS.contains(&fold(name_tokens[0]).as_str())
-    {
-        return None;
-    }
-    if !person_shaped(&name, address) {
-        return None;
-    }
-    Some(name)
-}
-
-fn sent_salutations(row: &MirrorRow) -> Option<NameCandidate> {
+fn sent_salutations(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandidate> {
     if row.mailbox_kind != "sent" {
         return None;
     }
     let to = sole_to_recipient(row)?;
     let body = row.body_text.as_deref()?;
     let first = body.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let name = salutation_name(first, &to)?;
+    let name = kit.salutation_name(first, &to)?;
     Some(NameCandidate {
         address: to,
         span: first.to_string(),
@@ -501,7 +339,7 @@ struct Sighting {
 /// signatures stays multi-name, never collapsed to one. Received
 /// salutations addressed to us are deliberately skipped: bulk and
 /// newsletter greetings dominate that signal.
-fn own_identity_facts(rows: &[MirrorRow], own: &[String]) -> Vec<Fact> {
+fn own_identity_facts(rows: &[MirrorRow], own: &[String], kit: &dyn LanguageKit) -> Vec<Fact> {
     let own_set: HashSet<&str> = own.iter().map(String::as_str).collect();
     let mut sightings: HashMap<(String, String), Vec<Sighting>> = HashMap::new();
     for row in rows {
@@ -514,8 +352,8 @@ fn own_identity_facts(rows: &[MirrorRow], own: &[String]) -> Vec<Fact> {
             if !own_set.contains(sender) {
                 continue;
             }
-            let name = nfc(strip_quoted_reply_prefix(sender_name).trim());
-            if name.is_empty() || !person_shaped(&name, sender) {
+            let name = nfc(kit.clean_sender_display_name(sender_name).trim());
+            if name.is_empty() || !kit.person_name_plausible(&name, sender) {
                 continue;
             }
             sightings
@@ -543,7 +381,7 @@ fn own_identity_facts(rows: &[MirrorRow], own: &[String]) -> Vec<Fact> {
                     continue;
                 };
                 let name = nfc(raw.trim());
-                if name.is_empty() || !person_shaped(&name, address) {
+                if name.is_empty() || !kit.person_name_plausible(&name, address) {
                     continue;
                 }
                 sightings
@@ -640,22 +478,29 @@ pub(crate) struct Layer0Counts {
 }
 
 /// Mine and land every layer-0 fact in one transaction-bound call.
-/// Re-running over the same mirror is idempotent: the layer-scoped
+/// Re-running with the same kit is idempotent: the layer-scoped
 /// supersede retires exactly this layer's prior rows for the keys it
-/// writes again.
-pub(crate) fn run(conn: &Connection, now_unix_ms: u64) -> rusqlite::Result<Layer0Counts> {
+/// writes again. Facts are stamped with the kit's provenance
+/// ("builtin/layer0-v1/{kit id}"), so a different kit writes a
+/// different stamp — each kit supersedes only its own rows and a kit
+/// swap re-derives under the new id.
+pub(crate) fn run(
+    conn: &Connection,
+    kit: &dyn LanguageKit,
+    now_unix_ms: u64,
+) -> rusqlite::Result<Layer0Counts> {
     let rows = fetch_rows(conn)?;
     let reply = reply_pairs(conn)?;
     let own = own_addresses(conn)?;
     let mut candidates: Vec<NameCandidate> = Vec::new();
     for row in &rows {
-        if let Some(candidate) = header_names(row) {
+        if let Some(candidate) = header_names(row, kit) {
             candidates.push(candidate);
         }
-        if let Some(candidate) = signature_names(row) {
+        if let Some(candidate) = signature_names(row, kit) {
             candidates.push(candidate);
         }
-        if let Some(candidate) = sent_salutations(row) {
+        if let Some(candidate) = sent_salutations(row, kit) {
             candidates.push(candidate);
         }
     }
@@ -665,7 +510,7 @@ pub(crate) fn run(conn: &Connection, now_unix_ms: u64) -> rusqlite::Result<Layer
         .collect::<HashSet<_>>()
         .len() as u64;
     let contact = promote_contacts(&candidates, &reply);
-    let identity = own_identity_facts(&rows, &own);
+    let identity = own_identity_facts(&rows, &own, kit);
     let counts = Layer0Counts {
         addresses_examined,
         contact_facts: contact.len() as u64,
@@ -674,12 +519,14 @@ pub(crate) fn run(conn: &Connection, now_unix_ms: u64) -> rusqlite::Result<Layer
     let mut facts = contact;
     facts.extend(identity);
     facts.sort_by(|a, b| a.subject.cmp(&b.subject).then(a.value.cmp(&b.value)));
-    record_aggregate_facts(conn, LAYER0_MODEL_ID, LAYER0_VERSION, &facts, now_unix_ms)?;
+    let model_id = layer0_model_id(kit.id());
+    record_aggregate_facts(conn, &model_id, LAYER0_VERSION, &facts, now_unix_ms)?;
     Ok(counts)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::lang::FrEnKit;
     use super::*;
     use crate::store::facts::live_facts;
     use crate::store::schema;
@@ -752,105 +599,6 @@ mod tests {
 
     // ---- pure miner tests ----
 
-    #[test]
-    fn person_shape_accepts_french_armor() {
-        for name in [
-            "Jean-Pierre",
-            "Élodie",
-            "Marie-Claire de la Fontaine",
-            "Charles d'Artagnan",
-            "O'Brien",
-        ] {
-            assert!(person_shaped(name, "someone@corp.example"), "{name}");
-        }
-    }
-
-    #[test]
-    fn person_shape_rejects_noise() {
-        for name in [
-            "roch dupont",
-            "de Roch",
-            "Roch dupont@example.test",
-            "Jean Pierre/http://x",
-            "Http Roch",
-            "Team",
-            "Monsieur",
-            "R",
-            "Roch Dupont Fontaine Marie Claire",
-            "Roch-Dupont-De-La-Fontaine-Extra-Long",
-        ] {
-            assert!(!person_shaped(name, "someone@corp.example"), "{name}");
-        }
-        assert!(!person_shaped("Roch", "roch@corp.example"), "local part");
-        assert!(!person_shaped("Localhost", "a@LOCALHOST"), "domain");
-    }
-
-    #[test]
-    fn quoted_reply_prefixes_are_stripped() {
-        assert_eq!(strip_quoted_reply_prefix("Roch Dupont"), "Roch Dupont");
-        assert_eq!(strip_quoted_reply_prefix("On 1 Jan 2026 Roch wrote:\n"), "");
-        assert_eq!(
-            strip_quoted_reply_prefix("Le 1 janvier, Roch a écrit :"),
-            ""
-        );
-        assert_eq!(
-            strip_quoted_reply_prefix("De : a@x.test\nEnvoyé : hier\nRoch Dupont"),
-            "Roch Dupont",
-            "multi-line FR forward block"
-        );
-        assert_eq!(
-            strip_quoted_reply_prefix("De : a@x.test Envoyé : hier"),
-            "",
-            "single-line FR forward block"
-        );
-        assert_eq!(strip_quoted_reply_prefix("> Roch Dupont"), "");
-    }
-
-    #[test]
-    fn salutation_name_extracts_and_filters() {
-        let addr = "contact@corp.example";
-        let extracts = [
-            ("Bonjour Roch,", "Roch"),
-            ("Salut Roch", "Roch"),
-            ("Hi Roch,", "Roch"),
-            ("Cher Jean-Pierre,", "Jean-Pierre"),
-            ("bonsoir Élodie !", "Élodie"),
-        ];
-        for (line, expected) in extracts {
-            assert_eq!(salutation_name(line, addr).as_deref(), Some(expected));
-        }
-        for line in [
-            "Bonjour Madame,",
-            "Bonjour Monsieur Dupont :",
-            "Bonjour à tous,",
-            "Bonjour,",
-            "Voici le dossier.",
-        ] {
-            assert_eq!(salutation_name(line, addr), None, "{line}");
-        }
-        assert_eq!(
-            salutation_name("Bonjour Roch,", "roch@corp.example"),
-            None,
-            "the greeted name is the address local part"
-        );
-    }
-
-    #[test]
-    fn signoff_cues_match_exact_lines_only() {
-        for line in [
-            "Cordialement,",
-            "Bien à vous !",
-            "Best regards,",
-            "best",
-            "Bien cordialement.",
-        ] {
-            assert!(is_signoff_cue(line), "{line}");
-        }
-        for line in ["Merci beaucoup", "Cordialement et merci", "> Cordialement,"] {
-            assert!(!is_signoff_cue(line), "{line}");
-        }
-    }
-
     fn miner_row(body: Option<&str>, sender: Option<&str>) -> MirrorRow {
         MirrorRow {
             message_id: 1,
@@ -868,8 +616,10 @@ mod tests {
 
     #[test]
     fn signature_names_takes_last_cue_tail() {
+        let kit = FrEnKit;
         let body = "Merci pour le retour.\n\nCordialement,\nRoch Dupont\n\n--\nenvoyé depuis mon téléphone";
-        let candidate = signature_names(&miner_row(Some(body), Some("roch@corp.example"))).unwrap();
+        let candidate =
+            signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).unwrap();
         assert_eq!(candidate.name, "Roch Dupont");
         assert_eq!(candidate.source, CandidateSource::Signature);
         assert_eq!(candidate.span, "Roch Dupont");
@@ -877,18 +627,25 @@ mod tests {
 
     #[test]
     fn signature_names_ignores_quoted_tail() {
+        let kit = FrEnKit;
         let quoted = "Texte du message.\n\nCordialement,\n> Best,\n> Roch Dupont";
-        assert!(signature_names(&miner_row(Some(quoted), Some("roch@corp.example"))).is_none());
+        assert!(
+            signature_names(&miner_row(Some(quoted), Some("roch@corp.example")), &kit).is_none()
+        );
         let later_real = "Un mot.\nBest,\n> quoted noise\n\nRoch Dupont";
-        let candidate =
-            signature_names(&miner_row(Some(later_real), Some("roch@corp.example"))).unwrap();
+        let candidate = signature_names(
+            &miner_row(Some(later_real), Some("roch@corp.example")),
+            &kit,
+        )
+        .unwrap();
         assert_eq!(candidate.name, "Roch Dupont");
     }
 
     #[test]
     fn signature_names_skips_past_four_tail_lines() {
+        let kit = FrEnKit;
         let body = "Texte.\n\nCordialement,\nLigne 1\nLigne 2\nLigne 3\nLigne 4\nRoch Dupont";
-        assert!(signature_names(&miner_row(Some(body), Some("roch@corp.example"))).is_none());
+        assert!(signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).is_none());
     }
 
     fn sent_row(body: &str, recipients: &str, to_names: &str) -> MirrorRow {
@@ -908,12 +665,13 @@ mod tests {
 
     #[test]
     fn sole_to_recipient_requires_exactly_one() {
+        let kit = FrEnKit;
         let one = sent_row(
             "Bonjour Roch,\nSuite demain.",
             "contact@corp.example",
             r#"{"contact@corp.example":""}"#,
         );
-        let candidate = sent_salutations(&one).unwrap();
+        let candidate = sent_salutations(&one, &kit).unwrap();
         assert_eq!(candidate.name, "Roch");
         assert_eq!(candidate.address, "contact@corp.example");
         assert_eq!(candidate.source, CandidateSource::Salutation);
@@ -923,7 +681,7 @@ mod tests {
             "contact@corp.example marie@corp.example",
             r#"{"contact@corp.example":""}"#,
         );
-        assert!(sent_salutations(&two).is_none());
+        assert!(sent_salutations(&two, &kit).is_none());
         let received = MirrorRow {
             mailbox_kind: "inbox".to_string(),
             ..sent_row(
@@ -932,7 +690,256 @@ mod tests {
                 r#"{"contact@corp.example":""}"#,
             )
         };
-        assert!(sent_salutations(&received).is_none());
+        assert!(sent_salutations(&received, &kit).is_none());
+    }
+
+    // ---- seam proof: a foreign kit drives the core through the trait ----
+
+    /// A minimal Spanish kit with its own cues, honorifics, particles,
+    /// thresholds, and reply-noise rules — nothing in it reuses the
+    /// builtin's judgment tables.
+    struct SpanishKit;
+
+    const ES_SALUTATION_CUES: [&str; 4] = ["hola", "estimado", "estimada", "querido"];
+    const ES_SIGNOFF_CUES: [&str; 3] = ["un saludo", "saludos", "sinceramente"];
+    const ES_HONORIFICS: [&str; 6] = ["señor", "señora", "señores", "equipo", "todos", "don"];
+    const ES_PARTICLES: [&str; 6] = ["de", "del", "la", "los", "las", "y"];
+
+    impl SpanishKit {
+        fn es_fold(s: &str) -> String {
+            s.chars().flat_map(char::to_lowercase).collect()
+        }
+
+        fn es_person_shaped(name: &str, address: &str) -> bool {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || trimmed.contains('@') || trimmed.contains('/') {
+                return false;
+            }
+            let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+            if !(1..=5).contains(&tokens.len()) {
+                return false;
+            }
+            for (i, token) in tokens.iter().enumerate() {
+                let count = token.chars().count();
+                if !(2..=24).contains(&count) {
+                    return false;
+                }
+                if !token.chars().all(|c| c.is_alphabetic() || c == '-') {
+                    return false;
+                }
+                if i == 0 && ES_PARTICLES.contains(&Self::es_fold(token).as_str()) {
+                    return false;
+                }
+            }
+            if !tokens
+                .iter()
+                .any(|t| t.chars().next().is_some_and(|c| c.is_uppercase()))
+            {
+                return false;
+            }
+            let folded = Self::es_fold(trimmed);
+            if ES_HONORIFICS.contains(&folded.as_str()) {
+                return false;
+            }
+            if let Some((local, domain)) = address.split_once('@') {
+                if folded == Self::es_fold(local) || folded == Self::es_fold(domain) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    impl LanguageKit for SpanishKit {
+        fn id(&self) -> &'static str {
+            "test-es-v1"
+        }
+
+        fn clean_sender_display_name(&self, raw: &str) -> String {
+            let kept: Vec<&str> = raw
+                .lines()
+                .filter(|line| {
+                    let trimmed = line.trim();
+                    let lower = Self::es_fold(trimmed);
+                    !(trimmed.starts_with('>')
+                        || (lower.starts_with("el ") && lower.contains("escribió"))
+                        || lower.starts_with("de:"))
+                })
+                .collect();
+            kept.join(" ").trim().to_string()
+        }
+
+        fn person_name_plausible(&self, name: &str, address: &str) -> bool {
+            Self::es_person_shaped(name, address)
+        }
+
+        fn salutation_name(&self, line: &str, address: &str) -> Option<String> {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let cue = tokens
+                .first()?
+                .trim_end_matches(|c: char| ",;:!".contains(c))
+                .to_lowercase();
+            if !ES_SALUTATION_CUES.contains(&cue.as_str()) {
+                return None;
+            }
+            let mut name_tokens: Vec<&str> = Vec::new();
+            for token in tokens.iter().skip(1) {
+                if name_tokens.len() == 3 {
+                    break;
+                }
+                if let Some(boundary) = token.find(|c: char| ",;:!".contains(c)) {
+                    let head = &token[..boundary];
+                    if !head.is_empty() {
+                        name_tokens.push(head);
+                    }
+                    break;
+                }
+                name_tokens.push(token);
+            }
+            if name_tokens.is_empty() {
+                return None;
+            }
+            let name = name_tokens.join(" ");
+            if ES_HONORIFICS.contains(&Self::es_fold(&name).as_str())
+                || ES_HONORIFICS.contains(&Self::es_fold(name_tokens[0]).as_str())
+            {
+                return None;
+            }
+            if !Self::es_person_shaped(&name, address) {
+                return None;
+            }
+            Some(name)
+        }
+
+        fn signature_name(&self, tail_lines: &[&str], address: &str) -> Option<String> {
+            let last_cue = tail_lines.iter().rposition(|line| {
+                let stripped = line
+                    .trim_end_matches(|c: char| ".,;:¡!¿?".contains(c))
+                    .trim_end();
+                ES_SIGNOFF_CUES.contains(&Self::es_fold(stripped).as_str())
+            })?;
+            let mut scanned = 0;
+            for line in tail_lines.iter().skip(last_cue + 1) {
+                scanned += 1;
+                if scanned > 3 {
+                    break;
+                }
+                let name = line.trim_end_matches(|c: char| ",.".contains(c));
+                if Self::es_person_shaped(name, address) {
+                    return Some(name.to_string());
+                }
+            }
+            None
+        }
+    }
+
+    #[test]
+    fn spanish_kit_drives_core_miners_on_spanish_text() {
+        let kit = SpanishKit;
+
+        let header = MirrorRow {
+            sender: Some("roc@corp.example".to_string()),
+            sender_name: Some("El 2 de enero, Roc escribió:\nRoc Duarte".to_string()),
+            ..miner_row(None, None)
+        };
+        let candidate = header_names(&header, &kit).unwrap();
+        assert_eq!(candidate.name, "Roc Duarte");
+        assert_eq!(candidate.source, CandidateSource::Header);
+        assert!(
+            header_names(&header, &FrEnKit).is_none(),
+            "the builtin leaves Spanish reply noise in place"
+        );
+
+        let sent = sent_row(
+            "Hola Lucía:\n\nTe envío el informe.",
+            "contacto@corp.example",
+            r#"{"contacto@corp.example":""}"#,
+        );
+        let candidate = sent_salutations(&sent, &kit).unwrap();
+        assert_eq!(candidate.name, "Lucía");
+        assert_eq!(candidate.source, CandidateSource::Salutation);
+        assert!(
+            sent_salutations(&sent, &FrEnKit).is_none(),
+            "the builtin knows no Spanish cues"
+        );
+        let honorific = sent_row(
+            "Hola Señor García:\n\nEl informe.",
+            "contacto@corp.example",
+            r#"{"contacto@corp.example":""}"#,
+        );
+        assert!(sent_salutations(&honorific, &kit).is_none());
+
+        let signed = miner_row(
+            Some("Cuerpo del mensaje.\n\nUn saludo,\nRoc Duarte"),
+            Some("contacto@corp.example"),
+        );
+        let candidate = signature_names(&signed, &kit).unwrap();
+        assert_eq!(candidate.name, "Roc Duarte");
+        assert_eq!(candidate.source, CandidateSource::Signature);
+        assert!(signature_names(&signed, &FrEnKit).is_none());
+    }
+
+    #[test]
+    fn spanish_kit_run_stamps_own_model_id_and_coexists_with_builtin() {
+        let (conn, dir) = opened("l0-es-coexist");
+        for (rowid, mid) in [(1, 101), (2, 102)] {
+            RowIn {
+                sender: Some("roch@corp.example"),
+                sender_name: Some("Roch Dupont"),
+                date_sent: 1_740_000_000 + mid,
+                ..row(rowid, mid)
+            }
+            .add(&conn);
+        }
+        for (rowid, mid) in [(3, 201), (4, 202)] {
+            RowIn {
+                sent: true,
+                sender: Some("me@corp.example"),
+                recipients: Some("contacto@corp.example"),
+                to_names: Some(r#"{"contacto@corp.example":""}"#),
+                body: Some("Hola Roc Duarte,\n\nTe envío el informe."),
+                date_sent: 1_740_000_100 + mid,
+                ..row(rowid, mid)
+            }
+            .add(&conn);
+        }
+        run(&conn, &FrEnKit, 1_000).unwrap();
+        let es = SpanishKit;
+        run(&conn, &es, 2_000).unwrap();
+
+        let builtin_id = layer0_model_id(FrEnKit.id());
+        let spanish_id = layer0_model_id(es.id());
+
+        let contacto = live_facts(&conn, KIND_CONTACT_NAME, "contacto@corp.example").unwrap();
+        assert_eq!(contacto.len(), 1, "the builtin found no Spanish cues");
+        assert_eq!(contacto[0].value, "Roc Duarte");
+        assert_eq!(contacto[0].model_id.as_deref(), Some(spanish_id.as_str()));
+
+        let roch = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        assert_eq!(roch.len(), 2, "both kits extracted the Latin name");
+        assert!(roch
+            .iter()
+            .any(|f| f.model_id.as_deref() == Some(builtin_id.as_str())));
+        assert!(roch
+            .iter()
+            .any(|f| f.model_id.as_deref() == Some(spanish_id.as_str())));
+        assert!(
+            roch.iter().all(|f| f.status != FactStatus::Superseded),
+            "a kit's run never retires another kit's rows"
+        );
+
+        run(&conn, &es, 3_000).unwrap();
+        let roch = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        assert_eq!(roch.len(), 2);
+        assert!(
+            roch.iter().any(|f| {
+                f.model_id.as_deref() == Some(builtin_id.as_str())
+                    && f.status == FactStatus::Candidate
+            }),
+            "re-running one kit leaves the other's rows live"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // ---- store-level orchestrator tests ----
@@ -949,7 +956,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(
             (
                 counts.addresses_examined,
@@ -963,7 +970,10 @@ mod tests {
         assert_eq!(live[0].value, "Roch Dupont");
         assert_eq!(live[0].status, FactStatus::AutoAccepted);
         assert_eq!(live[0].evidence.len(), 3);
-        assert_eq!(live[0].model_id.as_deref(), Some(LAYER0_MODEL_ID));
+        assert_eq!(
+            live[0].model_id.as_deref(),
+            Some(layer0_model_id(FrEnKit.id()).as_str())
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -980,7 +990,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
         assert!(
             live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example")
@@ -1010,7 +1020,7 @@ mod tests {
             ..row(3, 103)
         }
         .add(&conn);
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1033,7 +1043,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
 
         RowIn {
@@ -1050,7 +1060,7 @@ mod tests {
             ..row(4, 104)
         }
         .add(&conn);
-        run(&conn, 2_000).unwrap();
+        run(&conn, &FrEnKit, 2_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1083,7 +1093,7 @@ mod tests {
             ..row(2, 202)
         }
         .add(&conn);
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(counts.contact_facts, 1);
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
@@ -1127,7 +1137,7 @@ mod tests {
             ..row(3, 203)
         }
         .add(&conn);
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(
             (counts.contact_facts, counts.own_identity_facts),
             (0, 0),
@@ -1154,7 +1164,7 @@ mod tests {
             ..row(2, 102)
         }
         .add(&conn);
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1175,7 +1185,7 @@ mod tests {
             ..row(1, 101)
         }
         .add(&conn);
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1200,7 +1210,7 @@ mod tests {
             ..row(3, 103)
         }
         .add(&conn);
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1217,7 +1227,7 @@ mod tests {
             }
             .add(&conn);
         }
-        run(&conn, 2_000).unwrap();
+        run(&conn, &FrEnKit, 2_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1260,7 +1270,7 @@ mod tests {
             ..row(9, 109)
         }
         .add(&conn);
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1307,7 +1317,7 @@ mod tests {
             }
             .add(&conn);
         }
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let me = live_facts(&conn, KIND_OWN_IDENTITY, "me@corp.example").unwrap();
         assert_eq!(
             values(&me),
@@ -1345,7 +1355,7 @@ mod tests {
             ..row(2, 202)
         }
         .add(&conn);
-        run(&conn, 1_000).unwrap();
+        run(&conn, &FrEnKit, 1_000).unwrap();
         let me = live_facts(&conn, KIND_OWN_IDENTITY, "me@corp.example").unwrap();
         assert_eq!(
             values(&me),
@@ -1367,7 +1377,7 @@ mod tests {
             ..row(1, 201)
         }
         .add(&conn);
-        let counts = run(&conn, 1_000).unwrap();
+        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
         assert_eq!(counts.own_identity_facts, 0);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1385,9 +1395,9 @@ mod tests {
             }
             .add(&conn);
         }
-        let first = run(&conn, 1_000).unwrap();
+        let first = run(&conn, &FrEnKit, 1_000).unwrap();
         let first_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
-        let second = run(&conn, 2_000).unwrap();
+        let second = run(&conn, &FrEnKit, 2_000).unwrap();
         let second_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(first, second);
         assert_eq!(values(&first_live), values(&second_live));
