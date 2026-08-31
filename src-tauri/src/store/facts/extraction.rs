@@ -21,11 +21,12 @@
 //! PRIVACY: outcomes, telemetry, and errors are fixed codes and counts
 //! only — never message text, names, addresses, or model raw output.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::lang::FrEnKit;
+use super::lang::MultiKit;
 use super::layer0;
 use super::layer1::{
     extract_with_retry, facts_for, ExtractionInput, ExtractionResult, ExtractionTelemetry,
@@ -164,15 +165,15 @@ pub(crate) fn extraction_tick(
 }
 
 /// The language judgments layer 0 mines under: the built-in FR/EN
-/// kit, fixed for this build.
-static BUILTIN_LANGUAGE_KIT: FrEnKit = FrEnKit;
+/// composite kit, fixed for this build.
+static BUILTIN_LANGUAGE_KIT: LazyLock<MultiKit> = LazyLock::new(MultiKit::fr_en);
 
 /// Layer-0 cadence plus the cheap claimable-exists probe — both inside
 /// one connection hold. Returns whether any message is claimable.
 fn tick_prelude(conn: &Connection, now_unix_ms: u64) -> Result<bool, SyncError> {
     let ticks = bump_state_counter(conn, LAYER0_TICK_KEY)?;
     if layer0_due(ticks, LAYER0_INTERVAL_TICKS) {
-        let counts = layer0::run(conn, &BUILTIN_LANGUAGE_KIT, now_unix_ms)?;
+        let counts = layer0::run(conn, &*BUILTIN_LANGUAGE_KIT, now_unix_ms)?;
         eprintln!(
             "[anymatter:store] layer0 facts (addresses={} contacts={} identity={})",
             counts.addresses_examined, counts.contact_facts, counts.own_identity_facts
