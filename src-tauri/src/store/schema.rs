@@ -256,6 +256,12 @@ CREATE TABLE message_extractions (
 );
 "#,
     ),
+    M::up(
+        "
+ALTER TABLE messages ADD COLUMN sender_name TEXT;
+ALTER TABLE messages ADD COLUMN to_names TEXT;
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -540,7 +546,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), 7);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -588,8 +594,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 6).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        MIGRATIONS.to_version(&mut conn, 7).unwrap();
+        assert_eq!(user_version(&conn), 7);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -709,6 +715,52 @@ mod tests {
             ("legacy derived body", "ready")
         );
         assert_eq!(version, None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v7 adds the display-name mirror columns: an upgraded store
+    /// keeps its rows, which arrive NULL — the rotating reconcile scan
+    /// fills them through the ordinary change-guarded update.
+    #[test]
+    fn v6_upgrade_adds_display_name_columns_null_for_existing_rows() {
+        let dir = scratch("v6-upgrade-names");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 6).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, recipients)
+             VALUES (10, 1, 1001, 'a@example.test', 'b@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 7).unwrap();
+        assert_eq!(user_version(&conn), 7);
+
+        let (sender_name, to_names): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT sender_name, to_names FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(sender_name, None);
+        assert_eq!(to_names, None);
+        let sender: String = conn
+            .query_row(
+                "SELECT sender FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender, "a@example.test");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

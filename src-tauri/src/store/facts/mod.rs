@@ -12,8 +12,11 @@
 //! supersedes or modifies a row carrying user authority (source='user'
 //! or a user status), and the effective view resolves any user word
 //! above every model row for the same (kind, subject, predicate).
-//! Re-extraction supersedes displaced model rows — 'superseded' rows
-//! stay as the audit trail, never deleted.
+//! Supersede scopes are narrow on purpose: message-level extraction
+//! retires only rows whose evidence cites that message, aggregate
+//! layers retire only their own model_id's rows — layers mining the
+//! same key never clobber each other. 'superseded' rows stay as the
+//! audit trail, never deleted.
 //!
 //! PRIVACY: `value` and evidence spans are message-derived text —
 //! they live in the store and never reach logs, errors, or events;
@@ -24,6 +27,8 @@ use std::str::FromStr;
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+
+pub(crate) mod layer0;
 
 /// Statuses a user decision may land on; the rest belong to the
 /// extraction pipeline.
@@ -156,12 +161,15 @@ pub(crate) struct FactOutcome {
     pub(crate) created_at_unix_ms: i64,
 }
 
-/// Land one message's model-extracted facts in a single transaction:
-/// prior live model rows for the same key flip to 'superseded'
-/// (user-touched rows are never modified — the precedence law),
-/// incoming rows insert as source='model' at `version`, and the
-/// message's extraction bookkeeping lands state='extracted'. A
-/// zero-fact batch still stamps the extraction as complete.
+/// Land one message's model-extracted facts in a single transaction.
+/// Supersede scope: prior live model rows for the same key whose
+/// evidence cites THIS message — re-extracting message X retires only
+/// X's own rows, so mention-shaped facts from different messages
+/// coexist and other layers' rows survive. User-touched rows are never
+/// modified (the precedence law). Incoming rows insert as
+/// source='model' at `version`, and the message's extraction
+/// bookkeeping lands state='extracted'. A zero-fact batch still stamps
+/// the extraction as complete.
 pub(crate) fn record_model_facts(
     conn: &Connection,
     message_id: i64,
@@ -170,44 +178,21 @@ pub(crate) fn record_model_facts(
     facts: &[Fact],
     now_unix_ms: u64,
 ) -> rusqlite::Result<()> {
-    for fact in facts {
-        match fact.status {
-            FactStatus::Candidate | FactStatus::AutoAccepted => {}
-            _ => {
-                return Err(rusqlite::Error::InvalidParameterName(
-                    "model facts must land as candidate or auto_accepted".to_string(),
-                ))
-            }
-        }
-    }
+    validate_model_statuses(facts)?;
     let tx = conn.unchecked_transaction()?;
     {
         let mut supersede = tx.prepare(&format!(
             "UPDATE facts SET status = 'superseded'
               WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
                 AND source = 'model'
-                AND status IN ({MODEL_LIVE_STATUSES})"
+                AND status IN ({MODEL_LIVE_STATUSES})
+                AND EXISTS (SELECT 1 FROM json_each(facts.evidence) je
+                             WHERE CAST(json_extract(je.value, '$.message_id') AS INTEGER) = ?4)"
         ))?;
-        let mut insert = tx.prepare(
-            "INSERT INTO facts
-               (kind, subject, predicate, value, status, source, model_id,
-                extraction_version, evidence, created_at_unix_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'model', ?6, ?7, ?8, ?9)",
-        )?;
         for fact in facts {
-            supersede.execute(params![fact.kind, fact.subject, fact.predicate])?;
-            insert.execute(params![
-                fact.kind,
-                fact.subject,
-                fact.predicate,
-                fact.value,
-                fact.status.as_str(),
-                model_id,
-                version as i64,
-                evidence_json(&fact.evidence)?,
-                now_unix_ms as i64
-            ])?;
+            supersede.execute(params![fact.kind, fact.subject, fact.predicate, message_id])?;
         }
+        insert_model_rows(&tx, model_id, version, facts, now_unix_ms)?;
     }
     tx.execute(
         "INSERT INTO message_extractions
@@ -222,6 +207,84 @@ pub(crate) fn record_model_facts(
         params![message_id, version as i64, model_id, now_unix_ms as i64],
     )?;
     tx.commit()
+}
+
+/// Land a deterministic/aggregate layer's facts: same insert shape as
+/// message-level extraction but with no per-message bookkeeping, and a
+/// layer-scoped supersede — only live model rows carrying THIS
+/// model_id retire, so re-running the layer is idempotent while a
+/// different layer (or message extraction) writing the same key leaves
+/// these rows alone. All facts land in one transaction; rows sharing a
+/// key within the batch coexist as live rows (multi-value facts such
+/// as several display-name personas for one address).
+pub(crate) fn record_aggregate_facts(
+    conn: &Connection,
+    model_id: &str,
+    version: u64,
+    facts: &[Fact],
+    now_unix_ms: u64,
+) -> rusqlite::Result<()> {
+    validate_model_statuses(facts)?;
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut supersede = tx.prepare(&format!(
+            "UPDATE facts SET status = 'superseded'
+              WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
+                AND source = 'model'
+                AND status IN ({MODEL_LIVE_STATUSES})
+                AND model_id = ?4"
+        ))?;
+        for fact in facts {
+            supersede.execute(params![fact.kind, fact.subject, fact.predicate, model_id])?;
+        }
+        insert_model_rows(&tx, Some(model_id), version, facts, now_unix_ms)?;
+    }
+    tx.commit()
+}
+
+fn validate_model_statuses(facts: &[Fact]) -> rusqlite::Result<()> {
+    for fact in facts {
+        match fact.status {
+            FactStatus::Candidate | FactStatus::AutoAccepted => {}
+            _ => {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "model facts must land as candidate or auto_accepted".to_string(),
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The supersede pass runs to completion before any insert, so same-key
+/// facts inside one batch never retire each other.
+fn insert_model_rows(
+    tx: &rusqlite::Transaction<'_>,
+    model_id: Option<&str>,
+    version: u64,
+    facts: &[Fact],
+    now_unix_ms: u64,
+) -> rusqlite::Result<()> {
+    let mut insert = tx.prepare(
+        "INSERT INTO facts
+           (kind, subject, predicate, value, status, source, model_id,
+            extraction_version, evidence, created_at_unix_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'model', ?6, ?7, ?8, ?9)",
+    )?;
+    for fact in facts {
+        insert.execute(params![
+            fact.kind,
+            fact.subject,
+            fact.predicate,
+            fact.value,
+            fact.status.as_str(),
+            model_id,
+            version as i64,
+            evidence_json(&fact.evidence)?,
+            now_unix_ms as i64
+        ])?;
+    }
+    Ok(())
 }
 
 /// Land a user decision on one existing row: sets a user status in
@@ -296,6 +359,26 @@ pub(crate) fn effective_facts(
     subject: &str,
 ) -> rusqlite::Result<Vec<FactOutcome>> {
     let mut stmt = conn.prepare(&effective_sql(true, false))?;
+    let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
+    rows.collect()
+}
+
+/// The raw-material view for one (kind, subject): every row not
+/// superseded — live model rows AND every user row, however many
+/// share a predicate. Unlike `effective_facts` this resolves nothing;
+/// consumers that need one value per predicate use the effective view.
+pub(crate) fn live_facts(
+    conn: &Connection,
+    kind: &str,
+    subject: &str,
+) -> rusqlite::Result<Vec<FactOutcome>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, subject, predicate, value, status, source,
+                model_id, extraction_version, evidence, created_at_unix_ms
+           FROM facts
+          WHERE kind = ?1 AND subject = ?2 AND status != 'superseded'
+          ORDER BY subject, predicate, created_at_unix_ms, id",
+    )?;
     let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
     rows.collect()
 }
@@ -522,6 +605,147 @@ mod tests {
         assert_eq!(effective[0].source, FactSource::Model);
         assert_eq!(effective[0].extraction_version, 2);
         assert_eq!(effective[0].evidence, vec![span("new quote")]);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two messages writing the same key coexist as live rows; a
+    /// re-extraction of one message retires only that message's own
+    /// prior rows — the per-message supersede scope.
+    #[test]
+    fn per_message_supersede_two_messages_coexist() {
+        let (conn, dir) = opened("per-message-supersede");
+        let span = |message_id: i64, quote: &str| EvidenceSpan {
+            message_id,
+            span: quote.to_string(),
+        };
+        let from = |message_id: i64, value: &str| Fact {
+            evidence: vec![span(message_id, value)],
+            ..fact("contact_name", "a@example.test", "display_name", value)
+        };
+        record_model_facts(&conn, 1001, 1, Some("gemma-x"), &[from(1001, "one")], 1_000).unwrap();
+        record_model_facts(&conn, 1002, 1, Some("gemma-x"), &[from(1002, "two")], 2_000).unwrap();
+
+        let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["one", "two"],
+            "both messages' facts stay live"
+        );
+
+        record_model_facts(
+            &conn,
+            1001,
+            2,
+            Some("gemma-x"),
+            &[from(1001, "one-again")],
+            3_000,
+        )
+        .unwrap();
+        let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["two", "one-again"],
+            "only message 1001's old row retired"
+        );
+        assert_eq!(count(&conn, "facts"), 3, "superseded row kept as audit");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Aggregate layers supersede only their own model_id's rows: a
+    /// different layer writing the same key coexists, a re-run of the
+    /// layer retires exactly its prior rows, and a message-level
+    /// extraction retires aggregate rows only when their evidence
+    /// cites that message.
+    #[test]
+    fn aggregate_supersede_is_layer_scoped() {
+        let (conn, dir) = opened("aggregate-layer-scoped");
+        let span = |quote: &str| EvidenceSpan {
+            message_id: 1001,
+            span: quote.to_string(),
+        };
+        let keyed = |value: &str| Fact {
+            evidence: vec![span(value)],
+            ..fact("contact_name", "a@example.test", "display_name", value)
+        };
+        record_aggregate_facts(&conn, "builtin/layer0-v1", 1, &[keyed("layer0")], 1_000).unwrap();
+        record_aggregate_facts(&conn, "builtin/other-v1", 1, &[keyed("other")], 2_000).unwrap();
+        let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["layer0", "other"],
+            "different layers coexist on the same key"
+        );
+
+        record_aggregate_facts(&conn, "builtin/layer0-v1", 2, &[keyed("layer0-v2")], 3_000)
+            .unwrap();
+        let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["other", "layer0-v2"],
+            "the re-run retired only layer0's own row"
+        );
+
+        record_model_facts(
+            &conn,
+            1001,
+            1,
+            Some("gemma-x"),
+            &[fact(
+                "contact_name",
+                "a@example.test",
+                "display_name",
+                "message-level",
+            )],
+            4_000,
+        )
+        .unwrap();
+        let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["message-level"],
+            "rows citing message 1001 retired by its re-extraction"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn aggregate_write_never_touches_user_rows() {
+        let (conn, dir) = opened("aggregate-user-wins");
+        record_user_fact(
+            &conn,
+            &fact(
+                "contact_name",
+                "a@example.test",
+                "display_name",
+                "User Name",
+            ),
+            1_000,
+        )
+        .unwrap();
+        record_aggregate_facts(
+            &conn,
+            "builtin/layer0-v1",
+            1,
+            &[fact(
+                "contact_name",
+                "a@example.test",
+                "display_name",
+                "Layer Name",
+            )],
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(
+            status_of(&conn, sole_id(&conn, "User Name")),
+            "user_confirmed"
+        );
+        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        assert_eq!(effective.len(), 1);
+        assert_eq!(effective[0].value, "User Name");
+        assert_eq!(effective[0].source, FactSource::User);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -913,7 +1137,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            6
+            7
         );
         assert!(conn
             .execute(
