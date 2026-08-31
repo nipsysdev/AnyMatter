@@ -24,6 +24,11 @@ use crate::store::{now_unix_ms, Store};
 pub(crate) const BODY_CURSOR_KEY: &str = "body_cursor";
 const BODY_BATCH: i64 = 200;
 
+/// Bump when the body extraction derivation changes shape or meaning
+/// (cleaner rewrite, new state machine); a mismatch flips every row
+/// back to pending at open time and re-extraction overwrites them.
+pub(crate) const BODIES_DERIVATION_VERSION: &str = "1";
+
 /// `.emlx` files beyond this are pathological (inline base64 media,
 /// not prose) and would spike batch memory — the row goes without a
 /// body instead.
@@ -464,6 +469,7 @@ mod tests {
     use super::*;
     use crate::body::framing::build_emlx;
     use crate::ingest::fixture;
+    use crate::store::rebuild::{wipe_derived, WipeScope};
     use crate::store::sync::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
@@ -870,6 +876,50 @@ mod tests {
         assert_eq!(ensure_body(&h.store, &h.mail_root, 999), None);
         assert_eq!(ensure_body(&h.store, &h.mail_root, 4), None);
         assert_eq!(body_state(&h, 4), "skipped_deleted");
+        cleanup(h);
+    }
+
+    /// A full wipe between claim and write_outcomes strands a stale
+    /// body_cursor in the fresh sync_state; the next claim comes back
+    /// empty once (rotating the cursor above the max) and pending rows
+    /// are claimable again right after.
+    #[test]
+    fn full_wipe_between_claim_and_write_outcomes_self_heals() {
+        let h = harness("body-wipe-race");
+        let claimed = h.store.with_conn(claim_batch).unwrap().unwrap();
+        assert_eq!(claimed.len(), 4);
+        let next_cursor = claimed.iter().map(|row| row.mail_rowid).min().unwrap();
+        let processed: Vec<(ClaimedRow, BodyOutcome)> = claimed
+            .into_iter()
+            .map(|row| (row, BodyOutcome::Unavailable))
+            .collect();
+
+        h.store
+            .with_conn(|conn| wipe_derived(conn, WipeScope::Full))
+            .unwrap()
+            .unwrap();
+        h.store
+            .with_conn(|conn| write_outcomes(conn, &processed, next_cursor))
+            .unwrap()
+            .unwrap();
+        let stale_cursor: i64 = h
+            .store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT v FROM sync_state WHERE k = ?1",
+                    [BODY_CURSOR_KEY],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(stale_cursor, next_cursor);
+
+        assert!(matches!(sync_tick(&h.store, &h.fix.db), SyncTick::Ran(_)));
+        let rotated = h.store.with_conn(claim_batch).unwrap().unwrap();
+        assert!(rotated.is_empty());
+        let healed = h.store.with_conn(claim_batch).unwrap().unwrap();
+        assert_eq!(healed.len(), 4);
         cleanup(h);
     }
 }
