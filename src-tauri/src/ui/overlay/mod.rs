@@ -320,6 +320,35 @@ pub(crate) fn toggle_enabled(app: &tauri::AppHandle) {
     }
 }
 
+/// Startup-pull budget: ~5s of 100ms polls. Placement normally lands
+/// on the first poll; the bound only matters when no mail window ever
+/// appears (hidden is then the correct state — later events own
+/// visibility from there).
+const STARTUP_PULL_POLLS: u32 = 50;
+const STARTUP_PULL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn startup_pull_continues(placed: bool, polls: u32) -> bool {
+    !placed && polls < STARTUP_PULL_POLLS
+}
+
+/// Level-triggered visibility fed by edge-triggered change-only
+/// events needs one pull-until-consistent pass at startup: a detect
+/// emit landing before the listener registers is lost forever (later
+/// emits fire only on change), so poll the live detect state until a
+/// placement records a rail frame. From then on events own
+/// everything; `reconcile_visibility` is idempotent, so a poll racing
+/// a real event is harmless.
+fn spawn_startup_pull(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut polls = 0u32;
+        while startup_pull_continues(rail_frame(&app).is_some(), polls) {
+            reconcile_visibility(&app);
+            std::thread::sleep(STARTUP_PULL_INTERVAL);
+            polls += 1;
+        }
+    });
+}
+
 /// Register the `detect://status` listener at setup. Detect emits an
 /// initial status on watch registration, so a launch with the flag
 /// enabled shows the overlay with no user interaction.
@@ -335,6 +364,8 @@ pub(crate) fn spawn_detect_listener(app: &tauri::AppHandle) {
             Err(e) => eprintln!("[anymatter:overlay] unparseable detect payload: {e}"),
         },
     );
+    eprintln!("[anymatter:overlay] listener ready");
+    spawn_startup_pull(app);
 }
 
 #[cfg(test)]
@@ -371,5 +402,20 @@ mod tests {
         let dir = temp_data_dir();
         assert!(!load_enabled(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- startup pull loop decision ----
+
+    #[test]
+    fn startup_pull_continues_until_placed_or_budget_spent() {
+        assert!(startup_pull_continues(false, 0));
+        assert!(startup_pull_continues(false, STARTUP_PULL_POLLS - 1));
+        assert!(!startup_pull_continues(false, STARTUP_PULL_POLLS));
+    }
+
+    #[test]
+    fn startup_pull_stops_once_placed() {
+        assert!(!startup_pull_continues(true, 0));
+        assert!(!startup_pull_continues(true, STARTUP_PULL_POLLS - 1));
     }
 }
