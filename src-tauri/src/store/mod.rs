@@ -404,8 +404,10 @@ mod tests {
         let writer = schema::open(&db).unwrap();
         writer.execute(MAILBOX, []).unwrap();
         writer.execute(MESSAGE, []).unwrap();
+        // A ready body with unknown provenance — the pre-v5 legacy
+        // shape — is re-derivation work surfaced through bookkeeping.
         writer
-            .execute("UPDATE meta SET v = '0' WHERE k = 'derivation.bodies'", [])
+            .execute("UPDATE messages SET body_state = 'ready'", [])
             .unwrap();
         drop(writer);
 

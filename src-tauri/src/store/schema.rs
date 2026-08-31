@@ -15,17 +15,24 @@ use rusqlite_migration::{Migrations, M};
 
 /// Table classification — what a derivation rebuild may wipe.
 ///
+/// The mirror layer is versioned wholesale: a `derivation.mirror`
+/// stamp in `meta` governs all mirror rows, and a stamp mismatch wipes
+/// them (bodies included — the rows are gone). The bodies layer is
+/// versioned per row: `messages.body_version` records the
+/// `BODIES_DERIVATION_VERSION` that wrote body_text/body_state (NULL =
+/// unknown provenance), stale rows are simply claimable again by the
+/// backfill, and no open-time bodies wipe exists.
+///
 /// DERIVED (wiped by derivation rebuilds, recomputable by jobs):
-/// `mailboxes`; `messages` (mirror columns AND body_text/body_state —
-/// two derivations in one row); `conversations`;
-/// `conversation_members`; `contacts`; `messages_fts`
+/// `mailboxes`; `messages` (both derivations above share one row);
+/// `conversations`; `conversation_members`; `contacts`; `messages_fts`
 /// (external-content FTS5, follows messages via triggers);
 /// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
 /// body_cursor).
 ///
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
-/// `classification_current` pointers; `meta` (derivation stamps + wipe
+/// `classification_current` pointers; `meta` (the mirror stamp + wipe
 /// bookkeeping). Off-DB authored surfaces for completeness: consent
 /// flag files (ingest/detection/overlay), in-memory overlay placement.
 ///
@@ -203,6 +210,11 @@ CREATE TABLE meta (
 );
 "#,
     ),
+    M::up(
+        "
+ALTER TABLE messages ADD COLUMN body_version INTEGER;
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -336,6 +348,7 @@ mod tests {
             "classifications",
             "classification_current",
             "messages_fts",
+            "meta",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -482,9 +495,9 @@ mod tests {
 
     #[test]
     fn fresh_open_defaults_rows_to_pending_body_state() {
-        let dir = scratch("v3-pending");
+        let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 4);
+        assert_eq!(user_version(&conn), 5);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -500,14 +513,15 @@ mod tests {
             .unwrap();
         assert!(total > 0);
         assert_eq!(pending, total);
-        let text: Option<String> = conn
+        let (text, version): (Option<String>, Option<i64>) = conn
             .query_row(
-                "SELECT body_text FROM messages WHERE mail_rowid = 1",
+                "SELECT body_text, body_version FROM messages WHERE mail_rowid = 1",
                 [],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
         assert_eq!(text, None);
+        assert_eq!(version, None);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -531,8 +545,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 4).unwrap();
-        assert_eq!(user_version(&conn), 4);
+        MIGRATIONS.to_version(&mut conn, 5).unwrap();
+        assert_eq!(user_version(&conn), 5);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -604,6 +618,54 @@ mod tests {
             rows.collect::<Result<Vec<_>, _>>().unwrap()
         };
         assert!(names.contains(&"body_text".to_string()), "{names:?}");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v5 adds per-row bodies provenance: an upgraded store keeps its
+    /// derived bodies, and every pre-v5 row arrives with unknown
+    /// (`NULL`) `body_version` — the legacy sweep claims them from
+    /// there.
+    #[test]
+    fn v4_upgrade_adds_body_version_column_null_for_existing_rows() {
+        let dir = scratch("v4-upgrade-body-version");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 4).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, body_text, body_state)
+             VALUES (10, 1, 1001, 'legacy derived body', 'ready')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 5).unwrap();
+        assert_eq!(user_version(&conn), 5);
+
+        let columns: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(messages)").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert!(columns.contains(&"body_version".to_string()), "{columns:?}");
+        let (text, state, version): (String, String, Option<i64>) = conn
+            .query_row(
+                "SELECT body_text, body_state, body_version FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (text.as_str(), state.as_str()),
+            ("legacy derived body", "ready")
+        );
+        assert_eq!(version, None);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

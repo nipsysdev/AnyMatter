@@ -1,155 +1,195 @@
-//! Derivation versioning: the mirror and body layers are derivations
-//! of the mail database, stamped in `meta`. The open-time reconcile
-//! compares stamps against the versions this build knows — a missing
-//! stamp is seeded without a wipe (fresh databases and pre-stamp
-//! upgrades keep their data); a mismatch wipes the affected layer and
-//! rewrites the stamp in one transaction that also records the wipe
-//! bookkeeping the status wire reads.
+//! Derivation versioning, split by layer. The mirror is stamped
+//! wholesale: a `derivation.mirror` stamp in `meta` (decimal integer
+//! as text) records the version of the rows as a set, and the open-time
+//! reconcile compares it against this build — a missing stamp seeds at
+//! version 1 (but wipes at later versions when data is present: an
+//! unstamped data-bearing store has unknown provenance), an older or
+//! unparseable stamp wipes the mirror and rewrites the stamp, and a
+//! newer stamp is a downgrade served as-is so older and newer builds
+//! never ping-pong wipes.
 //!
-//! PRIVACY: log lines carry scope, layer, and versions only.
+//! Bodies are versioned per row instead: every derived write stamps
+//! `messages.body_version`, stale rows simply stay claimable by the
+//! ordinary backfill, and no open-time bodies wipe exists — a
+//! `BODIES_DERIVATION_VERSION` bump sweeps rows incrementally with the
+//! old text served until each row is overwritten (legacy
+//! `derivation.bodies` meta rows are inert leftovers). Re-derivation
+//! is still surfaced: when stale ready rows exist at open, wipe
+//! bookkeeping with scope `bodies` is recorded so the popover notice
+//! fires; mirror wipes record scope `full`.
+//!
+//! PRIVACY: log lines carry scope, layer, and versions only; stored
+//! stamps are hand-editable text and are truncated before logging.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
 
-const META_MIRROR_STAMP: &str = "derivation.mirror";
-const META_BODIES_STAMP: &str = "derivation.bodies";
+pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
 const META_WIPE_LAST_AT: &str = "wipe.last_at";
 const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
-
-/// Scope of derived data a wipe removes. Full clears the whole mirror
-/// (bodies included — the mirror rows are gone); BodiesOnly keeps
-/// mirror rows and their stored text, flipping every body back to
-/// `pending` so re-extraction overwrites rows one by one (stale text
-/// is served until then).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WipeScope {
-    Full,
-    BodiesOnly,
-}
-
-impl WipeScope {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::BodiesOnly => "bodies",
-        }
-    }
-}
+const WIPE_SCOPE_FULL: &str = "full";
+const WIPE_SCOPE_BODIES: &str = "bodies";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DerivationReconcile {
     Current,
-    Wiped(WipeScope),
+    Wiped,
 }
 
 pub(crate) fn reconcile_derivation_versions(
     conn: &Connection,
     now_ms: u64,
 ) -> Result<DerivationReconcile, SyncError> {
+    let has_data = mirror_has_rows(conn)?;
     let mirror = meta_get(conn, META_MIRROR_STAMP)?;
-    let bodies = meta_get(conn, META_BODIES_STAMP)?;
-    seed_missing_stamps(conn, mirror.is_none(), bodies.is_none())?;
-    if is_stale(mirror.as_deref(), MIRROR_DERIVATION_VERSION) {
-        wipe_and_stamp(conn, WipeScope::Full, &mirror.unwrap_or_default(), now_ms)?;
-        return Ok(DerivationReconcile::Wiped(WipeScope::Full));
+    let mirror_action = stamp_action(mirror.as_deref(), MIRROR_DERIVATION_VERSION, has_data);
+    if mirror_action == StampAction::Wipe {
+        wipe_and_stamp(conn, mirror.as_deref(), now_ms)?;
+        return Ok(DerivationReconcile::Wiped);
     }
-    if is_stale(bodies.as_deref(), BODIES_DERIVATION_VERSION) {
-        wipe_and_stamp(
-            conn,
-            WipeScope::BodiesOnly,
-            &bodies.unwrap_or_default(),
-            now_ms,
-        )?;
-        return Ok(DerivationReconcile::Wiped(WipeScope::BodiesOnly));
+    // A downgrade is the one Keep that must not even evaluate the
+    // bodies re-derivation check: this build's notion of stale is
+    // wrong for newer data.
+    if is_downgrade(mirror.as_deref(), MIRROR_DERIVATION_VERSION) {
+        eprintln!(
+            "[anymatter:store] derivation downgrade (layer=mirror from_version={} to_version={}) — serving as-is, bodies layer skipped",
+            display_version(mirror.as_deref()),
+            MIRROR_DERIVATION_VERSION
+        );
+        return Ok(DerivationReconcile::Current);
     }
+    if mirror_action == StampAction::Seed {
+        seed_stamp(conn, META_MIRROR_STAMP, MIRROR_DERIVATION_VERSION)?;
+    }
+    record_bodies_rederivation_bookkeeping(conn, now_ms)?;
     Ok(DerivationReconcile::Current)
 }
 
-fn is_stale(stamp: Option<&str>, current: &str) -> bool {
-    stamp.is_some_and(|v| v != current)
+/// What the mirror stamp tells this build to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StampAction {
+    /// Missing on a build at version 1 (or with no data): write the
+    /// stamp, keep the rows.
+    Seed,
+    /// Older than this build, unparseable, or missing with data of
+    /// unknown provenance: wipe and rewrite.
+    Wipe,
+    /// Current — or newer, which is a downgrade: serve as-is.
+    Keep,
 }
 
-fn seed_missing_stamps(
-    conn: &Connection,
-    mirror_missing: bool,
-    bodies_missing: bool,
-) -> Result<(), SyncError> {
-    if !mirror_missing && !bodies_missing {
-        return Ok(());
+fn stamp_action(stored: Option<&str>, current: u64, has_data: bool) -> StampAction {
+    let Some(stored) = stored else {
+        return if current > 1 && has_data {
+            StampAction::Wipe
+        } else {
+            StampAction::Seed
+        };
+    };
+    match stored.parse::<u64>() {
+        Ok(n) if n >= current => StampAction::Keep,
+        Ok(_) | Err(_) => StampAction::Wipe,
     }
+}
+
+/// A downgrade is the one Keep that must not trigger any rewrite.
+fn is_downgrade(stored: Option<&str>, current: u64) -> bool {
+    stored.is_some_and(|v| v.parse::<u64>().is_ok_and(|n| n > current))
+}
+
+/// Existence probe on mirror rows — cheap at open, and decides whether
+/// a missing stamp faces data of unknown provenance.
+fn mirror_has_rows(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))
+}
+
+/// Stored stamps are hand-editable text; a bloated meta row must not
+/// flood the log.
+fn display_version(stored: Option<&str>) -> String {
+    match stored {
+        Some(v) => v.chars().take(32).collect(),
+        None => "none".to_string(),
+    }
+}
+
+fn seed_stamp(conn: &Connection, key: &str, version: u64) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
-    if mirror_missing {
-        meta_set(&tx, META_MIRROR_STAMP, MIRROR_DERIVATION_VERSION)?;
-    }
-    if bodies_missing {
-        meta_set(&tx, META_BODIES_STAMP, BODIES_DERIVATION_VERSION)?;
+    meta_set(&tx, key, &version.to_string())?;
+    tx.commit()
+}
+
+/// Ready rows this build would re-derive are the honest definition of
+/// "re-processing your mail": pending rows are ordinary first-time
+/// work, terminal rows are never re-claimed, and newer stamps belong
+/// to a newer build. When such rows exist, record the wipe
+/// bookkeeping (scope `bodies`) the status wire reads, so the popover
+/// notice fires with zero frontend changes. Check and write share one
+/// transaction; a clean store writes nothing.
+fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    let stale: bool = tx.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM messages
+               WHERE body_state = 'ready'
+                 AND (body_version IS NULL OR body_version < {BODIES_DERIVATION_VERSION}))"
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    if stale {
+        meta_set(&tx, META_WIPE_LAST_AT, &now_ms.to_string())?;
+        meta_set(&tx, META_WIPE_LAST_SCOPE, WIPE_SCOPE_BODIES)?;
+        eprintln!(
+            "[anymatter:store] bodies re-derivation pending (scope=bodies to_version={BODIES_DERIVATION_VERSION})"
+        );
     }
     tx.commit()
 }
 
-/// A mirror stamp mismatch destroys bodies too, so the Full rewrite
-/// carries both stamps; the wipe, stamp rewrites, and wipe
-/// bookkeeping commit or roll back together.
+/// The mirror wipe destroys bodies too (the rows are gone); the wipe,
+/// stamp rewrite, and wipe bookkeeping commit or roll back together.
+/// Re-mirrored rows arrive NULL-version and the backfill sweeps them.
 fn wipe_and_stamp(
     conn: &Connection,
-    scope: WipeScope,
-    stale_version: &str,
+    stored_version: Option<&str>,
     now_ms: u64,
 ) -> Result<(), SyncError> {
-    let (layer, stamps): (&str, &[(&str, &str)]) = match scope {
-        WipeScope::Full => (
-            "mirror",
-            &[
-                (META_MIRROR_STAMP, MIRROR_DERIVATION_VERSION),
-                (META_BODIES_STAMP, BODIES_DERIVATION_VERSION),
-            ],
-        ),
-        WipeScope::BodiesOnly => ("bodies", &[(META_BODIES_STAMP, BODIES_DERIVATION_VERSION)]),
-    };
     let tx = conn.unchecked_transaction()?;
-    wipe_in_txn(&tx, scope)?;
-    for (key, version) in stamps {
-        meta_set(&tx, key, version)?;
-    }
+    wipe_in_txn(&tx)?;
+    meta_set(
+        &tx,
+        META_MIRROR_STAMP,
+        &MIRROR_DERIVATION_VERSION.to_string(),
+    )?;
     meta_set(&tx, META_WIPE_LAST_AT, &now_ms.to_string())?;
-    meta_set(&tx, META_WIPE_LAST_SCOPE, scope.as_str())?;
+    meta_set(&tx, META_WIPE_LAST_SCOPE, WIPE_SCOPE_FULL)?;
     tx.commit()?;
     eprintln!(
-        "[anymatter:store] derivation wipe (scope={} layer={} from_version={} to_version={})",
-        scope.as_str(),
-        layer,
-        stale_version,
-        stamps[0].1
+        "[anymatter:store] derivation wipe (scope=full layer=mirror from_version={} to_version={})",
+        display_version(stored_version),
+        MIRROR_DERIVATION_VERSION
     );
     Ok(())
 }
 
-/// Wipe derived rows in the caller's transaction: the mirror tables
-/// and job cursors for Full; body states and the body cursor for
-/// BodiesOnly. The classification ledger and `meta` are never touched.
-fn wipe_in_txn(tx: &Transaction, scope: WipeScope) -> Result<(), SyncError> {
-    match scope {
-        WipeScope::Full => {
-            tx.execute("DELETE FROM conversation_members", [])?;
-            tx.execute("DELETE FROM messages", [])?;
-            tx.execute("DELETE FROM conversations", [])?;
-            tx.execute("DELETE FROM contacts", [])?;
-            tx.execute("DELETE FROM mailboxes", [])?;
-            tx.execute("DELETE FROM sync_state", [])?;
-        }
-        WipeScope::BodiesOnly => {
-            tx.execute("UPDATE messages SET body_state = 'pending'", [])?;
-            tx.execute("DELETE FROM sync_state WHERE k = 'body_cursor'", [])?;
-        }
-    }
+/// Wipe the derived mirror tables and job cursors in the caller's
+/// transaction. The classification ledger and `meta` are never
+/// touched.
+fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
+    tx.execute("DELETE FROM conversation_members", [])?;
+    tx.execute("DELETE FROM messages", [])?;
+    tx.execute("DELETE FROM conversations", [])?;
+    tx.execute("DELETE FROM contacts", [])?;
+    tx.execute("DELETE FROM mailboxes", [])?;
+    tx.execute("DELETE FROM sync_state", [])?;
     Ok(())
 }
 
-pub(crate) fn wipe_derived(conn: &Connection, scope: WipeScope) -> Result<(), SyncError> {
+pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
-    wipe_in_txn(&tx, scope)?;
+    wipe_in_txn(&tx)?;
     tx.commit()
 }
 
@@ -192,6 +232,7 @@ fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), SyncError> 
 mod tests {
     use super::*;
     use crate::ingest::fixture;
+    use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationSource};
     use crate::store::schema;
     use crate::store::sync::sync_with;
@@ -214,15 +255,6 @@ mod tests {
             .unwrap()
     }
 
-    fn set_meta(conn: &Connection, key: &str, value: &str) {
-        conn.execute(
-            "INSERT INTO meta (k, v) VALUES (?1, ?2)
-             ON CONFLICT(k) DO UPDATE SET v = excluded.v",
-            params![key, value],
-        )
-        .unwrap();
-    }
-
     fn seeded_conn(tag: &str) -> (Connection, std::path::PathBuf) {
         let dir = scratch(tag);
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
@@ -230,13 +262,14 @@ mod tests {
         (conn, dir)
     }
 
-    /// Derived data (mirrored fixture rows with ready bodies, cursors)
-    /// plus an authored classification with its pointer.
+    /// Derived data (mirrored fixture rows with ready bodies of
+    /// unknown provenance — the pre-v5 legacy shape — plus cursors)
+    /// and an authored classification with its pointer.
     fn seed_derived_and_authored(conn: &Connection, mail_db: &std::path::Path) {
         sync_with(conn, mail_db, 100, 100).unwrap();
         conn.execute(
-            "INSERT INTO sync_state (k, v) VALUES ('body_cursor', 3)",
-            [],
+            "INSERT INTO sync_state (k, v) VALUES (?1, 3)",
+            [BODY_CURSOR_KEY],
         )
         .unwrap();
         conn.execute(
@@ -258,9 +291,19 @@ mod tests {
         .unwrap();
     }
 
+    fn ready_body_text(conn: &Connection) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE body_state = 'ready'
+               AND body_text = 'synthetic fixture text'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn fresh_open_is_v4_with_meta_and_current_stamps() {
-        let dir = scratch("v4-fresh");
+    fn fresh_open_is_v5_with_mirror_stamp_and_no_bookkeeping() {
+        let dir = scratch("v5-fresh");
         let db = dir.join("anymatter.db");
         let raw = schema::open(&db).unwrap();
         let tables: i64 = raw
@@ -274,7 +317,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            4
+            5
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         drop(raw);
@@ -283,16 +326,15 @@ mod tests {
         store.ensure_open(1_000).unwrap();
         store.with_conn(|conn| {
             assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-            assert_eq!(meta(conn, META_BODIES_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 4);
+        assert_eq!(store.status().schema_version, 5);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn v3_upgrade_seeds_stamps_without_wiping() {
+    fn v3_upgrade_seeds_mirror_stamp_without_wiping() {
         let dir = scratch("v3-upgrade-stamps");
         let db = dir.join("anymatter.db");
         let mut legacy = Connection::open(&db).unwrap();
@@ -313,13 +355,12 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                4
+                5
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
             assert_eq!(count(conn, "sync_state"), 1);
             assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-            assert_eq!(meta(conn, META_BODIES_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
         std::fs::remove_dir_all(&dir).unwrap();
@@ -330,10 +371,10 @@ mod tests {
         let (conn, dir) = seeded_conn("stale-mirror");
         let fix = fixture::build();
         seed_derived_and_authored(&conn, &fix.db);
-        set_meta(&conn, META_MIRROR_STAMP, "0");
+        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
 
         let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped(WipeScope::Full));
+        assert_eq!(outcome, DerivationReconcile::Wiped);
 
         for table in [
             "messages",
@@ -348,157 +389,73 @@ mod tests {
         assert_eq!(count(&conn, "classifications"), 1);
         assert_eq!(count(&conn, "classification_current"), 1);
         assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_BODIES_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Stale ready rows at open record scope='bodies' bookkeeping so
+    /// the popover notice fires, but wipe nothing — the sweep
+    /// overwrites rows in place. Once every ready row carries the
+    /// current stamp, opens write no further bookkeeping.
     #[test]
-    fn stale_bodies_stamp_wipes_bodies_only() {
-        let (conn, dir) = seeded_conn("stale-bodies");
+    fn stale_ready_rows_record_bookkeeping_then_go_quiet() {
+        let (conn, dir) = seeded_conn("bodies-bookkeeping");
         let fix = fixture::build();
         seed_derived_and_authored(&conn, &fix.db);
-        set_meta(&conn, META_BODIES_STAMP, "0");
 
-        let outcome = reconcile_derivation_versions(&conn, 30_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped(WipeScope::BodiesOnly));
-
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
         assert_eq!(count(&conn, "messages"), 4);
-        assert_eq!(count(&conn, "mailboxes"), 2);
-        assert_eq!(count(&conn, "contacts"), 2);
-        let pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM messages WHERE body_state = 'pending'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(pending, 4);
-        let with_text: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM messages WHERE body_text IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(with_text, 3);
-        let watermark: Option<i64> = conn
-            .query_row(
-                "SELECT v FROM sync_state WHERE k = 'messages_max_rowid'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .unwrap();
-        assert_eq!(watermark, Some(4));
-        let body_cursor_rows: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sync_state WHERE k = 'body_cursor'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(body_cursor_rows, 0);
-        assert_eq!(count(&conn, "classifications"), 1);
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_BODIES_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("30000"));
+        assert_eq!(ready_body_text(&conn), 3);
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("bodies"));
+        assert_eq!(count(&conn, "classifications"), 1);
+
+        conn.execute(
+            "UPDATE messages SET body_version = ?1 WHERE body_state = 'ready'",
+            [BODIES_DERIVATION_VERSION as i64],
+        )
+        .unwrap();
+        reconcile_derivation_versions(&conn, 30_000).unwrap();
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A stale bodies stamp on reopen wipes only the bodies derivation
-    /// (authored rows intact, stamps current); a second reopen with
-    /// matching stamps wipes nothing.
+    /// A pending-only fresh mirror is first-time work, not
+    /// re-processing: no bookkeeping.
     #[test]
-    fn derivation_bump_keeps_authored_and_second_reopen_is_noop() {
-        let dir = scratch("ac-derivation-bump");
-        let db = dir.join("anymatter.db");
-        let first = Store::new(db.clone());
-        first.ensure_open(1_000).unwrap();
-
-        let writer = schema::open(&db).unwrap();
+    fn pending_only_mirror_records_no_bookkeeping() {
+        let (conn, dir) = seeded_conn("pending-only");
         let fix = fixture::build();
-        seed_derived_and_authored(&writer, &fix.db);
-        set_meta(&writer, META_BODIES_STAMP, "0");
-        drop(writer);
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        assert_eq!(count(&conn, "messages"), 4);
 
-        let second = Store::new(db.clone());
-        second.ensure_open(2_000).unwrap();
-        second.with_conn(|conn| {
-            assert_eq!(count(conn, "classifications"), 1);
-            assert_eq!(count(conn, "classification_current"), 1);
-            assert!(ledger::effective_classification(conn, 1001)
-                .unwrap()
-                .is_some());
-            assert_eq!(count(conn, "messages"), 4);
-            let pending: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM messages WHERE body_state = 'pending'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(pending, 4);
-            let body_cursor: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sync_state WHERE k = 'body_cursor'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(body_cursor, 0);
-            assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-            assert_eq!(meta(conn, META_BODIES_STAMP).as_deref(), Some("1"));
-        });
-
-        second
-            .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE messages SET body_state = 'ready' WHERE mail_rowid = 1",
-                    [],
-                )
-            })
-            .unwrap()
-            .unwrap();
-
-        let third = Store::new(db.clone());
-        third.ensure_open(3_000).unwrap();
-        third.with_conn(|conn| {
-            let ready: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM messages WHERE body_state = 'ready'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(ready, 1);
-            assert_eq!(count(conn, "messages"), 4);
-            assert_eq!(count(conn, "classifications"), 1);
-            assert_eq!(meta(conn, META_WIPE_LAST_AT).as_deref(), Some("2000"));
-        });
-
+        let outcome = reconcile_derivation_versions(&conn, 2_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
+        drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A leftover `derivation.bodies` stamp from a pre-v5 build is
+    /// inert: never read, never rewritten, never a wipe.
     #[test]
-    fn missing_bodies_stamp_alongside_stale_mirror_still_wipes_full() {
-        let (conn, dir) = seeded_conn("stale-mirror-missing-bodies");
+    fn legacy_bodies_stamp_is_inert() {
+        let (conn, dir) = seeded_conn("legacy-bodies-stamp");
         let fix = fixture::build();
         seed_derived_and_authored(&conn, &fix.db);
-        conn.execute("DELETE FROM meta WHERE k = ?1", [META_BODIES_STAMP])
-            .unwrap();
-        set_meta(&conn, META_MIRROR_STAMP, "0");
+        meta_set(&conn, "derivation.bodies", "0").unwrap();
 
         let outcome = reconcile_derivation_versions(&conn, 40_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped(WipeScope::Full));
-        assert_eq!(count(&conn, "messages"), 0);
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_BODIES_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
+        assert_eq!(outcome, DerivationReconcile::Current);
+        assert_eq!(count(&conn, "messages"), 4);
+        assert_eq!(ready_body_text(&conn), 3);
+        assert_eq!(meta(&conn, "derivation.bodies").as_deref(), Some("0"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("bodies"));
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -515,6 +472,71 @@ mod tests {
         let wipe = last_derivation_wipe(&conn).unwrap().unwrap();
         assert_eq!(wipe.unix_ms, 1_234);
         assert_eq!(wipe.scope, "bodies");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stamp_action_decides_seed_wipe_and_downgrade_keep() {
+        use StampAction::{Keep, Seed, Wipe};
+        let cases: &[(Option<&str>, u64, bool, StampAction)] = &[
+            (None, 1, false, Seed),
+            (None, 1, true, Seed),
+            (None, 2, false, Seed),
+            // Missing stamp with data at a later version: the data's
+            // provenance is unknown.
+            (None, 2, true, Wipe),
+            (Some("1"), 1, true, Keep),
+            (Some("2"), 2, false, Keep),
+            (Some("0"), 1, true, Wipe),
+            (Some("1"), 2, false, Wipe),
+            // Newer stamps are downgrades: serve, never wipe.
+            (Some("99"), 2, true, Keep),
+            (Some("2"), 1, false, Keep),
+            // Unparseable stamps self-heal through a wipe.
+            (Some("garbage"), 1, true, Wipe),
+            (Some(""), 2, false, Wipe),
+            (Some("1.5"), 1, true, Wipe),
+            (Some(" 1"), 1, false, Wipe),
+        ];
+        for (stored, current, has_data, expected) in cases {
+            assert_eq!(
+                stamp_action(*stored, *current, *has_data),
+                *expected,
+                "stored={stored:?} current={current} has_data={has_data}"
+            );
+        }
+    }
+
+    /// A newer mirror stamp is a downgrade: rows stay, stamps are not
+    /// rewritten, no bookkeeping appears — even with stale ready body
+    /// rows present, this build's notion of stale is wrong for newer
+    /// data.
+    #[test]
+    fn newer_stamp_downgrade_serves_as_is_and_writes_no_bookkeeping() {
+        let (conn, dir) = seeded_conn("downgrade-serve");
+        let fix = fixture::build();
+        seed_derived_and_authored(&conn, &fix.db);
+        meta_set(&conn, META_MIRROR_STAMP, "99").unwrap();
+
+        let outcome = reconcile_derivation_versions(&conn, 50_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
+
+        assert_eq!(count(&conn, "messages"), 4);
+        assert_eq!(count(&conn, "mailboxes"), 2);
+        assert_eq!(count(&conn, "classifications"), 1);
+        assert_eq!(ready_body_text(&conn), 3);
+        let body_cursor_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_state WHERE k = ?1",
+                [BODY_CURSOR_KEY],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(body_cursor_rows, 1);
+        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("99"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
