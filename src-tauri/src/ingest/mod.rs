@@ -36,7 +36,8 @@ use crate::store::facts::extraction::{
     EXTRACTION_READ_TIMEOUT, EXTRACTION_TEMPERATURE,
 };
 use crate::store::facts::layer1::{
-    extraction_messages, request_messages, ExtractionInput, ExtractionTelemetry, LlmCallError,
+    completion_to_llm_result, extraction_messages, request_messages, ExtractionInput,
+    ExtractionTelemetry, LlmCallError,
 };
 use crate::store::Store;
 use access::AccessProbe;
@@ -247,9 +248,8 @@ fn report_body_progress(app: &AppHandle, store: &Store) {
 
 /// The network adapter for layer-1 extraction: assemble the prompt
 /// from layer1's own pieces (the prompt contract lives there, never
-/// here) and translate the completion outcome — a length-truncated
-/// reply is terminal (never fed to the parser), any other failure is
-/// retryable.
+/// here) and translate the completion outcome through layer1's shared
+/// mapping.
 fn network_llm(
     agent: &ureq::Agent,
     base_url: &str,
@@ -259,7 +259,7 @@ fn network_llm(
 ) -> Result<String, LlmCallError> {
     let (system, fewshot, document, extra) = extraction_messages(input, retry);
     let messages = request_messages(system, &fewshot, &document, extra.as_deref());
-    match crate::mlx::complete::complete_with_messages(
+    completion_to_llm_result(crate::mlx::complete::complete_with_messages(
         agent,
         base_url,
         model,
@@ -267,13 +267,7 @@ fn network_llm(
         EXTRACTION_MAX_TOKENS,
         EXTRACTION_TEMPERATURE,
         false,
-    ) {
-        Ok(outcome) if outcome.finish_reason.as_deref() == Some("length") => {
-            Err(LlmCallError::Terminal)
-        }
-        Ok(outcome) => Ok(outcome.content),
-        Err(_) => Err(LlmCallError::Retryable),
-    }
+    ))
 }
 
 /// Extraction backfill loop: one layer-1 extraction per tick over

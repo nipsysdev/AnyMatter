@@ -266,6 +266,22 @@ fn parse_and_canonicalize(
     Some((output, rung))
 }
 
+/// Map a non-streaming completion outcome into the ladder's LLM-call
+/// result: a length-truncated reply is terminal (truncated text is
+/// never parser input), any other failure is retryable. Shared by the
+/// ingest worker and the golden harness so the two cannot drift.
+pub(crate) fn completion_to_llm_result(
+    outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
+) -> Result<String, LlmCallError> {
+    match outcome {
+        Ok(outcome) if outcome.finish_reason.as_deref() == Some("length") => {
+            Err(LlmCallError::Terminal)
+        }
+        Ok(outcome) => Ok(outcome.content),
+        Err(_) => Err(LlmCallError::Retryable),
+    }
+}
+
 /// A quoted-name field survives only when it is a short span of the
 /// body itself, checked under a French-aware normalization (NFC, case
 /// fold, typographic apostrophes to ASCII, whitespace collapsed) so
@@ -289,7 +305,7 @@ fn verify_quoted_name(field: &mut Option<String>, body: &str, fabrication_attemp
     }
 }
 
-fn normalize_for_span(text: &str) -> String {
+pub(crate) fn normalize_for_span(text: &str) -> String {
     text.nfc()
         .collect::<String>()
         .replace('’', "'")
@@ -565,6 +581,28 @@ mod tests {
             ExtractionResult::Fatal(LlmCallError::Retryable)
         ));
         assert_eq!(LlmCallError::Terminal.to_string(), "llm call terminal");
+    }
+
+    #[test]
+    fn completion_to_llm_result_maps_length_terminal_and_errors_retryable() {
+        use crate::mlx::complete::CompletionOutcome;
+        let ok = CompletionOutcome {
+            content: "payload".to_string(),
+            finish_reason: Some("stop".to_string()),
+        };
+        let truncated = CompletionOutcome {
+            content: "payl".to_string(),
+            finish_reason: Some("length".to_string()),
+        };
+        assert_eq!(completion_to_llm_result(Ok(ok)), Ok("payload".to_string()));
+        assert_eq!(
+            completion_to_llm_result(Ok(truncated)),
+            Err(LlmCallError::Terminal)
+        );
+        assert_eq!(
+            completion_to_llm_result(Err("completion failed".to_string())),
+            Err(LlmCallError::Retryable)
+        );
     }
 
     // ---- span verification ----
