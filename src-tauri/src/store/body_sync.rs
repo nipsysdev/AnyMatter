@@ -1,9 +1,16 @@
-//! Body backfill for the mirror: claim `body_state = 'pending'` rows in
+//! Body backfill for the mirror: claim rows needing derivation in
 //! bounded batches, read and clean the matching `.emlx` files, and
-//! store the text in `messages.body_text` (FTS-indexed by trigger). A
-//! row whose `message_id` already has a ready body elsewhere copies it
-//! instead of re-reading a file. A rotating cursor walks rowids
-//! downward, then jumps above the max to catch newly arrived rows.
+//! store the text in `messages.body_text` (FTS-indexed by trigger).
+//! A row whose `message_id` already has a current-version ready body
+//! elsewhere copies it instead of re-reading a file. A rotating cursor
+//! walks rowids downward, then jumps above the max to catch newly
+//! arrived rows.
+//!
+//! Provenance is per row: every derived write stamps
+//! `messages.body_version` with `BODIES_DERIVATION_VERSION`, so a
+//! version bump needs no wipe — stale rows (older or NULL stamp)
+//! simply become claimable again and are overwritten in place, with
+//! the old text served until each row lands.
 //!
 //! PRIVACY: body text is message-derived and never leaves the store —
 //! log lines carry counts and the cursor id only; `.emlx` paths embed
@@ -24,10 +31,14 @@ use crate::store::{now_unix_ms, Store};
 pub(crate) const BODY_CURSOR_KEY: &str = "body_cursor";
 const BODY_BATCH: i64 = 200;
 
-/// Bump when the body extraction derivation changes shape or meaning
-/// (cleaner rewrite, new state machine); a mismatch flips every row
-/// back to pending at open time and re-extraction overwrites them.
-pub(crate) const BODIES_DERIVATION_VERSION: &str = "1";
+/// Derivation version of the bodies layer, stamped per row in
+/// `messages.body_version` on every derived write. Bump when the body
+/// extraction derivation changes shape or meaning (cleaner rewrite,
+/// new state machine) — stale rows become claimable again and the
+/// existing backfill sweeps them incrementally, no wipe and no empty
+/// window. Rows stamped by a newer build are never touched (a
+/// downgrade must not clobber newer-derived content).
+pub(crate) const BODIES_DERIVATION_VERSION: u64 = 1;
 
 /// `.emlx` files beyond this are pathological (inline base64 media,
 /// not prose) and would spike batch memory — the row goes without a
@@ -117,10 +128,15 @@ pub(crate) struct BodyStateCounts {
     pub ready: u64,
     pub unavailable: u64,
     pub skipped_deleted: u64,
-    /// Rows in a state this build does not know — counted as
-    /// processed, never pending, so a future state cannot vanish from
-    /// totals or false-trigger the empty-mirror skip.
+    /// Rows in a state this build does not know — written by newer
+    /// builds, which also stamp newer versions, so they count as
+    /// processed, never claimable, and cannot vanish from totals or
+    /// false-trigger the empty-mirror skip.
     pub other: u64,
+    /// Rows the claim predicate would take (pending plus stale
+    /// non-terminal rows) — the honest remaining-work number once
+    /// provenance is per row.
+    pub claimable: u64,
 }
 
 impl BodyStateCounts {
@@ -128,9 +144,9 @@ impl BodyStateCounts {
         self.pending + self.ready + self.unavailable + self.skipped_deleted + self.other
     }
 
-    /// Every non-pending state is finished with the row.
+    /// Everything the current derivation is finished with.
     pub(crate) fn processed(&self) -> u64 {
-        self.total() - self.pending
+        self.total() - self.claimable
     }
 }
 
@@ -156,20 +172,26 @@ fn count_body_states(conn: &Connection) -> Result<BodyStateCounts, SyncError> {
             _ => counts.other += n,
         }
     }
+    counts.claimable = conn.query_row(
+        &format!("SELECT COUNT(*) FROM messages WHERE {}", claimable("")),
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as u64;
     Ok(counts)
 }
 
-/// Body-backfill slot decision from cumulative counts: pending>0 is
-/// Running with honest counts, a drained mirror is an idempotent Done
-/// (change-only emission makes re-reporting free). None when there is
-/// nothing to say yet — an empty mirror keeps the slot Idle instead
-/// of flashing Done 0/0 before the first sync lands rows.
+/// Body-backfill slot decision from cumulative counts: remaining
+/// claimable work is Running with honest counts, a drained mirror is
+/// an idempotent Done (change-only emission makes re-reporting free).
+/// None when there is nothing to say yet — an empty mirror keeps the
+/// slot Idle instead of flashing Done 0/0 before the first sync lands
+/// rows.
 pub(crate) fn body_progress(counts: &BodyStateCounts) -> Option<(JobPhase, u64, u64)> {
     let total = counts.total();
     if total == 0 {
         return None;
     }
-    if counts.pending > 0 {
+    if counts.claimable > 0 {
         Some((JobPhase::Running, counts.processed(), total))
     } else {
         Some((JobPhase::Done, total, total))
@@ -205,13 +227,39 @@ pub(crate) fn ensure_body(store: &Store, mail_root: &Path, mail_rowid: i64) -> O
     }
 }
 
-const CLAIM_SQL: &str = "SELECT m.mail_rowid, m.message_id, m.deleted, mb.account_uuid, mb.path,
+/// The one predicate for rows this build may (re)derive. Pending rows
+/// always claim — a pending row holds no derived content to clobber,
+/// even when a newer build stamped it, and the write then honestly
+/// re-stamps this build's version. Every other row claims only when
+/// its `body_version` is NULL (unknown provenance) or older than this
+/// build; terminal rows are never re-claimed by version alone, and
+/// rows stamped newer are never touched.
+fn claimable(prefix: &str) -> String {
+    format!(
+        "({prefix}body_state = 'pending'
+            OR ({prefix}body_state NOT IN ('unavailable', 'skipped_deleted')
+                AND ({prefix}body_version IS NULL
+                     OR {prefix}body_version < {BODIES_DERIVATION_VERSION})))"
+    )
+}
+
+/// Claim the rows below the rotating cursor. The sibling lookup only
+/// trusts current-version ready bodies — copying older or
+/// unknown-version text and stamping it current would lie about
+/// provenance.
+fn claim_sql() -> String {
+    format!(
+        "SELECT m.mail_rowid, m.message_id, m.deleted, mb.account_uuid, mb.path,
        (SELECT b.body_text FROM messages b
          WHERE b.message_id = m.message_id AND b.body_state = 'ready'
+           AND b.body_version = {BODIES_DERIVATION_VERSION}
            AND b.body_text IS NOT NULL LIMIT 1) AS sibling_body
 FROM messages m JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-WHERE m.body_state = 'pending' AND m.mail_rowid < ?1
-ORDER BY m.mail_rowid DESC LIMIT ?2";
+WHERE {} AND m.mail_rowid < ?1
+ORDER BY m.mail_rowid DESC LIMIT ?2",
+        claimable("m.")
+    )
+}
 
 fn claim_batch(conn: &Connection) -> Result<Vec<ClaimedRow>, SyncError> {
     let tx = conn.unchecked_transaction()?;
@@ -220,7 +268,7 @@ fn claim_batch(conn: &Connection) -> Result<Vec<ClaimedRow>, SyncError> {
         cursor = next_after_max(&tx)?;
     }
     let rows = {
-        let mut stmt = tx.prepare(CLAIM_SQL)?;
+        let mut stmt = tx.prepare(&claim_sql())?;
         let mapped: Vec<ClaimedRow> = stmt
             .query_map(params![cursor, BODY_BATCH], |row| {
                 Ok(ClaimedRow {
@@ -288,9 +336,11 @@ fn process_row(row: &ClaimedRow, mail_root: &Path) -> BodyOutcome {
     }
 }
 
-/// The `body_state = 'pending'` guard makes each statement a no-op when
-/// the lazy path (or a crashed tick's re-run) already resolved the row,
-/// so lazy and batch writes interleave idempotently.
+/// Guarded, version-stamping writes. The guard is the same claim
+/// predicate that selected the rows, so a re-run after a crash (or a
+/// racing lazy write) is a no-op on already-resolved rows, and a row
+/// stamped by a newer build is never downgraded. Every write stamps
+/// `body_version` — the row now carries this build's derivation.
 fn write_outcomes(
     conn: &Connection,
     processed: &[(ClaimedRow, BodyOutcome)],
@@ -298,10 +348,12 @@ fn write_outcomes(
 ) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
     {
-        let mut set_ready = tx.prepare(
-            "UPDATE messages SET body_text = ?1, body_state = 'ready'
-             WHERE mail_rowid = ?2 AND body_state = 'pending'",
-        )?;
+        let mut set_ready = tx.prepare(&format!(
+            "UPDATE messages SET body_text = ?1, body_state = 'ready',
+                   body_version = {BODIES_DERIVATION_VERSION}
+             WHERE mail_rowid = ?2 AND {}",
+            claimable("")
+        ))?;
         for (row, outcome) in processed {
             if let BodyOutcome::Ready { text, .. } = outcome {
                 set_ready.execute(params![text, row.mail_rowid])?;
@@ -309,11 +361,11 @@ fn write_outcomes(
         }
     }
     // Duplicates claimed together can't see each other at claim time;
-    // once one carries a ready body, propagate it to the still-pending
-    // copies in the same transaction so a fileless duplicate never
-    // lands in terminal `unavailable` next to a ready twin. This runs
-    // BEFORE the terminal marks — their pending-guard then skips
-    // propagated rows naturally.
+    // once one carries a current-version ready body, propagate it to
+    // the still-claimable copies in the same transaction so a fileless
+    // duplicate never lands in terminal `unavailable` next to a ready
+    // twin. This runs BEFORE the terminal marks — their guard then
+    // skips propagated rows naturally.
     {
         let mut ids: Vec<i64> = processed.iter().map(|(row, _)| row.message_id).collect();
         ids.sort_unstable();
@@ -324,26 +376,37 @@ fn write_outcomes(
                 SET body_text = (SELECT b.body_text FROM messages b
                                   WHERE b.message_id = messages.message_id
                                     AND b.body_state = 'ready'
+                                    AND b.body_version = {BODIES_DERIVATION_VERSION}
                                     AND b.body_text IS NOT NULL LIMIT 1),
-                    body_state = 'ready'
-              WHERE body_state = 'pending'
+                    body_state = 'ready',
+                    body_version = {BODIES_DERIVATION_VERSION}
+              WHERE {}
                 AND message_id IN ({placeholders})
                 AND EXISTS (SELECT 1 FROM messages b
                              WHERE b.message_id = messages.message_id
                                AND b.body_state = 'ready'
-                               AND b.body_text IS NOT NULL)"
+                               AND b.body_version = {BODIES_DERIVATION_VERSION}
+                               AND b.body_text IS NOT NULL)",
+            claimable("")
         ))?;
         propagate.execute(rusqlite::params_from_iter(ids.iter()))?;
     }
     {
-        let mut mark_unavailable = tx.prepare(
-            "UPDATE messages SET body_state = 'unavailable'
-             WHERE mail_rowid = ?1 AND body_state = 'pending'",
-        )?;
-        let mut mark_skipped = tx.prepare(
-            "UPDATE messages SET body_state = 'skipped_deleted'
-             WHERE mail_rowid = ?1 AND body_state = 'pending'",
-        )?;
+        // Terminal outcomes clear any stale text: an `unavailable`
+        // stamped by this build must not keep serving (or FTS-index)
+        // an older derivation's body.
+        let mut mark_unavailable = tx.prepare(&format!(
+            "UPDATE messages SET body_text = NULL, body_state = 'unavailable',
+                   body_version = {BODIES_DERIVATION_VERSION}
+             WHERE mail_rowid = ?1 AND {}",
+            claimable("")
+        ))?;
+        let mut mark_skipped = tx.prepare(&format!(
+            "UPDATE messages SET body_text = NULL, body_state = 'skipped_deleted',
+                   body_version = {BODIES_DERIVATION_VERSION}
+             WHERE mail_rowid = ?1 AND {}",
+            claimable("")
+        ))?;
         for (row, outcome) in processed {
             match outcome {
                 BodyOutcome::Unavailable => {
@@ -368,23 +431,20 @@ fn write_single(
     mail_rowid: i64,
     outcome: &BodyOutcome,
 ) -> Result<(), SyncError> {
-    match outcome {
-        BodyOutcome::Ready { text, .. } => conn.execute(
-            "UPDATE messages SET body_text = ?1, body_state = 'ready'
-             WHERE mail_rowid = ?2 AND body_state = 'pending'",
-            params![text, mail_rowid],
+    let (state, text) = match outcome {
+        BodyOutcome::Ready { text, .. } => ("ready", Some(text.as_str())),
+        BodyOutcome::Unavailable => ("unavailable", None),
+        BodyOutcome::SkippedDeleted => ("skipped_deleted", None),
+    };
+    conn.execute(
+        &format!(
+            "UPDATE messages SET body_text = ?1, body_state = '{state}',
+                   body_version = {BODIES_DERIVATION_VERSION}
+             WHERE mail_rowid = ?2 AND {}",
+            claimable("")
         ),
-        BodyOutcome::Unavailable => conn.execute(
-            "UPDATE messages SET body_state = 'unavailable'
-             WHERE mail_rowid = ?1 AND body_state = 'pending'",
-            params![mail_rowid],
-        ),
-        BodyOutcome::SkippedDeleted => conn.execute(
-            "UPDATE messages SET body_state = 'skipped_deleted'
-             WHERE mail_rowid = ?1 AND body_state = 'pending'",
-            params![mail_rowid],
-        ),
-    }?;
+        params![text, mail_rowid],
+    )?;
     Ok(())
 }
 
@@ -399,13 +459,16 @@ enum SingleFetch {
 fn fetch_single(conn: &Connection, mail_rowid: i64) -> Result<SingleFetch, SyncError> {
     let row = conn
         .query_row(
-            "SELECT m.mail_rowid, m.message_id, m.deleted, m.body_state, m.body_text,
-                    mb.account_uuid, mb.path,
-                    (SELECT b.body_text FROM messages b
-                      WHERE b.message_id = m.message_id AND b.body_state = 'ready'
-                        AND b.body_text IS NOT NULL LIMIT 1) AS sibling_body
-             FROM messages m JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-             WHERE m.mail_rowid = ?1",
+            &format!(
+                "SELECT m.mail_rowid, m.message_id, m.deleted, m.body_state, m.body_text,
+                        mb.account_uuid, mb.path,
+                        (SELECT b.body_text FROM messages b
+                          WHERE b.message_id = m.message_id AND b.body_state = 'ready'
+                            AND b.body_version = {BODIES_DERIVATION_VERSION}
+                            AND b.body_text IS NOT NULL LIMIT 1) AS sibling_body
+                 FROM messages m JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+                 WHERE m.mail_rowid = ?1"
+            ),
             [mail_rowid],
             |row| {
                 Ok((
@@ -469,7 +532,7 @@ mod tests {
     use super::*;
     use crate::body::framing::build_emlx;
     use crate::ingest::fixture;
-    use crate::store::rebuild::{wipe_derived, WipeScope};
+    use crate::store::rebuild::wipe_derived;
     use crate::store::sync::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
@@ -581,6 +644,19 @@ mod tests {
             .unwrap()
     }
 
+    fn body_version(h: &Harness, rowid: i64) -> Option<i64> {
+        h.store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT body_version FROM messages WHERE mail_rowid = ?1",
+                    [rowid],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap()
+    }
+
     fn cursor(h: &Harness) -> i64 {
         h.store
             .with_conn(|conn| {
@@ -619,6 +695,13 @@ mod tests {
         // Fixture row 4 is the soft-deleted zombie.
         assert_eq!(body_state(&h, 4), "skipped_deleted");
         assert_eq!(body_text(&h, 4), None);
+        for rowid in 1..=4 {
+            assert_eq!(
+                body_version(&h, rowid),
+                Some(BODIES_DERIVATION_VERSION as i64),
+                "row {rowid} must carry this build's stamp"
+            );
+        }
         cleanup(h);
     }
 
@@ -700,6 +783,7 @@ mod tests {
         assert_eq!(body_state(&h, 5), "ready");
         assert_eq!(body_text(&h, 5).as_deref(), Some("shared duplicate body"));
         assert_eq!(body_text(&h, 5), body_text(&h, 3));
+        assert_eq!(body_version(&h, 5), Some(BODIES_DERIVATION_VERSION as i64));
         cleanup(h);
     }
 
@@ -787,21 +871,22 @@ mod tests {
                 c.ready,
                 c.unavailable,
                 c.skipped_deleted,
-                c.other
+                c.other,
+                c.claimable
             ),
-            (0, 2, 1, 1, 0)
+            (0, 2, 1, 1, 0, 0)
         );
         assert_eq!((c.processed(), c.total()), (4, 4));
 
-        // A state this build doesn't know lands in `other`: counted in
-        // total and processed, never pending, and never a phantom
-        // empty mirror.
+        // A state this build doesn't know, written at this build's
+        // version: counted in total and processed, never claimable,
+        // and never a phantom empty mirror.
         h.store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO messages (mail_rowid, mailbox_id, message_id, body_state)
-                     VALUES (9001, 1, 9001, 'teleported')",
-                    [],
+                    "INSERT INTO messages (mail_rowid, mailbox_id, message_id, body_state, body_version)
+                     VALUES (9001, 1, 9001, 'teleported', ?1)",
+                    [BODIES_DERIVATION_VERSION as i64],
                 )
             })
             .unwrap()
@@ -813,30 +898,40 @@ mod tests {
         insert_into_mailbox(&h, 1005, 1);
         let c = body_state_counts(&h.store).unwrap();
         assert_eq!(c.pending, 1);
+        assert_eq!(c.claimable, 1);
         assert_eq!((c.processed(), c.total()), (5, 6));
         cleanup(h);
     }
 
     #[test]
-    fn body_progress_runs_on_pending_done_when_drained_none_when_empty() {
-        let counts = |pending, ready, unavailable, skipped_deleted, other| BodyStateCounts {
-            pending,
-            ready,
-            unavailable,
-            skipped_deleted,
-            other,
-        };
+    fn body_progress_runs_on_claimable_done_when_drained_none_when_empty() {
+        let counts =
+            |claimable, pending, ready, unavailable, skipped_deleted, other| BodyStateCounts {
+                claimable,
+                pending,
+                ready,
+                unavailable,
+                skipped_deleted,
+                other,
+            };
         assert_eq!(
-            body_progress(&counts(2, 1, 0, 0, 0)),
+            body_progress(&counts(2, 2, 1, 0, 0, 0)),
             Some((JobPhase::Running, 1, 3))
         );
-        // Unknown states are processed, not pending.
+        // Stale ready rows keep the slot Running until the sweep
+        // overwrites them.
         assert_eq!(
-            body_progress(&counts(1, 0, 0, 0, 2)),
+            body_progress(&counts(1, 0, 3, 0, 0, 0)),
+            Some((JobPhase::Running, 2, 3))
+        );
+        // Unknown states written by newer builds are processed, not
+        // claimable.
+        assert_eq!(
+            body_progress(&counts(1, 1, 0, 0, 0, 2)),
             Some((JobPhase::Running, 2, 3))
         );
         assert_eq!(
-            body_progress(&counts(0, 2, 1, 1, 0)),
+            body_progress(&counts(0, 0, 2, 1, 1, 0)),
             Some((JobPhase::Done, 4, 4))
         );
         assert_eq!(body_progress(&BodyStateCounts::default()), None);
@@ -850,8 +945,14 @@ mod tests {
         store.ensure_open(1_000).unwrap();
         let c = body_state_counts(&store).unwrap();
         assert_eq!(
-            (c.pending, c.ready, c.unavailable, c.skipped_deleted),
-            (0, 0, 0, 0)
+            (
+                c.pending,
+                c.ready,
+                c.unavailable,
+                c.skipped_deleted,
+                c.claimable
+            ),
+            (0, 0, 0, 0, 0)
         );
         assert_eq!((c.processed(), c.total()), (0, 0));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -894,25 +995,12 @@ mod tests {
             .map(|row| (row, BodyOutcome::Unavailable))
             .collect();
 
-        h.store
-            .with_conn(|conn| wipe_derived(conn, WipeScope::Full))
-            .unwrap()
-            .unwrap();
+        h.store.with_conn(wipe_derived).unwrap().unwrap();
         h.store
             .with_conn(|conn| write_outcomes(conn, &processed, next_cursor))
             .unwrap()
             .unwrap();
-        let stale_cursor: i64 = h
-            .store
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT v FROM sync_state WHERE k = ?1",
-                    [BODY_CURSOR_KEY],
-                    |r| r.get(0),
-                )
-            })
-            .unwrap()
-            .unwrap();
+        let stale_cursor = cursor(&h);
         assert_eq!(stale_cursor, next_cursor);
 
         assert!(matches!(sync_tick(&h.store, &h.fix.db), SyncTick::Ran(_)));
@@ -921,5 +1009,291 @@ mod tests {
         let healed = h.store.with_conn(claim_batch).unwrap().unwrap();
         assert_eq!(healed.len(), 4);
         cleanup(h);
+    }
+
+    /// A store with one mailbox and hand-crafted message rows for
+    /// predicate-level tests — no fixture, no files.
+    fn crafted(tag: &str) -> (Store, std::path::PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+                     VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        (store, dir)
+    }
+
+    fn craft_row(store: &Store, rowid: i64, message_id: i64, state: &str, version: Option<i64>) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, body_state, body_version)
+                     VALUES (?1, 1, ?2, ?3, ?4)",
+                    params![rowid, message_id, state, version],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    /// The claim predicate, row by row: pending always claims (a newer
+    /// stamp on a pending row has no content to protect); ready rows
+    /// obey their version strictly — NULL or older claims, current or
+    /// newer does not; terminal rows are never re-claimed by version.
+    #[test]
+    fn claim_predicate_table() {
+        let (store, dir) = crafted("claim-predicate");
+        craft_row(&store, 1, 101, "pending", None);
+        craft_row(&store, 2, 102, "pending", Some(99));
+        craft_row(
+            &store,
+            3,
+            103,
+            "ready",
+            Some(BODIES_DERIVATION_VERSION as i64),
+        );
+        craft_row(&store, 4, 104, "ready", Some(0));
+        craft_row(&store, 5, 105, "ready", None);
+        craft_row(&store, 6, 106, "ready", Some(99));
+        craft_row(&store, 7, 107, "unavailable", None);
+        craft_row(&store, 8, 108, "skipped_deleted", Some(0));
+
+        let claimed = store.with_conn(claim_batch).unwrap().unwrap();
+        let mut ids: Vec<i64> = claimed.iter().map(|row| row.mail_rowid).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![1, 2, 4, 5]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The one-time v5 sweep: ready rows with unknown (NULL)
+    /// provenance are claimable again, re-derived from their files,
+    /// and re-stamped — with the old text served until each overwrite.
+    #[test]
+    fn legacy_null_ready_rows_are_swept_and_restamped() {
+        let h = harness("legacy-sweep");
+        write_emlx(&h, 1, 1, "freshly re-derived body");
+        h.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'ready', body_text = 'legacy body'
+                     WHERE mail_rowid <= 3",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+
+        drain(&h);
+
+        assert_eq!(body_state(&h, 1), "ready");
+        assert_eq!(body_text(&h, 1).as_deref(), Some("freshly re-derived body"));
+        assert_eq!(body_version(&h, 1), Some(BODIES_DERIVATION_VERSION as i64));
+        // Rows 2 and 3 have no files: re-derived to a terminal state,
+        // still stamped — this build made the decision.
+        assert_eq!(body_state(&h, 2), "unavailable");
+        assert_eq!(body_text(&h, 2), None);
+        assert_eq!(body_version(&h, 2), Some(BODIES_DERIVATION_VERSION as i64));
+        assert_eq!(body_state(&h, 3), "unavailable");
+        // Row 4 (pending zombie) sweeps as always.
+        assert_eq!(body_state(&h, 4), "skipped_deleted");
+        let c = body_state_counts(&h.store).unwrap();
+        assert_eq!(body_progress(&c), Some((JobPhase::Done, 4, 4)));
+        cleanup(h);
+    }
+
+    /// The write guards are the claim predicate: a row stamped by a
+    /// newer build is never downgraded, and every row this build does
+    /// write carries its stamp.
+    #[test]
+    fn write_outcomes_never_downgrades_newer_stamped_rows() {
+        let (store, dir) = crafted("no-downgrade");
+        craft_row(&store, 1, 101, "pending", None);
+        craft_row(&store, 2, 102, "ready", Some(99));
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_text = 'future build text' WHERE mail_rowid = 2",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+
+        let claimed = store.with_conn(claim_batch).unwrap().unwrap();
+        assert_eq!(claimed.len(), 1);
+        let processed: Vec<(ClaimedRow, BodyOutcome)> = claimed
+            .into_iter()
+            .map(|row| {
+                let outcome = if row.mail_rowid == 1 {
+                    BodyOutcome::Ready {
+                        text: "this build text".to_string(),
+                        copied: false,
+                    }
+                } else {
+                    BodyOutcome::Unavailable
+                };
+                (row, outcome)
+            })
+            .collect();
+        store
+            .with_conn(|conn| {
+                write_outcomes(
+                    conn,
+                    &processed,
+                    processed
+                        .iter()
+                        .map(|(row, _)| row.mail_rowid)
+                        .min()
+                        .unwrap(),
+                )
+            })
+            .unwrap()
+            .unwrap();
+
+        let (text, state, version): (Option<String>, String, Option<i64>) = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT body_text, body_state, body_version FROM messages WHERE mail_rowid = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (text.as_deref(), state.as_str()),
+            (Some("this build text"), "ready")
+        );
+        assert_eq!(version, Some(BODIES_DERIVATION_VERSION as i64));
+        let (text, state, version): (Option<String>, String, Option<i64>) = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT body_text, body_state, body_version FROM messages WHERE mail_rowid = 2",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (text.as_deref(), state.as_str(), version),
+            (Some("future build text"), "ready", Some(99))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A NULL-version ready sibling is not a copy source — copying its
+    /// text and stamping it current would lie about provenance; a
+    /// current-version sibling is.
+    #[test]
+    fn sibling_copy_requires_current_version_sibling() {
+        let (store, dir) = crafted("sibling-version");
+        craft_row(&store, 1, 101, "ready", None);
+        craft_row(&store, 2, 101, "pending", None);
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_text = 'legacy sibling text' WHERE mail_rowid = 1",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let mail_root = dir.join("mail-root");
+        std::fs::create_dir_all(&mail_root).unwrap();
+
+        body_backfill_tick(&store, &mail_root).unwrap();
+        let (state, text): (String, Option<String>) = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT body_state, body_text FROM messages WHERE mail_rowid = 2",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!((state.as_str(), text.as_deref()), ("unavailable", None));
+
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'ready', body_text = 'current sibling text',
+                           body_version = ?1
+                     WHERE mail_rowid = 1",
+                    [BODIES_DERIVATION_VERSION as i64],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL,
+                           body_version = NULL
+                     WHERE mail_rowid = 2",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        for _ in 0..3 {
+            body_backfill_tick(&store, &mail_root).unwrap();
+        }
+        let (state, text, version): (String, Option<String>, Option<i64>) = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT body_state, body_text, body_version FROM messages WHERE mail_rowid = 2",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (state.as_str(), text.as_deref(), version),
+            (
+                "ready",
+                Some("current sibling text"),
+                Some(BODIES_DERIVATION_VERSION as i64)
+            )
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Progress is version-aware: stale ready rows hold the slot in
+    /// Running with processed = total − claimable, not Done.
+    #[test]
+    fn stale_ready_rows_drive_running_progress() {
+        let (store, dir) = crafted("stale-progress");
+        craft_row(
+            &store,
+            1,
+            101,
+            "ready",
+            Some(BODIES_DERIVATION_VERSION as i64),
+        );
+        craft_row(
+            &store,
+            2,
+            102,
+            "ready",
+            Some(BODIES_DERIVATION_VERSION as i64),
+        );
+        craft_row(&store, 3, 103, "ready", None);
+        craft_row(&store, 4, 104, "ready", Some(0));
+
+        let c = body_state_counts(&store).unwrap();
+        assert_eq!((c.pending, c.ready, c.claimable), (0, 4, 2));
+        assert_eq!(body_progress(&c), Some((JobPhase::Running, 2, 4)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

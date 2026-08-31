@@ -12,8 +12,8 @@ function PopoverPanel() {
       <StatusHeader />
       <DetectRow />
       <IngestRow />
-      <JobsRow />
       <NoticeRow />
+      <JobsRow />
       <ChatPanel />
     </div>
   );

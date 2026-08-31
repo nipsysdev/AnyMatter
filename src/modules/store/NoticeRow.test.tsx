@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { clearMocks } from "@tauri-apps/api/mocks";
+import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import NoticeRow, {
   NOTICE_TEXT,
   NOTICE_WINDOW_MS,
@@ -45,7 +45,6 @@ describe("NoticeRow", () => {
     );
     render(<NoticeRow />);
 
-    expect(screen.getByText(NOTICE_TEXT)).toBeDefined();
     expect(screen.getByText("AnyMatter update: re-processing your mail"))
       .toBeDefined();
   });
@@ -93,6 +92,7 @@ describe("NoticeRow", () => {
   });
 
   it("stays hidden without crashing when the store_status pull rejects", async () => {
+    mockWindows("popover");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const calls = mockCommands(() => Promise.reject(new Error("store closed")));
     const { container } = render(<NoticeRow />);

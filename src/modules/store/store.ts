@@ -1,5 +1,6 @@
 import { atom } from "nanostores";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { COMMANDS } from "../ipc";
 
 export type DerivationWipeScope = "full" | "bodies";
@@ -19,14 +20,33 @@ export type StoreStatus = {
 export const $storeStatus = atom<StoreStatus | null>(null);
 
 let inited = false;
+let pullInFlight = false;
 
-// The store has no change event (unlike mlx/detect/ingest/jobs): this is
-// a one-shot pull at popover startup, following initStatusStream's
-// one-shot-invoke pattern — errors are logged, never thrown.
+function pullStoreStatus(): void {
+  if (pullInFlight) return;
+  pullInFlight = true;
+  invoke<StoreStatus>(COMMANDS.storeStatus)
+    .then((s) => $storeStatus.set(s))
+    .catch((e) => console.error(`[anymatter] ${COMMANDS.storeStatus} failed:`, e))
+    .finally(() => {
+      pullInFlight = false;
+    });
+}
+
+// The store has no change event (unlike mlx/detect/ingest/jobs), so status
+// is pulled, never pushed: once at popover startup, and again on each window
+// focus — the popover webview lives for the whole app session, so focus is
+// the only signal that it was shown again. A pull while another is still in
+// flight is skipped; errors are logged, never thrown.
 export function initStore(): void {
   if (inited) return;
   inited = true;
-  invoke<StoreStatus>(COMMANDS.storeStatus)
-    .then((s) => $storeStatus.set(s))
-    .catch((e) => console.error(`[anymatter] ${COMMANDS.storeStatus} failed:`, e));
+  pullStoreStatus();
+  getCurrentWindow()
+    .onFocusChanged(({ payload: focused }) => {
+      if (focused) pullStoreStatus();
+    })
+    .catch((e) =>
+      console.error("[anymatter] store focus listener failed:", e),
+    );
 }
