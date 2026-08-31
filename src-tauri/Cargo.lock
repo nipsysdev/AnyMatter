@@ -65,6 +65,7 @@ dependencies = [
  "core-foundation",
  "core-graphics",
  "html2text",
+ "jsonrepair-rs",
  "libc",
  "mail-parser",
  "objc2",
@@ -1727,6 +1728,12 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "jsonrepair-rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5bb8db9715bb6f3f7bb38c78bd572b18757e27aa79d029859268fc9d8b3d21f9"
 
 [[package]]
 name = "keyboard-types"

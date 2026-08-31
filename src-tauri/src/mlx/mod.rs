@@ -17,6 +17,7 @@
 //!   chat      — chat streaming: SSE event types + SSE line parsing.
 //!   complete  — one-shot non-streaming chat completion (router-style calls).
 //!   health    — /health probing: one-shot checks + the readiness poll loop.
+//!   json      — shared strict→lenient→repair parse ladder for model output.
 //!   lifecycle — SwiftLM child process: spawn, pidfile adoption, group kill.
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
 
@@ -24,6 +25,7 @@ pub mod chat;
 // One-shot completion for router-style decisions; nothing calls it yet.
 pub(crate) mod complete;
 pub mod health;
+pub(crate) mod json;
 pub mod lifecycle;
 pub mod runtime;
 

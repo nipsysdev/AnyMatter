@@ -29,6 +29,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod layer0;
+pub(crate) mod layer1;
 
 /// Statuses a user decision may land on; the rest belong to the
 /// extraction pipeline.
@@ -168,13 +169,15 @@ pub(crate) struct FactOutcome {
 /// coexist and other layers' rows survive. User-touched rows are never
 /// modified (the precedence law). Incoming rows insert as
 /// source='model' at `version`, and the message's extraction
-/// bookkeeping lands state='extracted'. A zero-fact batch still stamps
-/// the extraction as complete.
+/// bookkeeping lands state='extracted' with `raw_output` (the model's
+/// full reply, store-only audit material) stamped on the upsert. A
+/// zero-fact batch still stamps the extraction as complete.
 pub(crate) fn record_model_facts(
     conn: &Connection,
     message_id: i64,
     version: u64,
     model_id: Option<&str>,
+    raw_output: Option<&str>,
     facts: &[Fact],
     now_unix_ms: u64,
 ) -> rusqlite::Result<()> {
@@ -196,17 +199,59 @@ pub(crate) fn record_model_facts(
     }
     tx.execute(
         "INSERT INTO message_extractions
-           (message_id, state, extraction_version, model,
+           (message_id, state, extraction_version, model, raw_output,
             created_at_unix_ms, updated_at_unix_ms)
-         VALUES (?1, 'extracted', ?2, ?3, ?4, ?4)
+         VALUES (?1, 'extracted', ?2, ?3, ?4, ?5, ?5)
          ON CONFLICT(message_id) DO UPDATE SET
            state = 'extracted',
            extraction_version = excluded.extraction_version,
            model = excluded.model,
+           raw_output = excluded.raw_output,
            updated_at_unix_ms = excluded.updated_at_unix_ms",
-        params![message_id, version as i64, model_id, now_unix_ms as i64],
+        params![
+            message_id,
+            version as i64,
+            model_id,
+            raw_output,
+            now_unix_ms as i64
+        ],
     )?;
     tx.commit()
+}
+
+/// Stamp a message's extraction as terminally failed: state
+/// 'terminal_failed' plus a FIXED-CODE `fail_reason` ('parse' or
+/// 'length') and the raw output for audit. Contrast with retryable
+/// failures, which deliberately write NOTHING — with no row, the
+/// message stays claimable by a later pass.
+pub(crate) fn mark_extraction_terminal(
+    conn: &Connection,
+    message_id: i64,
+    version: u64,
+    fail_reason: &str,
+    raw_output: Option<&str>,
+    now_unix_ms: u64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO message_extractions
+           (message_id, state, extraction_version, fail_reason, raw_output,
+            created_at_unix_ms, updated_at_unix_ms)
+         VALUES (?1, 'terminal_failed', ?2, ?3, ?4, ?5, ?5)
+         ON CONFLICT(message_id) DO UPDATE SET
+           state = 'terminal_failed',
+           extraction_version = excluded.extraction_version,
+           fail_reason = excluded.fail_reason,
+           raw_output = excluded.raw_output,
+           updated_at_unix_ms = excluded.updated_at_unix_ms",
+        params![
+            message_id,
+            version as i64,
+            fail_reason,
+            raw_output,
+            now_unix_ms as i64
+        ],
+    )?;
+    Ok(())
 }
 
 /// Land a deterministic/aggregate layer's facts: same insert shape as
@@ -581,8 +626,8 @@ mod tests {
             evidence: vec![span("new quote")],
             ..fact("contact_name", "a@example.test", "display_name", "New Name")
         };
-        record_model_facts(&conn, 1001, 1, Some("gemma-x"), &[first], 1_000).unwrap();
-        record_model_facts(&conn, 1001, 2, Some("gemma-x"), &[second], 2_000).unwrap();
+        record_model_facts(&conn, 1001, 1, Some("gemma-x"), None, &[first], 1_000).unwrap();
+        record_model_facts(&conn, 1001, 2, Some("gemma-x"), None, &[second], 2_000).unwrap();
 
         let superseded_id = sole_id(&conn, "Old Name");
         assert_eq!(status_of(&conn, superseded_id), "superseded");
@@ -623,8 +668,26 @@ mod tests {
             evidence: vec![span(message_id, value)],
             ..fact("contact_name", "a@example.test", "display_name", value)
         };
-        record_model_facts(&conn, 1001, 1, Some("gemma-x"), &[from(1001, "one")], 1_000).unwrap();
-        record_model_facts(&conn, 1002, 1, Some("gemma-x"), &[from(1002, "two")], 2_000).unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            1,
+            Some("gemma-x"),
+            None,
+            &[from(1001, "one")],
+            1_000,
+        )
+        .unwrap();
+        record_model_facts(
+            &conn,
+            1002,
+            1,
+            Some("gemma-x"),
+            None,
+            &[from(1002, "two")],
+            2_000,
+        )
+        .unwrap();
 
         let live = live_facts(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(
@@ -638,6 +701,7 @@ mod tests {
             1001,
             2,
             Some("gemma-x"),
+            None,
             &[from(1001, "one-again")],
             3_000,
         )
@@ -692,6 +756,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact(
                 "contact_name",
                 "a@example.test",
@@ -769,6 +834,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact(
                 "contact_name",
                 "a@example.test",
@@ -804,6 +870,7 @@ mod tests {
                 1001,
                 1,
                 Some("builtin/layer0-v1"),
+                None,
                 &[fact("topic", "1001", "topic", "fixture-topic")],
                 now,
             )
@@ -826,6 +893,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact(
                 "contact_name",
                 "a@example.test",
@@ -866,6 +934,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "fixture-topic")],
             1_000,
         )
@@ -882,6 +951,7 @@ mod tests {
             1001,
             2,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "revival-attempt")],
             3_000,
         )
@@ -914,6 +984,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "first-model")],
             1_000,
         )
@@ -930,6 +1001,7 @@ mod tests {
             1001,
             2,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "second-model")],
             3_000,
         )
@@ -950,6 +1022,7 @@ mod tests {
             &conn,
             1001,
             1,
+            None,
             None,
             &[fact("topic", "1001", "topic", "fixture-topic")],
             1_000,
@@ -979,7 +1052,16 @@ mod tests {
                 "Layer Name",
             )
         };
-        record_model_facts(&conn, 1001, 1, Some("builtin/layer0-v1"), &[auto], 1_000).unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            1,
+            Some("builtin/layer0-v1"),
+            None,
+            &[auto],
+            1_000,
+        )
+        .unwrap();
         let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective[0].status, FactStatus::AutoAccepted);
 
@@ -988,7 +1070,7 @@ mod tests {
             ..fact("contact_name", "b@example.test", "display_name", "Smuggled")
         };
         assert!(
-            record_model_facts(&conn, 1002, 1, None, &[bogus], 2_000).is_err(),
+            record_model_facts(&conn, 1002, 1, None, None, &[bogus], 2_000).is_err(),
             "nothing lands, so no extraction bookkeeping either"
         );
         let smuggled: i64 = conn
@@ -1019,6 +1101,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[
                 fact("contact_name", "a@example.test", "display_name", "Old Name"),
                 fact(
@@ -1042,6 +1125,7 @@ mod tests {
             1001,
             2,
             Some("gemma-x"),
+            None,
             &[fact(
                 "contact_name",
                 "a@example.test",
@@ -1089,6 +1173,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "fixture-topic")],
             1_000,
         )
@@ -1098,6 +1183,7 @@ mod tests {
             1001,
             2,
             Some("gemma-y"),
+            None,
             &[fact("topic", "1001", "topic", "re-derived")],
             2_000,
         )
@@ -1115,7 +1201,7 @@ mod tests {
             ("extracted", 2, Some("gemma-y"), 1_000, 2_000)
         );
 
-        record_model_facts(&conn, 1002, 1, None, &[], 3_000).unwrap();
+        record_model_facts(&conn, 1002, 1, None, None, &[], 3_000).unwrap();
         let (state, model): (String, Option<String>) = conn
             .query_row(
                 "SELECT state, model FROM message_extractions WHERE message_id = 1002",
@@ -1124,6 +1210,111 @@ mod tests {
             )
             .unwrap();
         assert_eq!((state.as_str(), model), ("extracted", None));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn record_model_facts_lands_raw_output_on_upsert() {
+        let (conn, dir) = opened("raw-output");
+        record_model_facts(
+            &conn,
+            1001,
+            1,
+            Some("gemma-x"),
+            Some(r#"{"language":"en"}"#),
+            &[fact("topic", "1001", "topic", "fixture-topic")],
+            1_000,
+        )
+        .unwrap();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT raw_output FROM message_extractions WHERE message_id = 1001",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw.as_deref(), Some(r#"{"language":"en"}"#));
+
+        record_model_facts(&conn, 1001, 2, Some("gemma-x"), None, &[], 2_000).unwrap();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT raw_output FROM message_extractions WHERE message_id = 1001",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw, None, "the upsert overwrites with the new value");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mark_extraction_terminal_stamps_state_reason_and_raw() {
+        let (conn, dir) = opened("terminal-failed");
+        mark_extraction_terminal(&conn, 1001, 1, "parse", Some("not json"), 1_000).unwrap();
+        let row: (String, i64, Option<String>, Option<String>, i64, i64) = conn
+            .query_row(
+                "SELECT state, extraction_version, fail_reason, raw_output,
+                        created_at_unix_ms, updated_at_unix_ms
+                   FROM message_extractions WHERE message_id = 1001",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "terminal_failed".to_string(),
+                1,
+                Some("parse".to_string()),
+                Some("not json".to_string()),
+                1_000,
+                1_000
+            )
+        );
+
+        // Upserts an earlier successful extraction: the terminal stamp
+        // wins, preserving created_at.
+        record_model_facts(
+            &conn,
+            1002,
+            1,
+            Some("gemma-x"),
+            None,
+            &[fact("topic", "1002", "topic", "fixture-topic")],
+            2_000,
+        )
+        .unwrap();
+        mark_extraction_terminal(&conn, 1002, 2, "length", None, 3_000).unwrap();
+        let row: (String, i64, Option<String>, i64, i64) = conn
+            .query_row(
+                "SELECT state, extraction_version, fail_reason,
+                        created_at_unix_ms, updated_at_unix_ms
+                   FROM message_extractions WHERE message_id = 1002",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "terminal_failed".to_string(),
+                2,
+                Some("length".to_string()),
+                2_000,
+                3_000
+            )
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1177,6 +1368,7 @@ mod tests {
             1001,
             1,
             Some("gemma-x"),
+            None,
             &[fact("topic", "1001", "topic", "fixture-topic")],
             1_000,
         )
