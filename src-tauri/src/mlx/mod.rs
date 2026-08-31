@@ -33,6 +33,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -83,20 +84,46 @@ struct MlxInner {
     pidfile: PathBuf,
 }
 
-pub struct MlxServer(Mutex<MlxInner>);
+/// User-facing asks in flight. The second field is deliberately
+/// outside the state mutex: ask threads set/clear it with atomics, so
+/// neither an ask nor the extraction worker ever blocks the other.
+pub struct MlxServer(Mutex<MlxInner>, AtomicUsize);
+
+/// RAII hold on the user-ask flag: constructed by
+/// [`MlxServer::yield_guard`], released on drop — including the
+/// unwinding drop of a panicking ask, so the flag can never leak.
+pub(crate) struct YieldGuard<'a> {
+    depth: &'a AtomicUsize,
+}
+
+impl<'a> YieldGuard<'a> {
+    fn acquire(depth: &'a AtomicUsize) -> Self {
+        depth.fetch_add(1, Ordering::AcqRel);
+        Self { depth }
+    }
+}
+
+impl Drop for YieldGuard<'_> {
+    fn drop(&mut self) {
+        self.depth.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 impl MlxServer {
     pub fn new(pidfile: PathBuf) -> Self {
-        Self(Mutex::new(MlxInner {
-            child: None,
-            adopted_pid: None,
-            base_url: None,
-            model: None,
-            ready: false,
-            phase: MlxPhase::NotStarted,
-            detail: "Initializing".into(),
-            pidfile,
-        }))
+        Self(
+            Mutex::new(MlxInner {
+                child: None,
+                adopted_pid: None,
+                base_url: None,
+                model: None,
+                ready: false,
+                phase: MlxPhase::NotStarted,
+                detail: "Initializing".into(),
+                pidfile,
+            }),
+            AtomicUsize::new(0),
+        )
     }
 
     fn snapshot(&self) -> MlxStatus {
@@ -120,6 +147,17 @@ impl MlxServer {
     }
     pub(crate) fn is_ready(&self) -> bool {
         self.0.lock().unwrap().ready
+    }
+    /// True while at least one user-facing ask is generating — the
+    /// extraction worker skips its tick so the interactive path keeps
+    /// the local model to itself.
+    pub(crate) fn extraction_yield(&self) -> bool {
+        self.1.load(Ordering::Acquire) > 0
+    }
+    /// Counted hold: overlapping (or nested) asks keep the flag set
+    /// until the last guard drops.
+    pub(crate) fn yield_guard(&self) -> YieldGuard<'_> {
+        YieldGuard::acquire(&self.1)
     }
     fn has_child(&self) -> bool {
         self.0.lock().unwrap().child.is_some()
@@ -324,6 +362,7 @@ pub async fn mlx_chat(
         .base_url()
         .ok_or_else(|| "MLX server has no base URL".to_string())?;
     let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
+    let _user_ask = state.yield_guard();
 
     let body = serde_json::json!({
         "model": model,
@@ -456,6 +495,31 @@ mod tests {
     }
 
     // ---- lifecycle kill paths (fake child processes) ----
+
+    #[test]
+    fn yield_flag_counts_overlapping_guards() {
+        let server = MlxServer::new(temp_pidfile());
+        assert!(!server.extraction_yield());
+        let first = server.yield_guard();
+        assert!(server.extraction_yield());
+        let second = server.yield_guard();
+        assert!(server.extraction_yield());
+        drop(first);
+        assert!(server.extraction_yield(), "one ask is still in flight");
+        drop(second);
+        assert!(!server.extraction_yield());
+    }
+
+    #[test]
+    fn yield_flag_released_by_unwinding_drop() {
+        let server = MlxServer::new(temp_pidfile());
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = server.yield_guard();
+            assert!(server.extraction_yield());
+            panic!("simulate a failing ask");
+        }));
+        assert!(!server.extraction_yield());
+    }
 
     #[test]
     fn kill_terminates_spawned_child_group() {

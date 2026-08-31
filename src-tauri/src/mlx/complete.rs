@@ -87,7 +87,6 @@ pub(crate) fn complete(
 /// What a non-streaming completion produced: the assistant content and
 /// the finish_reason, so callers can treat "length" as terminal
 /// instead of feeding a truncated reply to a parser.
-#[allow(dead_code)] // wired up by the layer-1 extraction worker in a later slice
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CompletionOutcome {
     pub(crate) content: String,
@@ -99,7 +98,7 @@ pub(crate) struct CompletionOutcome {
 /// worker reuses one connection pool across many messages; the agent's
 /// own timeouts apply. Errors are FIXED STRINGS — never the prompt or
 /// response text (PII rule: nothing logged, nothing echoed).
-#[allow(dead_code)] // wired up by the layer-1 extraction worker in a later slice
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn complete_with_options(
     agent: &ureq::Agent,
@@ -117,6 +116,36 @@ pub(crate) fn complete_with_options(
             { "role": "system", "content": system },
             { "role": "user", "content": user },
         ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "enable_thinking": enable_thinking,
+        "stream": false,
+    });
+    let parsed = send_completion(agent, base_url, body)?;
+    extract_outcome(&parsed).ok_or_else(|| "completion parse failed".to_string())
+}
+
+/// Message-list completion carrying the SwiftLM-specific decoding
+/// options — the shape callers with a structured turn sequence need
+/// (few-shot pairs, document last). Same agent/timeout/error contract
+/// as [`complete_with_options`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn complete_with_messages(
+    agent: &ureq::Agent,
+    base_url: &str,
+    model: &str,
+    messages: &[(&str, &str)],
+    max_tokens: u32,
+    temperature: f32,
+    enable_thinking: bool,
+) -> Result<CompletionOutcome, String> {
+    let turns: Vec<serde_json::Value> = messages
+        .iter()
+        .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+        .collect();
+    let body = serde_json::json!({
+        "model": model,
+        "messages": turns,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "enable_thinking": enable_thinking,
@@ -416,6 +445,46 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.content, "truncated");
         assert_eq!(outcome.finish_reason.as_deref(), Some("length"));
+    }
+
+    #[test]
+    fn complete_with_messages_sends_turn_list_in_order() {
+        let (port, rx) = spawn_capturing_responder(
+            "HTTP/1.1 200 OK",
+            r#"{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#,
+        );
+        let messages = [
+            ("system", "SYS CONTRACT"),
+            ("user", "FEWSHOT USER"),
+            ("assistant", "FEWSHOT ASSISTANT"),
+            ("user", "DOCUMENT"),
+            ("user", "RETRY NOTICE"),
+        ];
+        let outcome = complete_with_messages(
+            &test_agent(),
+            &format!("http://127.0.0.1:{port}"),
+            "test-model",
+            &messages,
+            512,
+            0.0,
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.content, "ok");
+        assert_eq!(outcome.finish_reason.as_deref(), Some("stop"));
+
+        let sent: serde_json::Value =
+            serde_json::from_str(&rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+        assert_eq!(sent["enable_thinking"], serde_json::json!(false));
+        assert_eq!(sent["temperature"].as_f64(), Some(0.0));
+        assert_eq!(sent["stream"], serde_json::json!(false));
+        assert_eq!(sent["max_tokens"], 512);
+        let turns = sent["messages"].as_array().unwrap();
+        let pairs: Vec<(&str, &str)> = turns
+            .iter()
+            .map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+            .collect();
+        assert_eq!(pairs, messages.to_vec());
     }
 
     #[test]

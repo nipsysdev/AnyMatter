@@ -28,6 +28,7 @@ use std::str::FromStr;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod extraction;
 pub(crate) mod layer0;
 pub(crate) mod layer1;
 
@@ -181,8 +182,33 @@ pub(crate) fn record_model_facts(
     facts: &[Fact],
     now_unix_ms: u64,
 ) -> rusqlite::Result<()> {
-    validate_model_statuses(facts)?;
     let tx = conn.unchecked_transaction()?;
+    record_model_facts_tx(
+        &tx,
+        message_id,
+        version,
+        model_id,
+        raw_output,
+        facts,
+        now_unix_ms,
+    )?;
+    tx.commit()
+}
+
+/// [`record_model_facts`] inside a caller-owned transaction — the
+/// extraction tick lands its facts and advances its cursor atomically,
+/// so a crash between the two can neither skip nor double-process a
+/// message.
+pub(crate) fn record_model_facts_tx(
+    tx: &rusqlite::Transaction<'_>,
+    message_id: i64,
+    version: u64,
+    model_id: Option<&str>,
+    raw_output: Option<&str>,
+    facts: &[Fact],
+    now_unix_ms: u64,
+) -> rusqlite::Result<()> {
+    validate_model_statuses(facts)?;
     {
         let mut supersede = tx.prepare(&format!(
             "UPDATE facts SET status = 'superseded'
@@ -195,7 +221,7 @@ pub(crate) fn record_model_facts(
         for fact in facts {
             supersede.execute(params![fact.kind, fact.subject, fact.predicate, message_id])?;
         }
-        insert_model_rows(&tx, model_id, version, facts, now_unix_ms)?;
+        insert_model_rows(tx, model_id, version, facts, now_unix_ms)?;
     }
     tx.execute(
         "INSERT INTO message_extractions
@@ -216,7 +242,7 @@ pub(crate) fn record_model_facts(
             now_unix_ms as i64
         ],
     )?;
-    tx.commit()
+    Ok(())
 }
 
 /// Stamp a message's extraction as terminally failed: state
