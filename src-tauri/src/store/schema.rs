@@ -13,6 +13,28 @@ use std::time::Duration;
 use rusqlite::Connection;
 use rusqlite_migration::{Migrations, M};
 
+/// Table classification — what a derivation rebuild may wipe.
+///
+/// DERIVED (wiped by derivation rebuilds, recomputable by jobs):
+/// `mailboxes`; `messages` (mirror columns AND body_text/body_state —
+/// two derivations in one row); `conversations`;
+/// `conversation_members`; `contacts`; `messages_fts`
+/// (external-content FTS5, follows messages via triggers);
+/// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
+/// body_cursor).
+///
+/// AUTHORED (survives every wipe; only store_reset deletes):
+/// `classifications` rows with source='user' and their
+/// `classification_current` pointers; `meta` (derivation stamps + wipe
+/// bookkeeping). Off-DB authored surfaces for completeness: consent
+/// flag files (ingest/detection/overlay), in-memory overlay placement.
+///
+/// MIXED (documented, never wiped by derivation rebuilds):
+/// `classifications` rows with source='model' — model output,
+/// derived-in-principle, but no background job re-derives
+/// classifications so deletion would be permanent; per-row
+/// prompt_version/model_id enable selective distrust; any future
+/// re-derivation requires a user-wins source guard first.
 const MIGRATION_ARRAY: &[M] = &[
     M::up(
         r#"
@@ -171,6 +193,14 @@ CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
   INSERT INTO messages_fts(rowid, subject, summary, sender, recipients, body_text)
   VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.recipients, new.body_text);
 END;
+"#,
+    ),
+    M::up(
+        r#"
+CREATE TABLE meta (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL
+);
 "#,
     ),
 ];
@@ -451,10 +481,10 @@ mod tests {
     }
 
     #[test]
-    fn v3_fresh_open_defaults_rows_to_pending_body_state() {
+    fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("v3-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 3);
+        assert_eq!(user_version(&conn), 4);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -501,8 +531,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 3).unwrap();
-        assert_eq!(user_version(&conn), 3);
+        MIGRATIONS.to_version(&mut conn, 4).unwrap();
+        assert_eq!(user_version(&conn), 4);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
