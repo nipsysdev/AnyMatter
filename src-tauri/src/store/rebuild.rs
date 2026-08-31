@@ -88,7 +88,7 @@ fn stamp_action(stored: Option<&str>, current: u64, has_data: bool) -> StampActi
             StampAction::Seed
         };
     };
-    match stored.parse::<u64>() {
+    match stored.trim().parse::<u64>() {
         Ok(n) if n >= current => StampAction::Keep,
         Ok(_) | Err(_) => StampAction::Wipe,
     }
@@ -96,7 +96,7 @@ fn stamp_action(stored: Option<&str>, current: u64, has_data: bool) -> StampActi
 
 /// A downgrade is the one Keep that must not trigger any rewrite.
 fn is_downgrade(stored: Option<&str>, current: u64) -> bool {
-    stored.is_some_and(|v| v.parse::<u64>().is_ok_and(|n| n > current))
+    stored.is_some_and(|v| v.trim().parse::<u64>().is_ok_and(|n| n > current))
 }
 
 /// Existence probe on mirror rows — cheap at open, and decides whether
@@ -497,7 +497,10 @@ mod tests {
             (Some("garbage"), 1, true, Wipe),
             (Some(""), 2, false, Wipe),
             (Some("1.5"), 1, true, Wipe),
-            (Some(" 1"), 1, false, Wipe),
+            // Whitespace padding trims to a valid stamp; only garbage
+            // wipes.
+            (Some(" 1"), 1, false, Keep),
+            (Some(" 1 "), 1, true, Keep),
         ];
         for (stored, current, has_data, expected) in cases {
             assert_eq!(
