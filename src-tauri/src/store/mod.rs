@@ -12,6 +12,7 @@ pub(crate) mod body_sync;
 // search layer are built against; kept while nothing calls it.
 #[allow(dead_code)]
 pub(crate) mod ledger;
+pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
@@ -45,6 +46,8 @@ pub struct StoreStatus {
     pub last_open_unix_ms: u64,
     pub last_error: Option<String>,
     pub last_sync_error: Option<String>,
+    pub last_derivation_wipe_unix_ms: Option<u64>,
+    pub last_derivation_wipe_scope: Option<String>,
 }
 
 impl Store {
@@ -61,12 +64,21 @@ impl Store {
     }
 
     /// Open (creating if needed) on first call; a no-op afterwards.
+    /// Derivation stamps are reconciled under the same lock — this is
+    /// the single funnel, including self-heal reopens from job
+    /// threads. A wipe here is invisible to the jobs registry; slots
+    /// self-correct on the next tick.
     pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
         let mut g = self.inner.lock().unwrap();
         if g.conn.is_some() {
             return Ok(());
         }
-        match schema::open(&g.db_path) {
+        let opened = schema::open(&g.db_path).and_then(|conn| {
+            rebuild::reconcile_derivation_versions(&conn, now_ms)
+                .map(|_| conn)
+                .map_err(schema::OpenStoreError::from)
+        });
+        match opened {
             Ok(conn) => {
                 g.conn = Some(conn);
                 g.last_open_ms = now_ms;
@@ -129,12 +141,18 @@ fn status_of(g: &StoreInner) -> StoreStatus {
             last_open_unix_ms: g.last_open_ms,
             last_error: g.last_error.clone(),
             last_sync_error: g.last_sync_error.clone(),
+            last_derivation_wipe_unix_ms: None,
+            last_derivation_wipe_scope: None,
         };
     };
     let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
+    let wipe = rebuild::last_derivation_wipe(conn).ok().flatten();
+    let (wipe_unix_ms, wipe_scope) = wipe
+        .map(|w| (Some(w.unix_ms), Some(w.scope)))
+        .unwrap_or((None, None));
     StoreStatus {
         active: true,
         schema_version: version as i32,
@@ -143,6 +161,8 @@ fn status_of(g: &StoreInner) -> StoreStatus {
         last_open_unix_ms: g.last_open_ms,
         last_error: g.last_error.clone(),
         last_sync_error: g.last_sync_error.clone(),
+        last_derivation_wipe_unix_ms: wipe_unix_ms,
+        last_derivation_wipe_scope: wipe_scope,
     }
 }
 
@@ -368,6 +388,35 @@ mod tests {
         assert_eq!(st2.last_open_unix_ms, 2_000);
         assert!(st2.last_error.is_none());
         assert!(db.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn status_reports_derivation_wipe_only_after_one_happened() {
+        let dir = scratch("wipe-status");
+        let db = dir.join("anymatter.db");
+        let fresh = Store::new(db.clone());
+        fresh.ensure_open(1_000).unwrap();
+        let st = fresh.status();
+        assert_eq!(st.last_derivation_wipe_unix_ms, None);
+        assert_eq!(st.last_derivation_wipe_scope, None);
+
+        let writer = schema::open(&db).unwrap();
+        writer.execute(MAILBOX, []).unwrap();
+        writer.execute(MESSAGE, []).unwrap();
+        // A ready body with unknown provenance — the pre-v5 legacy
+        // shape — is re-derivation work surfaced through bookkeeping.
+        writer
+            .execute("UPDATE messages SET body_state = 'ready'", [])
+            .unwrap();
+        drop(writer);
+
+        let wiped = Store::new(db.clone());
+        wiped.ensure_open(5_000).unwrap();
+        let st = wiped.status();
+        assert_eq!(st.last_derivation_wipe_unix_ms, Some(5_000));
+        assert_eq!(st.last_derivation_wipe_scope.as_deref(), Some("bodies"));
+        assert_eq!(st.messages, 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

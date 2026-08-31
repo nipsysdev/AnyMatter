@@ -14,12 +14,21 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::ingest::envelope::percent_encode_path;
 use crate::jobs::JobPhase;
+use crate::store::rebuild::wipe_derived;
 use crate::store::{now_unix_ms, Store};
 
 const BATCH: i64 = 5000;
 const CHUNK: i64 = 2000;
 const KEY_WATERMARK: &str = "messages_max_rowid";
 const KEY_RECONCILE_CURSOR: &str = "reconcile_cursor";
+
+/// Derivation version of the mirror layer; stamp values in `meta`
+/// are decimal integers as text. Bump when the mirror derivation
+/// changes shape or meaning in a way rows written by older builds
+/// can't serve (column semantics, classification inputs) — an older
+/// stamp wipes the mirror at open time, a newer stamp is a downgrade
+/// served as-is.
+pub(crate) const MIRROR_DERIVATION_VERSION: u64 = 1;
 
 pub(crate) type SyncError = rusqlite::Error;
 
@@ -401,8 +410,10 @@ fn hex_val(byte: u8) -> Option<u8> {
 pub(crate) enum SyncTick {
     /// A bounded step committed; the stats describe it.
     Ran(SyncStats),
-    /// The store was closed or its lock unavailable — nothing ran,
-    /// nothing failed.
+    /// The step never ran: the store was closed or its lock
+    /// unavailable, or opening it failed — an open failure is
+    /// recorded in the store's `last_error` and is not itself a
+    /// sync failure.
     Skipped,
     /// The step failed; the error text is in `last_sync_error`.
     Failed,
@@ -479,14 +490,7 @@ pub(crate) fn on_mail_rebuild(store: &Store) {
 }
 
 pub(crate) fn reset_mirror(conn: &Connection) -> Result<(), SyncError> {
-    let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM conversation_members", [])?;
-    tx.execute("DELETE FROM messages", [])?;
-    tx.execute("DELETE FROM conversations", [])?;
-    tx.execute("DELETE FROM contacts", [])?;
-    tx.execute("DELETE FROM mailboxes", [])?;
-    tx.execute("DELETE FROM sync_state", [])?;
-    tx.commit()?;
+    wipe_derived(conn)?;
     let _ = conn.execute("DETACH DATABASE mail", []);
     Ok(())
 }

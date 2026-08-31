@@ -223,6 +223,13 @@ pub fn jobs_status(state: tauri::State<'_, JobsServer>) -> JobsStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ingest::fixture;
+    use crate::store::body_sync::{body_progress, body_state_counts};
+    use crate::store::rebuild;
+    use crate::store::schema;
+    use crate::store::sync::{mirror_progress, sync_tick, sync_with, SyncTick};
+    use crate::store::testutil::scratch;
+    use crate::store::Store;
 
     #[test]
     fn fresh_snapshot_has_all_three_idle_slots_in_order() {
@@ -376,5 +383,99 @@ mod tests {
             .unwrap(),
             r#"{"jobs":[{"id":"mirror_sync","phase":"running","processed":3,"total":4,"updatedAtUnixMs":1756000000000},{"id":"body_backfill","phase":"done","processed":10,"total":10,"updatedAtUnixMs":1756000001234},{"id":"extraction_backfill","phase":"idle","processed":0,"total":0,"updatedAtUnixMs":0}]}"#
         );
+    }
+
+    /// A derivation wipe runs inside `ensure_open` with no jobs
+    /// notification, so slots keep describing wiped data until each
+    /// owning loop's next progress write. This pins the full
+    /// correction path — post-wipe SQL through `mirror_progress` /
+    /// `body_progress` into `apply_slot` — with a small sync bound so
+    /// the mid-backfill counts are visible.
+    #[test]
+    fn stale_slot_counts_self_correct_one_tick_after_wipe() {
+        let dir = scratch("jobs-post-wipe");
+        let db = dir.join("anymatter.db");
+        let store = Store::new(db.clone());
+        let fix = fixture::build();
+        let SyncTick::Ran(stats) = sync_tick(&store, &fix.db) else {
+            panic!("first sync tick must run");
+        };
+
+        let mut slots = initial_slots();
+        let (phase, processed, total) = mirror_progress(&stats);
+        apply_slot(&mut slots, JobId::MirrorSync, phase, processed, total, 100);
+        let counts = body_state_counts(&store).unwrap();
+        let (phase, processed, total) = body_progress(&counts).unwrap();
+        apply_slot(
+            &mut slots,
+            JobId::BodyBackfill,
+            phase,
+            processed,
+            total,
+            100,
+        );
+        assert_eq!(
+            (slots[0].phase, slots[0].processed, slots[0].total),
+            (JobPhase::Done, 4, 4)
+        );
+        assert_eq!(
+            (slots[1].phase, slots[1].processed, slots[1].total),
+            (JobPhase::Running, 0, 4)
+        );
+
+        // The wipe lands the way ensure_open lands it: reconciled on
+        // a connection of its own, invisible to the slots above.
+        let writer = schema::open(&db).unwrap();
+        writer
+            .execute(
+                "UPDATE meta SET v = '0' WHERE k = ?1",
+                [rebuild::META_MIRROR_STAMP],
+            )
+            .unwrap();
+        assert_eq!(
+            rebuild::reconcile_derivation_versions(&writer, 200).unwrap(),
+            rebuild::DerivationReconcile::Wiped
+        );
+        drop(writer);
+
+        // One tick later the SQL-derived counts have replaced the
+        // stale ones: the mirror honestly restarts mid-backfill (2 of
+        // 4 re-mirrored), the body totals shrink to the rows that
+        // exist again.
+        let stats = store
+            .with_conn(|conn| sync_with(conn, &fix.db, 2, 100))
+            .unwrap()
+            .unwrap();
+        let (phase, processed, total) = mirror_progress(&stats);
+        let snap = apply_slot(&mut slots, JobId::MirrorSync, phase, processed, total, 300).unwrap();
+        assert_eq!(
+            (
+                snap.jobs[0].phase,
+                snap.jobs[0].processed,
+                snap.jobs[0].total
+            ),
+            (JobPhase::Running, 2, 4)
+        );
+        let counts = body_state_counts(&store).unwrap();
+        let (phase, processed, total) = body_progress(&counts).unwrap();
+        let snap = apply_slot(
+            &mut slots,
+            JobId::BodyBackfill,
+            phase,
+            processed,
+            total,
+            300,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                snap.jobs[1].phase,
+                snap.jobs[1].processed,
+                snap.jobs[1].total
+            ),
+            (JobPhase::Running, 0, 2)
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
