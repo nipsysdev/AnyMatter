@@ -257,8 +257,8 @@ fn network_llm(
     input: &ExtractionInput,
     retry: Option<&str>,
 ) -> Result<String, LlmCallError> {
-    let (system, fewshot, document, extra) = extraction_messages(input, retry);
-    let messages = request_messages(system, &fewshot, &document, extra.as_deref());
+    let (system, fewshots, document, extra) = extraction_messages(input, retry);
+    let messages = request_messages(system, fewshots, &document, extra.as_deref());
     completion_to_llm_result(crate::mlx::complete::complete_with_messages(
         agent,
         base_url,

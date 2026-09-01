@@ -43,52 +43,130 @@ You extract structured facts from one email message. Reply with a single JSON ob
 Field semantics:
 - language: the ISO 639-1 two-letter code of the language the message body is written in (\"en\", \"fr\", ...). Always answer this field; an empty string is never valid.
 - sender_class: the kind of sender — one of \"person\", \"business\", \"system\", \"newsletter\". Always answer this field; an empty string is never valid.
-- salutation_name: the addressee's name exactly as the body's greeting line states it, quoted verbatim, at most 10 consecutive words; null = the message does not explicitly state it; never invent.
-- signature_name: the sender's own name exactly as the body's sign-off states it, quoted verbatim, at most 10 consecutive words; null = the message does not explicitly state it; never invent.
+- salutation_name: the personal name of the person the greeting addresses (the To: recipient) — given name and/or family name, quoted verbatim from the greeting line, at most 10 consecutive words, WITHOUT courtesy titles (\"Ms Besty\" → \"Besty\"). This includes a company greeting its recipient by their account name (\"Bonjour Xavier Saliniere,\" → \"Xavier Saliniere\"). The greeting word itself is not a name (\"Bonjour,\" alone → null). The value must read as a person's name, never a description or collective phrase (\"les jeunes mariés\", \"Chère cliente\", \"Hello everyone\" → null). When the greeting DOES name a person, extract that name decisively; abstain only when it names no one. null = the greeting names no specific person; never invent.
+- signature_name: the personal name of the human who wrote and signs the message (the From: sender) — given name and/or family name, quoted verbatim from the sign-off, at most 10 consecutive words, WITHOUT courtesy titles or roles (\"Ms. Besty (manager)\" → \"Besty\"). A name that appears only in the greeting line or in an account/identification line is NOT a signature. Teams, brands, companies, agencies, mascots, and sign-off phrases are NOT personal names (\"L'équipe Malt\", \"ChopValue Team\", \"DEPT Agency\", \"Duo the Owl\", \"Bonne route\" → null). When a signature block lists several people, use the one whose name stands nearest the closing phrase. When a human signs with their personal name, extract it decisively; null = no human personal name signs the message; never invent.
 - topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
-- transaction_kind: the transaction the message concerns — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\"; null = the message does not explicitly state it; never invent; prefer null over guessing.
+- transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
 
 Extract only what is explicitly stated in the message; when a field is not explicitly stated, answer null. Never use empty strings.
 
 Output only the raw JSON object. No markdown fences, no backticks, no commentary.";
 
-const FEWSHOT_USER: &str = "\
-From: team@rust-community.example
-Subject: Results of the 2026 community survey
+const FEWSHOT_PERSON_USER: &str = "\
+From: marie@dupont.example
+Subject: Lunch next week?
 
 Hello Marie,
 
+It was great seeing you at the conference. Are you free for lunch next Thursday?
+
+Best regards,
+Ms. Marie Dupont (Community Manager)
+Sent by The Rust Team";
+
+const FEWSHOT_PERSON_ASSISTANT: &str = r#"{"language":"en","sender_class":"person","salutation_name":"Marie","signature_name":"Marie Dupont","topics":["lunch","conference"],"transaction_kind":null}"#;
+
+const FEWSHOT_NEWSLETTER_USER: &str = "\
+From: team@rust-community.example
+Subject: Results of the 2026 community survey
+
+Hello everyone,
+
 Here are the results of our annual community survey. Thank you to the 9 000 developers who responded this year.
 
+Best regards,
 The Rust Team";
 
-const FEWSHOT_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":"Marie","signature_name":null,"topics":["survey","rust community"],"transaction_kind":null}"#;
+const FEWSHOT_NEWSLETTER_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["survey","rust community"],"transaction_kind":null}"#;
+
+/// Two demonstrations on purpose: a personal mail teaching positive
+/// extraction (title stripped, team line ignored) and a newsletter
+/// teaching abstention on both sides. One-sided examples skew the
+/// model toward whatever the single example showed.
+const FEWSHOTS: [FewShotPair; 2] = [
+    FewShotPair {
+        user: FEWSHOT_PERSON_USER,
+        assistant: FEWSHOT_PERSON_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_NEWSLETTER_USER,
+        assistant: FEWSHOT_NEWSLETTER_ASSISTANT,
+    },
+];
 
 /// Appended as an extra user message on the retry call. Fixed text —
 /// never message-derived.
 pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON object matching the schema. Reply again with only the raw JSON object. No markdown fences, no backticks, no commentary.";
 
-/// The message handed to the model: sender address line, subject line,
-/// then the body capped to `EXTRACTION_BODY_CAP` chars (truncation is
-/// char-boundary safe).
+/// The message handed to the model: sender address line, the first
+/// recipient address (the person greeted, when anyone is), subject
+/// line, then the body capped to `EXTRACTION_BODY_CAP` chars
+/// (truncation is char-boundary safe).
 pub(crate) struct ExtractionInput {
     pub(crate) message_id: i64,
     pub(crate) sender: Option<String>,
+    pub(crate) recipients: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) body_text: String,
 }
 
-/// The model's fact sheet. Unknown fields are ignored (the model may
-/// add extras); every field except `language` and `sender_class` is
-/// nullable by contract.
+/// The model's fact sheet. Decoding is deliberately tolerant of small
+/// open-weight quirks: fields may be missing (`serde(default)`),
+/// `topics` may arrive as one bare string instead of an array, and a
+/// literal "null"/"none" string in a nullable slot is an escape
+/// artifact, not a value. `language`/`sender_class` stay required —
+/// empty strings fail validation and drive the retry path.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ExtractionOutput {
+    #[serde(default)]
     pub(crate) language: String,
+    #[serde(default)]
     pub(crate) sender_class: String,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
     pub(crate) salutation_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
     pub(crate) signature_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_topics")]
     pub(crate) topics: Option<Vec<String>>,
+    #[serde(default)]
     pub(crate) transaction_kind: Option<String>,
+}
+
+/// String-or-null with the "null"/"none" escape artifact mapped to
+/// absence.
+fn deserialize_nullable_text<'de, D>(d: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(d)?;
+    Ok(raw
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !matches!(s.to_lowercase().as_str(), "null" | "none" | "n/a")))
+}
+
+/// The model sometimes answers a single bare string where the schema
+/// wants an array of topic labels — accept both shapes.
+fn deserialize_topics<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(match value {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim().to_string();
+            (!trimmed.is_empty()
+                && !matches!(trimmed.to_lowercase().as_str(), "null" | "none" | "n/a"))
+            .then(|| vec![trimmed])
+        }
+        Some(serde_json::Value::Array(items)) => Some(
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect(),
+        ),
+        Some(_) => None,
+    })
 }
 
 /// Fixed-code LLM failure classes; `Display` is a fixed string, never
@@ -142,33 +220,30 @@ pub(crate) struct FewShotPair {
 pub(crate) fn extraction_messages(
     input: &ExtractionInput,
     retry_error: Option<&str>,
-) -> (&'static str, FewShotPair, String, Option<String>) {
+) -> (&'static str, &'static [FewShotPair], String, Option<String>) {
     (
         SYSTEM_PROMPT,
-        FewShotPair {
-            user: FEWSHOT_USER,
-            assistant: FEWSHOT_ASSISTANT,
-        },
+        &FEWSHOTS,
         document(input),
         retry_error.map(str::to_string),
     )
 }
 
-/// Assemble the wire-ordered message list: contract, few-shot pair,
+/// Assemble the wire-ordered message list: contract, few-shot pairs,
 /// then the document LAST (and the retry error, when present, after
 /// it) so the model's next token is the JSON reply.
 pub(crate) fn request_messages<'a>(
     system: &'a str,
-    fewshot: &'a FewShotPair,
+    fewshots: &'a [FewShotPair],
     document: &'a str,
     retry_error: Option<&'a str>,
 ) -> Vec<(&'static str, &'a str)> {
-    let mut messages = vec![
-        ("system", system),
-        ("user", fewshot.user),
-        ("assistant", fewshot.assistant),
-        ("user", document),
-    ];
+    let mut messages = vec![("system", system)];
+    for pair in fewshots {
+        messages.push(("user", pair.user));
+        messages.push(("assistant", pair.assistant));
+    }
+    messages.push(("user", document));
     if let Some(notice) = retry_error {
         messages.push(("user", notice));
     }
@@ -179,6 +254,10 @@ fn document(input: &ExtractionInput) -> String {
     let mut doc = String::new();
     doc.push_str("From: ");
     doc.push_str(input.sender.as_deref().unwrap_or("(unknown)"));
+    if let Some(to) = input.recipients.as_deref() {
+        doc.push_str("\nTo: ");
+        doc.push_str(to);
+    }
     doc.push_str("\nSubject: ");
     doc.push_str(input.subject.as_deref().unwrap_or("(none)"));
     doc.push_str("\n\n");
@@ -237,6 +316,9 @@ fn parse_and_canonicalize(
     if !SENDER_CLASSES.contains(&output.sender_class.as_str()) {
         return None;
     }
+    if output.language.trim().is_empty() {
+        return None;
+    }
     output.language = output.language.trim().to_lowercase();
     output.transaction_kind = output
         .transaction_kind
@@ -255,12 +337,12 @@ fn parse_and_canonicalize(
         .filter(|topics| !topics.is_empty());
     verify_quoted_name(
         &mut output.salutation_name,
-        &input.body_text,
+        &greeting_region(&input.body_text),
         fabrication_attempts,
     );
     verify_quoted_name(
         &mut output.signature_name,
-        &input.body_text,
+        &signoff_region(&input.body_text),
         fabrication_attempts,
     );
     Some((output, rung))
@@ -289,20 +371,55 @@ pub(crate) fn completion_to_llm_result(
 /// name over ten words, or absent from the body, is a fabrication:
 /// nulled and counted. An empty name is plain absence — nulled without
 /// counting.
-fn verify_quoted_name(field: &mut Option<String>, body: &str, fabrication_attempts: &mut u32) {
+/// Enforce the contract's own words: a salutation name is quoted from
+/// the greeting region (first non-empty body lines), a signature name
+/// from the sign-off region (trailing non-quoted lines). A span found
+/// elsewhere in the message — an account line, the other party's
+/// name, a few-shot leak — is fabrication, not evidence.
+fn verify_quoted_name(field: &mut Option<String>, region: &str, fabrication_attempts: &mut u32) {
     if let Some(name) = field.take() {
         let name = name.trim();
         if name.is_empty() {
             return;
         }
         let fabricated = name.split_whitespace().count() > MAX_QUOTED_NAME_WORDS
-            || !normalize_for_span(body).contains(&normalize_for_span(name));
+            || !normalize_for_span(region).contains(&normalize_for_span(name));
         if fabricated {
             *fabrication_attempts += 1;
         } else {
             *field = Some(name.to_string());
         }
     }
+}
+
+/// A line that carries visible text: after dropping zero-width /
+/// combining / invisible glyphs and punctuation, at least one
+/// character remains. Tracking-pixel walls and stray HTML tags are
+/// not content — greetings hide below them.
+fn contentful(line: &str) -> bool {
+    line.chars().any(|c| c.is_alphanumeric())
+}
+
+/// The greeting region: the first few visible-content body lines.
+fn greeting_region(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .filter(|l| contentful(l))
+        .take(6)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The sign-off region: the trailing visible-content, non-quoted
+/// lines (wide enough for a corporate block).
+fn signoff_region(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .filter(|l| contentful(l) && !l.starts_with('>'))
+        .rev()
+        .take(14)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(crate) fn normalize_for_span(text: &str) -> String {
@@ -437,8 +554,16 @@ mod tests {
         ExtractionInput {
             message_id: 1001,
             sender: Some("roch@corp.example".to_string()),
+            recipients: Some("marie@corp.example".to_string()),
             subject: Some("Le dossier".to_string()),
             body_text: body.to_string(),
+        }
+    }
+
+    fn input_no_recipients(body: &str) -> ExtractionInput {
+        ExtractionInput {
+            recipients: None,
+            ..input(body)
         }
     }
 
@@ -771,8 +896,19 @@ mod tests {
     // ---- prompt contract ----
 
     #[test]
-    fn fewshot_demonstrates_at_least_two_nulls() {
-        assert!(FEWSHOT_ASSISTANT.matches("null").count() >= 2);
+    fn fewshots_demonstrate_both_extraction_and_abstention() {
+        let person = &FEWSHOTS[0].assistant;
+        let newsletter = &FEWSHOTS[1].assistant;
+        assert!(
+            person.contains("\"salutation_name\":\"Marie\"")
+                && person.contains("\"signature_name\":\"Marie Dupont\""),
+            "the personal-mail example extracts real names"
+        );
+        assert!(
+            newsletter.contains("\"salutation_name\":null")
+                && newsletter.contains("\"signature_name\":null"),
+            "the newsletter example demonstrates abstention"
+        );
         assert!(SYSTEM_PROMPT.contains("never invent"));
         assert!(SYSTEM_PROMPT.trim_end().ends_with(
             "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
@@ -790,24 +926,29 @@ mod tests {
     #[test]
     fn retry_variant_appends_fixed_error_and_document_stays_last_before_it() {
         let inp = input("Bonjour Marie,\n\nCorps du message.");
-        let (system, fewshot, doc, extra) = extraction_messages(&inp, None);
+        let (system, fewshots, doc, extra) = extraction_messages(&inp, None);
         assert!(extra.is_none());
-        let first = request_messages(system, &fewshot, &doc, None);
+        let first = request_messages(system, fewshots, &doc, None);
         assert_eq!(
             first.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
-            vec!["system", "user", "assistant", "user"]
+            vec!["system", "user", "assistant", "user", "assistant", "user"]
         );
-        assert_eq!(first[3].1, doc.as_str(), "document is the last message");
+        assert_eq!(first[5].1, doc.as_str(), "document is the last message");
 
-        let (system, fewshot, doc, extra) = extraction_messages(&inp, Some(RETRY_NOTICE));
-        let retry = request_messages(system, &fewshot, &doc, extra.as_deref());
-        assert_eq!(retry.len(), 5);
-        assert_eq!(retry[4].0, "user");
-        assert_eq!(retry[4].1, RETRY_NOTICE);
-        assert!(doc.starts_with("From: roch@corp.example\nSubject: Le dossier\n\nBonjour Marie"));
+        let (system, fewshots, doc, extra) = extraction_messages(&inp, Some(RETRY_NOTICE));
+        let retry = request_messages(system, fewshots, &doc, extra.as_deref());
+        assert_eq!(retry.len(), 7);
+        assert_eq!(retry[6].0, "user");
+        assert_eq!(retry[6].1, RETRY_NOTICE);
+        assert!(doc.starts_with(
+            "From: roch@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
+        ));
         assert_eq!(system, SYSTEM_PROMPT);
-        assert_eq!(fewshot.user, FEWSHOT_USER);
-        assert_eq!(fewshot.assistant, FEWSHOT_ASSISTANT);
+        assert_eq!(fewshots.len(), FEWSHOTS.len());
+        for (got, want) in fewshots.iter().zip(FEWSHOTS.iter()) {
+            assert_eq!(got.user, want.user);
+            assert_eq!(got.assistant, want.assistant);
+        }
     }
 
     #[test]

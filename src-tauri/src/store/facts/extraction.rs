@@ -74,8 +74,15 @@ struct ClaimedMessage {
     mail_rowid: i64,
     message_id: i64,
     sender: Option<String>,
+    recipient: Option<String>,
     subject: Option<String>,
     body_text: String,
+}
+
+/// The first To-address (the recipients column is space-joined): the
+/// person a greeting would name, when anyone is.
+fn first_recipient(recipients: Option<&str>) -> Option<String> {
+    recipients?.split_whitespace().next().map(str::to_string)
 }
 
 /// One extraction step. The LLM is injected and receives the message
@@ -113,6 +120,7 @@ pub(crate) fn extraction_tick(
     let input = ExtractionInput {
         message_id,
         sender: claimed.sender.clone(),
+        recipients: claimed.recipient.clone(),
         subject: claimed.subject,
         body_text: claimed.body_text,
     };
@@ -231,7 +239,7 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
         cursor = next_after_max(&tx)?;
     }
     let sql = format!(
-        "SELECT m.mail_rowid, m.message_id, m.sender, m.subject, m.body_text
+        "SELECT m.mail_rowid, m.message_id, m.sender, m.recipients, m.subject, m.body_text
            FROM messages m
           WHERE m.body_state = 'ready' AND {} AND m.mail_rowid < ?1
           ORDER BY m.mail_rowid DESC
@@ -245,8 +253,9 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
                 mail_rowid: row.get(0)?,
                 message_id: row.get(1)?,
                 sender: row.get(2)?,
-                subject: row.get(3)?,
-                body_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                recipient: first_recipient(row.get::<_, Option<String>>(3)?.as_deref()),
+                subject: row.get(4)?,
+                body_text: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             })
         })?;
         rows.next().transpose()?
