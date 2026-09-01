@@ -270,6 +270,7 @@ fn select_candidates(
 /// read-only from the live store.
 struct FetchedMessage {
     sender: Option<String>,
+    recipient: Option<String>,
     subject: Option<String>,
     body_text: String,
 }
@@ -278,7 +279,7 @@ struct FetchedMessage {
 /// rows return None (counted, not graded).
 fn fetch_message(conn: &Connection, message_id: i64) -> rusqlite::Result<Option<FetchedMessage>> {
     conn.query_row(
-        "SELECT m.sender, m.subject, m.body_text
+        "SELECT m.sender, m.recipients, m.subject, m.body_text
            FROM messages m
           WHERE m.message_id = ?1 AND m.body_state = 'ready' AND m.deleted = 0
           ORDER BY m.mail_rowid DESC
@@ -287,8 +288,11 @@ fn fetch_message(conn: &Connection, message_id: i64) -> rusqlite::Result<Option<
         |r| {
             Ok(FetchedMessage {
                 sender: r.get(0)?,
-                subject: r.get(1)?,
-                body_text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                recipient: r
+                    .get::<_, Option<String>>(1)?
+                    .and_then(|rcpt| rcpt.split_whitespace().next().map(str::to_string)),
+                subject: r.get(2)?,
+                body_text: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
             })
         },
     )
@@ -484,6 +488,14 @@ fn grade_transaction_kind(
         return Verdict::DontCare;
     };
     tally.transaction_kind.total += 1;
+    // "none" and null both assert no transaction — same answer.
+    let got = got
+        .map(str::trim)
+        .filter(|g| !g.eq_ignore_ascii_case("none"));
+    let want = want
+        .as_deref()
+        .map(str::trim)
+        .filter(|w| !w.eq_ignore_ascii_case("none"));
     match (got, want) {
         (None, None) => {
             tally.transaction_kind.correct += 1;
@@ -727,6 +739,103 @@ fn health_model(base: &str) -> Option<String> {
     v["model"].as_str().map(String::from)
 }
 
+// ---- managed sidecar ----
+
+/// SwiftLM dies on a prefix-cache reuse bug (upstream MLX
+/// broadcast_shapes fatal in chunked prefill) after certain
+/// shorter-then-longer prompt sequences — a varying-length workload
+/// like this run trips it repeatedly. When GOLDEN_SIDECAR_CMD is set
+/// the harness owns the server: it spawns it, and on a transport
+/// failure respawns on a fresh port and retries the same message, so
+/// crashes cost time instead of measurements.
+struct ManagedSidecar {
+    command: Vec<String>,
+    port: u16,
+    child: Option<std::process::Child>,
+    restarts: u32,
+}
+
+impl ManagedSidecar {
+    const START_PORT: u16 = 60310;
+    const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
+
+    /// `GOLDEN_SIDECAR_CMD` is a shell-less command line (whitespace
+    /// split); the harness appends `--port <n>` itself and cycles the
+    /// port on every respawn.
+    fn from_env() -> Option<Self> {
+        let cmd = std::env::var("GOLDEN_SIDECAR_CMD").ok()?;
+        let command = cmd
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        if command.is_empty() {
+            return None;
+        }
+        Some(Self {
+            command,
+            port: Self::START_PORT,
+            child: None,
+            restarts: 0,
+        })
+    }
+
+    fn spawn(&mut self) -> Option<(String, String)> {
+        self.kill_child();
+        self.port += 1;
+        let mut cmd = std::process::Command::new(&self.command[0]);
+        cmd.args(&self.command[1..])
+            .arg("--port")
+            .arg(self.port.to_string())
+            .current_dir(sidecar_dir())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        self.child = cmd.spawn().ok();
+        self.child.as_ref()?;
+        let base = format!("http://127.0.0.1:{}", self.port);
+        let deadline = std::time::Instant::now() + Self::HEALTH_TIMEOUT;
+        loop {
+            if let Some(model) = health_model(&base) {
+                return Some((base, model));
+            }
+            if std::time::Instant::now() >= deadline {
+                self.kill_child();
+                return None;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+
+    fn start(&mut self) -> Option<(String, String)> {
+        self.spawn()
+    }
+
+    /// Respawn after a crash (counted) and return the fresh endpoints.
+    fn restart(&mut self) -> Option<(String, String)> {
+        self.restarts += 1;
+        self.spawn()
+    }
+
+    fn kill_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for ManagedSidecar {
+    fn drop(&mut self) {
+        self.kill_child();
+    }
+}
+
+/// The bundled sidecar binary's directory — `mlx.metallib` must sit
+/// next to it and is located via the process working directory.
+fn sidecar_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources")
+}
+
 // ---- entry tests (dev-machine only) ----
 
 /// Dev-machine dump: read the live store read-only, pick up to 60
@@ -770,17 +879,30 @@ fn golden_dump_candidates() {
 #[ignore = "dev-machine: live model + hand labels required"]
 fn golden_run() {
     let env = GoldenEnv::resolve();
-    let Some(base) = std::env::var_os("ANYMATTER_MLX_BASE_URL")
-        .filter(|v| !v.is_empty())
-        .map(|v| v.to_string_lossy().into_owned())
-    else {
-        panic!("ANYMATTER_MLX_BASE_URL is required (base URL of a running SwiftLM)");
+    // With GOLDEN_SIDECAR_CMD set the harness owns the server and
+    // heals around the sidecar's prefix-cache crash bug; otherwise it
+    // requires a pre-running healthy server at ANYMATTER_MLX_BASE_URL.
+    let mut managed = ManagedSidecar::from_env();
+    let (base, model) = match managed.as_mut().and_then(|m| m.start()) {
+        Some(endpoints) => endpoints,
+        None => {
+            let base = std::env::var_os("ANYMATTER_MLX_BASE_URL")
+                .filter(|v| !v.is_empty())
+                .map(|v| v.to_string_lossy().into_owned())
+                .unwrap_or_else(|| {
+                    panic!("GOLDEN_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required")
+                });
+            let Some(model) = health_model(&base) else {
+                panic!(
+                    "SwiftLM at ANYMATTER_MLX_BASE_URL is not healthy (status ok + model required)"
+                );
+            };
+            (base, model)
+        }
     };
+    let endpoints = std::cell::RefCell::new((base, model));
     let labels = load_labels(&env.labels);
     assert!(!labels.is_empty(), "golden labels file has no entries");
-    let Some(model) = health_model(&base) else {
-        panic!("SwiftLM at ANYMATTER_MLX_BASE_URL is not healthy (status ok + model required)");
-    };
 
     let conn = open_store_read_only(&env.store).expect("open live store read-only (GOLDEN_STORE)");
     let agent = ureq::AgentBuilder::new()
@@ -808,23 +930,48 @@ fn golden_run() {
         let input = ExtractionInput {
             message_id: label.message_id,
             sender: fetched.sender,
+            recipients: fetched.recipient,
             subject: fetched.subject,
             body_text: fetched.body_text,
         };
-        let mut llm = |retry: Option<&str>| -> Result<String, LlmCallError> {
-            let (system, fewshot, document, extra) = extraction_messages(&input, retry);
-            let messages = request_messages(system, &fewshot, &document, extra.as_deref());
-            completion_to_llm_result(crate::mlx::complete::complete_with_messages(
-                &agent,
-                &base,
-                &model,
-                &messages,
-                EXTRACTION_MAX_TOKENS,
-                EXTRACTION_TEMPERATURE,
-                false,
-            ))
-        };
-        match extract_with_retry(&input, &mut llm) {
+        // A transport failure with a managed sidecar usually means the
+        // server crashed on this request's prefix-cache transition:
+        // respawn and retry the same message (bounded). Retries that
+        // succeed leave no trace in the tally — only the final outcome
+        // of each message is graded.
+        const CRASH_RETRIES: u8 = 4;
+        let mut result = None;
+        for attempt in 0..=CRASH_RETRIES {
+            let mut llm = |retry: Option<&str>| -> Result<String, LlmCallError> {
+                let (base, model) = endpoints.borrow().clone();
+                let (system, fewshots, document, extra) = extraction_messages(&input, retry);
+                let messages = request_messages(system, fewshots, &document, extra.as_deref());
+                completion_to_llm_result(crate::mlx::complete::complete_with_messages(
+                    &agent,
+                    &base,
+                    &model,
+                    &messages,
+                    EXTRACTION_MAX_TOKENS,
+                    EXTRACTION_TEMPERATURE,
+                    false,
+                ))
+            };
+            let outcome = extract_with_retry(&input, &mut llm);
+            let retryable = matches!(outcome, ExtractionResult::Fatal(LlmCallError::Retryable));
+            result = Some(outcome);
+            if !retryable || attempt == CRASH_RETRIES {
+                break;
+            }
+            let healed = managed
+                .as_mut()
+                .and_then(|m| m.restart())
+                .map(|(b, mdl)| *endpoints.borrow_mut() = (b, mdl))
+                .is_some();
+            if !healed {
+                break;
+            }
+        }
+        match result.expect("one attempt always runs") {
             ExtractionResult::Extracted(product) => {
                 tally.n_parsed += 1;
                 match product.rung {
@@ -882,6 +1029,7 @@ fn golden_run() {
         &report_path,
         serde_json::to_vec_pretty(&json!({
             "aggregate": aggregate_json(&tally),
+            "sidecar_restarts": managed.as_ref().map(|m| m.restarts).unwrap_or(0),
             "messages": per_message,
         }))
         .unwrap(),
