@@ -45,7 +45,11 @@ use access::AccessProbe;
 const INGEST_EVENT: &str = "ingest://status";
 const MAIL_ABSENT_DETAIL: &str = "apple mail Envelope Index not found";
 const BODY_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
-const EXTRACTION_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
+// Generation dominates each extraction cycle, so the sleep's only job
+// is a short breather between requests — long enough that an arriving
+// ask rarely queues behind a fresh one, short enough to matter little
+// to throughput. Back-to-back (no sleep) would buy under 10% more.
+const EXTRACTION_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
 
 /// Ingest phase — serialized snake_case on the wire, matching the
