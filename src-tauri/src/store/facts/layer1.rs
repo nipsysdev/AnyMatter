@@ -400,12 +400,13 @@ fn contentful(line: &str) -> bool {
     line.chars().any(|c| c.is_alphanumeric())
 }
 
-/// The greeting region: the first few visible-content body lines.
+/// The greeting region: the first few visible-content body lines
+/// (marketing wrappers can stack several before the real greeting).
 fn greeting_region(body: &str) -> String {
     body.lines()
         .map(str::trim)
         .filter(|l| contentful(l))
-        .take(6)
+        .take(8)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -422,14 +423,29 @@ fn signoff_region(body: &str) -> String {
         .join("\n")
 }
 
+/// NFC + casefold + typographic-apostrophe + accent-fold + whitespace
+/// collapse. Names are the same name with or without diacritics
+/// ("Mecrin" ≡ "Mécrin"), so matching — both span verification and
+/// grading — folds accents away.
 pub(crate) fn normalize_for_span(text: &str) -> String {
-    text.nfc()
+    let nfc = text.nfc().collect::<String>();
+    let folded: String = nfc
+        .nfd()
+        .filter(|c| !is_diacritic(*c))
         .collect::<String>()
-        .replace('’', "'")
+        .replace('’', "'");
+    folded
         .to_lowercase()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn is_diacritic(c: char) -> bool {
+    // combining diacritical marks + spacing modifiers that decompose
+    // off letters; the NFC-then-NFD roundtrip leaves base letters
+    // intact, so dropping combining marks is enough.
+    matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
 }
 
 fn candidate_fact(
