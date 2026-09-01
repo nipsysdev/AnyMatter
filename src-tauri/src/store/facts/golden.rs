@@ -15,8 +15,9 @@
 //! - `ANYMATTER_MLX_BASE_URL`  base URL of a running SwiftLM server
 //!   (REQUIRED for `golden_run`; the dump needs no model).
 //! - `GOLDEN_LABELS`       labels JSON path. Default:
-//!   `<repo-root>/golden/labels.json` (see `golden/labels.example.json`
-//!   for the schema).
+//!   `~/.anymatter-golden/labels.json` (machine-local by design — the
+//!   labels carry real names and only resolve against this machine's
+//!   store; `golden/labels.example.json` in the repo shows the schema)
 //! - `GOLDEN_OUT_DIR`      where local-only artifacts go. Default:
 //!   `$HOME/.anymatter-golden` (created if missing).
 //!
@@ -85,15 +86,11 @@ struct GoldenEnv {
 
 impl GoldenEnv {
     fn resolve() -> Self {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .to_path_buf();
         Self {
             store: env_path("GOLDEN_STORE", default_store_path()),
             labels: env_path(
                 "GOLDEN_LABELS",
-                repo_root.join("golden").join("labels.json"),
+                home().join(".anymatter-golden").join("labels.json"),
             ),
             out_dir: env_path("GOLDEN_OUT_DIR", home().join(".anymatter-golden")),
         }
@@ -315,7 +312,7 @@ const CANDIDATES_HEADER: &str = "\
 AnyMatter golden-set candidates (LOCAL FILE — never commit this file or its contents)
 ====================================================================================
 
-For each message below, add one entry to golden/labels.json:
+For each message below, add one entry to ~/.anymatter-golden/labels.json:
 
   { \"message_id\": <id>, \"expect\": { ...only the fields you are SURE of... } }
 
