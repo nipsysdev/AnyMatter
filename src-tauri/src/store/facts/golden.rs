@@ -806,10 +806,6 @@ impl ManagedSidecar {
         }
     }
 
-    fn start(&mut self) -> Option<(String, String)> {
-        self.spawn()
-    }
-
     /// Respawn after a crash (counted) and return the fresh endpoints.
     fn restart(&mut self) -> Option<(String, String)> {
         self.restarts += 1;
@@ -883,7 +879,7 @@ fn golden_run() {
     // heals around the sidecar's prefix-cache crash bug; otherwise it
     // requires a pre-running healthy server at ANYMATTER_MLX_BASE_URL.
     let mut managed = ManagedSidecar::from_env();
-    let (base, model) = match managed.as_mut().and_then(|m| m.start()) {
+    let (base, model) = match managed.as_mut().and_then(|m| m.spawn()) {
         Some(endpoints) => endpoints,
         None => {
             let base = std::env::var_os("ANYMATTER_MLX_BASE_URL")

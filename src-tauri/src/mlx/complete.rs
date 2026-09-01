@@ -93,42 +93,11 @@ pub(crate) struct CompletionOutcome {
     pub(crate) finish_reason: Option<String>,
 }
 
-/// System+user chat completion carrying the SwiftLM-specific decoding
-/// options (`enable_thinking`, `temperature`). `agent` is injected so a
-/// worker reuses one connection pool across many messages; the agent's
-/// own timeouts apply. Errors are FIXED STRINGS — never the prompt or
-/// response text (PII rule: nothing logged, nothing echoed).
-#[allow(dead_code)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn complete_with_options(
-    agent: &ureq::Agent,
-    base_url: &str,
-    model: &str,
-    system: &str,
-    user: &str,
-    max_tokens: u32,
-    temperature: f32,
-    enable_thinking: bool,
-) -> Result<CompletionOutcome, String> {
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": user },
-        ],
-        "max_tokens": max_tokens,
-        "temperature": temperature,
-        "enable_thinking": enable_thinking,
-        "stream": false,
-    });
-    let parsed = send_completion(agent, base_url, body)?;
-    extract_outcome(&parsed).ok_or_else(|| "completion parse failed".to_string())
-}
-
 /// Message-list completion carrying the SwiftLM-specific decoding
 /// options — the shape callers with a structured turn sequence need
 /// (few-shot pairs, document last). Same agent/timeout/error contract
-/// as [`complete_with_options`].
+/// as [`complete`]: injected agent, FIXED-STRING errors (PII rule:
+/// nothing logged, nothing echoed).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn complete_with_messages(
     agent: &ureq::Agent,
@@ -385,7 +354,7 @@ mod tests {
         );
     }
 
-    // ---- complete_with_options (TCP-level) ----
+    // ---- complete_with_messages (TCP-level) ----
 
     fn test_agent() -> ureq::Agent {
         ureq::AgentBuilder::new()
@@ -394,50 +363,16 @@ mod tests {
     }
 
     #[test]
-    fn complete_with_options_sends_decoding_options_and_system_first() {
-        let (port, rx) = spawn_capturing_responder(
-            "HTTP/1.1 200 OK",
-            r#"{"choices":[{"message":{"role":"assistant","content":"{\"language\":\"en\"}"},"finish_reason":"stop"}]}"#,
-        );
-        let outcome = complete_with_options(
-            &test_agent(),
-            &format!("http://127.0.0.1:{port}"),
-            "test-model",
-            "SYS CONTRACT",
-            "USER DOC",
-            128,
-            0.0,
-            false,
-        )
-        .unwrap();
-        assert_eq!(outcome.content, "{\"language\":\"en\"}");
-        assert_eq!(outcome.finish_reason.as_deref(), Some("stop"));
-
-        let sent: serde_json::Value =
-            serde_json::from_str(&rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
-        assert_eq!(sent["enable_thinking"], serde_json::json!(false));
-        assert_eq!(sent["temperature"].as_f64(), Some(0.0));
-        assert_eq!(sent["stream"], serde_json::json!(false));
-        assert_eq!(sent["model"], "test-model");
-        assert_eq!(sent["max_tokens"], 128);
-        assert_eq!(sent["messages"][0]["role"], "system");
-        assert_eq!(sent["messages"][0]["content"], "SYS CONTRACT");
-        assert_eq!(sent["messages"][1]["role"], "user");
-        assert_eq!(sent["messages"][1]["content"], "USER DOC");
-    }
-
-    #[test]
-    fn complete_with_options_relays_length_finish_reason() {
+    fn complete_with_messages_relays_length_finish_reason() {
         let (port, _rx) = spawn_capturing_responder(
             "HTTP/1.1 200 OK",
             r#"{"choices":[{"message":{"content":"truncated"},"finish_reason":"length"}]}"#,
         );
-        let outcome = complete_with_options(
+        let outcome = complete_with_messages(
             &test_agent(),
             &format!("http://127.0.0.1:{port}"),
             "m",
-            "s",
-            "u",
+            &[("system", "s"), ("user", "u")],
             8,
             0.0,
             false,
@@ -488,18 +423,17 @@ mod tests {
     }
 
     #[test]
-    fn complete_with_options_missing_content_is_fixed_error() {
+    fn complete_with_messages_missing_content_is_fixed_error() {
         let (port, _rx) = spawn_capturing_responder(
             "HTTP/1.1 200 OK",
             r#"{"choices":[{"finish_reason":"stop"}]}"#,
         );
         assert_eq!(
-            complete_with_options(
+            complete_with_messages(
                 &test_agent(),
                 &format!("http://127.0.0.1:{port}"),
                 "m",
-                "s",
-                "u",
+                &[("system", "s"), ("user", "u")],
                 8,
                 0.0,
                 false

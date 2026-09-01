@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use super::{set_phase, MlxPhase};
 
-const DEFAULT_MODEL: &str = "mlx-community/gemma-4-E4B-it-qat-4bit";
+const DEFAULT_MODEL: &str = "mlx-community/Qwen3.5-4B-4bit";
 // Bundled SwiftLM sidecar artifact (staged by scripts/build-swift.sh). The
 // `mlx.metallib` ships in the same resource dir and is located by the binary
 // via CWD — see `spawn_server`.

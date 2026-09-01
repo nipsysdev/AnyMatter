@@ -5,8 +5,8 @@
 //! the body never states is a fabrication and is dropped), and mapped
 //! to `Fact` rows for `record_model_facts`. The LLM is injected as a
 //! closure, so unit tests run fakes and no network touches this
-//! module; the worker (a later slice) wires `complete_with_options`
-//! in and owns finish-reason discipline.
+//! module; the worker wires `complete_with_messages` in and owns
+//! finish-reason discipline.
 //!
 //! PRIVACY: prompts and raw outputs are message-derived — they reach
 //! only the local model and the store; errors and telemetry are fixed
@@ -573,13 +573,6 @@ mod tests {
             recipients: Some("marie@corp.example".to_string()),
             subject: Some("Le dossier".to_string()),
             body_text: body.to_string(),
-        }
-    }
-
-    fn input_no_recipients(body: &str) -> ExtractionInput {
-        ExtractionInput {
-            recipients: None,
-            ..input(body)
         }
     }
 

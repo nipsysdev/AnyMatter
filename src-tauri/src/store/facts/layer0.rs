@@ -70,18 +70,12 @@ struct NameCandidate {
 
 struct MirrorRow {
     message_id: i64,
-    #[allow(dead_code)]
-    mail_rowid: i64,
     sender: Option<String>,
     sender_name: Option<String>,
     recipients: Option<String>,
     to_names: Option<String>,
     body_text: Option<String>,
     mailbox_kind: String,
-    #[allow(dead_code)]
-    conversation_id: Option<i64>,
-    #[allow(dead_code)]
-    date_sent: Option<i64>,
 }
 
 fn nfc(s: &str) -> String {
@@ -426,25 +420,21 @@ fn own_identity_facts(rows: &[MirrorRow], own: &[String], kit: &dyn LanguageKit)
 
 fn fetch_rows(conn: &Connection) -> rusqlite::Result<Vec<MirrorRow>> {
     let mut stmt = conn.prepare(
-        "SELECT m.message_id, m.mail_rowid, m.sender, m.sender_name, m.recipients,
-                m.to_names,
+        "SELECT m.message_id, m.sender, m.sender_name, m.recipients, m.to_names,
                 CASE WHEN m.body_state = 'ready' THEN m.body_text END,
-                b.kind, m.conversation_id, m.date_sent
+                b.kind
            FROM messages m JOIN mailboxes b ON b.mail_rowid = m.mailbox_id
           ORDER BY m.date_sent",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(MirrorRow {
             message_id: row.get(0)?,
-            mail_rowid: row.get(1)?,
-            sender: row.get(2)?,
-            sender_name: row.get(3)?,
-            recipients: row.get(4)?,
-            to_names: row.get(5)?,
-            body_text: row.get(6)?,
-            mailbox_kind: row.get(7)?,
-            conversation_id: row.get(8)?,
-            date_sent: row.get(9)?,
+            sender: row.get(1)?,
+            sender_name: row.get(2)?,
+            recipients: row.get(3)?,
+            to_names: row.get(4)?,
+            body_text: row.get(5)?,
+            mailbox_kind: row.get(6)?,
         })
     })?;
     rows.collect()
@@ -602,15 +592,12 @@ mod tests {
     fn miner_row(body: Option<&str>, sender: Option<&str>) -> MirrorRow {
         MirrorRow {
             message_id: 1,
-            mail_rowid: 1,
             sender: sender.map(str::to_string),
             sender_name: None,
             recipients: None,
             to_names: None,
             body_text: body.map(str::to_string),
             mailbox_kind: "inbox".to_string(),
-            conversation_id: None,
-            date_sent: None,
         }
     }
 
@@ -651,15 +638,12 @@ mod tests {
     fn sent_row(body: &str, recipients: &str, to_names: &str) -> MirrorRow {
         MirrorRow {
             message_id: 1,
-            mail_rowid: 1,
             sender: Some("me@corp.example".to_string()),
             sender_name: None,
             recipients: Some(recipients.to_string()),
             to_names: Some(to_names.to_string()),
             body_text: Some(body.to_string()),
             mailbox_kind: "sent".to_string(),
-            conversation_id: None,
-            date_sent: None,
         }
     }
 
