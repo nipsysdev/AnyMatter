@@ -7,14 +7,11 @@
 //! never message-derived text.
 
 pub(crate) mod body_sync;
-
-// The facts read/write API is the contract the extraction pipeline and
-// knowledge views are built against; kept while nothing calls it.
-#[allow(dead_code)]
 pub(crate) mod facts;
 
-// The ledger read/write API is the contract the sync engine and FTS
-// search layer are built against; kept while nothing calls it.
+// The ledger's tables ship in the schema and its precedence guard is
+// test-pinned, but no production writer exists yet — triage (#13) is
+// the first consumer.
 #[allow(dead_code)]
 pub(crate) mod ledger;
 pub(crate) mod rebuild;

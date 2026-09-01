@@ -230,35 +230,6 @@ pub(crate) fn body_progress(counts: &BodyStateCounts) -> Option<(JobPhase, u64, 
     }
 }
 
-/// Single-row lazy extraction, reserved for the classification stage.
-#[allow(dead_code)]
-pub(crate) fn ensure_body(store: &Store, mail_root: &Path, mail_rowid: i64) -> Option<String> {
-    if store.ensure_open(now_unix_ms()).is_err() {
-        return None;
-    }
-    let fetch = store
-        .with_conn(|conn| fetch_single(conn, mail_rowid))
-        .and_then(|r| r.ok())?;
-    match fetch {
-        SingleFetch::Ready(text) => text,
-        SingleFetch::Terminal | SingleFetch::Missing => None,
-        SingleFetch::Pending(row) => {
-            let outcome = process_row(&row, mail_root);
-            let text = match &outcome {
-                BodyOutcome::Ready { text, .. } => Some(text.clone()),
-                _ => None,
-            };
-            // Guarded like the batch writes; never touches the batch
-            // cursor — moving it for a single row would skip the rows
-            // in between.
-            let _ = store
-                .with_conn(|conn| write_single(conn, row.mail_rowid, &outcome))
-                .transpose();
-            text
-        }
-    }
-}
-
 /// The one predicate for rows this build may (re)derive, whitelisted
 /// by state: only 'pending' and 'ready' ever claim. Pending rows
 /// always claim — a pending row holds no derived content to clobber,
@@ -1001,28 +972,6 @@ mod tests {
         );
         assert_eq!((c.processed(), c.total()), (0, 0));
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn ensure_body_returns_cleaned_text_for_single_row() {
-        let h = harness("body-lazy");
-        write_emlx(&h, 1, 2, "Visible line.\n\nOn Sun wrote:\n> quoted tail");
-        assert_eq!(
-            ensure_body(&h.store, &h.mail_root, 2).as_deref(),
-            Some("Visible line.")
-        );
-        assert_eq!(body_state(&h, 2), "ready");
-
-        // Already-ready rows serve the stored copy.
-        assert_eq!(
-            ensure_body(&h.store, &h.mail_root, 2).as_deref(),
-            Some("Visible line.")
-        );
-        // Missing row and the fixture's soft-deleted row yield None.
-        assert_eq!(ensure_body(&h.store, &h.mail_root, 999), None);
-        assert_eq!(ensure_body(&h.store, &h.mail_root, 4), None);
-        assert_eq!(body_state(&h, 4), "skipped_deleted");
-        cleanup(h);
     }
 
     /// A full wipe between claim and write_outcomes strands a stale
