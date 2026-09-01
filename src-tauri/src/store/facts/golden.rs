@@ -172,8 +172,8 @@ struct Label {
     expect: Expect,
 }
 
-fn parse_labels(text: &str) -> Result<Vec<Label>, String> {
-    serde_json::from_str(text).map_err(|e| e.to_string())
+fn parse_labels(text: &str) -> Result<Vec<Label>, serde_json::Error> {
+    serde_json::from_str(text)
 }
 
 fn load_labels(path: &Path) -> Vec<Label> {
@@ -183,14 +183,24 @@ fn load_labels(path: &Path) -> Vec<Label> {
             e.kind()
         )
     });
-    parse_labels(&text).unwrap_or_else(|e| panic!("golden labels file invalid: {e}"))
+    parse_labels(&text).unwrap_or_else(|e| {
+        panic!(
+            "golden labels file invalid at line {} column {}",
+            e.line(),
+            e.column()
+        )
+    })
 }
 
 fn load_labels_or_empty(path: &Path) -> Vec<Label> {
     match std::fs::read_to_string(path) {
-        Ok(text) => {
-            parse_labels(&text).unwrap_or_else(|e| panic!("golden labels file invalid: {e}"))
-        }
+        Ok(text) => parse_labels(&text).unwrap_or_else(|e| {
+            panic!(
+                "golden labels file invalid at line {} column {}",
+                e.line(),
+                e.column()
+            )
+        }),
         Err(_) => Vec::new(),
     }
 }

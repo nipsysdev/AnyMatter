@@ -412,15 +412,15 @@ fn greeting_region(body: &str) -> String {
 }
 
 /// The sign-off region: the trailing visible-content, non-quoted
-/// lines (wide enough for a corporate block).
+/// lines, in original order (wide enough for a corporate block).
 fn signoff_region(body: &str) -> String {
-    body.lines()
+    let lines: Vec<&str> = body
+        .lines()
         .map(str::trim)
         .filter(|l| contentful(l) && !l.starts_with('>'))
-        .rev()
-        .take(14)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    let start = lines.len().saturating_sub(14);
+    lines[start..].join("\n")
 }
 
 /// NFC + casefold + typographic-apostrophe + accent-fold + whitespace
@@ -544,12 +544,13 @@ pub(crate) struct ExtractionTelemetry {
     pub(crate) fabrication_attempts: u64,
     pub(crate) terminal_parse: u64,
     pub(crate) terminal_length: u64,
+    pub(crate) transport_terminal: u64,
 }
 
 impl ExtractionTelemetry {
     pub(crate) fn line(&self) -> String {
         format!(
-            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{}",
+            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{} transport_terminal={}",
             self.extracted,
             self.parse_strict,
             self.parse_lenient,
@@ -557,7 +558,8 @@ impl ExtractionTelemetry {
             self.retries,
             self.fabrication_attempts,
             self.terminal_parse,
-            self.terminal_length
+            self.terminal_length,
+            self.transport_terminal
         )
     }
 }
@@ -773,6 +775,24 @@ mod tests {
         assert_eq!(product.fabrication_attempts, 1);
     }
 
+    /// A name the signer split across two signature lines reads
+    /// forward in the sign-off region, so a verbatim "Marie Dupont"
+    /// quote span-verifies instead of failing as a fabrication.
+    #[test]
+    fn signature_split_across_two_lines_verifies_in_order() {
+        let body = "Bonjour,\n\nVoici le dossier.\n\nCordialement,\nMarie\nDupont";
+        let raw = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Marie Dupont","topics":null,"transaction_kind":null}"#;
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(
+            product.output.signature_name.as_deref(),
+            Some("Marie Dupont")
+        );
+        assert_eq!(product.fabrication_attempts, 0);
+    }
+
     #[test]
     fn over_ten_word_name_is_nulled() {
         let name = "one two three four five six seven eight nine ten eleven";
@@ -982,11 +1002,12 @@ mod tests {
             fabrication_attempts: 2,
             terminal_parse: 1,
             terminal_length: 1,
+            transport_terminal: 2,
         };
         let line = t.line();
         assert_eq!(
             line,
-            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1"
+            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1 transport_terminal=2"
         );
     }
 }

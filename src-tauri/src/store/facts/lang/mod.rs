@@ -302,6 +302,68 @@ mod tests {
         assert_eq!(FrEnKit.id(), MultiKit::fr_en().id());
     }
 
+    /// The runtime-assembled composite and the fixed two-kit stack
+    /// are the same judgment set: on a corpus spanning greetings,
+    /// sign-offs, honorifics, name shapes, and display-name cleaning,
+    /// every method must answer identically.
+    #[test]
+    fn multi_kit_fr_en_and_frenkit_agree_on_every_judgment() {
+        let multi = MultiKit::fr_en();
+        let fixed = FrEnKit;
+        let addr = "contact@corp.example";
+        for line in [
+            "Bonjour Roch,",
+            "Salut Élodie !",
+            "Hi Marie,",
+            "Cher Jean-Pierre,",
+            "Dear Madame,",
+            "Bonjour,",
+            "Bonjour à tous,",
+            "Voici le dossier.",
+        ] {
+            assert_eq!(
+                multi.salutation_name(line, addr),
+                fixed.salutation_name(line, addr),
+                "salutation_name disagrees on {line:?}"
+            );
+        }
+        for tail in [
+            vec!["Cordialement,", "Roch Dupont"],
+            vec!["Best regards,", "Marie Dupont"],
+        ] {
+            assert_eq!(
+                multi.signature_name(&tail, addr),
+                fixed.signature_name(&tail, addr),
+                "signature_name disagrees on {tail:?}"
+            );
+        }
+        for name in [
+            "Roch Dupont",
+            "Marie-Claire de la Fontaine",
+            "roch dupont",
+            "Monsieur",
+            "Team",
+        ] {
+            assert_eq!(
+                multi.person_name_plausible(name, addr),
+                fixed.person_name_plausible(name, addr),
+                "person_name_plausible disagrees on {name:?}"
+            );
+        }
+        for raw in [
+            "Roch Dupont",
+            "On 1 Jan 2026 Roch wrote:\n",
+            "De : a@x.test\nEnvoyé : hier\nRoch Dupont",
+            "> Roch Dupont",
+        ] {
+            assert_eq!(
+                multi.clean_sender_display_name(raw),
+                fixed.clean_sender_display_name(raw),
+                "clean_sender_display_name disagrees on {raw:?}"
+            );
+        }
+    }
+
     #[test]
     fn cross_kit_veto_rejects_the_other_kits_honorifics() {
         let kit = MultiKit::fr_en();

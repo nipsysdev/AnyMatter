@@ -49,7 +49,7 @@ const SIGHTING_CAP: f64 = 2.0;
 /// the judgments. Supersede is model_id-scoped, so each kit's facts
 /// retire only their own rows — two kits coexist.
 fn layer0_model_id(kit_id: &str) -> String {
-    format!("builtin/layer0-v1/{kit_id}")
+    format!("builtin/layer0-v{LAYER0_VERSION}/{kit_id}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -471,9 +471,9 @@ pub(crate) struct Layer0Counts {
 /// Re-running with the same kit is idempotent: the layer-scoped
 /// supersede retires exactly this layer's prior rows for the keys it
 /// writes again. Facts are stamped with the kit's provenance
-/// ("builtin/layer0-v1/{kit id}"), so a different kit writes a
-/// different stamp — each kit supersedes only its own rows and a kit
-/// swap re-derives under the new id.
+/// ("builtin/layer0-v{LAYER0_VERSION}/{kit id}"), so a different kit
+/// writes a different stamp — each kit supersedes only its own rows
+/// and a kit swap re-derives under the new id.
 pub(crate) fn run(
     conn: &Connection,
     kit: &dyn LanguageKit,

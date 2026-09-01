@@ -40,9 +40,15 @@ use crate::store::Store;
 
 pub(crate) const EXTRACTION_CURSOR_KEY: &str = "extraction_cursor";
 const LAYER0_TICK_KEY: &str = "extraction_layer0_tick";
+const RETRY_STREAK_MSG_KEY: &str = "extraction_retry_streak_msg";
+const RETRY_STREAK_COUNT_KEY: &str = "extraction_retry_streak_count";
 /// One message per tick: at the worker's 2s interval this paces the
 /// local model to roughly one request every other second.
 const EXTRACTION_TICK_BATCH: usize = 1;
+/// Consecutive retryable LLM attempts on one message before the tick
+/// gives up on it: the streak lands a `transport` terminal failure so
+/// a permanently failing call cannot starve every other message.
+const EXTRACTION_MAX_RETRYABLE: i64 = 3;
 pub(crate) const EXTRACTION_MAX_TOKENS: u32 = 512;
 pub(crate) const EXTRACTION_TEMPERATURE: f32 = 0.0;
 /// A local model under concurrent load can take long per generation;
@@ -52,13 +58,18 @@ pub(crate) const EXTRACTION_READ_TIMEOUT: Duration = Duration::from_secs(120);
 /// ~5 minutes of ticks at the worker's 2s interval.
 pub(crate) const LAYER0_INTERVAL_TICKS: i64 = 150;
 
-/// What one tick did. `Retryable` wrote nothing — the cursor stayed
-/// put, so the next tick re-claims the same message.
+/// What one tick did. `Retryable` wrote no decision — the cursor
+/// stayed put, so the next tick re-claims the same message and the
+/// streak counter climbs; at [`EXTRACTION_MAX_RETRYABLE`] consecutive
+/// retryables the streak lands a `transport` terminal failure instead
+/// (`TransportTerminal`), freeing the cursor for the rest of the
+/// mirror.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TickOutcome {
     Extracted,
     TerminalLength,
     TerminalParse,
+    TransportTerminal,
     Retryable,
     Idle,
 }
@@ -79,10 +90,26 @@ struct ClaimedMessage {
     body_text: String,
 }
 
-/// The first To-address (the recipients column is space-joined): the
-/// person a greeting would name, when anyone is.
+/// Fallback only: the recipients column concatenates To and Cc in
+/// unspecified order, so its first token is a guess — used just when
+/// to_names is unavailable.
 fn first_recipient(recipients: Option<&str>) -> Option<String> {
     recipients?.split_whitespace().next().map(str::to_string)
+}
+
+/// The first To-address: to_names is a JSON object keyed by the
+/// message's To recipients in envelope order (object keys keep
+/// insertion order), so its first key is the person a greeting would
+/// name. Only when to_names is null, empty, or unparseable does the
+/// recipients-token guess apply.
+fn first_to_address(to_names: Option<&str>, recipients: Option<&str>) -> Option<String> {
+    to_names
+        .and_then(|names| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(names)
+                .ok()
+                .and_then(|map| map.keys().next().cloned())
+        })
+        .or_else(|| first_recipient(recipients))
 }
 
 /// One extraction step. The LLM is injected and receives the message
@@ -125,7 +152,9 @@ pub(crate) fn extraction_tick(
         body_text: claimed.body_text,
     };
     match extract_with_retry(&input, &mut |retry| llm(&input, retry)) {
-        ExtractionResult::Fatal(LlmCallError::Retryable) => Ok(TickOutcome::Retryable),
+        ExtractionResult::Fatal(LlmCallError::Retryable) => {
+            handle_retryable(store, message_id, mail_rowid, now_unix_ms, telemetry)
+        }
         ExtractionResult::Fatal(LlmCallError::Terminal) => {
             // finish_reason=length, detected by the network adapter.
             // The truncated text cannot cross layer1's closure shape,
@@ -170,6 +199,62 @@ pub(crate) fn extraction_tick(
             Ok(TickOutcome::Extracted)
         }
     }
+}
+
+/// The transport circuit breaker. A retryable outcome writes no
+/// decision; instead the per-message streak counter climbs in
+/// sync_state, and once it reaches [`EXTRACTION_MAX_RETRYABLE`] the
+/// same transaction stamps a `transport` terminal failure plus the
+/// cursor advance — the write_terminal shape. Any decisive outcome
+/// (extracted, terminal) resets the streak, in its own transaction.
+fn handle_retryable(
+    store: &Store,
+    message_id: i64,
+    next_cursor: i64,
+    now_unix_ms: u64,
+    telemetry: &mut ExtractionTelemetry,
+) -> Result<TickOutcome, SyncError> {
+    let tripped = store
+        .with_conn(|conn| -> Result<bool, SyncError> {
+            let tx = conn.unchecked_transaction()?;
+            let streak_msg = state_get(&tx, RETRY_STREAK_MSG_KEY)?;
+            let count = if streak_msg == message_id {
+                state_get(&tx, RETRY_STREAK_COUNT_KEY)? + 1
+            } else {
+                1
+            };
+            if count >= EXTRACTION_MAX_RETRYABLE {
+                mark_extraction_terminal(
+                    &tx,
+                    message_id,
+                    EXTRACTION_VERSION,
+                    "transport",
+                    None,
+                    now_unix_ms,
+                )?;
+                state_set(&tx, EXTRACTION_CURSOR_KEY, next_cursor)?;
+                reset_retry_streak(&tx)?;
+                tx.commit()?;
+                Ok(true)
+            } else {
+                state_set(&tx, RETRY_STREAK_MSG_KEY, message_id)?;
+                state_set(&tx, RETRY_STREAK_COUNT_KEY, count)?;
+                tx.commit()?;
+                Ok(false)
+            }
+        })
+        .transpose()?;
+    if tripped == Some(true) {
+        telemetry.transport_terminal += 1;
+        Ok(TickOutcome::TransportTerminal)
+    } else {
+        Ok(TickOutcome::Retryable)
+    }
+}
+
+fn reset_retry_streak(conn: &Connection) -> Result<(), SyncError> {
+    state_set(conn, RETRY_STREAK_MSG_KEY, 0)?;
+    state_set(conn, RETRY_STREAK_COUNT_KEY, 0)
 }
 
 /// The language judgments layer 0 mines under: the built-in FR/EN
@@ -239,7 +324,7 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
         cursor = next_after_max(&tx)?;
     }
     let sql = format!(
-        "SELECT m.mail_rowid, m.message_id, m.sender, m.recipients, m.subject, m.body_text
+        "SELECT m.mail_rowid, m.message_id, m.sender, m.recipients, m.to_names, m.subject, m.body_text
            FROM messages m
           WHERE m.body_state = 'ready' AND {} AND m.mail_rowid < ?1
           ORDER BY m.mail_rowid DESC
@@ -253,9 +338,12 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
                 mail_rowid: row.get(0)?,
                 message_id: row.get(1)?,
                 sender: row.get(2)?,
-                recipient: first_recipient(row.get::<_, Option<String>>(3)?.as_deref()),
-                subject: row.get(4)?,
-                body_text: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                recipient: first_to_address(
+                    row.get::<_, Option<String>>(4)?.as_deref(),
+                    row.get::<_, Option<String>>(3)?.as_deref(),
+                ),
+                subject: row.get(5)?,
+                body_text: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
             })
         })?;
         rows.next().transpose()?
@@ -296,6 +384,7 @@ fn write_extracted(
             record_model_facts_tx(
                 &tx,
                 message_id,
+                Some(message_id),
                 EXTRACTION_VERSION,
                 model_id,
                 Some(raw),
@@ -303,6 +392,7 @@ fn write_extracted(
                 now_unix_ms,
             )?;
             state_set(&tx, EXTRACTION_CURSOR_KEY, next_cursor)?;
+            reset_retry_streak(&tx)?;
             tx.commit()
         })
         .transpose()?;
@@ -329,6 +419,7 @@ fn write_terminal(
                 now_unix_ms,
             )?;
             state_set(&tx, EXTRACTION_CURSOR_KEY, next_cursor)?;
+            reset_retry_streak(&tx)?;
             tx.commit()
         })
         .transpose()?;
@@ -424,6 +515,29 @@ mod tests {
                      VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
                         ?3, 'ready', 1)",
                     params![rowid, message_id, body],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn ready_row_with_recipients(
+        store: &Store,
+        rowid: i64,
+        message_id: i64,
+        body: &str,
+        recipients: &str,
+        to_names: Option<&str>,
+    ) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, sender, recipients, to_names,
+                        subject, body_text, body_state, body_version)
+                     VALUES (?1, 1, ?2, 'someone@example.test', ?3, ?4, 'A subject',
+                        ?5, 'ready', 1)",
+                    params![rowid, message_id, recipients, to_names, body],
                 )
             })
             .unwrap()
@@ -572,6 +686,142 @@ mod tests {
         let (state, ..) = extraction_row(&store, 101);
         assert_eq!(state, "extracted");
         assert_eq!(cursor(&store), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The transport circuit breaker: two retryables leave the message
+    /// claimable, the third stamps a `transport` terminal failure and
+    /// advances the cursor, and the message is never re-claimed.
+    #[test]
+    fn persistent_retryable_goes_transport_terminal_after_three() {
+        let (store, dir) = crafted("extract-transport-terminal");
+        ready_row(&store, 1, 101, "Body one.");
+        let (outcome, telemetry) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
+        assert_eq!(outcome, TickOutcome::Retryable);
+        assert_eq!(telemetry.transport_terminal, 0);
+        assert_eq!(decided_count(&store), 0);
+        assert_eq!(cursor(&store), 0);
+
+        let (outcome, telemetry) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
+        assert_eq!(outcome, TickOutcome::Retryable);
+        assert_eq!(telemetry.transport_terminal, 0);
+        assert_eq!(decided_count(&store), 0);
+
+        let (outcome, telemetry) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
+        assert_eq!(outcome, TickOutcome::TransportTerminal);
+        assert_eq!(telemetry.transport_terminal, 1);
+        let (state, version, fail_reason, raw) = extraction_row(&store, 101);
+        assert_eq!(
+            (state.as_str(), version, fail_reason.as_deref()),
+            (
+                "terminal_failed",
+                EXTRACTION_VERSION as i64,
+                Some("transport")
+            )
+        );
+        assert_eq!(raw, None);
+        assert_eq!(cursor(&store), 1, "the terminal write moved the cursor");
+
+        let (outcome, _) = tick_with(&store, &mut |_, _| {
+            panic!("transport-terminal rows are never re-claimed")
+        });
+        assert_eq!(outcome, TickOutcome::Idle);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A decisive outcome on any message resets the streak: message A
+    /// retryable once, then a different message B extracts — A stays
+    /// claimable and later extracts with no terminal in between.
+    #[test]
+    fn decisive_outcome_on_another_message_resets_the_retry_streak() {
+        let (store, dir) = crafted("extract-streak-reset");
+        ready_row(&store, 1, 102, "Older body.");
+        ready_row(&store, 2, 101, "Newer body.");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
+        assert_eq!(outcome, TickOutcome::Retryable);
+
+        // The claim walks newest-first, so hand-pick B by moving the
+        // cursor below A's rowid.
+        store
+            .with_conn(|conn| state_set(conn, EXTRACTION_CURSOR_KEY, 2))
+            .unwrap()
+            .unwrap();
+        let (outcome, _) = tick_with(&store, &mut good_llm);
+        assert_eq!(outcome, TickOutcome::Extracted);
+        let (state, ..) = extraction_row(&store, 102);
+        assert_eq!(state, "extracted");
+        let streak = store
+            .with_conn(|conn| -> Result<(i64, i64), SyncError> {
+                Ok((
+                    state_get(conn, RETRY_STREAK_MSG_KEY)?,
+                    state_get(conn, RETRY_STREAK_COUNT_KEY)?,
+                ))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(streak, (0, 0), "B's decisive outcome reset the streak");
+
+        let (outcome, _) = tick_with(&store, &mut good_llm);
+        assert_eq!(outcome, TickOutcome::Idle, "empty claim rotates the cursor");
+        let (outcome, telemetry) = tick_with(&store, &mut good_llm);
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(telemetry.transport_terminal, 0);
+        let (state, _, fail_reason, _) = extraction_row(&store, 101);
+        assert_eq!(
+            (state.as_str(), fail_reason),
+            ("extracted", None),
+            "A survived the interrupted streak — no terminal"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The claimed To-address comes from to_names (envelope order);
+    /// the recipients token is only the fallback when to_names is
+    /// null, empty, or unparseable.
+    #[test]
+    fn claim_uses_first_to_address_over_recipients_concat() {
+        let (store, dir) = crafted("extract-to-names");
+        ready_row_with_recipients(
+            &store,
+            1,
+            101,
+            "Unparseable.",
+            "a@x.example b@x.example",
+            Some("{not json"),
+        );
+        ready_row_with_recipients(
+            &store,
+            2,
+            102,
+            "No to names.",
+            "a@x.example b@x.example",
+            None,
+        );
+        ready_row_with_recipients(
+            &store,
+            3,
+            103,
+            "Real To.",
+            "a@x.example b@x.example",
+            Some(r#"{"c@x.example":null}"#),
+        );
+        let mut seen: Vec<Option<String>> = Vec::new();
+        let mut llm = |input: &ExtractionInput, _: Option<&str>| {
+            seen.push(input.recipients.clone());
+            Ok(GOOD_JSON.to_string())
+        };
+        for _ in 0..3 {
+            tick_with(&store, &mut llm);
+        }
+        assert_eq!(
+            seen.iter().map(|r| r.as_deref()).collect::<Vec<_>>(),
+            vec![
+                Some("c@x.example"),
+                Some("a@x.example"),
+                Some("a@x.example")
+            ],
+            "claims walk newest-first: to_names key first, then token fallbacks"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

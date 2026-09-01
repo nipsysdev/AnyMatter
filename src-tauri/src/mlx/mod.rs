@@ -22,7 +22,8 @@
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
 
 pub mod chat;
-// One-shot completion for router-style decisions; nothing calls it yet.
+// One-shot completion: ask flows call complete; ingest extraction (and
+// the golden harness) call complete_with_messages.
 pub(crate) mod complete;
 pub mod health;
 pub(crate) mod json;

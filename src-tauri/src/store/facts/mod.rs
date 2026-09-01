@@ -168,17 +168,24 @@ pub(crate) struct FactOutcome {
 
 /// Land one message's model-extracted facts in a single transaction.
 /// Supersede scope: prior live model rows for the same key whose
-/// evidence cites THIS message — re-extracting message X retires only
-/// X's own rows, so mention-shaped facts from different messages
-/// coexist and other layers' rows survive. User-touched rows are never
-/// modified (the precedence law). Incoming rows insert as
-/// source='model' at `version`, and the message's extraction
-/// bookkeeping lands state='extracted' with `raw_output` (the model's
-/// full reply, store-only audit material) stamped on the upsert. A
-/// zero-fact batch still stamps the extraction as complete.
+/// evidence cites THIS message or whose `message_id` stamp names it —
+/// empty-evidence rows (meta/topic/transaction) retire via the stamp —
+/// so re-extracting message X retires only X's own rows,
+/// mention-shaped facts from different messages coexist, and other
+/// layers' rows survive. `source_message_id` is the stamp's source:
+/// the extraction write path passes the message it extracted, None
+/// stamps nothing and disables the stamp leg of the supersede.
+/// User-touched rows are never modified (the precedence law).
+/// Incoming rows insert as source='model' at `version`, and the
+/// message's extraction bookkeeping lands state='extracted' with
+/// `raw_output` (the model's full reply, store-only audit material)
+/// stamped on the upsert. A zero-fact batch still stamps the
+/// extraction as complete.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts(
     conn: &Connection,
     message_id: i64,
+    source_message_id: Option<i64>,
     version: u64,
     model_id: Option<&str>,
     raw_output: Option<&str>,
@@ -189,6 +196,7 @@ pub(crate) fn record_model_facts(
     record_model_facts_tx(
         &tx,
         message_id,
+        source_message_id,
         version,
         model_id,
         raw_output,
@@ -202,9 +210,11 @@ pub(crate) fn record_model_facts(
 /// extraction tick lands its facts and advances its cursor atomically,
 /// so a crash between the two can neither skip nor double-process a
 /// message.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts_tx(
     tx: &rusqlite::Transaction<'_>,
     message_id: i64,
+    source_message_id: Option<i64>,
     version: u64,
     model_id: Option<&str>,
     raw_output: Option<&str>,
@@ -215,16 +225,23 @@ pub(crate) fn record_model_facts_tx(
     {
         let mut supersede = tx.prepare(&format!(
             "UPDATE facts SET status = 'superseded'
-              WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
-                AND source = 'model'
-                AND status IN ({MODEL_LIVE_STATUSES})
-                AND EXISTS (SELECT 1 FROM json_each(facts.evidence) je
-                             WHERE CAST(json_extract(je.value, '$.message_id') AS INTEGER) = ?4)"
+               WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
+                 AND source = 'model'
+                 AND status IN ({MODEL_LIVE_STATUSES})
+                 AND (EXISTS (SELECT 1 FROM json_each(facts.evidence) je
+                               WHERE CAST(json_extract(je.value, '$.message_id') AS INTEGER) = ?4)
+                      OR facts.message_id = ?5)"
         ))?;
         for fact in facts {
-            supersede.execute(params![fact.kind, fact.subject, fact.predicate, message_id])?;
+            supersede.execute(params![
+                fact.kind,
+                fact.subject,
+                fact.predicate,
+                message_id,
+                source_message_id
+            ])?;
         }
-        insert_model_rows(tx, model_id, version, facts, now_unix_ms)?;
+        insert_model_rows(tx, source_message_id, model_id, version, facts, now_unix_ms)?;
     }
     tx.execute(
         "INSERT INTO message_extractions
@@ -249,10 +266,10 @@ pub(crate) fn record_model_facts_tx(
 }
 
 /// Stamp a message's extraction as terminally failed: state
-/// 'terminal_failed' plus a FIXED-CODE `fail_reason` ('parse' or
-/// 'length') and the raw output for audit. Contrast with retryable
-/// failures, which deliberately write NOTHING — with no row, the
-/// message stays claimable by a later pass.
+/// 'terminal_failed' plus a FIXED-CODE `fail_reason` ('parse',
+/// 'length', or 'transport') and the raw output for audit. Contrast
+/// with retryable failures, which deliberately write NOTHING — with no
+/// row, the message stays claimable by a later pass.
 pub(crate) fn mark_extraction_terminal(
     conn: &Connection,
     message_id: i64,
@@ -311,7 +328,7 @@ pub(crate) fn record_aggregate_facts(
         for fact in facts {
             supersede.execute(params![fact.kind, fact.subject, fact.predicate, model_id])?;
         }
-        insert_model_rows(&tx, Some(model_id), version, facts, now_unix_ms)?;
+        insert_model_rows(&tx, None, Some(model_id), version, facts, now_unix_ms)?;
     }
     tx.commit()
 }
@@ -334,6 +351,7 @@ fn validate_model_statuses(facts: &[Fact]) -> rusqlite::Result<()> {
 /// facts inside one batch never retire each other.
 fn insert_model_rows(
     tx: &rusqlite::Transaction<'_>,
+    source_message_id: Option<i64>,
     model_id: Option<&str>,
     version: u64,
     facts: &[Fact],
@@ -342,8 +360,8 @@ fn insert_model_rows(
     let mut insert = tx.prepare(
         "INSERT INTO facts
            (kind, subject, predicate, value, status, source, model_id,
-            extraction_version, evidence, created_at_unix_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'model', ?6, ?7, ?8, ?9)",
+            extraction_version, message_id, evidence, created_at_unix_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'model', ?6, ?7, ?8, ?9, ?10)",
     )?;
     for fact in facts {
         insert.execute(params![
@@ -354,6 +372,7 @@ fn insert_model_rows(
             fact.status.as_str(),
             model_id,
             version as i64,
+            source_message_id,
             evidence_json(&fact.evidence)?,
             now_unix_ms as i64
         ])?;
@@ -655,8 +674,28 @@ mod tests {
             evidence: vec![span("new quote")],
             ..fact("contact_name", "a@example.test", "display_name", "New Name")
         };
-        record_model_facts(&conn, 1001, 1, Some("gemma-x"), None, &[first], 1_000).unwrap();
-        record_model_facts(&conn, 1001, 2, Some("gemma-x"), None, &[second], 2_000).unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            1,
+            Some("gemma-x"),
+            None,
+            &[first],
+            1_000,
+        )
+        .unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            2,
+            Some("gemma-x"),
+            None,
+            &[second],
+            2_000,
+        )
+        .unwrap();
 
         let superseded_id = sole_id(&conn, "Old Name");
         assert_eq!(status_of(&conn, superseded_id), "superseded");
@@ -700,6 +739,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -710,6 +750,7 @@ mod tests {
         record_model_facts(
             &conn,
             1002,
+            Some(1002),
             1,
             Some("gemma-x"),
             None,
@@ -728,6 +769,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             2,
             Some("gemma-x"),
             None,
@@ -742,6 +784,54 @@ mod tests {
             "only message 1001's old row retired"
         );
         assert_eq!(count(&conn, "facts"), 3, "superseded row kept as audit");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Meta/topic/transaction facts carry empty evidence: a
+    /// re-extraction of the same message retires the old generation
+    /// via the `message_id` stamp, so a version bump leaves no live
+    /// ghosts in the raw-material view.
+    #[test]
+    fn re_extraction_retires_empty_evidence_rows_via_message_id_stamp() {
+        let (conn, dir) = opened("stamp-supersede");
+        let meta = |lang: &str| fact("message_meta", "1001", "language", lang);
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            1,
+            Some("gemma-x"),
+            None,
+            &[meta("en")],
+            1_000,
+        )
+        .unwrap();
+        let stamped: Option<i64> = conn
+            .query_row("SELECT message_id FROM facts WHERE value = 'en'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(stamped, Some(1001), "the stamp landed on the inserted row");
+
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            2,
+            Some("gemma-x"),
+            None,
+            &[meta("fr")],
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(status_of(&conn, sole_id(&conn, "en")), "superseded");
+        let live = live_facts(&conn, "message_meta", "1001").unwrap();
+        assert_eq!(
+            live.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["fr"],
+            "the v1 empty-evidence row no longer surfaces"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -783,6 +873,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -861,6 +952,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -897,6 +989,7 @@ mod tests {
             record_model_facts(
                 &conn,
                 1001,
+                Some(1001),
                 1,
                 Some("builtin/layer0-v1"),
                 None,
@@ -920,6 +1013,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -961,6 +1055,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -978,6 +1073,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             2,
             Some("gemma-x"),
             None,
@@ -1011,6 +1107,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -1028,6 +1125,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             2,
             Some("gemma-x"),
             None,
@@ -1050,6 +1148,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             None,
             None,
@@ -1084,6 +1183,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("builtin/layer0-v1"),
             None,
@@ -1099,7 +1199,7 @@ mod tests {
             ..fact("contact_name", "b@example.test", "display_name", "Smuggled")
         };
         assert!(
-            record_model_facts(&conn, 1002, 1, None, None, &[bogus], 2_000).is_err(),
+            record_model_facts(&conn, 1002, Some(1002), 1, None, None, &[bogus], 2_000).is_err(),
             "nothing lands, so no extraction bookkeeping either"
         );
         let smuggled: i64 = conn
@@ -1128,6 +1228,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -1152,6 +1253,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             2,
             Some("gemma-x"),
             None,
@@ -1200,6 +1302,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
@@ -1210,6 +1313,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             2,
             Some("gemma-y"),
             None,
@@ -1230,7 +1334,7 @@ mod tests {
             ("extracted", 2, Some("gemma-y"), 1_000, 2_000)
         );
 
-        record_model_facts(&conn, 1002, 1, None, None, &[], 3_000).unwrap();
+        record_model_facts(&conn, 1002, Some(1002), 1, None, None, &[], 3_000).unwrap();
         let (state, model): (String, Option<String>) = conn
             .query_row(
                 "SELECT state, model FROM message_extractions WHERE message_id = 1002",
@@ -1249,6 +1353,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             Some(r#"{"language":"en"}"#),
@@ -1265,7 +1370,17 @@ mod tests {
             .unwrap();
         assert_eq!(raw.as_deref(), Some(r#"{"language":"en"}"#));
 
-        record_model_facts(&conn, 1001, 2, Some("gemma-x"), None, &[], 2_000).unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            2,
+            Some("gemma-x"),
+            None,
+            &[],
+            2_000,
+        )
+        .unwrap();
         let raw: Option<String> = conn
             .query_row(
                 "SELECT raw_output FROM message_extractions WHERE message_id = 1001",
@@ -1317,6 +1432,7 @@ mod tests {
         record_model_facts(
             &conn,
             1002,
+            Some(1002),
             1,
             Some("gemma-x"),
             None,
@@ -1357,7 +1473,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            7
+            8
         );
         assert!(conn
             .execute(
@@ -1395,6 +1511,7 @@ mod tests {
         record_model_facts(
             &conn,
             1001,
+            Some(1001),
             1,
             Some("gemma-x"),
             None,
