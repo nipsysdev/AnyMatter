@@ -118,7 +118,7 @@ pub fn run() {
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&overlay_item, &sep, &quit])?;
 
-            let tray = TrayIconBuilder::with_id("tray")
+            let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
                 .icon_as_template(true)
                 .show_menu_on_left_click(false)

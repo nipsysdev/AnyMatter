@@ -112,7 +112,7 @@ fn rail_placement(
 /// Tray icon center x (logical) — the docked rail centers under the
 /// app's menu-bar mark when the rect is available.
 fn tray_center_x(app: &tauri::AppHandle, scale: f64) -> Option<f64> {
-    app.tray_by_id("main")
+    app.tray_by_id(crate::ui::TRAY_ID)
         .and_then(|t| t.rect().ok().flatten())
         .map(|r| {
             // Rect fields are Physical|Logical enums; normalize to
