@@ -10,6 +10,8 @@ pub(crate) mod context;
 pub(crate) mod executor;
 pub(crate) mod greeting;
 pub(crate) mod identity;
+#[cfg(test)]
+mod livecheck;
 pub(crate) mod router;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

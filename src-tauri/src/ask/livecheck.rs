@@ -1,0 +1,513 @@
+//! Golden-style live regression for the ask pipeline, pinned to the
+//! five checks from the story: the two urasie questions, the
+//! capabilities question, an unknown person, and a fresh greeting.
+//! Runs ONLY on the dev machine against the LIVE store, opened
+//! strictly read-only — no migrations, no writes, no app launch.
+//!
+//! Answers are message-derived (PII): full text goes to artifacts
+//! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
+//! carry check ids, invariant outcomes, and hashes only.
+//!
+//! Usage (from src-tauri/):
+//! ```text
+//! ANYMATTER_MLX_BASE_URL=http://127.0.0.1:PORT \
+//!   cargo test --lib livecheck_run -- --ignored --nocapture
+//! # or managed sidecar (harness spawns and owns it):
+//! LIVECHECK_SIDECAR_CMD="./resources/swiftlm --host 127.0.0.1 \
+//!   --model mlx-community/Qwen3.5-4B-4bit" \
+//!   cargo test --lib livecheck_run -- --ignored --nocapture
+//! ```
+//! Env: `LIVECHECK_STORE` (default the app's anymatter.db),
+//! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck),
+//! `LIVECHECK_SIDECAR_CMD` (falls back to GOLDEN_SIDECAR_CMD) or
+//! `ANYMATTER_MLX_BASE_URL`. The urasie questions run under BOTH
+//! framings — shipped system-message and legacy single-prompt — so
+//! the A/B artifacts exist for review; invariant regressions against
+//! the baseline fail the test.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, OpenFlags};
+
+use super::{
+    ask_once, execute, AskEvent, Responder, RESPONDER_MAX_TOKENS, ROUTER_MAX_TOKENS,
+    ROUTER_READ_TIMEOUT,
+};
+use crate::ask::greeting::greeting;
+use crate::ask::router::{router_prompt, RouterDecision};
+use crate::ingest::envelope::percent_encode_path;
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
+
+const URASIE_SENT_Q: &str = "What was the content of the last email I sent to the urasie address?";
+const URASIE_CONV_Q: &str = "most recent conversation with urasie";
+const CAPABILITIES_Q: &str = "what can you do?";
+/// Distinctive synthetic name: zero live hits guaranteed, so the
+/// deterministic refusal path answers without a model call.
+const UNKNOWN_PERSON: &str = "Zorblax Quuxington";
+
+struct LiveEnv {
+    store: PathBuf,
+    out_dir: PathBuf,
+}
+
+impl LiveEnv {
+    fn resolve() -> Self {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let default_store = home.join("Library/Application Support/dev.xav.anymatter/anymatter.db");
+        Self {
+            store: env_path("LIVECHECK_STORE", default_store),
+            out_dir: env_path("LIVECHECK_OUT_DIR", home.join(".anymatter-livecheck")),
+        }
+    }
+}
+
+fn env_path(name: &str, default: PathBuf) -> PathBuf {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(default)
+}
+
+fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
+    let uri = format!(
+        "file:{}?mode=ro",
+        percent_encode_path(&path.to_string_lossy())
+    );
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(conn)
+}
+
+// ---- model endpoints ----
+
+/// Minimal SwiftLM health probe: `status == "ok"` and a model id.
+fn health_model(base: &str) -> Option<String> {
+    let body = ureq::get(&format!("{base}/health"))
+        .timeout(Duration::from_secs(5))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
+    if parsed.get("status").and_then(|s| s.as_str()) == Some("ok") {
+        parsed
+            .get("model")
+            .and_then(|m| m.as_str())
+            .map(String::from)
+    } else {
+        None
+    }
+}
+
+/// Harness-owned sidecar: spawn, wait healthy, keep alive for the
+/// run, kill on thread-local drop (test harness exit also reaps it).
+fn spawn_managed() -> Option<(String, String)> {
+    let cmd = std::env::var_os("LIVECHECK_SIDECAR_CMD")
+        .or_else(|| std::env::var_os("GOLDEN_SIDECAR_CMD"))?;
+    let command: Vec<String> = cmd
+        .to_string_lossy()
+        .split_whitespace()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if command.is_empty() {
+        return None;
+    }
+    let port = 60410 + (std::process::id() % 500);
+    let mut builder = std::process::Command::new(&command[0]);
+    builder
+        .args(&command[1..])
+        .arg("--port")
+        .arg(port.to_string())
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = builder.spawn().ok()?;
+    SIDECAR.with(|slot| *slot.borrow_mut() = Some(child));
+    let base = format!("http://127.0.0.1:{port}");
+    let deadline = Instant::now() + HEALTH_TIMEOUT;
+    loop {
+        if let Some(model) = health_model(&base) {
+            return Some((base, model));
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+thread_local! {
+    static SIDECAR: std::cell::RefCell<Option<std::process::Child>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn resolve_model() -> Option<(String, String)> {
+    if let Ok(base) = std::env::var("ANYMATTER_MLX_BASE_URL") {
+        let model = health_model(&base)?;
+        return Some((base, model));
+    }
+    spawn_managed()
+}
+
+// ---- live responder over the shipped streaming path ----
+
+/// The framing A/B lives here: the shipped path sends system + user;
+/// the legacy variant concatenates both into one user message (the
+/// pre-split prompt shape).
+struct LiveResponder {
+    base_url: String,
+    model: String,
+    legacy: bool,
+    called: bool,
+}
+
+impl LiveResponder {
+    fn new(base_url: &str, model: &str, legacy: bool) -> Self {
+        Self {
+            base_url: base_url.to_string(),
+            model: model.to_string(),
+            legacy,
+            called: false,
+        }
+    }
+}
+
+impl Responder for LiveResponder {
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        self.called = true;
+        let messages = if self.legacy {
+            let merged = format!("{system}\n\n{user}");
+            serde_json::json!([{ "role": "user", "content": merged }])
+        } else {
+            serde_json::json!([
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ])
+        };
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": RESPONDER_MAX_TOKENS,
+            "stream": true,
+        });
+        crate::mlx::stream_completion(&self.base_url, body, on_delta)
+    }
+}
+
+// ---- checks ----
+
+struct CheckOutcome {
+    id: String,
+    invariants: Vec<(&'static str, bool)>,
+    answer_hash: u64,
+    answer_chars: usize,
+}
+
+fn run_question(
+    question: &str,
+    conn: &Connection,
+    base: &str,
+    model: &str,
+    legacy: bool,
+) -> Result<String, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let mut events: Vec<AskEvent> = Vec::new();
+    let mut emit = |ev: AskEvent| events.push(ev);
+    let mut router = || {
+        crate::mlx::complete::complete(
+            base,
+            model,
+            &router_prompt(question),
+            ROUTER_MAX_TOKENS,
+            ROUTER_READ_TIMEOUT,
+        )
+    };
+    let mut responder = LiveResponder::new(base, model, legacy);
+    let answer = ask_once(
+        question,
+        &mut |decision: &RouterDecision| {
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut router,
+        &mut responder,
+        &mut emit,
+    )?;
+    if answer.trim().is_empty() {
+        return Err("empty answer".to_string());
+    }
+    Ok(answer)
+}
+
+fn second_person(answer: &str) -> bool {
+    let lower = answer.to_lowercase();
+    lower.contains("you") || lower.contains("your")
+}
+
+fn urasie_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    vec![
+        ("second_person", second_person(answer)),
+        ("no_access_denial", !denies_access(answer)),
+        ("substantive", answer.chars().count() >= 40),
+    ]
+}
+
+fn urasie_conv_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    let lower = answer.to_lowercase();
+    vec![
+        ("second_person", second_person(answer)),
+        ("no_via_an_mms", !lower.contains("via an mms")),
+        ("no_access_denial", !denies_access(answer)),
+        ("not_empty_match", !answer.contains("No matching mail")),
+        ("substantive", answer.chars().count() >= 40),
+    ]
+}
+
+fn capabilities_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    let lower = answer.to_lowercase();
+    vec![
+        ("no_access_denial", !denies_access(answer)),
+        ("mentions_mail", lower.contains("mail")),
+        ("mentions_local", lower.contains("local")),
+    ]
+}
+
+fn denies_access(answer: &str) -> bool {
+    let lower = answer.to_lowercase();
+    lower.contains("cannot access your")
+        || lower.contains("can't access your")
+        || lower.contains("don't have access to your")
+        || lower.contains("do not have access to your")
+        || lower.contains("unable to access your")
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Run the unknown-person check with a scripted router output: the
+/// deterministic refusal must answer with ZERO responder calls.
+fn unknown_person_check(
+    conn: &Connection,
+    base: &str,
+    model: &str,
+) -> Result<CheckOutcome, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let mut responder = LiveResponder::new(base, model, false);
+    let answer = ask_once(
+        &format!("who is {UNKNOWN_PERSON}?"),
+        &mut |decision: &RouterDecision| {
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut || {
+            Ok(format!(
+                r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#
+            ))
+        },
+        &mut responder,
+        &mut |_| {},
+    )?;
+    let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
+    let invariants = vec![
+        ("literal_refusal", answer == expected),
+        ("no_model_call", !responder.called),
+    ];
+    Ok(CheckOutcome {
+        id: "unknown-person".to_string(),
+        invariants,
+        answer_hash: hash_text(&answer),
+        answer_chars: answer.chars().count(),
+    })
+}
+
+fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
+    let greeting = greeting(conn).map_err(|_| "greeting read failed".to_string())?;
+    let invariants = vec![
+        (
+            "two_to_three_examples",
+            (2..=3).contains(&greeting.examples.len()),
+        ),
+        ("privacy_line", !greeting.privacy_line.is_empty()),
+    ];
+    Ok(CheckOutcome {
+        id: "greeting".to_string(),
+        invariants,
+        answer_hash: hash_text(&greeting.examples.join("\n")),
+        answer_chars: greeting.examples.iter().map(String::len).sum(),
+    })
+}
+
+// ---- snapshot + diff ----
+
+fn outcome_json(outcomes: &[CheckOutcome]) -> serde_json::Value {
+    serde_json::json!({
+        "checks": outcomes
+            .iter()
+            .map(|o| serde_json::json!({
+                "id": o.id,
+                "invariants": o.invariants.iter()
+                    .map(|(name, pass)| serde_json::json!({"name": name, "pass": pass}))
+                    .collect::<Vec<_>>(),
+                "answer_hash": o.answer_hash.to_string(),
+                "answer_chars": o.answer_chars,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// A regression is an invariant that passed in the baseline and fails
+/// now; answer drift (hash change) is reported, never fatal — a small
+/// model is not byte-deterministic.
+fn diff_against_baseline(
+    baseline: &serde_json::Value,
+    latest: &serde_json::Value,
+) -> (Vec<String>, Vec<String>) {
+    let mut regressions = Vec::new();
+    let mut drifted = Vec::new();
+    let base_checks = baseline["checks"].as_array().cloned().unwrap_or_default();
+    let new_checks = latest["checks"].as_array().cloned().unwrap_or_default();
+    for old in &base_checks {
+        let Some(new) = new_checks.iter().find(|c| c["id"] == old["id"]) else {
+            continue;
+        };
+        for old_inv in old["invariants"].as_array().cloned().unwrap_or_default() {
+            let name = old_inv["name"].as_str().unwrap_or_default();
+            if old_inv["pass"].as_bool() != Some(true) {
+                continue;
+            }
+            let now_pass = new["invariants"]
+                .as_array()
+                .and_then(|list| {
+                    list.iter()
+                        .find(|i| i["name"].as_str() == Some(name))
+                        .and_then(|i| i["pass"].as_bool())
+                })
+                .unwrap_or(false);
+            if !now_pass {
+                regressions.push(format!("{}/{name}", old["id"].as_str().unwrap_or_default()));
+            }
+        }
+        if old["answer_hash"] != new["answer_hash"] {
+            drifted.push(old["id"].as_str().unwrap_or_default().to_string());
+        }
+    }
+    (regressions, drifted)
+}
+
+// ---- entry test (dev-machine only) ----
+
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_run() {
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+
+    let mut outcomes: Vec<CheckOutcome> = Vec::new();
+    let mut answers = String::new();
+
+    for (id, question, invariants) in [
+        (
+            "urasie-sent-system",
+            URASIE_SENT_Q,
+            urasie_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "urasie-sent-legacy",
+            URASIE_SENT_Q,
+            urasie_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "urasie-conversation-system",
+            URASIE_CONV_Q,
+            urasie_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "urasie-conversation-legacy",
+            URASIE_CONV_Q,
+            urasie_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "capabilities",
+            CAPABILITIES_Q,
+            capabilities_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+    ] {
+        let legacy = id.ends_with("-legacy");
+        let answer = run_question(question, &conn, &base, &model, legacy).unwrap_or_else(|e| {
+            panic!("livecheck {id} failed to run: {e}");
+        });
+        answers.push_str(&format!("===== {id} =====\n{answer}\n\n"));
+        outcomes.push(CheckOutcome {
+            id: id.to_string(),
+            invariants: invariants(&answer),
+            answer_hash: hash_text(&answer),
+            answer_chars: answer.chars().count(),
+        });
+    }
+
+    outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
+    outcomes.push(greeting_check(&conn).expect("greeting check"));
+
+    std::fs::create_dir_all(&env.out_dir).unwrap();
+    let latest_path = env.out_dir.join("livecheck-latest.json");
+    let baseline_path = env.out_dir.join("livecheck-baseline.json");
+    let answers_path = env.out_dir.join("livecheck-answers.txt");
+    std::fs::write(&answers_path, answers)
+        .expect("write answers artifact (outside the repo, PII-local)");
+
+    let latest = outcome_json(&outcomes);
+    std::fs::write(&latest_path, serde_json::to_string_pretty(&latest).unwrap()).unwrap();
+    if baseline_path.is_file() {
+        let baseline: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
+                .expect("parse baseline");
+        let (regressions, drifted) = diff_against_baseline(&baseline, &latest);
+        for check in &outcomes {
+            let failed: Vec<&str> = check
+                .invariants
+                .iter()
+                .filter(|(_, pass)| !pass)
+                .map(|(name, _)| *name)
+                .collect();
+            println!(
+                "livecheck: {} invariants={} failed={} chars={}",
+                check.id,
+                check.invariants.len(),
+                failed.len(),
+                check.answer_chars
+            );
+        }
+        println!("livecheck: answer drift: {:?}", drifted);
+        assert!(
+            regressions.is_empty(),
+            "livecheck invariant regressions vs baseline: {regressions:?}"
+        );
+    } else {
+        std::fs::copy(&latest_path, &baseline_path).expect("seed baseline on first run");
+        println!("livecheck: baseline seeded at {}", baseline_path.display());
+    }
+}
