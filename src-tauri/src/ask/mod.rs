@@ -8,6 +8,7 @@
 
 pub(crate) mod context;
 pub(crate) mod executor;
+pub(crate) mod greeting;
 pub(crate) mod identity;
 pub(crate) mod router;
 

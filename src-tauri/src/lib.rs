@@ -333,6 +333,7 @@ pub fn run() {
             ui::overlay::rail_grip_drag,
             ui::overlay::rail_grip_nudge,
             ask::ask,
+            ask::greeting::ask_greeting,
             mlx::mlx_status,
             mlx::mlx_chat,
             detect::detect_status,

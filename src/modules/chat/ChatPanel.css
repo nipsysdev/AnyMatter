@@ -124,3 +124,42 @@
     color: rgba(255, 255, 255, 0.9);
   }
 }
+
+.greeting {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.examples {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.example {
+  background: rgba(127, 127, 127, 0.1);
+  border: 1px solid rgba(127, 127, 127, 0.22);
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  padding: 5px 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.example:hover {
+  background: rgba(127, 127, 127, 0.18);
+}
+.privacy-line {
+  font-size: 0.82em;
+  opacity: 0.55;
+}
+@media (prefers-color-scheme: dark) {
+  .example {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  .example:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
