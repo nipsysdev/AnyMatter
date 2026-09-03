@@ -204,6 +204,8 @@ fn upsert_messages(
            summary = excluded.summary,
            sender = excluded.sender,
            recipients = excluded.recipients,
+           sender_name = excluded.sender_name,
+           to_names = excluded.to_names,
            date_sent = excluded.date_sent,
            date_received = excluded.date_received,
            read = excluded.read,
@@ -216,6 +218,8 @@ fn upsert_messages(
             OR summary IS NOT excluded.summary
             OR sender IS NOT excluded.sender
             OR recipients IS NOT excluded.recipients
+            OR sender_name IS NOT excluded.sender_name
+            OR to_names IS NOT excluded.to_names
             OR date_sent IS NOT excluded.date_sent
             OR date_received IS NOT excluded.date_received
             OR read IS NOT excluded.read
@@ -231,13 +235,17 @@ fn upsert_messages(
     let sql = format!(
         "INSERT INTO messages
            (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender, recipients,
-            date_sent, date_received, read, flagged, deleted, conversation_id)
+            sender_name, to_names, date_sent, date_received, read, flagged, deleted, conversation_id)
          SELECT m.ROWID, m.mailbox, m.message_id, m.remote_id,
                 COALESCE(m.subject_prefix, '') || COALESCE(s.subject, ''),
                 su.summary, a.address,
                 (SELECT GROUP_CONCAT(ra.address, ' ')
                  FROM mail.recipients r JOIN mail.addresses ra ON ra.ROWID = r.address
                  WHERE r.message = m.ROWID),
+                a.comment,
+                (SELECT COALESCE(json_group_object(ra.address, COALESCE(ra.comment, json('null'))), '{{}}')
+                 FROM mail.recipients r JOIN mail.addresses ra ON ra.ROWID = r.address
+                 WHERE r.message = m.ROWID AND r.type = 0),
                 m.date_sent, m.date_received, m.read, m.flagged, m.deleted, m.conversation_id
          FROM mail.messages m
          LEFT JOIN mail.subjects s ON s.ROWID = m.subject
@@ -1095,11 +1103,15 @@ mod tests {
         let fix = fixture::build();
         backfill(&conn, &fix.db);
 
-        // Message ROWID 1 has a to- and a cc-recipient; ROWID 3 the
+        // Message ROWID 1 has two to- and one cc-recipient; ROWID 3 the
         // sent-mailbox message has a to-recipient; ROWID 2 has none.
         assert_eq!(
             sorted_recipients(&conn, 1),
-            vec!["a@example.test".to_string(), "b@example.test".to_string()]
+            vec![
+                "a@example.test".to_string(),
+                "b@example.test".to_string(),
+                "c@example.test".to_string()
+            ]
         );
         assert_eq!(
             sorted_recipients(&conn, 3),
@@ -1128,8 +1140,180 @@ mod tests {
         assert_eq!(stats.phase, SyncPhase::Reconcile);
         assert_eq!(
             sorted_recipients(&conn, 1),
-            vec!["a@example.test".to_string(), "b@example.test".to_string()]
+            vec![
+                "a@example.test".to_string(),
+                "b@example.test".to_string(),
+                "c@example.test".to_string()
+            ]
         );
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn to_names_map(conn: &Connection, rowid: i64) -> serde_json::Map<String, serde_json::Value> {
+        let raw: String = conn
+            .query_row(
+                "SELECT to_names FROM messages WHERE mail_rowid = ?1",
+                [rowid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&raw).unwrap()
+    }
+
+    #[test]
+    fn backfill_mirrors_display_names() {
+        let dir = scratch("display-names");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+
+        // Inbox message 1: no sender; To a (comment '' → empty string)
+        // and c (comment 'null' — plain text never carries the JSON
+        // subtype, so it mirrors as the string "null"); the Cc
+        // recipient is excluded.
+        let (sender_name, to_names): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT sender_name, to_names FROM messages WHERE mail_rowid = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(sender_name, None);
+        let map = to_names_map(&conn, 1);
+        assert_eq!(map.len(), 2);
+        assert_eq!(
+            map.get("a@example.test"),
+            Some(&serde_json::Value::String(String::new()))
+        );
+        assert_eq!(
+            map.get("c@example.test"),
+            Some(&serde_json::Value::String("null".to_string()))
+        );
+        let _ = to_names;
+
+        // Sent message 3: sender b carries 'Roch Dupont'; its single
+        // To recipient a is nameless.
+        let sender_name: Option<String> = conn
+            .query_row(
+                "SELECT sender_name FROM messages WHERE mail_rowid = 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender_name.as_deref(), Some("Roch Dupont"));
+        let map = to_names_map(&conn, 3);
+        assert_eq!(map.len(), 1);
+        assert_eq!(
+            map.get("a@example.test"),
+            Some(&serde_json::Value::String(String::new()))
+        );
+
+        // Message 2: sender a is nameless ('' comment mirrors through);
+        // no recipients → to_names is the empty object.
+        let (sender_name, to_names): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT sender_name, to_names FROM messages WHERE mail_rowid = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(sender_name.as_deref(), Some(""));
+        assert_eq!(to_names.as_deref(), Some("{}"));
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Rows mirrored before the name columns existed arrive NULL; the
+    /// rotating reconcile scan restores them through the normal
+    /// change-guarded update.
+    #[test]
+    fn reconcile_restores_names_on_legacy_rows() {
+        let dir = scratch("names-reconcile");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+        conn.execute(
+            "UPDATE messages SET sender_name = NULL, to_names = NULL",
+            [],
+        )
+        .unwrap();
+        let wiped: Option<String> = conn
+            .query_row(
+                "SELECT sender_name FROM messages WHERE mail_rowid = 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(wiped, None);
+
+        let stats = sync_with(&conn, &fix.db, 100, 100).unwrap();
+        assert_eq!(stats.phase, SyncPhase::Reconcile);
+        let sender_name: Option<String> = conn
+            .query_row(
+                "SELECT sender_name FROM messages WHERE mail_rowid = 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender_name.as_deref(), Some("Roch Dupont"));
+        let map = to_names_map(&conn, 1);
+        assert_eq!(map.len(), 2);
+        assert_eq!(
+            map.get("c@example.test"),
+            Some(&serde_json::Value::String("null".to_string()))
+        );
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The fixture keeps the verbatim macOS 26 DDL, where
+    /// addresses.comment is NOT NULL — so the COALESCE(comment,
+    /// json('null')) arm of the to_names subquery needs a relaxed
+    /// mail table to be observable: a NULL comment must land as a real
+    /// JSON null (Rust consumers treat non-string values as absent).
+    #[test]
+    fn to_names_null_for_recipient_with_null_comment() {
+        let dir = scratch("names-null-comment");
+        let mail_db = dir.join("relaxed.db");
+        {
+            let writer = Connection::open(&mail_db).unwrap();
+            writer
+                .execute_batch(
+                    r#"
+CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT, change_identifier TEXT);
+CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, message_id INTEGER, remote_id INTEGER,
+ subject_prefix TEXT, subject INTEGER, summary INTEGER, sender INTEGER,
+ date_sent INTEGER, date_received INTEGER, mailbox INTEGER,
+ read INTEGER, flagged INTEGER, deleted INTEGER, conversation_id INTEGER);
+CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT);
+CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
+CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT);
+CREATE TABLE recipients (ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER,
+ type INTEGER, position INTEGER);
+CREATE TABLE conversation_id_message_id (conversation_id INTEGER, message_id INTEGER,
+ date_sent INTEGER, PRIMARY KEY(conversation_id, message_id));
+INSERT INTO mailboxes (ROWID, url) VALUES (1, 'imap://relaxed/INBOX');
+INSERT INTO subjects (ROWID, subject) VALUES (1, 'Hello');
+INSERT INTO addresses (ROWID, address, comment) VALUES (1, 'named@x.test', 'Roch Dupont'), (2, 'nameless@x.test', NULL);
+INSERT INTO messages (ROWID, message_id, subject, mailbox, read, flagged, deleted) VALUES (10, 3001, 1, 1, 0, 0, 0);
+INSERT INTO recipients (message, address, type, position) VALUES (10, 1, 0, 0), (10, 2, 0, 1);
+"#,
+                )
+                .unwrap();
+        }
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        backfill(&conn, &mail_db);
+
+        let map = to_names_map(&conn, 10);
+        assert_eq!(
+            map.get("named@x.test"),
+            Some(&serde_json::Value::String("Roch Dupont".to_string()))
+        );
+        assert_eq!(map.get("nameless@x.test"), Some(&serde_json::Value::Null));
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();

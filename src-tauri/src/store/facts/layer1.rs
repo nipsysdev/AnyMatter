@@ -1,0 +1,1014 @@
+//! Layer 1 model extraction: one SwiftLM call per message turning the
+//! body into a small JSON fact sheet, parsed through the shared
+//! strict→lenient→repair ladder with one bounded retry, span-verified
+//! against the body (quoted names must occur in the message — a name
+//! the body never states is a fabrication and is dropped), and mapped
+//! to `Fact` rows for `record_model_facts`. The LLM is injected as a
+//! closure, so unit tests run fakes and no network touches this
+//! module; the worker wires `complete_with_messages` in and owns
+//! finish-reason discipline.
+//!
+//! PRIVACY: prompts and raw outputs are message-derived — they reach
+//! only the local model and the store; errors and telemetry are fixed
+//! code strings and counts, never content.
+
+use std::fmt;
+
+use serde::Deserialize;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::mlx::json::{parse_model_json, LadderRung};
+use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
+
+pub(crate) const EXTRACTION_VERSION: u64 = 1;
+
+const EXTRACTION_BODY_CAP: usize = 8_000;
+const MAX_QUOTED_NAME_WORDS: usize = 10;
+const MAX_TOPICS: usize = 3;
+
+const KIND_MESSAGE_META: &str = "message_meta";
+const KIND_TOPIC: &str = "topic";
+const KIND_TRANSACTION: &str = "transaction";
+const KIND_SALUTATION_NAME: &str = "salutation_name";
+const KIND_SIGNATURE_NAME: &str = "signature_name";
+const PREDICATE_MENTION: &str = "mention";
+
+const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "newsletter"];
+
+const SYSTEM_PROMPT: &str = "\
+You extract structured facts from one email message. Reply with a single JSON object of exactly this shape:
+
+{\"language\": \"en\", \"sender_class\": \"person\", \"salutation_name\": null, \"signature_name\": null, \"topics\": null, \"transaction_kind\": null}
+
+Field semantics:
+- language: the ISO 639-1 two-letter code of the language the message body is written in (\"en\", \"fr\", ...). Always answer this field; an empty string is never valid.
+- sender_class: the kind of sender — one of \"person\", \"business\", \"system\", \"newsletter\". Always answer this field; an empty string is never valid.
+- salutation_name: the personal name of the person the greeting addresses (the To: recipient) — given name and/or family name, quoted verbatim from the greeting line, at most 10 consecutive words, WITHOUT courtesy titles (\"Ms Besty\" → \"Besty\"). This includes a company greeting its recipient by their account name (\"Bonjour Xavier Saliniere,\" → \"Xavier Saliniere\"). The greeting word itself is not a name (\"Bonjour,\" alone → null). The value must read as a person's name, never a description or collective phrase (\"les jeunes mariés\", \"Chère cliente\", \"Hello everyone\" → null). When the greeting DOES name a person, extract that name decisively; abstain only when it names no one. null = the greeting names no specific person; never invent.
+- signature_name: the personal name of the human who wrote and signs the message (the From: sender) — given name and/or family name, quoted verbatim from the sign-off, at most 10 consecutive words, WITHOUT courtesy titles or roles (\"Ms. Besty (manager)\" → \"Besty\"). A name that appears only in the greeting line or in an account/identification line is NOT a signature. Teams, brands, companies, agencies, mascots, and sign-off phrases are NOT personal names (\"L'équipe Malt\", \"ChopValue Team\", \"DEPT Agency\", \"Duo the Owl\", \"Bonne route\" → null). When a signature block lists several people, use the one whose name stands nearest the closing phrase. When a human signs with their personal name, extract it decisively; null = no human personal name signs the message; never invent.
+- topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
+- transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
+
+Extract only what is explicitly stated in the message; when a field is not explicitly stated, answer null. Never use empty strings.
+
+Output only the raw JSON object. No markdown fences, no backticks, no commentary.";
+
+const FEWSHOT_PERSON_USER: &str = "\
+From: marie@dupont.example
+Subject: Lunch next week?
+
+Hello Marie,
+
+It was great seeing you at the conference. Are you free for lunch next Thursday?
+
+Best regards,
+Ms. Marie Dupont (Community Manager)
+Sent by The Rust Team";
+
+const FEWSHOT_PERSON_ASSISTANT: &str = r#"{"language":"en","sender_class":"person","salutation_name":"Marie","signature_name":"Marie Dupont","topics":["lunch","conference"],"transaction_kind":null}"#;
+
+const FEWSHOT_NEWSLETTER_USER: &str = "\
+From: team@rust-community.example
+Subject: Results of the 2026 community survey
+
+Hello everyone,
+
+Here are the results of our annual community survey. Thank you to the 9 000 developers who responded this year.
+
+Best regards,
+The Rust Team";
+
+const FEWSHOT_NEWSLETTER_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["survey","rust community"],"transaction_kind":null}"#;
+
+/// Two demonstrations on purpose: a personal mail teaching positive
+/// extraction (title stripped, team line ignored) and a newsletter
+/// teaching abstention on both sides. One-sided examples skew the
+/// model toward whatever the single example showed.
+const FEWSHOTS: [FewShotPair; 2] = [
+    FewShotPair {
+        user: FEWSHOT_PERSON_USER,
+        assistant: FEWSHOT_PERSON_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_NEWSLETTER_USER,
+        assistant: FEWSHOT_NEWSLETTER_ASSISTANT,
+    },
+];
+
+/// Appended as an extra user message on the retry call. Fixed text —
+/// never message-derived.
+pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON object matching the schema. Reply again with only the raw JSON object. No markdown fences, no backticks, no commentary.";
+
+/// The message handed to the model: sender address line, the first
+/// recipient address (the person greeted, when anyone is), subject
+/// line, then the body capped to `EXTRACTION_BODY_CAP` chars
+/// (truncation is char-boundary safe).
+pub(crate) struct ExtractionInput {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) message_id: i64,
+    pub(crate) sender: Option<String>,
+    pub(crate) recipients: Option<String>,
+    pub(crate) subject: Option<String>,
+    pub(crate) body_text: String,
+}
+
+/// The model's fact sheet. Decoding is deliberately tolerant of small
+/// open-weight quirks: fields may be missing (`serde(default)`),
+/// `topics` may arrive as one bare string instead of an array, and a
+/// literal "null"/"none" string in a nullable slot is an escape
+/// artifact, not a value. `language`/`sender_class` stay required —
+/// empty strings fail validation and drive the retry path.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(crate) struct ExtractionOutput {
+    #[serde(default)]
+    pub(crate) language: String,
+    #[serde(default)]
+    pub(crate) sender_class: String,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) salutation_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) signature_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_topics")]
+    pub(crate) topics: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) transaction_kind: Option<String>,
+}
+
+/// String-or-null with the "null"/"none" escape artifact mapped to
+/// absence.
+fn deserialize_nullable_text<'de, D>(d: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(d)?;
+    Ok(raw
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !matches!(s.to_lowercase().as_str(), "null" | "none" | "n/a")))
+}
+
+/// The model sometimes answers a single bare string where the schema
+/// wants an array of topic labels — accept both shapes.
+fn deserialize_topics<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(match value {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim().to_string();
+            (!trimmed.is_empty()
+                && !matches!(trimmed.to_lowercase().as_str(), "null" | "none" | "n/a"))
+            .then(|| vec![trimmed])
+        }
+        Some(serde_json::Value::Array(items)) => Some(
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect(),
+        ),
+        Some(_) => None,
+    })
+}
+
+/// Fixed-code LLM failure classes; `Display` is a fixed string, never
+/// message-derived text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LlmCallError {
+    Retryable,
+    Terminal,
+}
+
+impl fmt::Display for LlmCallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Retryable => "llm call retryable",
+            Self::Terminal => "llm call terminal",
+        })
+    }
+}
+
+/// A successful extraction: canonicalized output, the ladder rung that
+/// won, whether the retry call produced it, how many fabricated name
+/// fields were dropped, and the raw winning output (store-only).
+#[derive(Debug, PartialEq)]
+pub(crate) struct ExtractionProduct {
+    pub(crate) output: ExtractionOutput,
+    pub(crate) rung: LadderRung,
+    pub(crate) retried: bool,
+    pub(crate) fabrication_attempts: u32,
+    pub(crate) raw: String,
+}
+
+/// The outcomes a worker maps to bookkeeping: a product to land, a
+/// parse/schema failure to stamp `terminal_failed` with fail_reason
+/// 'parse' (raw preserved for audit), or an LLM failure to handle by
+/// class (retryable writes nothing — the message stays claimable).
+#[derive(Debug, PartialEq)]
+pub(crate) enum ExtractionResult {
+    Extracted(ExtractionProduct),
+    ParseTerminal { raw: String },
+    Fatal(LlmCallError),
+}
+
+pub(crate) struct FewShotPair {
+    pub(crate) user: &'static str,
+    pub(crate) assistant: &'static str,
+}
+
+/// The prompt pieces for one message. `retry_error` (fixed text only,
+/// e.g. [`RETRY_NOTICE`]) becomes the extra message of the retry
+/// variant; `None` builds the first-attempt variant.
+pub(crate) fn extraction_messages(
+    input: &ExtractionInput,
+    retry_error: Option<&str>,
+) -> (&'static str, &'static [FewShotPair], String, Option<String>) {
+    (
+        SYSTEM_PROMPT,
+        &FEWSHOTS,
+        document(input),
+        retry_error.map(str::to_string),
+    )
+}
+
+/// Assemble the wire-ordered message list: contract, few-shot pairs,
+/// then the document LAST (and the retry error, when present, after
+/// it) so the model's next token is the JSON reply.
+pub(crate) fn request_messages<'a>(
+    system: &'a str,
+    fewshots: &'a [FewShotPair],
+    document: &'a str,
+    retry_error: Option<&'a str>,
+) -> Vec<(&'static str, &'a str)> {
+    let mut messages = vec![("system", system)];
+    for pair in fewshots {
+        messages.push(("user", pair.user));
+        messages.push(("assistant", pair.assistant));
+    }
+    messages.push(("user", document));
+    if let Some(notice) = retry_error {
+        messages.push(("user", notice));
+    }
+    messages
+}
+
+fn document(input: &ExtractionInput) -> String {
+    let mut doc = String::new();
+    doc.push_str("From: ");
+    doc.push_str(input.sender.as_deref().unwrap_or("(unknown)"));
+    if let Some(to) = input.recipients.as_deref() {
+        doc.push_str("\nTo: ");
+        doc.push_str(to);
+    }
+    doc.push_str("\nSubject: ");
+    doc.push_str(input.subject.as_deref().unwrap_or("(none)"));
+    doc.push_str("\n\n");
+    doc.extend(input.body_text.chars().take(EXTRACTION_BODY_CAP));
+    doc
+}
+
+/// Two-attempt extraction around an injected LLM closure. The closure
+/// receives the retry notice (fixed text) on the second call — the
+/// worker sends it as an extra user message after the document — and
+/// returns assistant content only. Finish-reason discipline is the
+/// caller's seam: a length-truncated reply must surface from the
+/// closure as `Fatal(LlmCallError::Terminal)`, never as ladder input.
+/// Both attempts failing the ladder (or the sender_class validation)
+/// end in `ParseTerminal` carrying the last raw output for the audit
+/// store.
+pub(crate) fn extract_with_retry(
+    input: &ExtractionInput,
+    llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
+) -> ExtractionResult {
+    let mut fabrication_attempts = 0u32;
+    let mut last_raw = String::new();
+    for attempt in 0..2u8 {
+        let retry_notice = (attempt == 1).then_some(RETRY_NOTICE);
+        let raw = match llm(retry_notice) {
+            Ok(raw) => raw,
+            Err(e) => return ExtractionResult::Fatal(e),
+        };
+        last_raw = raw;
+        if let Some((output, rung)) =
+            parse_and_canonicalize(&last_raw, input, &mut fabrication_attempts)
+        {
+            return ExtractionResult::Extracted(ExtractionProduct {
+                output,
+                rung,
+                retried: attempt == 1,
+                fabrication_attempts,
+                raw: last_raw,
+            });
+        }
+    }
+    ExtractionResult::ParseTerminal { raw: last_raw }
+}
+
+/// Ladder parse plus every hard guarantee: a sender_class outside the
+/// four classes makes the whole output schema-invalid (drives the
+/// retry → terminal path), scalar fields are trimmed, topics clamped,
+/// and quoted names span-verified against the body. `None` = the
+/// attempt does not count as an extraction.
+fn parse_and_canonicalize(
+    raw: &str,
+    input: &ExtractionInput,
+    fabrication_attempts: &mut u32,
+) -> Option<(ExtractionOutput, LadderRung)> {
+    let (mut output, rung) = parse_model_json::<ExtractionOutput>(raw)?;
+    if !SENDER_CLASSES.contains(&output.sender_class.as_str()) {
+        return None;
+    }
+    if output.language.trim().is_empty() {
+        return None;
+    }
+    output.language = output.language.trim().to_lowercase();
+    output.transaction_kind = output
+        .transaction_kind
+        .map(|kind| kind.trim().to_string())
+        .filter(|kind| !kind.is_empty());
+    output.topics = output
+        .topics
+        .map(|topics| {
+            topics
+                .into_iter()
+                .map(|topic| topic.trim().to_string())
+                .filter(|topic| !topic.is_empty())
+                .take(MAX_TOPICS)
+                .collect::<Vec<_>>()
+        })
+        .filter(|topics| !topics.is_empty());
+    verify_quoted_name(
+        &mut output.salutation_name,
+        &greeting_region(&input.body_text),
+        fabrication_attempts,
+    );
+    verify_quoted_name(
+        &mut output.signature_name,
+        &signoff_region(&input.body_text),
+        fabrication_attempts,
+    );
+    Some((output, rung))
+}
+
+/// Map a non-streaming completion outcome into the ladder's LLM-call
+/// result: a length-truncated reply is terminal (truncated text is
+/// never parser input), any other failure is retryable. Shared by the
+/// ingest worker and the golden harness so the two cannot drift.
+pub(crate) fn completion_to_llm_result(
+    outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
+) -> Result<String, LlmCallError> {
+    match outcome {
+        Ok(outcome) if outcome.finish_reason.as_deref() == Some("length") => {
+            Err(LlmCallError::Terminal)
+        }
+        Ok(outcome) => Ok(outcome.content),
+        Err(_) => Err(LlmCallError::Retryable),
+    }
+}
+
+/// A quoted-name field survives only when it is a short span of the
+/// body itself, checked under a French-aware normalization (NFC, case
+/// fold, typographic apostrophes to ASCII, whitespace collapsed) so
+/// accent, case, and apostrophe variants of the body text all match. A
+/// name over ten words, or absent from the body, is a fabrication:
+/// nulled and counted. An empty name is plain absence — nulled without
+/// counting.
+/// Enforce the contract's own words: a salutation name is quoted from
+/// the greeting region (first non-empty body lines), a signature name
+/// from the sign-off region (trailing non-quoted lines). A span found
+/// elsewhere in the message — an account line, the other party's
+/// name, a few-shot leak — is fabrication, not evidence.
+fn verify_quoted_name(field: &mut Option<String>, region: &str, fabrication_attempts: &mut u32) {
+    if let Some(name) = field.take() {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let fabricated = name.split_whitespace().count() > MAX_QUOTED_NAME_WORDS
+            || !normalize_for_span(region).contains(&normalize_for_span(name));
+        if fabricated {
+            *fabrication_attempts += 1;
+        } else {
+            *field = Some(name.to_string());
+        }
+    }
+}
+
+/// A line that carries visible text: after dropping zero-width /
+/// combining / invisible glyphs and punctuation, at least one
+/// character remains. Tracking-pixel walls and stray HTML tags are
+/// not content — greetings hide below them.
+fn contentful(line: &str) -> bool {
+    line.chars().any(|c| c.is_alphanumeric())
+}
+
+/// The greeting region: the first few visible-content body lines
+/// (marketing wrappers can stack several before the real greeting).
+fn greeting_region(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .filter(|l| contentful(l))
+        .take(8)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The sign-off region: the trailing visible-content, non-quoted
+/// lines, in original order (wide enough for a corporate block).
+fn signoff_region(body: &str) -> String {
+    let lines: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|l| contentful(l) && !l.starts_with('>'))
+        .collect();
+    let start = lines.len().saturating_sub(14);
+    lines[start..].join("\n")
+}
+
+/// NFC + casefold + typographic-apostrophe + accent-fold + whitespace
+/// collapse. Names are the same name with or without diacritics
+/// ("Mecrin" ≡ "Mécrin"), so matching — both span verification and
+/// grading — folds accents away.
+pub(crate) fn normalize_for_span(text: &str) -> String {
+    let nfc = text.nfc().collect::<String>();
+    let folded: String = nfc
+        .nfd()
+        .filter(|c| !is_diacritic(*c))
+        .collect::<String>()
+        .replace('’', "'");
+    folded
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_diacritic(c: char) -> bool {
+    // combining diacritical marks + spacing modifiers that decompose
+    // off letters; the NFC-then-NFD roundtrip leaves base letters
+    // intact, so dropping combining marks is enough.
+    matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
+}
+
+fn candidate_fact(
+    kind: &str,
+    subject: &str,
+    predicate: &str,
+    value: &str,
+    evidence: Vec<EvidenceSpan>,
+) -> Fact {
+    Fact {
+        kind: kind.to_string(),
+        subject: subject.to_string(),
+        predicate: predicate.to_string(),
+        value: value.to_string(),
+        status: FactStatus::Candidate,
+        evidence,
+    }
+}
+
+/// Map a canonicalized output to the facts the store expects:
+/// message-scoped meta/topic/transaction facts keyed on the message
+/// id, and mention-scoped name facts keyed on the sender address with
+/// the quote itself as evidence.
+pub(crate) fn facts_for(
+    message_id: i64,
+    sender: Option<&str>,
+    out: &ExtractionOutput,
+) -> Vec<Fact> {
+    let message_subject = message_id.to_string();
+    let mut facts = vec![
+        candidate_fact(
+            KIND_MESSAGE_META,
+            &message_subject,
+            "language",
+            &out.language,
+            Vec::new(),
+        ),
+        candidate_fact(
+            KIND_MESSAGE_META,
+            &message_subject,
+            "sender_class",
+            &out.sender_class,
+            Vec::new(),
+        ),
+    ];
+    if let Some(kind) = out.transaction_kind.as_deref() {
+        facts.push(candidate_fact(
+            KIND_TRANSACTION,
+            &message_subject,
+            "kind",
+            kind,
+            Vec::new(),
+        ));
+    }
+    for topic in out.topics.iter().flatten() {
+        facts.push(candidate_fact(
+            KIND_TOPIC,
+            &message_subject,
+            "topic",
+            topic,
+            Vec::new(),
+        ));
+    }
+    if let Some(sender) = sender {
+        for (kind, name) in [
+            (KIND_SALUTATION_NAME, &out.salutation_name),
+            (KIND_SIGNATURE_NAME, &out.signature_name),
+        ] {
+            if let Some(name) = name {
+                facts.push(candidate_fact(
+                    kind,
+                    sender,
+                    PREDICATE_MENTION,
+                    name,
+                    vec![EvidenceSpan {
+                        message_id,
+                        span: name.clone(),
+                    }],
+                ));
+            }
+        }
+    }
+    facts
+}
+
+/// Counts-only extraction telemetry; `line()` output is safe for logs
+/// under the PII rule (fixed labels and integers, nothing
+/// message-derived).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExtractionTelemetry {
+    pub(crate) extracted: u64,
+    pub(crate) parse_strict: u64,
+    pub(crate) parse_lenient: u64,
+    pub(crate) parse_repaired: u64,
+    pub(crate) retries: u64,
+    pub(crate) fabrication_attempts: u64,
+    pub(crate) terminal_parse: u64,
+    pub(crate) terminal_length: u64,
+    pub(crate) transport_terminal: u64,
+}
+
+impl ExtractionTelemetry {
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{} transport_terminal={}",
+            self.extracted,
+            self.parse_strict,
+            self.parse_lenient,
+            self.parse_repaired,
+            self.retries,
+            self.fabrication_attempts,
+            self.terminal_parse,
+            self.terminal_length,
+            self.transport_terminal
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(body: &str) -> ExtractionInput {
+        ExtractionInput {
+            message_id: 1001,
+            sender: Some("roch@corp.example".to_string()),
+            recipients: Some("marie@corp.example".to_string()),
+            subject: Some("Le dossier".to_string()),
+            body_text: body.to_string(),
+        }
+    }
+
+    const CLEAN_EN: &str = r#"{"language":"en","sender_class":"business","salutation_name":"Marie","signature_name":"Roch Dupont","topics":["invoice","acme"],"transaction_kind":"bill"}"#;
+
+    fn body_with_names() -> String {
+        "Hello Marie,\n\nPlease find the invoice attached.\n\nCordialement,\nRoch Dupont"
+            .to_string()
+    }
+
+    // ---- ladder rungs through extract_with_retry ----
+
+    #[test]
+    fn clean_json_extracts_strict() {
+        let result =
+            extract_with_retry(
+                &input(&body_with_names()),
+                &mut |_| Ok(CLEAN_EN.to_string()),
+            );
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.rung, LadderRung::Strict);
+        assert!(!product.retried);
+        assert_eq!(product.fabrication_attempts, 0);
+        assert_eq!(product.output.language, "en");
+        assert_eq!(product.output.sender_class, "business");
+        assert_eq!(product.output.salutation_name.as_deref(), Some("Marie"));
+        assert_eq!(
+            product.output.signature_name.as_deref(),
+            Some("Roch Dupont")
+        );
+        assert_eq!(
+            product.output.topics,
+            Some(vec!["invoice".to_string(), "acme".to_string()])
+        );
+        assert_eq!(product.output.transaction_kind.as_deref(), Some("bill"));
+        assert_eq!(product.raw, CLEAN_EN);
+    }
+
+    #[test]
+    fn fenced_json_extracts_lenient() {
+        let raw = format!("```json\n{CLEAN_EN}\n```");
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| Ok(raw.clone()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.rung, LadderRung::Lenient);
+    }
+
+    #[test]
+    fn think_span_plus_fence_extracts_lenient() {
+        let raw = format!("<think>the schema asks for JSON</think>\n```json\n{CLEAN_EN}\n```");
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| Ok(raw.clone()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.rung, LadderRung::Lenient);
+    }
+
+    #[test]
+    fn trailing_comma_extracts_repaired() {
+        let raw = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,}"#.to_string();
+        let body = "Bonjour,\n\nLe dossier.\n\nBien à vous";
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.clone()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.rung, LadderRung::Repaired);
+        assert_eq!(product.output.sender_class, "person");
+    }
+
+    // ---- retry and terminal paths ----
+
+    #[test]
+    fn garbage_then_success_extracts_with_retried() {
+        let mut sequence = ["nope".to_string(), CLEAN_EN.to_string()].into_iter();
+        let mut calls = 0;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |retry| {
+            calls += 1;
+            if calls == 1 {
+                assert_eq!(retry, None);
+            } else {
+                assert_eq!(retry, Some(RETRY_NOTICE));
+            }
+            Ok(sequence.next().unwrap())
+        });
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted on retry");
+        };
+        assert!(product.retried);
+        assert_eq!(product.rung, LadderRung::Strict);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn persistent_garbage_is_parse_terminal_with_raw() {
+        let raw = "still not json at all";
+        let mut calls = 0;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |retry| {
+            calls += 1;
+            assert_eq!(retry.is_some(), calls == 2);
+            Ok(raw.to_string())
+        });
+        assert_eq!(
+            result,
+            ExtractionResult::ParseTerminal {
+                raw: raw.to_string()
+            }
+        );
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn sender_class_garbage_retries_then_terminal() {
+        let garbage_class = r#"{"language":"en","sender_class":"robot","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+        let mut calls = 0;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |retry| {
+            calls += 1;
+            assert_eq!(retry.is_some(), calls == 2);
+            Ok(garbage_class.to_string())
+        });
+        assert_eq!(
+            result,
+            ExtractionResult::ParseTerminal {
+                raw: garbage_class.to_string()
+            },
+            "schema-invalid sender_class drives the retry -> terminal path"
+        );
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn llm_error_is_fatal_verbatim() {
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| {
+            Err(LlmCallError::Retryable)
+        });
+        assert!(matches!(
+            result,
+            ExtractionResult::Fatal(LlmCallError::Retryable)
+        ));
+        assert_eq!(LlmCallError::Terminal.to_string(), "llm call terminal");
+    }
+
+    #[test]
+    fn completion_to_llm_result_maps_length_terminal_and_errors_retryable() {
+        use crate::mlx::complete::CompletionOutcome;
+        let ok = CompletionOutcome {
+            content: "payload".to_string(),
+            finish_reason: Some("stop".to_string()),
+        };
+        let truncated = CompletionOutcome {
+            content: "payl".to_string(),
+            finish_reason: Some("length".to_string()),
+        };
+        assert_eq!(completion_to_llm_result(Ok(ok)), Ok("payload".to_string()));
+        assert_eq!(
+            completion_to_llm_result(Ok(truncated)),
+            Err(LlmCallError::Terminal)
+        );
+        assert_eq!(
+            completion_to_llm_result(Err("completion failed".to_string())),
+            Err(LlmCallError::Retryable)
+        );
+    }
+
+    // ---- span verification ----
+
+    #[test]
+    fn name_variant_with_accents_case_and_apostrophe_passes() {
+        let body = "Bonjour ÉLODIE L’HERMITE,\n\nVoici le devis demandé.\n\nCordialement,\nÉlodie L'Hermite";
+        let raw = r#"{"language":"fr","sender_class":"person","salutation_name":"élodie l'hermite","signature_name":"ÉLODIE L’HERMITE","topics":null,"transaction_kind":"reservation"}"#;
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(
+            product.output.salutation_name.as_deref(),
+            Some("élodie l'hermite")
+        );
+        assert_eq!(
+            product.output.signature_name.as_deref(),
+            Some("ÉLODIE L’HERMITE")
+        );
+        assert_eq!(product.fabrication_attempts, 0);
+    }
+
+    #[test]
+    fn absent_name_is_nulled_and_counted() {
+        let raw = r#"{"language":"en","sender_class":"person","salutation_name":"Genghis Khan","signature_name":null,"topics":null,"transaction_kind":null}"#;
+        let result = extract_with_retry(&input("Bonjour,\n\nNo names here."), &mut |_| {
+            Ok(raw.to_string())
+        });
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.salutation_name, None);
+        assert_eq!(product.fabrication_attempts, 1);
+    }
+
+    /// A name the signer split across two signature lines reads
+    /// forward in the sign-off region, so a verbatim "Marie Dupont"
+    /// quote span-verifies instead of failing as a fabrication.
+    #[test]
+    fn signature_split_across_two_lines_verifies_in_order() {
+        let body = "Bonjour,\n\nVoici le dossier.\n\nCordialement,\nMarie\nDupont";
+        let raw = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Marie Dupont","topics":null,"transaction_kind":null}"#;
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(
+            product.output.signature_name.as_deref(),
+            Some("Marie Dupont")
+        );
+        assert_eq!(product.fabrication_attempts, 0);
+    }
+
+    #[test]
+    fn over_ten_word_name_is_nulled() {
+        let name = "one two three four five six seven eight nine ten eleven";
+        let body = format!("Hello {name},\n\nlong greeting");
+        let raw = format!(
+            r#"{{"language":"en","sender_class":"person","salutation_name":"{name}","signature_name":null,"topics":null,"transaction_kind":null}}"#
+        );
+        let result = extract_with_retry(&input(&body), &mut |_| Ok(raw.clone()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.salutation_name, None);
+        assert_eq!(product.fabrication_attempts, 1);
+    }
+
+    #[test]
+    fn empty_name_is_nulled_without_counting() {
+        let raw = r#"{"language":"en","sender_class":"person","salutation_name":"   ","signature_name":"","topics":null,"transaction_kind":null}"#;
+        let result = extract_with_retry(&input("Hello,\n\nBody."), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.salutation_name, None);
+        assert_eq!(product.output.signature_name, None);
+        assert_eq!(product.fabrication_attempts, 0);
+    }
+
+    // ---- canonicalization ----
+
+    #[test]
+    fn topics_clamp_and_empties_drop_all_empty_becomes_none() {
+        let raw = r#"{"language":"EN","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["  ","invoice","","shipping","booking","extra","another"],"transaction_kind":"  bill "}"#;
+        let body = "Hello,\n\nNewsletter body.";
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.language, "en");
+        assert_eq!(
+            product.output.topics,
+            Some(vec![
+                "invoice".to_string(),
+                "shipping".to_string(),
+                "booking".to_string()
+            ])
+        );
+        assert_eq!(product.output.transaction_kind.as_deref(), Some("bill"));
+
+        let all_empty = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":null,"topics":[""," "],"transaction_kind":""}"#;
+        let result = extract_with_retry(&input("Bonjour."), &mut |_| Ok(all_empty.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.topics, None);
+        assert_eq!(product.output.transaction_kind, None);
+    }
+
+    // ---- facts mapping ----
+
+    #[test]
+    fn facts_for_maps_every_kind_with_evidence_on_mentions() {
+        let raw = CLEAN_EN;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        let facts = facts_for(1001, Some("roch@corp.example"), &product.output);
+        assert_eq!(facts.len(), 7);
+        assert_eq!(facts[0].kind, "message_meta");
+        assert_eq!(facts[0].subject, "1001");
+        assert_eq!(facts[0].predicate, "language");
+        assert_eq!(facts[0].value, "en");
+        assert!(facts[0].evidence.is_empty());
+        assert_eq!(facts[1].predicate, "sender_class");
+        assert_eq!(facts[1].value, "business");
+        let topics: Vec<&Fact> = facts.iter().filter(|f| f.kind == "topic").collect();
+        assert_eq!(
+            topics.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(),
+            vec!["invoice", "acme"]
+        );
+        assert!(topics
+            .iter()
+            .all(|f| f.predicate == "topic" && f.subject == "1001"));
+        let transaction = facts.iter().find(|f| f.kind == "transaction").unwrap();
+        assert_eq!(
+            (transaction.predicate.as_str(), transaction.value.as_str()),
+            ("kind", "bill")
+        );
+        for (kind, expected_name) in [
+            ("salutation_name", "Marie"),
+            ("signature_name", "Roch Dupont"),
+        ] {
+            let mention = facts.iter().find(|f| f.kind == kind).unwrap();
+            assert_eq!(mention.subject, "roch@corp.example");
+            assert_eq!(mention.predicate, "mention");
+            assert_eq!(mention.value, expected_name);
+            assert_eq!(
+                mention.evidence,
+                vec![EvidenceSpan {
+                    message_id: 1001,
+                    span: expected_name.to_string()
+                }]
+            );
+        }
+        assert!(facts.iter().all(|f| f.status == FactStatus::Candidate));
+    }
+
+    #[test]
+    fn mention_facts_skip_without_sender_or_name() {
+        let out = ExtractionOutput {
+            language: "en".to_string(),
+            sender_class: "person".to_string(),
+            salutation_name: Some("Marie".to_string()),
+            signature_name: None,
+            topics: None,
+            transaction_kind: None,
+        };
+        assert_eq!(
+            facts_for(1, None, &out).len(),
+            2,
+            "no sender -> no mentions"
+        );
+        assert_eq!(
+            facts_for(1, Some("a@b.example"), &out).len(),
+            3,
+            "signature null -> only the salutation mention"
+        );
+    }
+
+    // ---- prompt contract ----
+
+    #[test]
+    fn fewshots_demonstrate_both_extraction_and_abstention() {
+        let person = &FEWSHOTS[0].assistant;
+        let newsletter = &FEWSHOTS[1].assistant;
+        assert!(
+            person.contains("\"salutation_name\":\"Marie\"")
+                && person.contains("\"signature_name\":\"Marie Dupont\""),
+            "the personal-mail example extracts real names"
+        );
+        assert!(
+            newsletter.contains("\"salutation_name\":null")
+                && newsletter.contains("\"signature_name\":null"),
+            "the newsletter example demonstrates abstention"
+        );
+        assert!(SYSTEM_PROMPT.contains("never invent"));
+        assert!(SYSTEM_PROMPT.trim_end().ends_with(
+            "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
+        ));
+        for field in [
+            "salutation_name",
+            "signature_name",
+            "topics",
+            "transaction_kind",
+        ] {
+            assert!(SYSTEM_PROMPT.contains(field), "{field} contract missing");
+        }
+    }
+
+    #[test]
+    fn retry_variant_appends_fixed_error_and_document_stays_last_before_it() {
+        let inp = input("Bonjour Marie,\n\nCorps du message.");
+        let (system, fewshots, doc, extra) = extraction_messages(&inp, None);
+        assert!(extra.is_none());
+        let first = request_messages(system, fewshots, &doc, None);
+        assert_eq!(
+            first.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
+            vec!["system", "user", "assistant", "user", "assistant", "user"]
+        );
+        assert_eq!(first[5].1, doc.as_str(), "document is the last message");
+
+        let (system, fewshots, doc, extra) = extraction_messages(&inp, Some(RETRY_NOTICE));
+        let retry = request_messages(system, fewshots, &doc, extra.as_deref());
+        assert_eq!(retry.len(), 7);
+        assert_eq!(retry[6].0, "user");
+        assert_eq!(retry[6].1, RETRY_NOTICE);
+        assert!(doc.starts_with(
+            "From: roch@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
+        ));
+        assert_eq!(system, SYSTEM_PROMPT);
+        assert_eq!(fewshots.len(), FEWSHOTS.len());
+        for (got, want) in fewshots.iter().zip(FEWSHOTS.iter()) {
+            assert_eq!(got.user, want.user);
+            assert_eq!(got.assistant, want.assistant);
+        }
+    }
+
+    #[test]
+    fn document_caps_body_at_8000_chars() {
+        let long_body = "é".repeat(9_000);
+        let inp = input(&long_body);
+        let (_, _, doc, _) = extraction_messages(&inp, None);
+        let body_part = doc.split_once("\n\n").unwrap().1;
+        assert_eq!(body_part.chars().count(), 8_000);
+    }
+
+    // ---- telemetry ----
+
+    #[test]
+    fn telemetry_line_renders_counts_only() {
+        let t = ExtractionTelemetry {
+            extracted: 12,
+            parse_strict: 8,
+            parse_lenient: 3,
+            parse_repaired: 1,
+            retries: 4,
+            fabrication_attempts: 2,
+            terminal_parse: 1,
+            terminal_length: 1,
+            transport_terminal: 2,
+        };
+        let line = t.line();
+        assert_eq!(
+            line,
+            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1 transport_terminal=2"
+        );
+    }
+}

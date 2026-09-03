@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(stats.message_count, 3);
         assert_eq!(stats.mailbox_count, 2);
         assert_eq!(stats.conversation_count, 2);
-        assert_eq!(stats.address_count, 2);
+        assert_eq!(stats.address_count, 3);
         assert!(stats.last_sync_unix_ms > 0);
     }
 

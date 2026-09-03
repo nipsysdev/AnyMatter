@@ -100,6 +100,8 @@ pub async fn ask(
     };
 
     tauri::async_runtime::spawn_blocking(move || {
+        let server = app.try_state::<crate::mlx::MlxServer>();
+        let _user_ask = server.as_ref().map(|s| s.yield_guard());
         let mut emit = |ev: AskEvent| {
             let _ = on_event.send(ev);
         };

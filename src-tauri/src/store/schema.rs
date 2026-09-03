@@ -32,16 +32,21 @@ use rusqlite_migration::{Migrations, M};
 ///
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
-/// `classification_current` pointers; `meta` (the mirror stamp + wipe
-/// bookkeeping). Off-DB authored surfaces for completeness: consent
-/// flag files (ingest/detection/overlay), in-memory overlay placement.
+/// `classification_current` pointers; `facts` rows with
+/// source='user'; `meta` (the mirror stamp + wipe bookkeeping).
+/// Off-DB authored surfaces for completeness: consent flag files
+/// (ingest/detection/overlay), in-memory overlay placement.
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
 /// `classifications` rows with source='model' — model output,
 /// derived-in-principle, but no background job re-derives
 /// classifications so deletion would be permanent; per-row
 /// prompt_version/model_id enable selective distrust; any future
-/// re-derivation requires a user-wins source guard first.
+/// re-derivation requires a user-wins source guard first. `facts`
+/// rows with source='model' and `message_extractions` follow the
+/// same law: no FK to the mirror so they survive wipes, per-row
+/// extraction_version enables selective distrust, and re-extraction
+/// supersedes displaced model rows without ever touching user rows.
 const MIGRATION_ARRAY: &[M] = &[
     M::up(
         r#"
@@ -215,6 +220,57 @@ CREATE TABLE meta (
 ALTER TABLE messages ADD COLUMN body_version INTEGER;
 ",
     ),
+    M::up(
+        r#"
+-- facts: extracted knowledge with provenance; deliberately NO foreign key to
+-- messages/mailboxes so knowledge survives mirror rebuilds (keyed on the
+-- stable mail message_id, never mail_rowid). 'superseded' marks displaced
+-- model rows during re-extraction — rows are never deleted (audit trail).
+CREATE TABLE facts (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  value TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('candidate','auto_accepted','user_confirmed','user_rejected','user_override','superseded')),
+  source TEXT NOT NULL CHECK (source IN ('model','user')),
+  model_id TEXT,
+  extraction_version INTEGER NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '[]',
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_facts_kind_subject ON facts(kind, subject);
+CREATE INDEX idx_facts_subject_predicate_status ON facts(subject, predicate, status);
+
+-- raw_output persists the full model output for audit: store-only, never
+-- logged; fail_reason is a fixed code string, never message-derived text
+CREATE TABLE message_extractions (
+  message_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','extracted','terminal_failed')),
+  extraction_version INTEGER NOT NULL,
+  model TEXT,
+  raw_output TEXT,
+  fail_reason TEXT,
+  created_at_unix_ms INTEGER NOT NULL,
+  updated_at_unix_ms INTEGER NOT NULL
+);
+"#,
+    ),
+    M::up(
+        "
+ALTER TABLE messages ADD COLUMN sender_name TEXT;
+ALTER TABLE messages ADD COLUMN to_names TEXT;
+",
+    ),
+    M::up(
+        "
+-- facts.message_id: provenance stamp of the source message (no FK — facts
+-- survive mirror wipes). Empty-evidence rows (meta/topic/transaction) retire
+-- on re-extraction via this stamp instead of an evidence citation.
+ALTER TABLE facts ADD COLUMN message_id INTEGER;
+CREATE INDEX idx_messages_conversation ON messages(conversation_id);
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -349,6 +405,8 @@ mod tests {
             "classification_current",
             "messages_fts",
             "meta",
+            "facts",
+            "message_extractions",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -497,7 +555,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 5);
+        assert_eq!(user_version(&conn), 8);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -545,8 +603,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 5).unwrap();
-        assert_eq!(user_version(&conn), 5);
+        MIGRATIONS.to_version(&mut conn, 8).unwrap();
+        assert_eq!(user_version(&conn), 8);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -666,6 +724,94 @@ mod tests {
             ("legacy derived body", "ready")
         );
         assert_eq!(version, None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v7 adds the display-name mirror columns: an upgraded store
+    /// keeps its rows, which arrive NULL — the rotating reconcile scan
+    /// fills them through the ordinary change-guarded update.
+    #[test]
+    fn v6_upgrade_adds_display_name_columns_null_for_existing_rows() {
+        let dir = scratch("v6-upgrade-names");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 6).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, recipients)
+             VALUES (10, 1, 1001, 'a@example.test', 'b@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 8).unwrap();
+        assert_eq!(user_version(&conn), 8);
+
+        let (sender_name, to_names): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT sender_name, to_names FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(sender_name, None);
+        assert_eq!(to_names, None);
+        let sender: String = conn
+            .query_row(
+                "SELECT sender FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender, "a@example.test");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v8 adds the facts provenance stamp and the conversation index:
+    /// an upgraded store keeps its rows, with facts.message_id
+    /// arriving NULL for existing rows.
+    #[test]
+    fn v7_upgrade_adds_facts_message_id_null_for_existing_rows() {
+        let dir = scratch("v7-upgrade-facts-stamp");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 7).unwrap();
+        conn.execute(
+            "INSERT INTO facts
+               (kind, subject, predicate, value, status, source,
+                extraction_version, created_at_unix_ms)
+             VALUES ('topic', '1001', 'topic', 'legacy-topic', 'candidate', 'model', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 8).unwrap();
+        assert_eq!(user_version(&conn), 8);
+
+        let stamped: Option<i64> = conn
+            .query_row(
+                "SELECT message_id FROM facts WHERE value = 'legacy-topic'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamped, None);
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'idx_messages_conversation'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
