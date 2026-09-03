@@ -85,20 +85,28 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         &[&app_submenu, &edit_submenu, &window_submenu],
     )?)?;
     #[cfg(target_os = "macos")]
-    set_settings_menu_gear();
+    set_menu_item_symbols();
     Ok(())
 }
 
 /// SF Symbols are unreachable through tauri's menu API (its native
-/// icons are the frozen legacy NSImageName set), so the Settings…
-/// row gets the system gear glyph set on the NSMenuItem directly —
+/// icons are the frozen legacy NSImageName set), so symbol-backed
+/// rows get their glyphs set on the NSMenuItem directly —
 /// template-rendered, matched to the menu text in both appearances.
 /// Re-apply after any future set_menu call replaces the NSMenu.
 #[cfg(target_os = "macos")]
-fn set_settings_menu_gear() {
+fn set_menu_item_symbols() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{NSSize, NSString};
+
+    // The About title is muda's "About {localizedName}": "AnyMatter"
+    // bundled, "anymatter" for the unbundled dev binary.
+    const ITEM_SYMBOLS: &[(&str, &str)] = &[
+        ("Settings…", "gearshape"),
+        ("About AnyMatter", "info.circle"),
+        ("About anymatter", "info.circle"),
+    ];
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -106,20 +114,25 @@ fn set_settings_menu_gear() {
     let Some(main_menu) = NSApplication::sharedApplication(mtm).mainMenu() else {
         return;
     };
-    let settings = main_menu
+    let Some(submenu) = main_menu
         .itemWithTitle(&NSString::from_str("AnyMatter"))
         .and_then(|item| item.submenu())
-        .and_then(|submenu| submenu.itemWithTitle(&NSString::from_str("Settings…")));
-    let Some(gear) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str("gearshape"),
-        None,
-    ) else {
+    else {
         return;
     };
-    if let Some(item) = settings {
-        gear.setTemplate(true);
-        gear.setSize(NSSize::new(16.0, 16.0));
-        item.setImage(Some(&gear));
+    for (title, symbol) in ITEM_SYMBOLS {
+        let Some(item) = submenu.itemWithTitle(&NSString::from_str(title)) else {
+            continue;
+        };
+        let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            None,
+        ) else {
+            continue;
+        };
+        image.setTemplate(true);
+        image.setSize(NSSize::new(16.0, 16.0));
+        item.setImage(Some(&image));
     }
 }
 
