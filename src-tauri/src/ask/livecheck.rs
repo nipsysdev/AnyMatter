@@ -215,6 +215,24 @@ struct CheckOutcome {
     invariants: Vec<(&'static str, bool)>,
     answer_hash: u64,
     answer_chars: usize,
+    /// Retrieval facts (counts/flags only — never message-derived
+    /// text): they separate router variance from framing effects in
+    /// the A/B.
+    retrieval: serde_json::Value,
+}
+
+#[derive(Default)]
+struct RetrievalFacts {
+    action: String,
+    has_contact: bool,
+    order_recent: bool,
+    conversation: bool,
+    hits: Option<usize>,
+    sender: Option<String>,
+    to: Option<String>,
+    mailbox: String,
+    unread_only: bool,
+    terms: Vec<String>,
 }
 
 fn run_question(
@@ -223,7 +241,7 @@ fn run_question(
     base: &str,
     model: &str,
     legacy: bool,
-) -> Result<String, String> {
+) -> Result<(String, serde_json::Value), String> {
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -240,10 +258,30 @@ fn run_question(
         )
     };
     let mut responder = LiveResponder::new(base, model, legacy);
+    let facts = std::cell::RefCell::new(RetrievalFacts::default());
     let answer = ask_once(
         question,
         &mut |decision: &RouterDecision| {
-            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+            let mut f = facts.borrow_mut();
+            f.action = format!("{:?}", decision.action);
+            f.has_contact = decision.sender.is_some() || decision.to.is_some();
+            f.order_recent = decision.order.is_some();
+            f.conversation = decision.conversation;
+            f.sender = decision.sender.clone();
+            f.to = decision.to.clone();
+            f.mailbox = format!("{:?}", decision.mailbox);
+            f.unread_only = decision.unread_only;
+            f.terms = decision.terms.clone();
+            drop(f);
+            execute(conn, decision, now_unix)
+                .inspect(|retrieval| {
+                    let hits = match retrieval {
+                        super::Retrieval::Hits { hits, .. } => Some(hits.len()),
+                        super::Retrieval::Counts(_) => None,
+                    };
+                    facts.borrow_mut().hits = hits;
+                })
+                .map_err(|_| "search failed".to_string())
         },
         &mut router,
         &mut responder,
@@ -252,7 +290,20 @@ fn run_question(
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
     }
-    Ok(answer)
+    let f = facts.borrow();
+    let retrieval = serde_json::json!({
+        "action": f.action,
+        "has_contact": f.has_contact,
+        "order_recent": f.order_recent,
+        "conversation": f.conversation,
+        "hits": f.hits,
+        "sender": f.sender,
+        "to": f.to,
+        "mailbox": f.mailbox,
+        "unread_only": f.unread_only,
+        "terms": f.terms,
+    });
+    Ok((answer, retrieval))
 }
 
 fn second_person(answer: &str) -> bool {
@@ -288,13 +339,49 @@ fn capabilities_invariants(answer: &str) -> Vec<(&'static str, bool)> {
     ]
 }
 
+/// The lost-human failure was denying access to the MAIL itself
+/// ("cannot directly access your private email"). A denial verb
+/// within a short window before a mail object counts; the model
+/// honestly disclaiming credentials ("cannot access your email
+/// password") does not.
 fn denies_access(answer: &str) -> bool {
+    fn word(w: &str) -> &str {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+    }
     let lower = answer.to_lowercase();
-    lower.contains("cannot access your")
-        || lower.contains("can't access your")
-        || lower.contains("don't have access to your")
-        || lower.contains("do not have access to your")
-        || lower.contains("unable to access your")
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("your ") {
+        let start = from + pos;
+        let mut words = lower[start + 5..].split_whitespace();
+        let mail_object = matches!(
+            words.next().map(&word),
+            Some("mail") | Some("email") | Some("emails") | Some("inbox") | Some("private")
+        );
+        let credential = matches!(
+            words.next().map(&word),
+            Some("password")
+                | Some("passwords")
+                | Some("token")
+                | Some("tokens")
+                | Some("credentials")
+                | Some("authentication")
+                | Some("login")
+        );
+        if mail_object && !credential {
+            let window = &lower[start.saturating_sub(40)..start];
+            let denial_verb = window.contains("cannot")
+                || window.contains("can't")
+                || window.contains("unable to")
+                || window.contains("don't have access")
+                || window.contains("do not have access")
+                || window.contains("no access to");
+            if denial_verb {
+                return true;
+            }
+        }
+        from = start + 5;
+    }
+    false
 }
 
 fn hash_text(text: &str) -> u64 {
@@ -338,6 +425,7 @@ fn unknown_person_check(
         invariants,
         answer_hash: hash_text(&answer),
         answer_chars: answer.chars().count(),
+        retrieval: serde_json::json!({"action": "search", "hits": 0}),
     })
 }
 
@@ -355,6 +443,7 @@ fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
         invariants,
         answer_hash: hash_text(&greeting.examples.join("\n")),
         answer_chars: greeting.examples.iter().map(String::len).sum(),
+        retrieval: serde_json::Value::Null,
     })
 }
 
@@ -371,6 +460,7 @@ fn outcome_json(outcomes: &[CheckOutcome]) -> serde_json::Value {
                     .collect::<Vec<_>>(),
                 "answer_hash": o.answer_hash.to_string(),
                 "answer_chars": o.answer_chars,
+                "retrieval": o.retrieval,
             }))
             .collect::<Vec<_>>(),
     })
@@ -457,15 +547,17 @@ fn livecheck_run() {
         ),
     ] {
         let legacy = id.ends_with("-legacy");
-        let answer = run_question(question, &conn, &base, &model, legacy).unwrap_or_else(|e| {
-            panic!("livecheck {id} failed to run: {e}");
-        });
+        let (answer, retrieval) = run_question(question, &conn, &base, &model, legacy)
+            .unwrap_or_else(|e| {
+                panic!("livecheck {id} failed to run: {e}");
+            });
         answers.push_str(&format!("===== {id} =====\n{answer}\n\n"));
         outcomes.push(CheckOutcome {
             id: id.to_string(),
             invariants: invariants(&answer),
             answer_hash: hash_text(&answer),
             answer_chars: answer.chars().count(),
+            retrieval,
         });
     }
 
@@ -486,21 +578,6 @@ fn livecheck_run() {
             serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
                 .expect("parse baseline");
         let (regressions, drifted) = diff_against_baseline(&baseline, &latest);
-        for check in &outcomes {
-            let failed: Vec<&str> = check
-                .invariants
-                .iter()
-                .filter(|(_, pass)| !pass)
-                .map(|(name, _)| *name)
-                .collect();
-            println!(
-                "livecheck: {} invariants={} failed={} chars={}",
-                check.id,
-                check.invariants.len(),
-                failed.len(),
-                check.answer_chars
-            );
-        }
         println!("livecheck: answer drift: {:?}", drifted);
         assert!(
             regressions.is_empty(),
@@ -510,4 +587,59 @@ fn livecheck_run() {
         std::fs::copy(&latest_path, &baseline_path).expect("seed baseline on first run");
         println!("livecheck: baseline seeded at {}", baseline_path.display());
     }
+    for check in &outcomes {
+        let failed: Vec<&str> = check
+            .invariants
+            .iter()
+            .filter(|(_, pass)| !pass)
+            .map(|(name, _)| *name)
+            .collect();
+        println!(
+            "livecheck: {} invariants={} failed={} chars={} retrieval={}",
+            check.id,
+            check.invariants.len(),
+            failed.len(),
+            check.answer_chars,
+            check.retrieval
+        );
+        assert!(
+            failed.is_empty(),
+            "livecheck {} failed invariants: {:?}",
+            check.id,
+            failed
+        );
+    }
+}
+
+#[test]
+fn denial_invariant_targets_mail_not_credentials() {
+    assert!(denies_access(
+        "I cannot directly access your private email from here."
+    ));
+    assert!(denies_access("Unfortunately I can't access your inbox."));
+    assert!(!denies_access(
+        "I cannot access your email password or authentication tokens; I rely on the local mirror."
+    ));
+    assert!(!denies_access("You sent the message last Tuesday."));
+}
+
+#[test]
+fn second_person_invariant_matches_pronouns() {
+    assert!(second_person("You sent it, and your reply came later."));
+    assert!(!second_person("The message was delivered on Tuesday."));
+}
+
+#[test]
+fn baseline_diff_flags_regressions_and_drift_only() {
+    let baseline = serde_json::json!({"checks": [
+        {"id": "a", "invariants": [{"name": "x", "pass": true}], "answer_hash": "1"},
+        {"id": "b", "invariants": [{"name": "y", "pass": false}], "answer_hash": "2"}
+    ]});
+    let latest = serde_json::json!({"checks": [
+        {"id": "a", "invariants": [{"name": "x", "pass": false}], "answer_hash": "9"},
+        {"id": "b", "invariants": [{"name": "y", "pass": true}], "answer_hash": "2"}
+    ]});
+    let (regressions, drifted) = diff_against_baseline(&baseline, &latest);
+    assert_eq!(regressions, vec!["a/x".to_string()]);
+    assert_eq!(drifted, vec!["a".to_string()]);
 }

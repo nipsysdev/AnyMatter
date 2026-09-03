@@ -188,6 +188,55 @@ fn scopes_for(
     }
 }
 
+/// "Mail I sent" from anyone but the user is a router field mix-up:
+/// sent mail is FROM the user, TO the contact. When the sent mailbox
+/// is scoped and the named sender is not one of the user's own
+/// addresses, the contact belongs on the recipient side.
+fn swap_misfiled_sent_sender(
+    scopes: &mut executor::ContactScopes,
+    mailbox: crate::ask::router::Mailbox,
+    own_addresses: &[String],
+) {
+    let sender_is_own = scopes.senders.iter().any(|sender| {
+        own_addresses
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(sender))
+    });
+    if mailbox == crate::ask::router::Mailbox::Sent
+        && !scopes.senders.is_empty()
+        && scopes.recipients.is_empty()
+        && !sender_is_own
+    {
+        scopes.recipients = std::mem::take(&mut scopes.senders);
+    }
+}
+
+/// When the router fills BOTH fields, it often names the user as the
+/// sender — and sender columns hold addresses, so a persona name (or
+/// a redundant own address) ANDs the query to zero beside an already
+/// named recipient. A recipient-side own filter is also redundant:
+/// "to me" is the mailbox's business. Standalone, an own sender scope
+/// stays — it means "from my alt address".
+fn drop_redundant_own_scopes(
+    scopes: &mut executor::ContactScopes,
+    directory: &identity::Directory,
+    own_addresses: &[String],
+) {
+    if scopes.recipients.is_empty() {
+        return;
+    }
+    let is_own = |value: &str| {
+        own_addresses
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(value))
+            || directory.own().iter().any(|(address, name)| {
+                address.eq_ignore_ascii_case(value) || name.eq_ignore_ascii_case(value)
+            })
+    };
+    scopes.senders.retain(|sender| !is_own(sender));
+    scopes.recipients.retain(|recipient| !is_own(recipient));
+}
+
 /// The card note for a name that resolved to several contacts — the
 /// model must know the records may involve any of them.
 fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) -> Option<String> {
@@ -206,6 +255,30 @@ fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) ->
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
+/// Contact-scoped search with a one-step degradation ladder: when a
+/// named contact plus keyword terms finds nothing, the router's
+/// incidental terms ("content", "email"…) were probably structural —
+/// retry on the contact scope alone before reporting no match.
+fn search_with_term_fallback(
+    conn: &rusqlite::Connection,
+    decision: &RouterDecision,
+    scopes: &executor::ContactScopes,
+    now_unix: i64,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    let hits = executor::search_decision(conn, decision, scopes, now_unix, HIT_LIMIT)?;
+    if hits.is_empty()
+        && !decision.terms.is_empty()
+        && !(scopes.senders.is_empty() && scopes.recipients.is_empty())
+    {
+        let relaxed = RouterDecision {
+            terms: Vec::new(),
+            ..decision.clone()
+        };
+        return executor::search_decision(conn, &relaxed, scopes, now_unix, HIT_LIMIT);
+    }
+    Ok(hits)
+}
+
 fn execute(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
@@ -221,17 +294,20 @@ fn execute(
         }
         Action::Search => {
             let directory = identity::Directory::load(conn)?;
-            let scopes = scopes_for(&directory, decision);
+            let own = executor::own_addresses(conn)?;
+            let mut scopes = scopes_for(&directory, decision);
+            swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
+            drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let ambiguity = ambiguity_note(&directory, decision);
             let has_contact = !scopes.senders.is_empty() || !scopes.recipients.is_empty();
             let hits = if decision.conversation && has_contact {
                 executor::conversation_hits(conn, &scopes)?
             } else {
-                executor::search_decision(conn, decision, &scopes, now_unix, HIT_LIMIT)?
+                search_with_term_fallback(conn, decision, &scopes, now_unix)?
             };
             Ok(Retrieval::Hits {
                 hits,
-                own_addresses: executor::own_addresses(conn)?,
+                own_addresses: own,
                 directory,
                 ambiguity,
             })
@@ -544,6 +620,85 @@ mod tests {
                 phase: AskPhase::SearchingMail
             }]
         );
+    }
+
+    #[test]
+    fn misfiled_sent_sender_moves_to_recipients() {
+        let contact = vec!["info@urasie.example".to_string()];
+        let own = vec!["me@x.test".to_string()];
+
+        // The router filed the contact as sender inside the sent
+        // mailbox: the contact moves to the recipient side.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert!(scopes.senders.is_empty());
+        assert_eq!(scopes.recipients, contact);
+
+        // The user's own address as sender is legitimate ("what did I
+        // send from my alt address") and stays.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["me@x.test".to_string()],
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert_eq!(scopes.senders, vec!["me@x.test".to_string()]);
+
+        // Outside the sent mailbox, a contact as sender is "mail from
+        // them" and is untouched.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Any, &own);
+        assert_eq!(scopes.senders, contact);
+
+        // An explicit recipient already names the contact: no swap.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: vec!["other@x.test".to_string()],
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert_eq!(scopes.senders, contact);
+    }
+
+    #[test]
+    fn redundant_own_scopes_drop_only_beside_a_recipient() {
+        let own = vec!["me@x.test".to_string()];
+        let directory = crate::ask::identity::Directory::from_rows(
+            Vec::new(),
+            vec![("me@x.test".to_string(), "Xav Person".to_string())],
+        );
+
+        // Router filled both fields: the user as sender (by persona
+        // name) AND the contact as recipient — the own side drops.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["Xav Person".to_string()],
+            recipients: vec!["info@urasie.example".to_string()],
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert!(scopes.senders.is_empty());
+        assert_eq!(scopes.recipients, vec!["info@urasie.example".to_string()]);
+
+        // An own recipient ("did urasie write to me") drops too.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["info@urasie.example".to_string()],
+            recipients: vec!["me@x.test".to_string()],
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert_eq!(scopes.senders, vec!["info@urasie.example".to_string()]);
+        assert!(scopes.recipients.is_empty());
+
+        // Standalone, an own sender scope stays ("from my alt
+        // address") — with no recipient, nothing drops.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["Xav Person".to_string()],
+            recipients: Vec::new(),
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert_eq!(scopes.senders, vec!["Xav Person".to_string()]);
     }
 
     #[test]

@@ -83,8 +83,8 @@ Reply with a single JSON object of exactly this shape:
 Field semantics:
 - action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email.
 - terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
-- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null.
-- to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null.
+- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Roch\", \"info@urasie.com\"), never a phrase like \"the urasie address\".
+- to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null. Same bare-name-or-address rule.
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
 - since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
 - unread_only: true only for questions about unread mail; otherwise false.
@@ -111,10 +111,28 @@ Respond with only the JSON object, no other text."
 pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
     let trimmed = raw.trim();
     if let Ok(decision) = serde_json::from_str::<RouterDecision>(trimmed) {
-        return Some(sanitize(decision));
+        return Some(normalize(sanitize(decision)));
     }
     let body = strip_markdown_fences(trimmed);
-    coerce(&lenient_value(&body)?)
+    coerce(&lenient_value(&body)?).map(normalize)
+}
+
+/// Deterministic guards on router output, mirroring the fallback
+/// keyword rules: structural recency/conversation words never leak
+/// into terms (they AND an otherwise good match to zero), and a
+/// recency ORDER supersedes a time window — "the last email" must not
+/// become "recent emails", which can exclude the newest-but-old
+/// message the question asks about.
+fn normalize(mut decision: RouterDecision) -> RouterDecision {
+    let structural = |term: &str| {
+        let lower = term.to_lowercase();
+        RECENCY_TOKENS.contains(&lower.as_str()) || CONVERSATION_TOKENS.contains(&lower.as_str())
+    };
+    decision.terms.retain(|term| !structural(term));
+    if decision.order == Some(Order::Recent) {
+        decision.since_days = None;
+    }
+    decision
 }
 
 fn sanitize(decision: RouterDecision) -> RouterDecision {
@@ -291,6 +309,7 @@ mod tests {
             r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","to":null,"mailbox":"any","since_days":30,"unread_only":true,"order":"recent","conversation":true}"#,
         )
         .unwrap();
+        // since_days:30 is dropped: a recency order supersedes a window.
         assert_eq!(
             d,
             RouterDecision {
@@ -299,7 +318,7 @@ mod tests {
                 sender: Some("billing@acme.com".to_string()),
                 to: None,
                 mailbox: Mailbox::Any,
-                since_days: Some(30),
+                since_days: None,
                 unread_only: true,
                 order: Some(Order::Recent),
                 conversation: true,
@@ -508,5 +527,29 @@ mod tests {
         let d = fallback_decision("mail from alice about the q3 invoice");
         assert_eq!(d.order, None);
         assert!(!d.conversation);
+    }
+
+    #[test]
+    fn structural_words_never_leak_into_router_terms() {
+        let d = parse_router_output(
+            r#"{"action":"search","terms":["conversation","urasie","latest"],"order":"recent"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.terms, vec!["urasie".to_string()]);
+        assert_eq!(d.order, Some(Order::Recent));
+    }
+
+    #[test]
+    fn recency_order_supersedes_a_time_window() {
+        let d = parse_router_output(
+            r#"{"action":"search","terms":[],"sender":"urasie","since_days":7,"order":"recent"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.since_days, None);
+        // Without the order, an explicit window survives.
+        let d =
+            parse_router_output(r#"{"action":"counts","terms":[],"sender":null,"since_days":7}"#)
+                .unwrap();
+        assert_eq!(d.since_days, Some(7));
     }
 }

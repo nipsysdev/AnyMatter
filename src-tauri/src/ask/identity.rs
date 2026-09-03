@@ -43,6 +43,32 @@ impl Resolution {
 }
 
 #[allow(dead_code)] // wired into the ask flow with the executor layer
+/// Articles and email nouns carry no identity semantics, but the
+/// router sometimes emits them anyway ("the urasie address"). They
+/// are stripped from the EDGES of a scope value only — never between
+/// name tokens.
+const SCOPE_FILLER: &[&str] = &[
+    "the", "a", "an", "this", "that", "my", "email", "mail", "address", "account", "contact",
+    "person", "name",
+];
+
+fn strip_scope_filler(value: &str) -> String {
+    let mut tokens: Vec<&str> = value.split_whitespace().collect();
+    while tokens
+        .first()
+        .is_some_and(|t| SCOPE_FILLER.contains(&t.to_lowercase().as_str()))
+    {
+        tokens.remove(0);
+    }
+    while tokens
+        .last()
+        .is_some_and(|t| SCOPE_FILLER.contains(&t.to_lowercase().as_str()))
+    {
+        tokens.pop();
+    }
+    tokens.join(" ")
+}
+
 impl Directory {
     #[allow(dead_code)] // wired into the ask flow with the executor layer
     pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
@@ -104,16 +130,20 @@ impl Directory {
     }
 
     /// Filter values for one side of the address equation: every
-    /// resolved address, or the raw router value when resolution
-    /// found nothing (an address, or a name the FTS phrase path
-    /// handles as before). Empty means the question named no one.
+    /// resolved address, or the cleaned raw router value when
+    /// resolution found nothing (an address, or a name the FTS phrase
+    /// path handles as before). Empty means the question named no one.
     pub(crate) fn scope_for(&self, value: Option<&str>) -> Vec<String> {
-        match value {
-            None => Vec::new(),
-            Some(v) => match self.resolve(v) {
-                Resolution::PassThrough => vec![v.trim().to_string()],
-                resolved => resolved.addresses().to_vec(),
-            },
+        let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+            return Vec::new();
+        };
+        let cleaned = strip_scope_filler(raw);
+        if cleaned.is_empty() {
+            return Vec::new();
+        }
+        match self.resolve(&cleaned) {
+            Resolution::PassThrough => vec![cleaned],
+            resolved => resolved.addresses().to_vec(),
         }
     }
 }
@@ -218,6 +248,24 @@ mod tests {
             dir.scope_for(Some("Roch")),
             vec!["b@example.test".to_string(), "r2@example.test".to_string()]
         );
+    }
+
+    #[test]
+    fn scope_for_strips_edge_filler_from_router_phrases() {
+        let dir = directory();
+        // "the urasie address" arrives as one router value; the edges
+        // are filler, the middle is the searchable token.
+        assert_eq!(
+            dir.scope_for(Some("the urasie address")),
+            vec!["urasie".to_string()]
+        );
+        // Filler never strips between name tokens.
+        assert_eq!(
+            dir.scope_for(Some("the Sarah Smith")),
+            vec!["a@example.test".to_string()]
+        );
+        // A value that is ALL filler names no one.
+        assert!(dir.scope_for(Some("the email address")).is_empty());
     }
 
     #[test]
