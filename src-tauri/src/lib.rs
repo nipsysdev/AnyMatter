@@ -1,5 +1,7 @@
 use std::sync::Mutex;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{
+    CheckMenuItem, IconMenuItem, Menu, MenuItem, NativeIcon, PredefinedMenuItem, Submenu,
+};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -41,7 +43,14 @@ fn overlay_toggle(app: tauri::AppHandle) {
 /// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
 /// Settings… (⌘,) reaches the webview as the settings://open event.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+    let settings = IconMenuItem::with_id_and_native_icon(
+        app,
+        "settings",
+        "Settings…",
+        true,
+        Some(NativeIcon::PreferencesGeneral),
+        Some("CmdOrCtrl+,"),
+    )?;
     let app_submenu = Submenu::with_items(
         app,
         "AnyMatter",
