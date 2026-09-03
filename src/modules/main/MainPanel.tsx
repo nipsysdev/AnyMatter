@@ -1,21 +1,42 @@
 import "./MainPanel.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import ChatPanel from "../chat/ChatPanel";
 import StatusPill from "./StatusPill";
-import SettingsMenu from "./SettingsMenu";
 import SearchView from "./SearchView";
+import SettingsView from "./SettingsView";
+import { EVENTS } from "../ipc";
 
-type ViewId = "briefing" | "senders" | "search" | "ask";
+type ViewId = "briefing" | "senders" | "search" | "ask" | "settings";
 
 const NAV_ITEMS: { id: ViewId; label: string }[] = [
   { id: "briefing", label: "Briefing" },
   { id: "senders", label: "Senders" },
   { id: "search", label: "Search" },
   { id: "ask", label: "Ask" },
+  { id: "settings", label: "Settings" },
 ];
 
 function MainPanel() {
   const [view, setView] = useState<ViewId>("ask");
+
+  // The native app menu's Settings… (⌘,) arrives as settings://open.
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    listen(EVENTS.settingsOpen, () => setView("settings"))
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch((e) =>
+        console.error(`[anymatter] listen ${EVENTS.settingsOpen} failed`, e),
+      );
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, []);
 
   return (
     <div className="main">
@@ -24,7 +45,6 @@ function MainPanel() {
           AnyMatter
         </span>
         <StatusPill />
-        <SettingsMenu />
       </header>
       <div className="main-body">
         <nav className="sidebar">
@@ -48,6 +68,7 @@ function MainPanel() {
               <ChatPanel />
             </div>
           )}
+          {view === "settings" && <SettingsView />}
         </main>
       </div>
     </div>

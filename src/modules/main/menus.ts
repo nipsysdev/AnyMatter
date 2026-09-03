@@ -1,9 +1,8 @@
 import { useEffect, type RefObject } from "react";
 import { atom } from "nanostores";
 
-// Which toolbar popover is open — a single slot, so the status and
-// settings menus can never be open at the same time.
-export type OpenMenu = "status" | "settings" | null;
+// Whether the status popover is open.
+export type OpenMenu = "status" | null;
 
 export const $openMenu = atom<OpenMenu>(null);
 
@@ -15,7 +14,7 @@ export function closeMenu(): void {
   $openMenu.set(null);
 }
 
-// While a popover is open, Escape and any pointerdown outside its
+// While the popover is open, Escape and any pointerdown outside its
 // container close it.
 export function useMenuDismiss(open: boolean, ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {

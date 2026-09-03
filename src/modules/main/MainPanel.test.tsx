@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import MainPanel from "./MainPanel";
 import { selectPill } from "./StatusPill";
+import { EVENTS } from "../ipc";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { $detectStatus } from "../detect/store";
@@ -11,6 +13,7 @@ import { $storeStatus, type StoreStatus } from "../store/store";
 import { storeStatus } from "../store/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
 import { $openMenu } from "./menus";
+import { mockCommands } from "../../testing/mock-commands";
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -24,20 +27,36 @@ afterEach(() => {
   clearMocks();
 });
 
+function setup() {
+  mockCommands(() => null);
+}
+
 describe("MainPanel composition", () => {
   it("renders toolbar, sidebar, and the Ask view from the shared atoms", () => {
+    setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
     expect(screen.getByText("AnyMatter")).toBeDefined();
-    for (const label of ["Briefing", "Senders", "Search", "Ask"]) {
+    for (const label of ["Briefing", "Senders", "Search", "Ask", "Settings"]) {
       expect(screen.getByRole("button", { name: label })).toBeDefined();
     }
     expect(screen.getByText("Ask me anything.")).toBeDefined();
     expect(screen.getByRole("textbox")).toBeDefined();
   });
 
+  it("keeps the toolbar to the title and status pill — no settings gear", () => {
+    setup();
+    $mlxStatus.set(readyStatus);
+    const { container } = render(<MainPanel />);
+
+    const toolbar = container.querySelector(".toolbar") as HTMLElement;
+    const buttons = within(toolbar).getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Status"]);
+  });
+
   it("shows the mirrored message count in the status pill once ready", () => {
+    setup();
     $mlxStatus.set(readyStatus);
     $storeStatus.set(storeStatus({ messages: 3 }));
     render(<MainPanel />);
@@ -46,6 +65,7 @@ describe("MainPanel composition", () => {
   });
 
   it("hosts the status rows behind the pill", () => {
+    setup();
     $mlxStatus.set(readyStatus);
     $detectStatus.set(watchingDetect());
     render(<MainPanel />);
@@ -53,32 +73,40 @@ describe("MainPanel composition", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
   });
+});
 
-  it("opening one toolbar menu closes the other", () => {
-    $mlxStatus.set(readyStatus);
-    $detectStatus.set(watchingDetect());
-    render(<MainPanel />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.getByText("Toggle overlay")).toBeDefined();
-
-    fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    expect(screen.queryByText("Toggle overlay")).toBeNull();
-    expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
-  });
-
-  it("exposes reset, overlay, and quit behind the settings gear", () => {
+describe("MainPanel settings", () => {
+  it("opens the settings view from the sidebar", () => {
+    setup();
     render(<MainPanel />);
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByText("Reset local data")).toBeDefined();
-    expect(screen.getByText("Toggle overlay")).toBeDefined();
-    expect(screen.getByText("Quit AnyMatter")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Toggle overlay" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Quit AnyMatter" })).toBeDefined();
+    expect(screen.queryByText("Ask me anything.")).toBeNull();
+  });
+
+  it("switches to the settings view on the settings://open event", async () => {
+    // mockCommands runs with shouldMockEvents: true — listen()
+    // registers on the mocks' in-memory event bus and emit()
+    // dispatches to it.
+    setup();
+    $mlxStatus.set(readyStatus);
+    render(<MainPanel />);
+
+    expect(screen.queryByText("Reset local data")).toBeNull();
+    await act(async () => {
+      await emit(EVENTS.settingsOpen, null);
+    });
+    expect(screen.getByText("Reset local data")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Settings" }).className).toContain("active");
   });
 });
 
 describe("MainPanel navigation", () => {
   it("swaps views from the sidebar", () => {
+    setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 

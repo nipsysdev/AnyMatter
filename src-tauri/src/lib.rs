@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod ask;
 mod body;
@@ -39,7 +39,9 @@ fn overlay_toggle(app: tauri::AppHandle) {
 /// (⌘W) lands on our windows as a preventable CloseRequested. The
 /// Edit submenu exists for its key equivalents: WKWebView text
 /// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
+/// Settings… (⌘,) reaches the webview as the settings://open event.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
         app,
         "AnyMatter",
@@ -47,6 +49,7 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         &[
             &PredefinedMenuItem::about(app, None, None)?,
             &PredefinedMenuItem::separator(app)?,
+            &settings,
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
@@ -146,11 +149,15 @@ pub fn run() {
                 ))?)
                 .menu(&menu)
                 .on_menu_event(|app, ev| {
+                    // Tauri menu events are global: this closure sees
+                    // app-menu-bar items too, not just the tray's own.
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
                     } else if ev.id().as_ref() == "toggle_overlay" {
                         ui::overlay::toggle_enabled(app);
+                    } else if ev.id().as_ref() == "settings" {
+                        let _ = app.emit("settings://open", ());
                     }
                 })
                 .on_tray_icon_event(|tray, event| {

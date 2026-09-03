@@ -7,6 +7,7 @@ export const EVENTS = {
   detectStatus: "detect://status",
   ingestStatus: "ingest://status",
   jobsStatus: "jobs://status",
+  settingsOpen: "settings://open",
 } as const;
 
 export const COMMANDS = {
