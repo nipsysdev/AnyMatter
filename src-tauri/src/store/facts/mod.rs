@@ -510,6 +510,48 @@ pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(
     Ok(names)
 }
 
+/// Own-identity personas across every own address, kind-wide: the
+/// newest user persona per address, or — when no user word exists —
+/// every live model persona (a mailbox with several signatures stays
+/// multi-name). Superseded rows and addresses whose newest user word
+/// is a rejection are absent.
+#[allow(dead_code)] // awaiting #47 — the ask identity layer
+pub(crate) fn own_identities(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.subject, f.value FROM facts f
+          WHERE f.kind = 'own_identity'
+            AND (
+              (f.source = 'user' AND f.status IN ('user_confirmed','user_override')
+                AND NOT EXISTS (SELECT 1 FROM facts u
+                                 WHERE u.kind = f.kind AND u.subject = f.subject
+                                   AND u.predicate = f.predicate
+                                   AND u.source = 'user'
+                                   AND u.status IN ('user_confirmed','user_rejected','user_override')
+                                   AND (u.created_at_unix_ms, u.id) > (f.created_at_unix_ms, f.id)))
+              OR
+              (f.source = 'model' AND f.status IN ('candidate','auto_accepted')
+                AND NOT EXISTS (SELECT 1 FROM facts u
+                                 WHERE u.kind = f.kind AND u.subject = f.subject
+                                   AND u.predicate = f.predicate
+                                   AND u.source = 'user'
+                                   AND u.status IN ('user_confirmed','user_rejected','user_override')))
+            )
+          ORDER BY f.subject, f.value",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut seen = std::collections::HashSet::new();
+    let mut personas = Vec::new();
+    for row in rows {
+        let (address, name) = row?;
+        if seen.insert((address.to_lowercase(), layer1::normalize_for_span(&name))) {
+            personas.push((address, name));
+        }
+    }
+    Ok(personas)
+}
+
 fn user_word(fact: &FactOutcome) -> bool {
     matches!(
         fact.status,
@@ -1298,6 +1340,87 @@ mod tests {
             vec![
                 ("a@example.test".to_string(), "Final Name".to_string()),
                 ("b@example.test".to_string(), "Only Name".to_string()),
+            ]
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn own_identities_keep_model_personas_and_honor_user_words() {
+        let (conn, dir) = opened("own-identities");
+        record_aggregate_facts(
+            &conn,
+            "builtin/layer0-v1",
+            1,
+            &[
+                fact("own_identity", "me@x.test", "display_name", "Roch Dupont"),
+                fact("own_identity", "me@x.test", "display_name", "Xav"),
+                fact("own_identity", "alt@x.test", "display_name", "R. Dupont"),
+                fact("own_identity", "gone@x.test", "display_name", "Ghost"),
+            ],
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(
+            own_identities(&conn).unwrap(),
+            vec![
+                ("alt@x.test".to_string(), "R. Dupont".to_string()),
+                ("gone@x.test".to_string(), "Ghost".to_string()),
+                ("me@x.test".to_string(), "Roch Dupont".to_string()),
+                ("me@x.test".to_string(), "Xav".to_string()),
+            ]
+        );
+
+        // A layer re-run supersedes its own rows per address and lands
+        // a fresh persona set (Xav dropped, Rochy added).
+        record_aggregate_facts(
+            &conn,
+            "builtin/layer0-v1",
+            1,
+            &[
+                fact("own_identity", "me@x.test", "display_name", "Roch Dupont"),
+                fact("own_identity", "me@x.test", "display_name", "Rochy"),
+            ],
+            1_500,
+        )
+        .unwrap();
+        assert_eq!(
+            own_identities(&conn).unwrap(),
+            vec![
+                ("alt@x.test".to_string(), "R. Dupont".to_string()),
+                ("gone@x.test".to_string(), "Ghost".to_string()),
+                ("me@x.test".to_string(), "Roch Dupont".to_string()),
+                ("me@x.test".to_string(), "Rochy".to_string()),
+            ]
+        );
+
+        // A user rejection hides one address; a user word on another
+        // replaces its model personas.
+        assert!(promote_fact(
+            &conn,
+            sole_id(&conn, "Ghost"),
+            FactStatus::UserRejected,
+            2_000
+        )
+        .unwrap());
+        record_user_fact(
+            &conn,
+            &fact(
+                "own_identity",
+                "alt@x.test",
+                "display_name",
+                "Official Name",
+            ),
+            3_000,
+        )
+        .unwrap();
+        assert_eq!(
+            own_identities(&conn).unwrap(),
+            vec![
+                ("alt@x.test".to_string(), "Official Name".to_string()),
+                ("me@x.test".to_string(), "Roch Dupont".to_string()),
+                ("me@x.test".to_string(), "Rochy".to_string()),
             ]
         );
         drop(conn);

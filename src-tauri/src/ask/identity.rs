@@ -1,0 +1,253 @@
+//! Identity layer of ask: the contact directory loaded from facts —
+//! correspondent display names plus the user's own personas — and
+//! name→address resolution for router sender/to values. Resolution
+//! folds names with `normalize_for_span`: an exact display-name match
+//! wins, then a bare first name; a collision resolves to every
+//! matching address so the grounding card can say so. Values that
+//! already are addresses, or names with no directory match, pass
+//! through untouched and ride the FTS phrase path as before.
+
+use rusqlite::Connection;
+
+use crate::store::facts::layer1::normalize_for_span;
+use crate::store::facts::{contact_display_names, own_identities};
+
+pub(crate) struct Directory {
+    /// One display name per correspondent address.
+    contacts: Vec<(String, String)>,
+    /// The user: several persona names per own address may coexist.
+    own: Vec<(String, String)>,
+}
+
+#[allow(dead_code)] // wired into the ask flow with the executor layer
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Resolution {
+    /// Already an address, or no directory match: keep the raw value.
+    PassThrough,
+    /// Exactly one address carries this name.
+    Unique { address: String },
+    /// Several addresses share the name — all of them are the contact.
+    Ambiguous { addresses: Vec<String> },
+}
+
+#[allow(dead_code)] // wired into the ask flow with the executor layer
+impl Resolution {
+    /// Every address the value resolved to (empty on pass-through).
+    pub(crate) fn addresses(&self) -> &[String] {
+        match self {
+            Self::PassThrough => &[],
+            Self::Unique { address } => std::slice::from_ref(address),
+            Self::Ambiguous { addresses } => addresses,
+        }
+    }
+}
+
+#[allow(dead_code)] // wired into the ask flow with the executor layer
+impl Directory {
+    #[allow(dead_code)] // wired into the ask flow with the executor layer
+    pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        Ok(Self {
+            contacts: contact_display_names(conn)?,
+            own: own_identities(conn)?,
+        })
+    }
+
+    pub(crate) fn from_rows(contacts: Vec<(String, String)>, own: Vec<(String, String)>) -> Self {
+        Self { contacts, own }
+    }
+
+    #[allow(dead_code)] // wired into the ask flow with the prompt layer
+    pub(crate) fn own(&self) -> &[(String, String)] {
+        &self.own
+    }
+
+    /// Best display name for an address, case-insensitive.
+    #[allow(dead_code)] // wired into the ask flow with the card layer
+    pub(crate) fn display_name(&self, address: &str) -> Option<&str> {
+        self.contacts
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(address))
+            .map(|(_, name)| name.as_str())
+    }
+
+    pub(crate) fn resolve(&self, value: &str) -> Resolution {
+        let raw = value.trim();
+        if raw.is_empty() || raw.contains('@') {
+            return Resolution::PassThrough;
+        }
+        let needle = normalize_for_span(raw);
+        if needle.is_empty() {
+            return Resolution::PassThrough;
+        }
+        let addresses: Vec<String> = self
+            .contacts
+            .iter()
+            .filter(|(_, name)| {
+                let folded = normalize_for_span(name);
+                if folded == needle {
+                    return true;
+                }
+                // A bare first name matches on its first token alone;
+                // multi-token input must match the whole name.
+                needle.split(' ').count() == 1 && folded.split(' ').next() == Some(needle.as_str())
+            })
+            .map(|(address, _)| address.clone())
+            .collect();
+        match addresses.as_slice() {
+            [] => Resolution::PassThrough,
+            [one] => Resolution::Unique {
+                address: one.clone(),
+            },
+            many => Resolution::Ambiguous {
+                addresses: many.to_vec(),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn directory() -> Directory {
+        Directory::from_rows(
+            vec![
+                ("b@example.test".to_string(), "Roch Dupont".to_string()),
+                ("r2@example.test".to_string(), "Roch Ferrand".to_string()),
+                ("a@example.test".to_string(), "Sarah Smith".to_string()),
+                ("m@example.test".to_string(), "Mécrin Lys".to_string()),
+            ],
+            vec![("me@x.test".to_string(), "Xav".to_string())],
+        )
+    }
+
+    #[test]
+    fn exact_name_resolves_to_its_address() {
+        assert_eq!(
+            directory().resolve("Sarah Smith"),
+            Resolution::Unique {
+                address: "a@example.test".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn bare_first_name_resolves_unique_or_ambiguous() {
+        assert_eq!(
+            directory().resolve("Sarah"),
+            Resolution::Unique {
+                address: "a@example.test".to_string()
+            }
+        );
+        assert_eq!(
+            directory().resolve("Roch"),
+            Resolution::Ambiguous {
+                addresses: vec!["b@example.test".to_string(), "r2@example.test".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn folding_matches_diacritics_and_case() {
+        assert_eq!(
+            directory().resolve("mécrin"),
+            Resolution::Unique {
+                address: "m@example.test".to_string()
+            }
+        );
+        assert_eq!(
+            directory().resolve("  ROCH   DUPONT "),
+            Resolution::Unique {
+                address: "b@example.test".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn addresses_and_unknown_names_pass_through() {
+        assert_eq!(
+            directory().resolve("roch@example.test"),
+            Resolution::PassThrough
+        );
+        assert_eq!(directory().resolve("Nobody Known"), Resolution::PassThrough);
+        assert_eq!(directory().resolve(""), Resolution::PassThrough);
+    }
+
+    #[test]
+    fn partial_multi_token_names_do_not_first_name_match() {
+        // "Roch D" is not a directory name and is not a bare first
+        // name: no first-token rescue, pass through as today.
+        assert_eq!(directory().resolve("Roch D"), Resolution::PassThrough);
+    }
+
+    #[test]
+    fn resolution_addresses_expose_every_match() {
+        assert_eq!(
+            directory().resolve("Roch").addresses(),
+            ["b@example.test".to_string(), "r2@example.test".to_string()]
+        );
+        assert!(directory().resolve("Unknown").addresses().is_empty());
+    }
+
+    #[test]
+    fn display_name_lookup_is_case_insensitive() {
+        assert_eq!(
+            directory().display_name("B@EXAMPLE.TEST"),
+            Some("Roch Dupont")
+        );
+        assert_eq!(directory().display_name("zz@x.test"), None);
+    }
+
+    #[test]
+    fn directory_loads_from_a_synced_store_with_facts() {
+        let dir = crate::store::testutil::scratch("ask-identity");
+        let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = crate::ingest::fixture::build();
+        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let empty = Directory::load(&conn).unwrap();
+        assert_eq!(empty.resolve("Roch"), Resolution::PassThrough);
+
+        crate::store::facts::record_aggregate_facts(
+            &conn,
+            "test/layer0",
+            1,
+            &[
+                crate::store::facts::Fact {
+                    kind: "contact_name".to_string(),
+                    subject: "b@example.test".to_string(),
+                    predicate: "display_name".to_string(),
+                    value: "Roch Dupont".to_string(),
+                    status: crate::store::facts::FactStatus::AutoAccepted,
+                    evidence: vec![],
+                },
+                crate::store::facts::Fact {
+                    kind: "own_identity".to_string(),
+                    subject: "b@example.test".to_string(),
+                    predicate: "display_name".to_string(),
+                    value: "Xav".to_string(),
+                    status: crate::store::facts::FactStatus::AutoAccepted,
+                    evidence: vec![],
+                },
+            ],
+            1_000,
+        )
+        .unwrap();
+
+        let loaded = Directory::load(&conn).unwrap();
+        assert_eq!(
+            loaded.resolve("Roch"),
+            Resolution::Unique {
+                address: "b@example.test".to_string()
+            }
+        );
+        assert_eq!(loaded.display_name("b@example.test"), Some("Roch Dupont"));
+        assert_eq!(
+            loaded.own(),
+            &[("b@example.test".to_string(), "Xav".to_string())]
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
