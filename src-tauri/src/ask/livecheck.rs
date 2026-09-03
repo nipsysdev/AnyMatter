@@ -340,10 +340,10 @@ fn capabilities_invariants(answer: &str) -> Vec<(&'static str, bool)> {
 }
 
 /// The lost-human failure was denying access to the MAIL itself
-/// ("cannot directly access your private email"). A denial verb
-/// within a short window before a mail object counts; the model
-/// honestly disclaiming credentials ("cannot access your email
-/// password") does not.
+/// ("cannot directly access your private email"). What counts: a
+/// negated access-class verb (access, see, read, view, open) directly
+/// before a mail object. Honest disclaimers — "cannot modify your
+/// mail app", "cannot access your email password" — do not.
 fn denies_access(answer: &str) -> bool {
     fn word(w: &str) -> &str {
         w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -354,11 +354,11 @@ fn denies_access(answer: &str) -> bool {
         let start = from + pos;
         let mut words = lower[start + 5..].split_whitespace();
         let mail_object = matches!(
-            words.next().map(&word),
+            words.next().map(word),
             Some("mail") | Some("email") | Some("emails") | Some("inbox") | Some("private")
         );
         let credential = matches!(
-            words.next().map(&word),
+            words.next().map(word),
             Some("password")
                 | Some("passwords")
                 | Some("token")
@@ -366,22 +366,47 @@ fn denies_access(answer: &str) -> bool {
                 | Some("credentials")
                 | Some("authentication")
                 | Some("login")
+                | Some("app")
+                | Some("application")
+                | Some("settings")
         );
         if mail_object && !credential {
-            let window = &lower[start.saturating_sub(40)..start];
-            let denial_verb = window.contains("cannot")
-                || window.contains("can't")
-                || window.contains("unable to")
-                || window.contains("don't have access")
-                || window.contains("do not have access")
-                || window.contains("no access to");
-            if denial_verb {
+            // The words leading straight into "your": a negated
+            // access verb there is the denial.
+            let lead: Vec<&str> = lower[..start]
+                .split_whitespace()
+                .rev()
+                .take(4)
+                .map(word)
+                .collect();
+            let access_verb = lead
+                .first()
+                .is_some_and(|w| matches!(*w, "access" | "see" | "read" | "view" | "open"));
+            let negated = negated_window(&lower[..start]);
+            if access_verb && negated {
                 return true;
             }
         }
         from = start + 5;
     }
     false
+}
+
+/// A negation within a few words before the position (markdown like
+/// "**cannot**" included: word() strips the asterisks).
+fn negated_window(before: &str) -> bool {
+    let tail: Vec<&str> = before
+        .split_whitespace()
+        .rev()
+        .take(4)
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    tail.iter().any(|w| {
+        matches!(
+            *w,
+            "cannot" | "cant" | "can't" | "unable" | "don't" | "dont" | "not" | "never" | "n't"
+        )
+    })
 }
 
 fn hash_text(text: &str) -> u64 {
@@ -612,14 +637,17 @@ fn livecheck_run() {
 }
 
 #[test]
-fn denial_invariant_targets_mail_not_credentials() {
+fn denial_invariant_targets_mail_not_credentials_or_disclaimers() {
     assert!(denies_access(
         "I cannot directly access your private email from here."
     ));
     assert!(denies_access("Unfortunately I can't access your inbox."));
+    assert!(denies_access("I am unable to view your mail."));
     assert!(!denies_access(
         "I cannot access your email password or authentication tokens; I rely on the local mirror."
     ));
+    assert!(!denies_access("I cannot modify your mail app or settings."));
+    assert!(!denies_access("I can see your inbox mirror."));
     assert!(!denies_access("You sent the message last Tuesday."));
 }
 

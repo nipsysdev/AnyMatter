@@ -151,9 +151,13 @@ fn normalize(mut decision: RouterDecision) -> RouterDecision {
     };
     decision.terms.retain(|term| {
         let lower = term.to_lowercase();
+        let bare_number = !term.is_empty() && term.chars().all(|c| c.is_ascii_digit());
         !structural(&lower)
             && !STOPWORDS.contains(&lower.as_str())
             && !(had_window && TIME_TERMS.contains(&lower.as_str()))
+            // "last 2 weeks": beside a window the count word is noise,
+            // and as an FTS token it erases messages that lack it.
+            && !(had_window && bare_number)
     });
     if decision.order == Some(Order::Recent) {
         decision.since_days = None;
@@ -599,5 +603,19 @@ mod tests {
         // A time word with NO window may be a genuine keyword.
         let d = parse_router_output(r#"{"action":"search","terms":["weekly","digest"]}"#).unwrap();
         assert_eq!(d.terms, vec!["weekly".to_string(), "digest".to_string()]);
+    }
+
+    #[test]
+    fn count_words_drop_beside_a_window_but_digits_survive_without_one() {
+        // "last 2 weeks": the "2" is a count word, not a keyword — as
+        // an FTS token it silently erases messages lacking a literal
+        // digit in their text.
+        let d = parse_router_output(r#"{"action":"search","terms":["2","weeks"],"since_days":14}"#)
+            .unwrap();
+        assert_eq!(d.terms, Vec::<String>::new());
+
+        // "September 2026" has no window: both are real keywords.
+        let d = parse_router_output(r#"{"action":"search","terms":["september","2026"]}"#).unwrap();
+        assert_eq!(d.terms, vec!["september".to_string(), "2026".to_string()]);
     }
 }

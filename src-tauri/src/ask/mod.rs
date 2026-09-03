@@ -279,6 +279,41 @@ fn search_with_term_fallback(
     Ok(hits)
 }
 
+/// Conversation retrieval with a router-rescue ladder: a lost contact
+/// is mined from the decision's terms (a term naming a known person —
+/// or any name-like word — scopes the thread via involvement
+/// matching), and a mined thread that comes back empty falls through
+/// to the ordinary term search, so topic-shaped questions never
+/// regress.
+fn conversation_retrieval(
+    conn: &rusqlite::Connection,
+    decision: &RouterDecision,
+    directory: &identity::Directory,
+    scopes: &executor::ContactScopes,
+    now_unix: i64,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    let mut conv_scopes = executor::ContactScopes {
+        senders: scopes.senders.clone(),
+        recipients: scopes.recipients.clone(),
+    };
+    if conv_scopes.senders.is_empty() && conv_scopes.recipients.is_empty() {
+        for term in &decision.terms {
+            let mined = directory.scope_for(Some(term));
+            if !mined.is_empty() {
+                conv_scopes.senders = mined;
+                break;
+            }
+        }
+    }
+    if !conv_scopes.senders.is_empty() || !conv_scopes.recipients.is_empty() {
+        let hits = executor::conversation_hits(conn, &conv_scopes)?;
+        if !hits.is_empty() {
+            return Ok(hits);
+        }
+    }
+    search_with_term_fallback(conn, decision, scopes, now_unix)
+}
+
 fn execute(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
@@ -299,9 +334,8 @@ fn execute(
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let ambiguity = ambiguity_note(&directory, decision);
-            let has_contact = !scopes.senders.is_empty() || !scopes.recipients.is_empty();
-            let hits = if decision.conversation && has_contact {
-                executor::conversation_hits(conn, &scopes)?
+            let hits = if decision.conversation {
+                conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?
             } else {
                 search_with_term_fallback(conn, decision, &scopes, now_unix)?
             };
@@ -662,6 +696,82 @@ mod tests {
         };
         swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
         assert_eq!(scopes.senders, contact);
+    }
+
+    /// A synced store with a named contact, for execute() integration.
+    fn synced_store(
+        tag: &str,
+    ) -> (
+        rusqlite::Connection,
+        std::path::PathBuf,
+        crate::ingest::fixture::Fixture,
+    ) {
+        let dir = crate::store::testutil::scratch(tag);
+        let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = crate::ingest::fixture::build();
+        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        crate::store::facts::record_aggregate_facts(
+            &conn,
+            "test/layer0",
+            1,
+            &[crate::store::facts::Fact {
+                kind: "contact_name".to_string(),
+                subject: "b@example.test".to_string(),
+                predicate: "display_name".to_string(),
+                value: "Roch Dupont".to_string(),
+                status: crate::store::facts::FactStatus::AutoAccepted,
+                evidence: vec![],
+            }],
+            1_000,
+        )
+        .unwrap();
+        (conn, dir, fix)
+    }
+
+    #[test]
+    fn conversation_mines_a_lost_contact_from_terms() {
+        let (conn, dir, fix) = synced_store("ask-conv-mine");
+        // The router dropped sender/to and left only the name term.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["Roch".to_string()],
+            order: Some(crate::ask::router::Order::Recent),
+            conversation: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        let ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
+        assert_eq!(ids, vec!["1003"], "thread of the mined contact");
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_with_a_topic_term_falls_through_to_search() {
+        let (conn, dir, fix) = synced_store("ask-conv-topic");
+        // No contact anywhere: the mined "quarterly" involvement finds
+        // no thread, and the ladder lands on ordinary term search.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["quarterly".to_string()],
+            conversation: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(
+            !hits.is_empty(),
+            "term search fallback keeps topic questions working"
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

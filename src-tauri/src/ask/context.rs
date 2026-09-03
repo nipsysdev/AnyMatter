@@ -338,7 +338,8 @@ pub(crate) fn answer_messages(
          The line listing the user's own identities only tells you who \"You\" is — those names and addresses ARE the user. Never treat them as other people, never present them as senders, and never deny mail \"from\" them.\n\
          Rules:\n\
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
-         - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\"\n\
+         - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\" That sentence REPLACES the whole answer — never append it to, or continue after, an answer that has content.\n\
+         - A message body that addresses the user by name (\"Dear Xavier…\") is naming the USER: narrate it as \"you\", never in the third person.\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
          - Automated senders — invoices, receipts, shipping and bank notifications, newsletters, anything tagged \"automated\" or addressed like noreply@ — never need a reply. Only mail from an actual person can. When asked what to reply to, consider only person-sent mail.\n\
          - When the question asks who emailed you, do not stop at names: pair every sender with a few words on what their mail was about. The reason matters as much as the name.\n\
@@ -832,6 +833,25 @@ mod tests {
         assert!(messages
             .system
             .contains("pair every sender with a few words on what their mail was about"));
+    }
+
+    #[test]
+    fn refusal_replaces_answers_and_body_names_mean_you() {
+        let messages = answer_messages(
+            "q",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            None,
+        );
+        assert!(messages.system.contains("REPLACES the whole answer"));
+        assert!(messages
+            .system
+            .contains("never append it to, or continue after"));
+        assert!(messages.system.contains("naming the USER"));
+        assert!(messages
+            .system
+            .contains("narrate it as \"you\", never in the third person"));
     }
 
     #[test]

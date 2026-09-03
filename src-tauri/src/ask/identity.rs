@@ -170,7 +170,16 @@ impl Directory {
             return Vec::new();
         }
         match self.resolve(&cleaned) {
-            Resolution::PassThrough => vec![cleaned],
+            Resolution::PassThrough => {
+                // The router sometimes mangles an address with an
+                // internal space ("ura sie.com"); the squashed twin
+                // phrases and LIKEs correctly, so both ride along.
+                if !cleaned.contains('@') && cleaned.contains('.') && cleaned.contains(' ') {
+                    let squashed = cleaned.replace(' ', "");
+                    return vec![cleaned, squashed];
+                }
+                vec![cleaned]
+            }
             resolved => resolved.addresses().to_vec(),
         }
     }
@@ -312,6 +321,24 @@ mod tests {
         );
         // A value that is ALL filler names no one.
         assert!(dir.scope_for(Some("the email address")).is_empty());
+    }
+
+    #[test]
+    fn scope_for_adds_a_squashed_twin_for_space_mangled_addresses() {
+        let dir = directory();
+        assert_eq!(
+            dir.scope_for(Some("ura sie.com")),
+            vec!["ura sie.com".to_string(), "urasie.com".to_string()]
+        );
+        // Names without dots, and true addresses, stay single.
+        assert_eq!(
+            dir.scope_for(Some("Sarah Smith")),
+            vec!["a@example.test".to_string()]
+        );
+        assert_eq!(
+            dir.scope_for(Some("info@urasie.example")),
+            vec!["info@urasie.example".to_string()]
+        );
     }
 
     #[test]
