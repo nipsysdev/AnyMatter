@@ -23,6 +23,8 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 rusqlite_migration = "2.6"
 scraper = { version = "0.27.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
+# preserve_order keeps serde_json::Map in insertion order — the extraction
+# claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
 tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }

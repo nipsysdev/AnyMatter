@@ -270,7 +270,10 @@ mod tests {
         }
     }
 
-    /// The runtime-assembled composite and the fixed two-kit stack
+    #[test]
+    fn fr_en_composite_keeps_the_builtin_id() {
+        assert_eq!(MultiKit::fr_en().id(), "builtin-fr-en-v1");
+    }
 
     #[test]
     fn cross_kit_veto_rejects_the_other_kits_honorifics() {

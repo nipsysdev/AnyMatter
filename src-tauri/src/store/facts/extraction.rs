@@ -805,22 +805,33 @@ mod tests {
             "a@x.example b@x.example",
             Some(r#"{"c@x.example":null}"#),
         );
+        // Insertion order beats alphabetical order: without
+        // serde_json's preserve_order this would surface zeta@ first.
+        ready_row_with_recipients(
+            &store,
+            4,
+            104,
+            "Ordering pin.",
+            "a@x.example b@x.example",
+            Some(r#"{"zeta@x.example":null,"alpha@x.example":null}"#),
+        );
         let mut seen: Vec<Option<String>> = Vec::new();
         let mut llm = |input: &ExtractionInput, _: Option<&str>| {
             seen.push(input.recipients.clone());
             Ok(GOOD_JSON.to_string())
         };
-        for _ in 0..3 {
+        for _ in 0..4 {
             tick_with(&store, &mut llm);
         }
         assert_eq!(
             seen.iter().map(|r| r.as_deref()).collect::<Vec<_>>(),
             vec![
+                Some("zeta@x.example"),
                 Some("c@x.example"),
                 Some("a@x.example"),
                 Some("a@x.example")
             ],
-            "claims walk newest-first: to_names key first, then token fallbacks"
+            "claims walk newest-first: to_names keys in envelope order, then token fallbacks"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

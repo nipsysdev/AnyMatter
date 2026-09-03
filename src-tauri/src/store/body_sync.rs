@@ -596,7 +596,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A version change is a deliberate release-time decision — tests, fixtures, and the bump checklist ride along.
     fn write_single(
         conn: &Connection,
         mail_rowid: i64,
@@ -619,6 +618,7 @@ mod tests {
         Ok(())
     }
 
+    /// A version change is a deliberate release-time decision — tests, fixtures, and the bump checklist ride along.
     #[test]
     fn bodies_derivation_version_is_deliberate() {
         assert_eq!(BODIES_DERIVATION_VERSION, 1);
