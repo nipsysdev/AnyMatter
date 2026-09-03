@@ -182,8 +182,8 @@ fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
 }
 
 /// Shared start path. `allow_prompt` only affects one log line — Full
-/// Disk Access has no programmatic prompt; the popover's Open Settings
-/// action is the path.
+/// Disk Access has no programmatic prompt; the main window's Open
+/// Settings action is the path.
 fn start_internal(app: &AppHandle, allow_prompt: bool) {
     eprintln!("[anymatter:ingest] start requested");
     let probe = access::probe();

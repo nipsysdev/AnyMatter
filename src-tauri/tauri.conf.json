@@ -13,20 +13,18 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "label": "popover",
+        "label": "main",
         "url": "index.html",
-        "title": "",
-        "width": 320,
-        "height": 200,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": true,
-        "visible": false,
-        "alwaysOnTop": true,
-        "visibleOnAllWorkspaces": true,
-        "skipTaskbar": true,
-        "hiddenTitle": true
+        "title": "AnyMatter",
+        "width": 900,
+        "height": 640,
+        "minWidth": 700,
+        "minHeight": 480,
+        "resizable": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "visible": true
       },
       {
         "label": "overlay",
@@ -58,6 +56,18 @@
         "visible": false,
         "skipTaskbar": true,
         "hiddenTitle": true
+      },
+      {
+        "label": "settings",
+        "url": "settings.html",
+        "title": "Settings",
+        "width": 540,
+        "height": 480,
+        "minWidth": 540,
+        "minHeight": 480,
+        "resizable": true,
+        "decorations": true,
+        "visible": false
       }
     ],
     "security": {
@@ -76,6 +86,7 @@
     ],
     "resources": ["resources/swiftlm", "resources/mlx.metallib"],
     "macOS": {
+      "minimumSystemVersion": "13.5",
       "infoPlist": "Info.plist"
     }
   }

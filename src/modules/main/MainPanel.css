@@ -1,0 +1,141 @@
+/* Main window surface: app shell (toolbar / sidebar / content) and
+   the shared status-dot primitive used by the pill and the status
+   rows. Document-level base styles live in styles/base.css. */
+
+.main {
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Overlay title bar: the traffic lights sit over the toolbar's left
+   pad; the bar itself is the window drag region. */
+.toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 12px 0 84px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  user-select: none;
+}
+
+.toolbar-title {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.9);
+}
+
+.main-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.sidebar {
+  flex: 0 0 156px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-right: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.sidebar button {
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.sidebar button:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.sidebar button.active {
+  background: rgba(0, 0, 0, 0.09);
+  color: rgba(0, 0, 0, 0.9);
+  font-weight: 600;
+}
+
+.content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  overflow: hidden;
+}
+
+.placeholder {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-style: italic;
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.dot[data-state="ready"] {
+  background: #34c759;
+}
+
+.dot[data-state="loading"] {
+  background: #ffd60a;
+}
+
+.dot[data-state="failed"] {
+  background: #ff3b30;
+}
+
+@media (prefers-color-scheme: dark) {
+  .toolbar {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .toolbar-title {
+    color: rgba(255, 255, 255, 0.95);
+  }
+
+  .sidebar {
+    border-right-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .sidebar button {
+    color: rgba(255, 255, 255, 0.65);
+  }
+
+  .sidebar button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar button.active {
+    background: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.95);
+  }
+
+  .placeholder {
+    color: rgba(255, 255, 255, 0.4);
+  }
+
+  .dot {
+    background: rgba(255, 255, 255, 0.35);
+  }
+}

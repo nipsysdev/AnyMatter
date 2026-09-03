@@ -15,8 +15,8 @@
 //! old text served until each row is overwritten (legacy
 //! `derivation.bodies` meta rows are inert leftovers). Re-derivation
 //! is still surfaced: when stale ready rows exist at open, wipe
-//! bookkeeping with scope `bodies` is recorded so the popover notice
-//! fires; mirror wipes record scope `full`.
+//! bookkeeping with scope `bodies` is recorded so the main-window
+//! notice fires; mirror wipes record scope `full`.
 //!
 //! PRIVACY: log lines carry scope, layer, and versions only; stored
 //! stamps are hand-editable text and are truncated before logging.
@@ -124,9 +124,9 @@ fn seed_stamp(conn: &Connection, key: &str, version: u64) -> Result<(), SyncErro
 /// "re-processing your mail": pending rows are ordinary first-time
 /// work, terminal rows are never re-claimed, and newer stamps belong
 /// to a newer build. When such rows exist, record the wipe
-/// bookkeeping (scope `bodies`) the status wire reads, so the popover
-/// notice fires with zero frontend changes. Check and write share one
-/// transaction; a clean store writes nothing.
+/// bookkeeping (scope `bodies`) the status wire reads, so the
+/// main-window notice fires with zero frontend changes. Check and
+/// write share one transaction; a clean store writes nothing.
 fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
     let stale: bool = tx.query_row(
@@ -396,7 +396,7 @@ mod tests {
     }
 
     /// Stale ready rows at open record scope='bodies' bookkeeping so
-    /// the popover notice fires, but wipe nothing — the sweep
+    /// the main-window notice fires, but wipe nothing — the sweep
     /// overwrites rows in place. Once every ready row carries the
     /// current stamp, opens write no further bookkeeping.
     #[test]

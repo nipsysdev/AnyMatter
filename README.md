@@ -7,8 +7,9 @@ locally on Apple Silicon via [SwiftLM](https://github.com/SharpAI/SwiftLM) (MLX)
 
 ## Status
 
-Early spike: dockless menu-bar app (tray popover) with local SwiftLM sidecar
-inference working end-to-end. The Mail-anchored overlay HUD is in progress.
+Early spike: a regular windowed macOS app (main + settings windows, tray
+toggle, floating overlay HUD) with local SwiftLM sidecar inference working
+end-to-end.
 
 ## Prerequisites
 

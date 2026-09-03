@@ -533,7 +533,7 @@ pub fn detect_start(app: AppHandle, state: tauri::State<'_, DetectServer>) {
 }
 
 /// Launch-time auto-start when the persisted consent flag exists. Never
-/// prompts — if trust was revoked, the popover shows the needs-permission
+/// prompts — if trust was revoked, the main window shows the needs-permission
 /// state with its manual Open Settings path.
 pub fn autostart(app: AppHandle) {
     {

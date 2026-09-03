@@ -22,6 +22,9 @@ export const COMMANDS = {
   openFullDiskAccessSettings: "open_full_disk_access_settings",
   jobsStatus: "jobs_status",
   storeStatus: "store_status",
+  storeReset: "store_reset",
+  storeSearch: "store_search",
+  overlayToggle: "overlay_toggle",
 } as const;
 
 const inited = new Set<string>();

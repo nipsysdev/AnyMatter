@@ -1,0 +1,79 @@
+.settings-view {
+  box-sizing: border-box;
+  padding: 14px 16px;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 12px 2px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.settings-row:last-child {
+  border-bottom: none;
+}
+
+.settings-row-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-row-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.settings-action {
+  border: none;
+  border-radius: 8px;
+  padding: 5px 11px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  background: rgba(0, 0, 0, 0.07);
+  color: inherit;
+}
+
+.settings-action:hover {
+  background: rgba(0, 0, 0, 0.11);
+}
+
+.settings-action.danger {
+  color: #ff3b30;
+}
+
+.settings-confirm-row {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-error {
+  font-size: 11px;
+  color: #ff3b30;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings-row {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .settings-row-desc {
+    color: rgba(255, 255, 255, 0.55);
+  }
+
+  .settings-action {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .settings-action:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
+}

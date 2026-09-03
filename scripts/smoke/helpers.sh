@@ -536,23 +536,42 @@ start_stack() {
 }
 
 snapshot_flags() {
+    # Record existence AND value: the suite may enable the overlay
+    # flag for the run, so restore must be able to put back "absent".
     local f
     mkdir -p "$WORK_DIR/flags"
     for f in detection.enabled overlay.enabled; do
         if [[ -f "$APP_DATA_DIR/$f" ]]; then
             cp -p "$APP_DATA_DIR/$f" "$WORK_DIR/flags/$f"
-            SNAPSHOT_FLAGS+=("$f")
+            print -r -- "present" > "$WORK_DIR/flags/$f.state"
+        else
+            print -r -- "absent" > "$WORK_DIR/flags/$f.state"
         fi
+        SNAPSHOT_FLAGS+=("$f")
     done
 }
 
+ensure_overlay_enabled() {
+    # The overlay checkbox is user state; the suite borrows an enabled
+    # flag for the run and restore_flags puts back exactly what was
+    # there (value or absence). Call only AFTER snapshot_flags.
+    if [[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" != "1" ]]; then
+        print -r -- "1" > "$APP_DATA_DIR/overlay.enabled"
+        chmod 600 "$APP_DATA_DIR/overlay.enabled"
+        note "overlay flag was off — enabled for this run (restored at teardown)"
+    fi
+}
+
 restore_flags() {
-    # Restore only what was snapshotted. Never delete unsnapshotted
-    # files — a skip exits before snapshot_flags, and the suite never
-    # creates flags itself.
-    local f
+    local f state
     for f in "${SNAPSHOT_FLAGS[@]}"; do
-        [[ -n "$f" ]] && cp -p "$WORK_DIR/flags/$f" "$APP_DATA_DIR/$f"
+        [[ -n "$f" ]] || continue
+        state="$(command cat "$WORK_DIR/flags/$f.state" 2>/dev/null)"
+        if [[ "$state" == "absent" ]]; then
+            rm -f "$APP_DATA_DIR/$f"
+        elif [[ -f "$WORK_DIR/flags/$f" ]]; then
+            cp -p "$WORK_DIR/flags/$f" "$APP_DATA_DIR/$f"
+        fi
     done
     return 0
 }
