@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 mod ask;
 mod body;
@@ -39,7 +39,8 @@ fn overlay_toggle(app: tauri::AppHandle) {
 /// (⌘W) lands on our windows as a preventable CloseRequested. The
 /// Edit submenu exists for its key equivalents: WKWebView text
 /// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
-/// Settings… (⌘,) reaches the webview as the settings://open event.
+/// Settings… (⌘,) raises the settings window in Rust — no webview
+/// event round-trip.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
@@ -136,6 +137,14 @@ fn set_menu_item_symbols() {
     }
 }
 
+/// ⌘, handler: the settings window is an ordinary window raised in
+/// Rust; a missing window is a no-op (nothing to raise).
+fn open_settings_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        ui::main_window::raise(app, &win);
+    }
+}
+
 /// Rail icon click: log the slot number only — never window/tab
 /// titles (PII). Clicks take window key status; the app never
 /// activates. Slot 3 opens the reply panel: a text surface must live
@@ -206,7 +215,7 @@ pub fn run() {
                     } else if ev.id().as_ref() == "toggle_overlay" {
                         ui::overlay::toggle_enabled(app);
                     } else if ev.id().as_ref() == "settings" {
-                        let _ = app.emit("settings://open", ());
+                        open_settings_window(app);
                     }
                 })
                 .on_tray_icon_event(|tray, event| {

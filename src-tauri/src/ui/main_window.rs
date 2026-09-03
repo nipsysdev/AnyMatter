@@ -3,7 +3,8 @@
 //! hidden or minimized, focus when visible in the background, hide
 //! when it already holds focus. Hiding never closes (CloseRequested
 //! is prevented) so the webview and its state live for the whole app
-//! session.
+//! session. The settings window shares both patterns: `raise` for
+//! its ⌘, menu handler, the same close guard for its own webview.
 
 use tauri::Manager;
 
@@ -29,7 +30,7 @@ pub(crate) fn toggle_action(visible: bool, minimized: bool, focused: bool) -> Ma
 /// unminimize + show recover hidden and Dock-minimized windows (a
 /// miniaturized window still reports is_visible() == true, so a
 /// visibility-gated show would skip it), focus brings it forward.
-fn raise(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
+pub(crate) fn raise(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
         let _ = app.show();
@@ -77,9 +78,15 @@ pub(crate) fn reopen(app: &tauri::AppHandle) {
     raise(app, &win);
 }
 
+/// Hidden-on-close windows: webviews whose state must survive for
+/// the whole app session (their content is not re-created on show).
+fn hides_on_close(label: &str) -> bool {
+    matches!(label, "main" | "settings")
+}
+
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() == "main" {
+        if hides_on_close(window.label()) {
             let _ = window.hide();
             api.prevent_close();
         }
@@ -121,5 +128,13 @@ mod tests {
             toggle_action(true, false, false),
             MainToggle::Focus
         ));
+    }
+
+    #[test]
+    fn main_and_settings_hide_instead_of_closing() {
+        assert!(hides_on_close("main"));
+        assert!(hides_on_close("settings"));
+        assert!(!hides_on_close("overlay"));
+        assert!(!hides_on_close("reply"));
     }
 }

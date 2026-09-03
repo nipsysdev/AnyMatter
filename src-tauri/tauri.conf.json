@@ -56,6 +56,18 @@
         "visible": false,
         "skipTaskbar": true,
         "hiddenTitle": true
+      },
+      {
+        "label": "settings",
+        "url": "settings.html",
+        "title": "Settings",
+        "width": 540,
+        "height": 480,
+        "minWidth": 540,
+        "minHeight": 480,
+        "resizable": true,
+        "decorations": true,
+        "visible": false
       }
     ],
     "security": {
