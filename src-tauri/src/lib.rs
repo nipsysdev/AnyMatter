@@ -1,7 +1,5 @@
 use std::sync::Mutex;
-use tauri::menu::{
-    CheckMenuItem, IconMenuItem, Menu, MenuItem, NativeIcon, PredefinedMenuItem, Submenu,
-};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -43,14 +41,7 @@ fn overlay_toggle(app: tauri::AppHandle) {
 /// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
 /// Settings… (⌘,) reaches the webview as the settings://open event.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
-    let settings = IconMenuItem::with_id_and_native_icon(
-        app,
-        "settings",
-        "Settings…",
-        true,
-        Some(NativeIcon::PreferencesGeneral),
-        Some("CmdOrCtrl+,"),
-    )?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
         app,
         "AnyMatter",
@@ -93,7 +84,43 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         app,
         &[&app_submenu, &edit_submenu, &window_submenu],
     )?)?;
+    #[cfg(target_os = "macos")]
+    set_settings_menu_gear();
     Ok(())
+}
+
+/// SF Symbols are unreachable through tauri's menu API (its native
+/// icons are the frozen legacy NSImageName set), so the Settings…
+/// row gets the system gear glyph set on the NSMenuItem directly —
+/// template-rendered, matched to the menu text in both appearances.
+/// Re-apply after any future set_menu call replaces the NSMenu.
+#[cfg(target_os = "macos")]
+fn set_settings_menu_gear() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{NSSize, NSString};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(main_menu) = NSApplication::sharedApplication(mtm).mainMenu() else {
+        return;
+    };
+    let settings = main_menu
+        .itemWithTitle(&NSString::from_str("AnyMatter"))
+        .and_then(|item| item.submenu())
+        .and_then(|submenu| submenu.itemWithTitle(&NSString::from_str("Settings…")));
+    let Some(gear) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str("gearshape"),
+        None,
+    ) else {
+        return;
+    };
+    if let Some(item) = settings {
+        gear.setTemplate(true);
+        gear.setSize(NSSize::new(16.0, 16.0));
+        item.setImage(Some(&gear));
+    }
 }
 
 /// Rail icon click: log the slot number only — never window/tab
