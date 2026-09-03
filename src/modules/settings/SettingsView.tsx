@@ -1,17 +1,24 @@
 import "./SettingsView.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS } from "../ipc";
-import { $storeStatus, type StoreStatus } from "../store/store";
 
 function SettingsView() {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!confirmingReset) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirmingReset(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [confirmingReset]);
+
   function onReset() {
-    invoke<StoreStatus>(COMMANDS.storeReset)
-      .then((status) => {
-        $storeStatus.set(status);
+    invoke(COMMANDS.storeReset)
+      .then(() => {
         setResetError(null);
         setConfirmingReset(false);
       })
@@ -30,6 +37,7 @@ function SettingsView() {
               </button>
               <button
                 className="settings-action"
+                autoFocus
                 onClick={() => setConfirmingReset(false)}
               >
                 Cancel
@@ -51,7 +59,11 @@ function SettingsView() {
             </button>
           </>
         )}
-        {resetError && <span className="settings-error">{resetError}</span>}
+        {resetError && (
+          <span role="alert" className="settings-error">
+            {resetError}
+          </span>
+        )}
       </section>
       <section className="settings-row">
         <span className="settings-row-title">Overlay panel</span>

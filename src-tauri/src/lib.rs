@@ -112,8 +112,10 @@ fn set_menu_item_symbols() {
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{NSSize, NSString};
 
-    // The About title is muda's "About {localizedName}": "AnyMatter"
-    // bundled, "anymatter" for the unbundled dev binary.
+    // Titles must match the ones used at item construction in
+    // build_app_menu ("Settings…", "About AnyMatter"): itemWithTitle
+    // is a literal match, and drift is visible only through the
+    // missing-item/symbol log lines below.
     const ITEM_SYMBOLS: &[(&str, &str)] = &[
         ("Settings…", "gearshape"),
         ("About AnyMatter", "info.circle"),
@@ -133,12 +135,14 @@ fn set_menu_item_symbols() {
     };
     for (title, symbol) in ITEM_SYMBOLS {
         let Some(item) = submenu.itemWithTitle(&NSString::from_str(title)) else {
+            eprintln!("[anymatter:menu] menu item not found: {title}");
             continue;
         };
         let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &NSString::from_str(symbol),
             None,
         ) else {
+            eprintln!("[anymatter:menu] menu symbol missing: {title}");
             continue;
         };
         image.setTemplate(true);

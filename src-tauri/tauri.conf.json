@@ -86,6 +86,7 @@
     ],
     "resources": ["resources/swiftlm", "resources/mlx.metallib"],
     "macOS": {
+      "minimumSystemVersion": "13.5",
       "infoPlist": "Info.plist"
     }
   }

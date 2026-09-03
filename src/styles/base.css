@@ -10,6 +10,13 @@ body,
   height: 100%;
 }
 
+/* The flex context .view sizes within; without it a tall settings
+   view grows #root and spills onto a document scrollbar. */
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
     sans-serif;
