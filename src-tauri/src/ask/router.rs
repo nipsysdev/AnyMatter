@@ -117,18 +117,44 @@ pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
     coerce(&lenient_value(&body)?).map(normalize)
 }
 
+/// Time words the router copies into terms alongside a since_days
+/// window ("who emailed me this week") — the window already carries
+/// the meaning, so they only AND the query down.
+const TIME_TERMS: &[&str] = &[
+    "week",
+    "weeks",
+    "month",
+    "months",
+    "day",
+    "days",
+    "today",
+    "yesterday",
+    "year",
+    "years",
+    "hour",
+    "hours",
+];
+
 /// Deterministic guards on router output, mirroring the fallback
 /// keyword rules: structural recency/conversation words never leak
-/// into terms (they AND an otherwise good match to zero), and a
-/// recency ORDER supersedes a time window — "the last email" must not
-/// become "recent emails", which can exclude the newest-but-old
-/// message the question asks about.
+/// into terms (they AND an otherwise good match to zero), question
+/// stopwords the router copies into terms are dropped the same way,
+/// time words drop beside a window, and a recency ORDER supersedes a
+/// time window — "the last email" must not become "recent emails",
+/// which can exclude the newest-but-old message the question asks
+/// about.
 fn normalize(mut decision: RouterDecision) -> RouterDecision {
+    let had_window = decision.since_days.is_some();
     let structural = |term: &str| {
         let lower = term.to_lowercase();
         RECENCY_TOKENS.contains(&lower.as_str()) || CONVERSATION_TOKENS.contains(&lower.as_str())
     };
-    decision.terms.retain(|term| !structural(term));
+    decision.terms.retain(|term| {
+        let lower = term.to_lowercase();
+        !structural(&lower)
+            && !STOPWORDS.contains(&lower.as_str())
+            && !(had_window && TIME_TERMS.contains(&lower.as_str()))
+    });
     if decision.order == Some(Order::Recent) {
         decision.since_days = None;
     }
@@ -551,5 +577,27 @@ mod tests {
             parse_router_output(r#"{"action":"counts","terms":[],"sender":null,"since_days":7}"#)
                 .unwrap();
         assert_eq!(d.since_days, Some(7));
+    }
+
+    #[test]
+    fn question_stopwords_and_windowed_time_words_drop_from_terms() {
+        // "who emailed me this week": the window carries the time
+        // meaning; "this" is a stopword; neither ANDs the query.
+        let d =
+            parse_router_output(r#"{"action":"search","terms":["this","week"],"since_days":7}"#)
+                .unwrap();
+        assert_eq!(d.terms, Vec::<String>::new());
+        assert_eq!(d.since_days, Some(7));
+
+        // Real keywords survive, window or not.
+        let d = parse_router_output(
+            r#"{"action":"search","terms":["acme","invoice","week"],"since_days":30}"#,
+        )
+        .unwrap();
+        assert_eq!(d.terms, vec!["acme".to_string(), "invoice".to_string()]);
+
+        // A time word with NO window may be a genuine keyword.
+        let d = parse_router_output(r#"{"action":"search","terms":["weekly","digest"]}"#).unwrap();
+        assert_eq!(d.terms, vec!["weekly".to_string(), "digest".to_string()]);
     }
 }

@@ -298,11 +298,13 @@ pub(crate) fn answer_messages(
     let system = format!(
         "You are AnyMatter, a local, read-only assistant answering questions about the user's mail from a full local mirror of this Mac's Mail. You CAN access that mirror: messages, senders, recipients, dates, subjects, bodies, and extracted contact facts. Never say you cannot access the user's mail.\n\
          The user is \"You\". Narrate in the second person: \"You sent…\", \"You received…\". People appear as Name (address) on first mention, then Name alone.\n\
+         The line listing the user's own identities only tells you who \"You\" is — those names and addresses ARE the user. Never treat them as other people, never present them as senders, and never deny mail \"from\" them.\n\
          Rules:\n\
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
          - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\"\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
          - Automated senders — invoices, receipts, shipping and bank notifications, newsletters, anything tagged \"automated\" or addressed like noreply@ — never need a reply. Only mail from an actual person can. When asked what to reply to, consider only person-sent mail.\n\
+         - When the question asks who emailed you, do not stop at names: pair every sender with a few words on what their mail was about. The reason matters as much as the name.\n\
          Answer in 2 to 4 sentences."
     );
     let mail = card.trim_end();
@@ -735,6 +737,35 @@ mod tests {
         );
         assert!(messages.system.contains("never need a reply"));
         assert!(messages.system.contains("consider only person-sent mail"));
+    }
+
+    #[test]
+    fn answer_rules_keep_own_identities_off_the_sender_roster() {
+        let messages = answer_messages(
+            "who emailed me this week?",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            None,
+        );
+        assert!(messages
+            .system
+            .contains("those names and addresses ARE the user"));
+        assert!(messages.system.contains("never present them as senders"));
+    }
+
+    #[test]
+    fn answer_rules_pair_senders_with_reasons() {
+        let messages = answer_messages(
+            "who emailed me this week?",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            None,
+        );
+        assert!(messages
+            .system
+            .contains("pair every sender with a few words on what their mail was about"));
     }
 
     #[test]
