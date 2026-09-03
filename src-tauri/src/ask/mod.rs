@@ -151,8 +151,23 @@ enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         own_addresses: Vec<String>,
+        // Read by the prompt layer of this story.
+        #[allow(dead_code)]
+        directory: identity::Directory,
     },
     Counts(executor::CountsSummary),
+}
+
+/// Resolve the router's named sender/to against the directory into
+/// address scopes (raw values pass through when unresolved).
+fn scopes_for(
+    directory: &identity::Directory,
+    decision: &RouterDecision,
+) -> executor::ContactScopes {
+    executor::ContactScopes {
+        senders: directory.scope_for(decision.sender.as_deref()),
+        recipients: directory.scope_for(decision.to.as_deref()),
+    }
 }
 
 fn execute(
@@ -161,17 +176,33 @@ fn execute(
     now_unix: i64,
 ) -> Result<Retrieval, rusqlite::Error> {
     match decision.action {
-        Action::Counts => Ok(Retrieval::Counts(executor::counts(
-            conn, decision, now_unix,
-        )?)),
-        Action::Search => Ok(Retrieval::Hits {
-            hits: executor::search_decision(conn, decision, now_unix, HIT_LIMIT)?,
-            own_addresses: executor::own_addresses(conn)?,
-        }),
+        Action::Counts => {
+            let directory = identity::Directory::load(conn)?;
+            let scopes = scopes_for(&directory, decision);
+            Ok(Retrieval::Counts(executor::counts(
+                conn, decision, &scopes, now_unix,
+            )?))
+        }
+        Action::Search => {
+            let directory = identity::Directory::load(conn)?;
+            let scopes = scopes_for(&directory, decision);
+            let has_contact = !scopes.senders.is_empty() || !scopes.recipients.is_empty();
+            let hits = if decision.conversation && has_contact {
+                executor::conversation_hits(conn, &scopes)?
+            } else {
+                executor::search_decision(conn, decision, &scopes, now_unix, HIT_LIMIT)?
+            };
+            Ok(Retrieval::Hits {
+                hits,
+                own_addresses: executor::own_addresses(conn)?,
+                directory,
+            })
+        }
         // ask_once answers "none" questions without retrieving.
         Action::None => Ok(Retrieval::Hits {
             hits: Vec::new(),
             own_addresses: Vec::new(),
+            directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
         }),
     }
 }
@@ -212,6 +243,7 @@ fn ask_once(
         Retrieval::Hits {
             hits,
             own_addresses,
+            ..
         } => {
             emit(AskEvent::Status {
                 phase: AskPhase::Generating,
@@ -362,6 +394,7 @@ mod tests {
                         ),
                     ],
                     own_addresses: vec!["me@x.test".to_string()],
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
@@ -415,6 +448,7 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
@@ -448,6 +482,7 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                 })
             },
             &mut || Ok(r#"{"action":"none"}"#.to_string()),
@@ -484,6 +519,7 @@ mod tests {
                         false,
                     )],
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                 })
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
@@ -525,6 +561,7 @@ mod tests {
                         false,
                     )],
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                 })
             },
             &mut || Err("completion request failed".to_string()),

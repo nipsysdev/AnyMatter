@@ -69,7 +69,6 @@ impl Directory {
             .find(|(known, _)| known.eq_ignore_ascii_case(address))
             .map(|(_, name)| name.as_str())
     }
-
     pub(crate) fn resolve(&self, value: &str) -> Resolution {
         let raw = value.trim();
         if raw.is_empty() || raw.contains('@') {
@@ -100,6 +99,20 @@ impl Directory {
             },
             many => Resolution::Ambiguous {
                 addresses: many.to_vec(),
+            },
+        }
+    }
+
+    /// Filter values for one side of the address equation: every
+    /// resolved address, or the raw router value when resolution
+    /// found nothing (an address, or a name the FTS phrase path
+    /// handles as before). Empty means the question named no one.
+    pub(crate) fn scope_for(&self, value: Option<&str>) -> Vec<String> {
+        match value {
+            None => Vec::new(),
+            Some(v) => match self.resolve(v) {
+                Resolution::PassThrough => vec![v.trim().to_string()],
+                resolved => resolved.addresses().to_vec(),
             },
         }
     }
@@ -187,6 +200,24 @@ mod tests {
             ["b@example.test".to_string(), "r2@example.test".to_string()]
         );
         assert!(directory().resolve("Unknown").addresses().is_empty());
+    }
+
+    #[test]
+    fn scope_for_passes_raw_values_through_and_empty_means_absent() {
+        let dir = directory();
+        assert!(dir.scope_for(None).is_empty());
+        assert_eq!(
+            dir.scope_for(Some("Sarah")),
+            vec!["a@example.test".to_string()]
+        );
+        assert_eq!(
+            dir.scope_for(Some("sarah@corp.example")),
+            vec!["sarah@corp.example".to_string()]
+        );
+        assert_eq!(
+            dir.scope_for(Some("Roch")),
+            vec!["b@example.test".to_string(), "r2@example.test".to_string()]
+        );
     }
 
     #[test]
