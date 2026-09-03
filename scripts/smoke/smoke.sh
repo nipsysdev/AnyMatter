@@ -23,9 +23,12 @@
 #   typing recipe only applies to a browser substrate.
 #
 # Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
-# missing: locked screen, no swift, no debug binary, flags off, no
-# Mail detection within 10s). Every behavioral wait is capped ≤5s so a
-# wedged rail FAILS long before the app's 30s failsafes could mask it.
+# missing: locked screen, no swift, no debug binary, detection flag
+# off, no Mail detection within 10s). The overlay flag is NOT a
+# precondition: the suite snapshots it, enables it for the run, and
+# restores value-or-absence at teardown. Every behavioral wait is
+# capped ≤5s so a wedged rail FAILS long before the app's 30s
+# failsafes could mask it.
 
 SMOKE_DIR="${0:A:h}"
 cd "${SMOKE_DIR:h:h}" || { print -u2 "smoke: cannot cd to repo root"; exit 1 }
@@ -39,10 +42,10 @@ command -v swift >/dev/null 2>&1 || skip "swift not on PATH"
 read_displays || skip "could not enumerate displays (events.swift --displays)"
 [[ -x "$APP_BIN" ]] || skip "debug binary missing ($APP_BIN — run cargo build)"
 [[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the main window first)"
-[[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
+snapshot_flags
+ensure_overlay_enabled
 note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (geometry.rs constants)"
 
-snapshot_flags
 SAVED_CURSOR="$(events --location)"
 
 # Normalize Mail (launch / open viewer window / un-minimize / exit
@@ -104,8 +107,13 @@ TRAY_X="$(tray_center_x)"
 [[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the main-window click"
 events --fastclick "$TRAY_X" 10 || fail "S0: tray click 1 failed"
 sleep 1.0   # main window focuses; the app activates itself
+[[ "$(frontmost_name)" == "anymatter" ]] \
+    || fail "S0: tray click 1 did not raise the main window (frontmost=$(frontmost_name))"
 events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
 sleep 1.0   # main window hides; macOS re-activates the app underneath
+[[ "$(overlay_count)" == "1" ]] \
+    || fail "S0: main window still visible after tray hide click (windows=$(overlay_count))"
+note "S0: main window raised then hidden (windows back to rail-only)"
 activate_mail
 sleep 0.5
 assert_visible_within 5
