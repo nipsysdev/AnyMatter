@@ -27,20 +27,33 @@ fn generic_examples() -> Vec<String> {
     ]
 }
 
-/// Top correspondents by message volume whose display name the
-/// directory knows — the examples render names, so unnamed contacts
-/// are skipped. Own addresses never become examples.
-fn top_named_contacts(
+/// Conversation partners for the example asks: addresses the user
+/// has actually SENT mail to, by sent-to volume — a "conversation
+/// with" someone implies the user writes back to them. Inbound-only
+/// volume (newsletters, service mail) never qualifies, however loud
+/// it is; own addresses and unnamed contacts don't either.
+fn top_conversation_partners(
     conn: &Connection,
     directory: &Directory,
     count: usize,
 ) -> rusqlite::Result<Vec<String>> {
-    let mut stmt =
-        conn.prepare("SELECT address FROM contacts ORDER BY message_count DESC, address LIMIT 50")?;
+    let mut stmt = conn.prepare(
+        "SELECT m.recipients FROM messages m
+          JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+          WHERE mb.kind = 'sent' AND m.deleted = 0
+            AND m.recipients IS NOT NULL AND m.recipients != ''",
+    )?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut sent_to: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for recipients in rows {
+        for address in recipients?.split_whitespace() {
+            *sent_to.entry(address.to_string()).or_default() += 1;
+        }
+    }
+    let mut ranked: Vec<(String, usize)> = sent_to.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut names: Vec<String> = Vec::new();
-    for address in rows {
-        let address = address?;
+    for (address, _) in ranked {
         let Some(name) = directory.display_name(&address) else {
             continue;
         };
@@ -63,7 +76,7 @@ fn top_named_contacts(
 
 pub(crate) fn greeting(conn: &Connection) -> rusqlite::Result<Greeting> {
     let directory = Directory::load(conn)?;
-    let top = top_named_contacts(conn, &directory, 2)?;
+    let top = top_conversation_partners(conn, &directory, 2)?;
     let mut examples: Vec<String> = Vec::new();
     match top.as_slice() {
         [first, second, ..] => {
@@ -121,41 +134,64 @@ mod tests {
         }
     }
 
-    fn own_identity_fact(address: &str, name: &str) -> Fact {
-        Fact {
-            kind: "own_identity".to_string(),
-            subject: address.to_string(),
-            predicate: "display_name".to_string(),
-            value: name.to_string(),
-            status: FactStatus::AutoAccepted,
-            evidence: vec![],
-        }
+    /// A message in the sent mailbox addressed TO `address` — the
+    /// signal that the user actually converses with them.
+    fn insert_sent_to(fix_db: &std::path::Path, message_id: i64, address: &str) {
+        let writer = Connection::open(fix_db).unwrap();
+        writer
+            .execute(
+                "INSERT OR IGNORE INTO addresses (address, comment) VALUES (?1, '')",
+                [address],
+            )
+            .unwrap();
+        let rowid: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address = ?1",
+                [address],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO messages
+                   (message_id, global_message_id, sender, subject, summary,
+                    date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                 VALUES (?1, ?1, 1, 1, NULL, 1740001200, 1740001300, 2, 0, 0, 0, 0, 512)",
+                [message_id],
+            )
+            .unwrap();
+        let message_rowid: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM messages WHERE message_id = ?1",
+                [message_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO recipients (message, address, type, position)
+                 VALUES (?1, ?2, 0, 0)",
+                rusqlite::params![message_rowid, rowid],
+            )
+            .unwrap();
+        drop(writer);
     }
 
     #[test]
-    fn greeting_builds_examples_from_top_named_contacts() {
+    fn greeting_prefers_people_the_user_writes_to_over_loud_machines() {
         let dir = scratch("ask-greeting");
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
-        // Volume: a@ (2 contacts rows via recipients/senders)… seed
-        // explicit volumes so the ordering is deterministic.
-        for (address, count) in [
-            ("a@example.test", 9),
-            ("b@example.test", 5),
-            ("c@example.test", 1),
-        ] {
-            conn.execute(
-                "INSERT INTO contacts (address, first_seen, last_seen, message_count)
-                 VALUES (?1, 0, 0, ?2)
-                 ON CONFLICT(address) DO UPDATE SET message_count = excluded.message_count",
-                rusqlite::params![address, count],
-            )
-            .unwrap();
-        }
+        // The user writes to a@ (fixture 1003) and zz@; a machine
+        // sender is LOUD in the contacts table but never written to.
+        insert_sent_to(&fix.db, 2005, "zz@example.test");
+        insert_sent_to(&fix.db, 2006, "a@example.test");
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
         conn.execute(
             "INSERT INTO contacts (address, first_seen, last_seen, message_count)
-             VALUES ('me@x.test', 0, 0, 99)",
+             VALUES ('service@intl.paypal.example', 0, 0, 9999)
+             ON CONFLICT(address) DO UPDATE SET message_count = excluded.message_count",
             [],
         )
         .unwrap();
@@ -165,9 +201,8 @@ mod tests {
             1,
             &[
                 contact_name_fact("a@example.test", "Alice Ard"),
-                contact_name_fact("b@example.test", "Bob Bee"),
-                contact_name_fact("me@x.test", "Me Myself"),
-                own_identity_fact("me@x.test", "Xav"),
+                contact_name_fact("zz@example.test", "Zed Zed"),
+                contact_name_fact("service@intl.paypal.example", "PayPal"),
             ],
             1_000,
         )
@@ -178,7 +213,7 @@ mod tests {
             greeting.examples,
             vec![
                 "What's my latest conversation with Alice Ard about?".to_string(),
-                "What did Bob Bee send me this week?".to_string(),
+                "What did Zed Zed send me this week?".to_string(),
                 "Who emailed me this week?".to_string(),
             ]
         );
@@ -204,18 +239,15 @@ mod tests {
     }
 
     #[test]
-    fn one_named_contact_yields_two_examples() {
+    fn one_named_partner_yields_two_examples() {
         let dir = scratch("ask-greeting-one");
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
-        conn.execute(
-            "INSERT INTO contacts (address, first_seen, last_seen, message_count)
-             VALUES ('b@example.test', 0, 0, 7)
-             ON CONFLICT(address) DO UPDATE SET message_count = excluded.message_count",
-            [],
-        )
-        .unwrap();
+        // b@ becomes a sent-to partner; a@ is sent-to as well but has
+        // no name fact, so only Bob Bee qualifies.
+        insert_sent_to(&fix.db, 2007, "b@example.test");
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
         record_aggregate_facts(
             &conn,
             "test/layer0",

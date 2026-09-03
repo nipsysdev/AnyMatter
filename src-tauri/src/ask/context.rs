@@ -165,9 +165,35 @@ fn subject_field(hit: &SearchHit) -> String {
         .unwrap_or_else(|| "(no subject)".to_string())
 }
 
+/// Senders whose local part self-declares that no human reads the
+/// mailbox. The declaration is the sender's own, so it is a reliable
+/// person-vs-machine signal without any classification guesswork.
+fn automated_sender(address: &str) -> bool {
+    let Some((local, _)) = address.split_once('@') else {
+        return false;
+    };
+    let local = local.to_lowercase();
+    [
+        "noreply",
+        "no-reply",
+        "no_reply",
+        "donotreply",
+        "notifications",
+        "newsletter",
+        "jobalerts",
+        "service",
+        "bounce",
+        "postmaster",
+    ]
+    .iter()
+    .any(|prefix| local.starts_with(prefix))
+}
+
 /// "Sender → recipients" with names and You substituted. Sent records
 /// lead with the user; received records with no stored recipients are
-/// mail the user received, so they read "Sender → You".
+/// mail the user received, so they read "Sender → You". Self-declared
+/// machine senders carry an "automated" tag so the model never treats
+/// service mail as correspondence.
 fn participants(hit: &SearchHit, identity: &CardIdentity<'_>) -> String {
     fn push_party(identity: &CardIdentity<'_>, parties: &mut Vec<String>, address: &str) {
         let rendered = identity.party(&sanitize_field(address));
@@ -183,9 +209,14 @@ fn participants(hit: &SearchHit, identity: &CardIdentity<'_>) -> String {
         .map(sanitize_field)
         .filter(|s| !s.is_empty())
     {
-        Some(sender) => sender
-            .split_whitespace()
-            .for_each(|token| push_party(identity, &mut parties, token)),
+        Some(sender) => sender.split_whitespace().for_each(|token| {
+            push_party(identity, &mut parties, token);
+            if automated_sender(token) {
+                if let Some(last) = parties.last_mut() {
+                    last.push_str(", automated");
+                }
+            }
+        }),
         None => parties.push("unknown".to_string()),
     }
     match hit
@@ -271,6 +302,7 @@ pub(crate) fn answer_messages(
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
          - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\"\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
+         - Automated senders — invoices, receipts, shipping and bank notifications, newsletters, anything tagged \"automated\" or addressed like noreply@ — never need a reply. Only mail from an actual person can. When asked what to reply to, consider only person-sent mail.\n\
          Answer in 2 to 4 sentences."
     );
     let mail = card.trim_end();
@@ -655,6 +687,54 @@ mod tests {
             person_refusal("Zorblax"),
             "I don't have any messages with Zorblax."
         );
+    }
+
+    #[test]
+    fn self_declared_machine_senders_are_tagged_automated() {
+        let directory = Directory::from_rows(
+            vec![("noreply@wise.example".to_string(), "Wise".to_string())],
+            Vec::new(),
+        );
+        let identity = named_identity(&directory, &[]);
+        let machine = hit(
+            Some("noreply@wise.example"),
+            Some(1_740_000_000),
+            Some("Your statement"),
+            None,
+            "statement ready",
+            None,
+            false,
+        );
+        assert!(
+            participants(&machine, &identity).contains("Wise (noreply@wise.example), automated")
+        );
+
+        let person = hit(
+            Some("roch@urasie.example"),
+            Some(1_740_000_000),
+            Some("hello"),
+            None,
+            "content",
+            None,
+            false,
+        );
+        assert_eq!(
+            participants(&person, &identity),
+            "roch@urasie.example → You"
+        );
+    }
+
+    #[test]
+    fn answer_rules_cover_reply_worthiness() {
+        let messages = answer_messages(
+            "what should I reply to?",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            None,
+        );
+        assert!(messages.system.contains("never need a reply"));
+        assert!(messages.system.contains("consider only person-sent mail"));
     }
 
     #[test]
