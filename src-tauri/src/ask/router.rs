@@ -6,6 +6,8 @@
 
 use serde::Deserialize;
 
+use crate::mlx::json::{lenient_value, strip_markdown_fences};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Action {
@@ -91,13 +93,7 @@ pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
         return Some(sanitize(decision));
     }
     let body = strip_markdown_fences(trimmed);
-    let start = body.find('{')?;
-    let end = body.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_str(&body[start..=end]).ok()?;
-    coerce(&value)
+    coerce(&lenient_value(&body)?)
 }
 
 fn sanitize(decision: RouterDecision) -> RouterDecision {
@@ -154,17 +150,6 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         since_days,
         unread_only,
     })
-}
-
-fn strip_markdown_fences(text: &str) -> String {
-    let mut lines: Vec<&str> = text.lines().collect();
-    if lines.first().is_some_and(|l| l.trim().starts_with("```")) {
-        lines.remove(0);
-    }
-    if lines.last().is_some_and(|l| l.trim().starts_with("```")) {
-        lines.pop();
-    }
-    lines.join("\n")
 }
 
 fn clean_terms<'a, I: IntoIterator<Item = &'a str>>(terms: I) -> Vec<String> {

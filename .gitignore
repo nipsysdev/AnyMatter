@@ -35,3 +35,4 @@ AGENTS.md
 # sha256-verified at setup/build time.
 src-tauri/resources/
 .playwright-mcp/
+golden/

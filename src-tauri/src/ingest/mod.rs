@@ -25,18 +25,32 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::jobs::{self, JobId};
+use crate::store::facts::extraction::{
+    extraction_progress, extraction_tick, TickOutcome, EXTRACTION_MAX_TOKENS,
+    EXTRACTION_READ_TIMEOUT, EXTRACTION_TEMPERATURE,
+};
+use crate::store::facts::layer1::{
+    completion_to_llm_result, extraction_messages, request_messages, ExtractionInput,
+    ExtractionTelemetry, LlmCallError,
+};
 use crate::store::Store;
 use access::AccessProbe;
 
 const INGEST_EVENT: &str = "ingest://status";
 const MAIL_ABSENT_DETAIL: &str = "apple mail Envelope Index not found";
 const BODY_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
+// Generation dominates each extraction cycle, so the sleep's only job
+// is a short breather between requests — long enough that an arriving
+// ask rarely queues behind a fresh one, short enough to matter little
+// to throughput. Back-to-back (no sleep) would buy under 10% more.
+const EXTRACTION_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
+const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
 
 /// Ingest phase — serialized snake_case on the wire, matching the
 /// frontend `IngestPhase` union.
@@ -184,6 +198,7 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     }
     poll::spawn(app.clone());
     spawn_body_backfill(app.clone());
+    spawn_extraction_backfill(app.clone());
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -233,6 +248,117 @@ fn report_body_progress(app: &AppHandle, store: &Store) {
         return;
     };
     jobs::update(app, JobId::BodyBackfill, phase, processed, total);
+}
+
+/// The network adapter for layer-1 extraction: assemble the prompt
+/// from layer1's own pieces (the prompt contract lives there, never
+/// here) and translate the completion outcome through layer1's shared
+/// mapping.
+fn network_llm(
+    agent: &ureq::Agent,
+    base_url: &str,
+    model: &str,
+    input: &ExtractionInput,
+    retry: Option<&str>,
+) -> Result<String, LlmCallError> {
+    let (system, fewshots, document, extra) = extraction_messages(input, retry);
+    let messages = request_messages(system, fewshots, &document, extra.as_deref());
+    completion_to_llm_result(crate::mlx::complete::complete_with_messages(
+        agent,
+        base_url,
+        model,
+        &messages,
+        EXTRACTION_MAX_TOKENS,
+        EXTRACTION_TEMPERATURE,
+        false,
+    ))
+}
+
+/// Extraction backfill loop: one layer-1 extraction per tick over
+/// body-ready messages. It skips whenever the model serves a
+/// user-facing ask (`extraction_yield`) so interactive latency always
+/// wins. The ureq agent is built once — complete_with_messages takes
+/// its timeouts from the agent. Telemetry is counts-only, every
+/// TELEMETRY_EVERY outcomes and on every error report.
+fn spawn_extraction_backfill(app: AppHandle) {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(EXTRACTION_READ_TIMEOUT)
+        .build();
+    thread::spawn(move || {
+        let mut telemetry = ExtractionTelemetry::default();
+        let mut outcomes: u64 = 0;
+        loop {
+            thread::sleep(EXTRACTION_BACKFILL_INTERVAL);
+            let Some(store) = app.try_state::<Store>() else {
+                continue;
+            };
+            let Some(server) = app.try_state::<crate::mlx::MlxServer>() else {
+                continue;
+            };
+            if !server.is_ready() || server.extraction_yield() {
+                continue;
+            }
+            let Some(base) = server.base_url() else {
+                continue;
+            };
+            let Some(model) = server.model() else {
+                continue;
+            };
+            // SAFETY: a panic anywhere in one tick must not kill this
+            // thread — nothing was committed, so the next tick
+            // re-claims the same message.
+            let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut llm = |input: &ExtractionInput, retry: Option<&str>| {
+                    network_llm(&agent, &base, &model, input, retry)
+                };
+                extraction_tick(
+                    &store,
+                    Some(model.as_str()),
+                    &mut llm,
+                    &mut telemetry,
+                    now_unix_ms(),
+                )
+            }));
+            match tick {
+                Ok(Ok(outcome)) => {
+                    if !matches!(outcome, TickOutcome::Idle) {
+                        outcomes += 1;
+                        // clippy's is_multiple_of is absent from this
+                        // toolchain's std — the remap stays.
+                        #[allow(clippy::manual_is_multiple_of)]
+                        let on_cadence = outcomes % EXTRACTION_TELEMETRY_EVERY == 0;
+                        if on_cadence {
+                            eprintln!("[anymatter:extraction] {}", telemetry.line());
+                        }
+                    }
+                    report_extraction_progress(&app, &store);
+                }
+                _ => {
+                    eprintln!("[anymatter:extraction] extraction backfill error");
+                    eprintln!("[anymatter:extraction] {}", telemetry.line());
+                    jobs::report_error(&app, JobId::ExtractionBackfill);
+                }
+            }
+        }
+    });
+}
+
+/// Extraction-backfill slot feed, run after each tick: counts come
+/// from SQL (the honest cumulative source), and the store guard inside
+/// `extraction_progress` is released before the jobs lock is taken.
+fn report_extraction_progress(app: &AppHandle, store: &Store) {
+    let Some((phase, processed, total)) = extraction_progress(store) else {
+        return;
+    };
+    jobs::update(app, JobId::ExtractionBackfill, phase, processed, total);
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 // ---- Tauri commands ----

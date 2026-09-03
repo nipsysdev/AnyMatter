@@ -37,7 +37,10 @@ pub(crate) struct ClassificationRecord {
 
 /// Append one history row and move the effective pointer in a single
 /// transaction. Categories come from config — stored as given, only
-/// validated non-empty.
+/// validated non-empty. A Model write never moves a pointer holding
+/// a User row: user classifications are authoritative, so the model
+/// attempt lands in history and the pointer stays put. A User write
+/// updates anything.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_classification(
     conn: &Connection,
@@ -54,6 +57,10 @@ pub(crate) fn set_classification(
             "classification category must be non-empty".to_string(),
         ));
     }
+    let model_guard = match source {
+        ClassificationSource::User => "",
+        ClassificationSource::Model => " WHERE classification_current.source IS NOT 'user'",
+    };
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "INSERT INTO classifications
@@ -70,12 +77,14 @@ pub(crate) fn set_classification(
         ],
     )?;
     tx.execute(
-        "INSERT INTO classification_current (message_id, category, source, updated_at_unix_ms)
-         VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(message_id) DO UPDATE SET
-           category = excluded.category,
-           source = excluded.source,
-           updated_at_unix_ms = excluded.updated_at_unix_ms",
+        &format!(
+            "INSERT INTO classification_current (message_id, category, source, updated_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(message_id) DO UPDATE SET
+               category = excluded.category,
+               source = excluded.source,
+               updated_at_unix_ms = excluded.updated_at_unix_ms{model_guard}"
+        ),
         params![message_id, category, source.as_str(), now_unix_ms as i64],
     )?;
     tx.commit()
@@ -164,6 +173,116 @@ mod tests {
         assert_eq!(second.category, "manual-sort");
         assert_eq!(second.source, "user");
         assert_eq!(second.updated_at_unix_ms, 2_000);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn model_after_user_leaves_pointer_alone_but_appends_history() {
+        let dir = scratch("guard-model-after-user");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+
+        set_classification(&conn, 1001, "manual-sort", USER, None, None, None, 1_000).unwrap();
+        set_classification(
+            &conn,
+            1001,
+            "receipts",
+            MODEL,
+            Some("gemma"),
+            Some("v1"),
+            Some(0.8),
+            2_000,
+        )
+        .unwrap();
+
+        let effective = effective_classification(&conn, 1001).unwrap().unwrap();
+        assert_eq!(effective.category, "manual-sort");
+        assert_eq!(effective.source, "user");
+        assert_eq!(effective.updated_at_unix_ms, 1_000);
+        let rows = history(&conn, 1001).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].category, "receipts");
+        assert_eq!(rows[1].source, "model");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn user_after_model_moves_the_pointer() {
+        let dir = scratch("guard-user-after-model");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+
+        set_classification(
+            &conn,
+            1001,
+            "receipts",
+            MODEL,
+            Some("gemma"),
+            None,
+            None,
+            1_000,
+        )
+        .unwrap();
+        set_classification(&conn, 1001, "manual-sort", USER, None, None, None, 2_000).unwrap();
+
+        let effective = effective_classification(&conn, 1001).unwrap().unwrap();
+        assert_eq!(effective.category, "manual-sort");
+        assert_eq!(effective.source, "user");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn model_after_model_moves_the_pointer() {
+        let dir = scratch("guard-model-after-model");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+
+        set_classification(
+            &conn,
+            1001,
+            "receipts",
+            MODEL,
+            Some("gemma"),
+            None,
+            None,
+            1_000,
+        )
+        .unwrap();
+        set_classification(
+            &conn,
+            1001,
+            "newsletters",
+            MODEL,
+            Some("gemma"),
+            None,
+            None,
+            2_000,
+        )
+        .unwrap();
+
+        let effective = effective_classification(&conn, 1001).unwrap().unwrap();
+        assert_eq!(effective.category, "newsletters");
+        assert_eq!(effective.source, "model");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn user_after_user_moves_the_pointer() {
+        let dir = scratch("guard-user-after-user");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+
+        set_classification(&conn, 1001, "manual-sort", USER, None, None, None, 1_000).unwrap();
+        set_classification(&conn, 1001, "receipts", USER, None, None, None, 2_000).unwrap();
+
+        let effective = effective_classification(&conn, 1001).unwrap().unwrap();
+        assert_eq!(effective.category, "receipts");
+        assert_eq!(effective.source, "user");
+        assert_eq!(effective.updated_at_unix_ms, 2_000);
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();

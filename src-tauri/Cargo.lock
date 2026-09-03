@@ -65,6 +65,7 @@ dependencies = [
  "core-foundation",
  "core-graphics",
  "html2text",
+ "jsonrepair-rs",
  "libc",
  "mail-parser",
  "objc2",
@@ -77,6 +78,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "unicode-normalization",
  "ureq",
  "window-vibrancy 0.8.0",
 ]
@@ -1728,6 +1730,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonrepair-rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5bb8db9715bb6f3f7bb38c78bd572b18757e27aa79d029859268fc9d8b3d21f9"
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2907,6 +2915,7 @@ version = "1.0.151"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
 dependencies = [
+ "indexmap 2.14.0",
  "itoa",
  "memchr",
  "serde",
@@ -3907,6 +3916,15 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

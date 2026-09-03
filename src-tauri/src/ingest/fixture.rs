@@ -117,11 +117,18 @@ CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
 /// Two mailboxes, four messages (one soft-deleted zombie; senders on
 /// three of them, Apple-style summaries on two), two conversations
 /// linked through conversation_id_message_id, recipients of type 0
-/// (to) and 1 (cc), unix-epoch dates, fake addresses only.
+/// (to) and 1 (cc) with display names in addresses.comment ('' =
+/// nameless; 'Roch Dupont' = named; 'null' = a comment that is itself
+/// valid JSON text — it mirrors through as the string "null", since
+/// only json()-produced values carry the JSON subtype), unix-epoch
+/// dates, fake addresses only.
 const SEED: &str = r#"
 INSERT INTO subjects (subject) VALUES ('Hello'), ('Quarterly report');
 INSERT INTO summaries (summary) VALUES ('quarterly numbers overview'), ('lunch on friday');
-INSERT INTO addresses (address, comment) VALUES ('a@example.test', ''), ('b@example.test', '');
+INSERT INTO addresses (address, comment) VALUES
+ ('a@example.test', ''),
+ ('b@example.test', 'Roch Dupont'),
+ ('c@example.test', 'null');
 INSERT INTO mailboxes (url) VALUES
  ('imap://FD0BACE8-1111-2222-3333-444455556666/INBOX'),
  ('imap://FD0BACE8-1111-2222-3333-444455556666/Sent%20Messages');
@@ -134,6 +141,7 @@ INSERT INTO messages (message_id, global_message_id, sender, subject, summary, d
 INSERT INTO recipients (message, address, type, position) VALUES
  (1, 1, 0, 0),
  (1, 2, 1, 0),
+ (1, 3, 0, 1),
  (3, 1, 0, 0);
 INSERT INTO conversation_id_message_id (conversation_id, message_id, date_sent) VALUES
  (1, 1001, 1740000000),
