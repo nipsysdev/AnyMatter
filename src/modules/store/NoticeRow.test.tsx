@@ -73,7 +73,7 @@ describe("NoticeRow", () => {
     expect(container.querySelector(".notice")).toBeNull();
   });
 
-  it("auto-hides once the notice window elapses while the popover stays open", () => {
+  it("auto-hides once the notice window elapses while the window stays open", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $storeStatus.set(
       storeStatus({
@@ -92,7 +92,7 @@ describe("NoticeRow", () => {
   });
 
   it("stays hidden without crashing when the store_status pull rejects", async () => {
-    mockWindows("popover");
+    mockWindows("main");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const calls = mockCommands(() => Promise.reject(new Error("store closed")));
     const { container } = render(<NoticeRow />);

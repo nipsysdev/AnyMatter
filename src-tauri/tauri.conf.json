@@ -13,20 +13,18 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "label": "popover",
+        "label": "main",
         "url": "index.html",
-        "title": "",
-        "width": 320,
-        "height": 200,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": true,
-        "visible": false,
-        "alwaysOnTop": true,
-        "visibleOnAllWorkspaces": true,
-        "skipTaskbar": true,
-        "hiddenTitle": true
+        "title": "AnyMatter",
+        "width": 900,
+        "height": 640,
+        "minWidth": 700,
+        "minHeight": 480,
+        "resizable": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "visible": true
       },
       {
         "label": "overlay",

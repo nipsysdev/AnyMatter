@@ -14,7 +14,7 @@
 #   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
 #   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
 #   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
-#   click-focus steal, S12 popover self-activation gen hygiene.
+#   click-focus steal, S12 main-window self-activation gen hygiene.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
@@ -38,7 +38,7 @@ trap teardown EXIT
 command -v swift >/dev/null 2>&1 || skip "swift not on PATH"
 read_displays || skip "could not enumerate displays (events.swift --displays)"
 [[ -x "$APP_BIN" ]] || skip "debug binary missing ($APP_BIN — run cargo build)"
-[[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the popover first)"
+[[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the main window first)"
 [[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
 note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (geometry.rs constants)"
 
@@ -91,6 +91,25 @@ if ! wait_for_log 'docked' 8 'overlay placement'; then
     wait_for_log 'docked' 8 'overlay placement (retry)' \
         || fail "overlay never became ready after relaunch — startup pull or detect emit lost"
 fi
+
+# ---- S0: normalize — hide the main window -----------------------------------
+# The app launches with a visible main window; every window-count
+# probe below expects ONLY the rail. Two tray clicks: the first
+# focuses the visible-but-unfocused main window (the app activates —
+# a self-activation the detector ignores), the second hides it and
+# hands focus back to the app underneath. Mail's re-activation
+# re-shows the rail.
+step "S0: hide the main window via the tray toggle"
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the main-window click"
+events --fastclick "$TRAY_X" 10 || fail "S0: tray click 1 failed"
+sleep 1.0   # main window focuses; the app activates itself
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+sleep 1.0   # main window hides; macOS re-activates the app underneath
+activate_mail
+sleep 0.5
+assert_visible_within 5
+heartbeat
 
 # Main display (CG origin 0,0) and the scenario frames. Even heights
 # keep the predicted rail y an integer.
@@ -444,31 +463,31 @@ done
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
 heartbeat
 
-# ---- S12: popover self-activation keeps push evals gen-current ---------------
+# ---- S12: main-window self-activation keeps push evals gen-current ---------
 
-# Opening the popover activates the app itself. A self-activation's
+# Opening the main window activates the app itself. A self-activation's
 # evaluation writes no state, so it must not advance the detect
 # generation — if it did, every push evaluation of the still-attached
 # mail app would be stale-discarded, and the flip below (move+narrow,
 # the exact composition that once tripped it) would read as a false
 # minimize departure off the stale stored frame.
-step "S12: popover interaction does not poison the detect generation"
+step "S12: main-window interaction does not poison the detect generation"
 activate_mail
 sleep 0.8
 TRAY_X="$(tray_center_x)"
-[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the popover click"
+[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the main-window click"
 events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
-sleep 1.0   # popover opens; the app activates itself
+sleep 1.0   # main window shows; the app activates itself
 events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-sleep 1.0   # toggle closes; macOS re-activates the app underneath
+sleep 1.0   # main window hides; macOS re-activates the app underneath
 activate_mail
 sleep 0.5
 log_mark
 set_mail_frame "$BX" "$AY" "$FW_B" "$FH"
-wait_for_log 'motion -> true (follow arm)' 5 'follow arm after popover' \
-    || fail "S12: no follow arm after popover interaction (push evals dead?)"
+wait_for_log 'motion -> true (follow arm)' 5 'follow arm after main window' \
+    || fail "S12: no follow arm after main-window interaction (push evals dead?)"
 if print -r -- "$(log_new)" | grep -qF 'minimize departure'; then
-    fail "S12: false minimize departure after popover interaction (gen poisoned?)"
+    fail "S12: false minimize departure after main-window interaction (gen poisoned?)"
 fi
 assert_visible_within 5
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null

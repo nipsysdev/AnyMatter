@@ -175,7 +175,7 @@ pub(super) fn eval_worker(hub: Arc<Hub>, app: AppHandle, eval_rx: mpsc::Receiver
         // not atomic) would let a request queued before an app switch
         // pass the guard with the NEW gen and resurrect the OLD app's
         // detection under the wrong frontmost app. The cost of verbatim
-        // gens — a same-app re-activation (popover close re-fires
+        // gens — a same-app re-activation (main-window hide re-fires
         // didActivate) bumping the gen without changing the pid — is
         // paid in stale-discarded push evals for at most one evaluation:
         // the re-activation's own evaluation sees gen-ahead and the
@@ -283,8 +283,8 @@ mod tests {
 
     #[test]
     fn decision_gen_ahead_retargets_for_same_pid() {
-        // The gen-refresh trigger: a same-app re-activation (e.g. popover
-        // close) bumped the state gen past the attached ctx's gen —
+        // The gen-refresh trigger: a same-app re-activation (e.g. main-window
+        // hide) bumped the state gen past the attached ctx's gen —
         // without this, every push evaluation would be discarded as
         // stale forever. Re-attach with the fresh gen.
         assert_eq!(

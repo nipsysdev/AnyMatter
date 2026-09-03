@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
@@ -24,6 +24,45 @@ fn shutdown(app: &tauri::AppHandle) {
 fn quit(app: tauri::AppHandle) {
     shutdown(&app);
     app.exit(0);
+}
+
+/// Settings-gear counterpart of the tray checkbox: flips the same
+/// persisted enable gate (menu item check state stays in sync through
+/// toggle_enabled itself).
+#[tauri::command]
+fn overlay_toggle(app: tauri::AppHandle) {
+    ui::overlay::toggle_enabled(&app);
+}
+
+/// Standard macOS menu bar: the predefined Quit (⌘Q) terminates
+/// through ExitRequested — so shutdown still runs — and Close Window
+/// (⌘W) lands on our windows as a preventable CloseRequested.
+fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
+    let app_submenu = Submenu::with_items(
+        app,
+        "AnyMatter",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let window_submenu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    app.set_menu(Menu::with_items(app, &[&app_submenu, &window_submenu])?)?;
+    Ok(())
 }
 
 /// Rail icon click: log the slot number only — never window/tab
@@ -54,8 +93,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            build_app_menu(app)?;
 
             // Data dir first: the overlay's enable flag (which seeds the
             // tray checkbox below) and every server further down need it.
@@ -80,7 +118,7 @@ pub fn run() {
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&overlay_item, &sep, &quit])?;
 
-            let tray = TrayIconBuilder::with_id("main")
+            let tray = TrayIconBuilder::with_id("tray")
                 .tooltip("AnyMatter")
                 .icon_as_template(true)
                 .show_menu_on_left_click(false)
@@ -100,31 +138,23 @@ pub fn run() {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
-                        rect,
                         ..
                     } = event
                     {
-                        ui::popover::toggle_popover(tray.app_handle(), &rect);
+                        ui::main_window::toggle_main(tray.app_handle());
                     }
                 })
                 .build(app)?;
             std::mem::forget(tray);
 
-            if let Some(window) = app.get_webview_window("popover") {
-                ui::popover::apply_window_treatment(&window);
-            }
             if let Some(window) = app.get_webview_window("reply") {
                 ui::reply::apply_window_treatment(&window);
             }
 
-            app.manage(ui::popover::PopoverTiming(Mutex::new(
-                ui::popover::TimingInner::default(),
-            )));
-
             // Reply panel state (slot toggle ↔ rail attachment sync).
             app.manage(ui::reply::ReplyState::new());
 
-            // Mail-client detection: the explicit popover button writes a
+            // Mail-client detection: the explicit main-window button writes a
             // consent flag file; later launches auto-start quietly when it
             // exists — no prompt, no click.
             //
@@ -194,12 +224,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            ui::popover::handle_window_event(window, event);
+            ui::main_window::handle_window_event(window, event);
             ui::reply::handle_window_event(window, event);
             ui::overlay::handle_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             quit,
+            overlay_toggle,
             rail_icon_clicked,
             ui::overlay::rail_grip_drag,
             ui::overlay::rail_grip_nudge,
@@ -219,12 +250,13 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if matches!(
-                event,
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-            ) {
-                shutdown(app);
-            }
+        .run(|app, event| match event {
+            // Dock-icon click: bring the main window back when hidden
+            // (has_visible_windows lies here — the overlay may be the
+            // visible one).
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => ui::main_window::reopen(app),
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => shutdown(app),
+            _ => {}
         });
 }

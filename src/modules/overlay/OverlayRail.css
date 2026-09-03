@@ -1,7 +1,7 @@
 /* OverlayRail: vertical icon rail in the overlay NSPanel. The panel
    chrome — frosted blur, adaptive light/dark tint, 12pt rounded
    corners — is the native NSVisualEffectView applied in
-   ui/overlay.rs (same Popover material as the tray popover); this CSS
+   ui/overlay.rs (the shared Popover material); this CSS
    stays fully transparent and styles only the slots. CSS cannot
    reproduce the material: backdrop-filter inside WKWebView cannot see
    other apps' windows behind it. */

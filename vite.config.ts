@@ -11,7 +11,7 @@ const rootDir = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig(() => ({
   plugins: [react()],
 
-  // Three entries: the tray popover (index.html), the Mail overlay
+  // Three entries: the main window (index.html), the Mail overlay
   // (overlay.html), and the reply panel (reply.html — the normal-level
   // text surface). Tauri windows point at these by URL.
   build: {

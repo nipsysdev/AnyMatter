@@ -214,6 +214,12 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     if window.label() != "overlay" {
         return;
     }
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        // The app menu's ⌘W lands on whichever window is key — a
+        // closed static window never comes back, so the rail only
+        // ever hides.
+        api.prevent_close();
+    }
     if let tauri::WindowEvent::Moved(pos) = event {
         maintain_moved_rail_rect(window, pos);
     }

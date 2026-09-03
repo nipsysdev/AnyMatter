@@ -7,8 +7,7 @@
 //! exactly while a mail client is frontmost, its window is at rest on
 //! the active space, and the rail has room beside it ("no space
 //! beside, no rail" — maximized/fullscreen read as expected absence).
-//! Show/hide run a ~120ms epoch-canceled alpha fade. The rail sits one
-//! level below the tray popover, so an open popover layers above it.
+//! Show/hide run a ~120ms epoch-canceled alpha fade.
 //!
 //! The rail is a NONACTIVATING NSPanel: clicks are handled while
 //! AnyMatter never activates. A click takes window key status from the
@@ -18,8 +17,9 @@
 //! normal-level reply panel instead.
 //!
 //! Window ops run on the main thread only, in logical points.
-//! Accepted edge: dismissing the popover calls `app.hide()` and hides
-//! the rail too; the next detect event re-shows it.
+//! Accepted edge: hiding the main window via the tray toggle calls
+//! `app.hide()` and hides the rail too; the next detect event
+//! re-shows it.
 
 mod grip;
 mod placement;
@@ -151,7 +151,8 @@ pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
     }
     #[cfg(target_os = "macos")]
     {
-        // Frosted material, same as the tray popover. Active state:
+        // Frosted material (NSVisualEffectMaterial::Popover — the
+        // material's own name, no window implied). Active state:
         // the rail is rarely key, and FollowWindow would flatten the
         // blur. CSS can't reproduce this (backdrop-filter in WKWebView
         // can't see other apps' windows) — keep the page transparent
@@ -191,7 +192,7 @@ fn configure_nonactivating_panel(window: &tauri::WebviewWindow) {
         // The NSPanel default would hide the rail whenever another
         // app is active — the only time the rail shows.
         panel.setHidesOnDeactivate(false);
-        // Keep app.hide() (popover dismiss) hiding the rail too.
+        // Keep app.hide() (main-window tray dismiss) hiding the rail too.
         panel.setCanHide(true);
         panel.setLevel(objc2_app_kit::NSFloatingWindowLevel);
         // FullScreenAuxiliary: inert alone, required with
@@ -213,9 +214,9 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     use objc2_app_kit::NSWindowCollectionBehavior;
     let join = NSWindowCollectionBehavior::CanJoinAllSpaces
         | NSWindowCollectionBehavior::FullScreenAuxiliary;
-    // The popover needs the same membership, or it can't appear over
-    // a fullscreen space either.
-    for label in ["overlay", "popover", "reply"] {
+    // The reply panel needs the same membership, or it can't appear
+    // over a fullscreen space either.
+    for label in ["overlay", "reply"] {
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
@@ -233,8 +234,8 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
         nswin.setCollectionBehavior(behavior);
         if label == "overlay" {
             // floating(3) doesn't clear the fullscreen space's
-            // auto-hiding menu bar; mainMenu+1 does. Restore floating
-            // off-fullscreen so the popover stays above the rail.
+            // auto-hiding menu bar; mainMenu+1 does. Floating is the
+            // rail's normal level — above ordinary app windows.
             let level = if on {
                 objc2_app_kit::NSMainMenuWindowLevel + 1
             } else {

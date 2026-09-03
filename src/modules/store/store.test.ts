@@ -30,7 +30,7 @@ describe("initStore", () => {
       lastDerivationWipeScope: "full",
     });
     let pulls = 0;
-    mockWindows("popover");
+    mockWindows("main");
     const calls = mockCommands(() => {
       pulls += 1;
       return pulls === 1 ? startup : refocused;
@@ -50,8 +50,8 @@ describe("initStore", () => {
     expect($storeStatus.get()).toBe(refocused);
   });
 
-  it("does not re-pull when the popover loses focus", async () => {
-    mockWindows("popover");
+  it("does not re-pull when the main window loses focus", async () => {
+    mockWindows("main");
     const calls = mockCommands(() => storeStatus());
     const { initStore } = await freshStore();
 
@@ -69,7 +69,7 @@ describe("initStore", () => {
       finishStartup = resolve;
     });
     let pulls = 0;
-    mockWindows("popover");
+    mockWindows("main");
     const calls = mockCommands(() => {
       pulls += 1;
       return pulls === 1 ? startupPull : storeStatus({ messages: 2 });

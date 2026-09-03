@@ -212,7 +212,7 @@ pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus,
 
 /// The "reset AnyMatter data" escape hatch: mirror and ledger are
 /// wiped and the jobs registry returns to Idle; a later ingest start
-/// re-syncs. Popover-only — a destructive reset must not be
+/// re-syncs. Main-window-only — a destructive reset must not be
 /// triggerable from the overlay windows.
 #[tauri::command]
 pub async fn store_reset(
@@ -220,8 +220,8 @@ pub async fn store_reset(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Store>,
 ) -> Result<StoreStatus, String> {
-    if window.label() != "popover" {
-        return Err("store commands are popover-only".to_string());
+    if window.label() != "main" {
+        return Err("store commands are main-window-only".to_string());
     }
     let status = state.reset(now_unix_ms())?;
     crate::jobs::reset(&app);

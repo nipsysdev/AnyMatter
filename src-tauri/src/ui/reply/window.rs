@@ -38,8 +38,8 @@ fn is_docked(app: &tauri::AppHandle) -> bool {
 /// Make AnyMatter the ACTIVE app. The docked panel sits over the mail
 /// window, and a layer-0 window of an inactive app composites BELOW
 /// the active app's windows — activation is the only way the panel
-/// renders above Mail there (the popover's launcher pattern). Main
-/// thread only.
+/// renders above Mail there (the main window's launcher pattern).
+/// Main thread only.
 fn activate_app(app: &tauri::AppHandle) {
     let _ = app.run_on_main_thread(|| {
         #[cfg(target_os = "macos")]
@@ -412,7 +412,7 @@ pub(crate) fn on_rail_moved(app: &tauri::AppHandle) {
     });
 }
 
-/// Vibrancy matching the popover, WITHOUT any level change — the
+/// Vibrancy matching the rail, WITHOUT any level change — the
 /// panel's whole reason to exist is sitting at normal level.
 pub(crate) fn apply_window_treatment(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
