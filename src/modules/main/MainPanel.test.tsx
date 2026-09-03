@@ -45,17 +45,14 @@ describe("MainPanel composition", () => {
     expect(screen.getByRole("textbox")).toBeDefined();
   });
 
-  it("keeps the toolbar to the title, status pill, and settings gear", () => {
+  it("keeps the toolbar to the title and status pill — no settings gear", () => {
     setup();
     $mlxStatus.set(readyStatus);
     const { container } = render(<MainPanel />);
 
     const toolbar = container.querySelector(".toolbar") as HTMLElement;
     const buttons = within(toolbar).getAllByRole("button");
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Status",
-      "Open settings",
-    ]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Status"]);
   });
 
   it("shows the mirrored message count in the status pill once ready", () => {
@@ -88,16 +85,6 @@ describe("MainPanel settings", () => {
     expect(screen.getByRole("button", { name: "Toggle overlay" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Quit AnyMatter" })).toBeDefined();
     expect(screen.queryByText("Ask me anything.")).toBeNull();
-  });
-
-  it("opens the settings view from the toolbar gear", () => {
-    setup();
-    render(<MainPanel />);
-
-    const gear = screen.getByRole("button", { name: "Open settings" });
-    fireEvent.click(gear);
-    expect(screen.getByText("Reset local data")).toBeDefined();
-    expect(gear.className).toContain("active");
   });
 
   it("switches to the settings view on the settings://open event", async () => {

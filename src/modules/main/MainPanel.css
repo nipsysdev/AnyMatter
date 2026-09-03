@@ -41,30 +41,6 @@ body,
   color: rgba(0, 0, 0, 0.9);
 }
 
-.toolbar-gear {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: rgba(0, 0, 0, 0.55);
-  cursor: pointer;
-}
-
-.toolbar-gear:hover {
-  background: rgba(0, 0, 0, 0.06);
-}
-
-.toolbar-gear.active {
-  background: rgba(0, 0, 0, 0.09);
-  color: rgba(0, 0, 0, 0.85);
-}
-
 .main-body {
   flex: 1 1 auto;
   display: flex;
@@ -160,19 +136,6 @@ body,
 
   .toolbar-title {
     color: rgba(255, 255, 255, 0.95);
-  }
-
-  .toolbar-gear {
-    color: rgba(255, 255, 255, 0.6);
-  }
-
-  .toolbar-gear:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .toolbar-gear.active {
-    background: rgba(255, 255, 255, 0.14);
-    color: rgba(255, 255, 255, 0.9);
   }
 
   .sidebar {
