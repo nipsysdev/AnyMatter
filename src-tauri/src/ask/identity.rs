@@ -100,7 +100,14 @@ impl Directory {
         if raw.is_empty() || raw.contains('@') {
             return Resolution::PassThrough;
         }
-        let needle = normalize_for_span(raw);
+        // Questions arrive possessive ("Roch's latest message"); the
+        // directory holds bare names.
+        let folded = normalize_for_span(raw);
+        let needle = folded
+            .strip_suffix("'s")
+            .or_else(|| folded.strip_suffix("s'"))
+            .unwrap_or(&folded)
+            .to_string();
         if needle.is_empty() {
             return Resolution::PassThrough;
         }
@@ -204,6 +211,24 @@ mod tests {
                 address: "b@example.test".to_string()
             }
         );
+    }
+
+    #[test]
+    fn possessive_names_resolve_to_the_bare_name() {
+        assert_eq!(
+            directory().resolve("Roch's"),
+            Resolution::Ambiguous {
+                addresses: vec!["b@example.test".to_string(), "r2@example.test".to_string()]
+            }
+        );
+        assert_eq!(
+            directory().resolve("Sarah Smith's"),
+            Resolution::Unique {
+                address: "a@example.test".to_string()
+            }
+        );
+        // A name that genuinely ends in 's' is untouched by the rule.
+        assert_eq!(directory().resolve("Silvas"), Resolution::PassThrough);
     }
 
     #[test]
