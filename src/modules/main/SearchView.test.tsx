@@ -18,18 +18,24 @@ function hit(overrides?: Partial<SearchHit>): SearchHit {
     subject: "Quarterly review",
     sender: "boss@example.test",
     dateReceived: null,
+    snippet: "",
     ...overrides,
   };
 }
 
 describe("SearchView", () => {
-  it("submits the query and lists subject and sender per row", async () => {
+  it("submits the query and lists subject, snippet, and sender per row", async () => {
     const calls = mockCommands((cmd, payload) => {
       if (cmd === COMMANDS.storeSearch) {
         expect((payload as { query: string }).query).toBe("quarterly");
         return Promise.resolve([
-          hit(),
-          hit({ messageId: "1002", subject: "Re: Quarterly review", sender: "peer@example.test" }),
+          hit({ snippet: "the quokka quarterly numbers" }),
+          hit({
+            messageId: "1002",
+            subject: "Re: Quarterly review",
+            sender: "peer@example.test",
+            snippet: "attached the quarterly deck",
+          }),
         ]);
       }
       return null;
@@ -41,8 +47,19 @@ describe("SearchView", () => {
 
     await waitFor(() => expect(calls).toContain(COMMANDS.storeSearch));
     expect(await screen.findByText("Quarterly review")).toBeDefined();
+    expect(screen.getByText("the quokka quarterly numbers")).toBeDefined();
     expect(screen.getByText("Re: Quarterly review")).toBeDefined();
     expect(screen.getByText("boss@example.test")).toBeDefined();
+  });
+
+  it("shows No matches. for an empty result set", async () => {
+    mockCommands((cmd) => (cmd === COMMANDS.storeSearch ? Promise.resolve([]) : null));
+    render(<SearchView />);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Search mail"), "zzz-nothing{Enter}");
+
+    expect(await screen.findByText("No matches.")).toBeDefined();
   });
 
   it("shows the fixed backend error string when the search rejects", async () => {

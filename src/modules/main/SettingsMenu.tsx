@@ -1,13 +1,23 @@
 import "./SettingsMenu.css";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useStore } from "@nanostores/react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS } from "../ipc";
 import { $storeStatus, type StoreStatus } from "../store/store";
+import { $openMenu, toggleMenu, useMenuDismiss } from "./menus";
 
 function SettingsMenu() {
-  const [open, setOpen] = useState(false);
+  const open = useStore($openMenu) === "settings";
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useMenuDismiss(open, ref);
+
+  // A dismissed menu reopens on its resting state — never with the
+  // destructive confirm still armed.
+  useEffect(() => {
+    if (!open) setConfirmingReset(false);
+  }, [open]);
 
   function onReset() {
     invoke<StoreStatus>(COMMANDS.storeReset)
@@ -20,12 +30,12 @@ function SettingsMenu() {
   }
 
   return (
-    <div className="settings">
+    <div className="settings" ref={ref}>
       <button
         className="gear"
         aria-label="Settings"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => toggleMenu("settings")}
       >
         ⚙
       </button>

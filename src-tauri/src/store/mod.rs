@@ -221,7 +221,7 @@ pub async fn store_reset(
     state: tauri::State<'_, Store>,
 ) -> Result<StoreStatus, String> {
     if window.label() != "main" {
-        return Err("store commands are main-window-only".to_string());
+        return Err("store reset is main-window-only".to_string());
     }
     let status = state.reset(now_unix_ms())?;
     crate::jobs::reset(&app);

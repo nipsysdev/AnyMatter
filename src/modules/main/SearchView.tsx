@@ -3,14 +3,16 @@ import { useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS, toError } from "../ipc";
 
-// Wire type of store_search — ids arrive as STRINGS (message ids are
-// 63-bit and would lose precision as JS numbers).
+// The store_search hit fields SearchView consumes — a subset of the
+// backend's wire hit. Ids arrive as STRINGS (message ids are 63-bit
+// and would lose precision as JS numbers).
 export type SearchHit = {
   messageId: string;
   mailRowid: string;
   subject: string | null;
   sender: string | null;
   dateReceived: number | null;
+  snippet: string;
 };
 
 const hitDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -66,6 +68,7 @@ function SearchView() {
           {hits.map((hit) => (
             <li key={hit.messageId} className="search-hit">
               <span className="search-subject">{hit.subject ?? "(no subject)"}</span>
+              {hit.snippet && <span className="search-snippet">{hit.snippet}</span>}
               {hitMeta(hit) && <span className="search-meta">{hitMeta(hit)}</span>}
             </li>
           ))}

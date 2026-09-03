@@ -40,11 +40,11 @@ function MainPanel() {
           ))}
         </nav>
         <main className="content">
-          {view === "briefing" && <div className="placeholder">Coming next</div>}
-          {view === "senders" && <div className="placeholder">Coming next</div>}
+          {view === "briefing" && <div className="placeholder">Briefing is coming next</div>}
+          {view === "senders" && <div className="placeholder">Senders is coming next</div>}
           {view === "search" && <SearchView />}
           {view === "ask" && (
-            <div className="view ask-view">
+            <div className="view">
               <ChatPanel />
             </div>
           )}

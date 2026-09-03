@@ -9,11 +9,14 @@ import { $detectStatus } from "../detect/store";
 import { EXPECTED_LABEL, watchingDetect } from "../detect/fixtures";
 import { $storeStatus, type StoreStatus } from "../store/store";
 import { storeStatus } from "../store/fixtures";
+import { jobsStatus } from "../jobs/fixtures";
+import { $openMenu } from "./menus";
 
 beforeEach(() => {
   $mlxStatus.set(null);
   $detectStatus.set(null);
   $storeStatus.set(null);
+  $openMenu.set(null);
 });
 
 afterEach(() => {
@@ -51,6 +54,19 @@ describe("MainPanel composition", () => {
     expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
   });
 
+  it("opening one toolbar menu closes the other", () => {
+    $mlxStatus.set(readyStatus);
+    $detectStatus.set(watchingDetect());
+    render(<MainPanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("Toggle overlay")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    expect(screen.queryByText("Toggle overlay")).toBeNull();
+    expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
+  });
+
   it("exposes reset, overlay, and quit behind the settings gear", () => {
     render(<MainPanel />);
 
@@ -71,15 +87,15 @@ describe("MainPanel navigation", () => {
     expect(screen.queryByText("Ask me anything.")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Briefing" }));
-    expect(screen.getByText("Coming next")).toBeDefined();
+    expect(screen.getByText("Briefing is coming next")).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
 
 describe("selectPill", () => {
   it("reports the lifecycle state until the model is ready", () => {
-    expect(selectPill(null, null)).toEqual({ state: "loading", label: "Starting" });
-    expect(selectPill({ phase: "failed" } as MlxStatus, null)).toEqual({
+    expect(selectPill(null, null, null)).toEqual({ state: "loading", label: "Starting" });
+    expect(selectPill({ phase: "failed" } as MlxStatus, null, null)).toEqual({
       state: "failed",
       label: "Error",
     });
@@ -87,7 +103,7 @@ describe("selectPill", () => {
 
   it("prefers the mirrored message count once ready", () => {
     const store = storeStatus({ messages: 11732 });
-    expect(selectPill(readyStatus, store)).toEqual({
+    expect(selectPill(readyStatus, store, jobsStatus())).toEqual({
       state: "ready",
       label: "11732 messages",
     });
@@ -95,7 +111,26 @@ describe("selectPill", () => {
 
   it("falls back to Ready with no mirrored messages", () => {
     const empty: StoreStatus = { ...storeStatus(), messages: 0 };
-    expect(selectPill(readyStatus, empty)).toEqual({ state: "ready", label: "Ready" });
-    expect(selectPill(readyStatus, null)).toEqual({ state: "ready", label: "Ready" });
+    expect(selectPill(readyStatus, empty, jobsStatus())).toEqual({
+      state: "ready",
+      label: "Ready",
+    });
+    expect(selectPill(readyStatus, null, null)).toEqual({ state: "ready", label: "Ready" });
+  });
+
+  it("tints the pill as failed while a job or the store records an error", () => {
+    expect(
+      selectPill(
+        readyStatus,
+        storeStatus({ messages: 5 }),
+        jobsStatus({ mirror_sync: { phase: "error" } }),
+      ),
+    ).toEqual({ state: "failed", label: "Sync error" });
+    expect(
+      selectPill(readyStatus, storeStatus({ messages: 5, lastSyncError: "boom" }), jobsStatus()),
+    ).toEqual({ state: "failed", label: "Sync error" });
+    expect(
+      selectPill(readyStatus, storeStatus({ messages: 5, lastError: "boom" }), jobsStatus()),
+    ).toEqual({ state: "failed", label: "Sync error" });
   });
 });
