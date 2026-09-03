@@ -103,15 +103,19 @@ fi
 # hands focus back to the app underneath. Mail's re-activation
 # re-shows the rail.
 step "S0: hide the main window via the tray toggle"
+# Raised means BOTH the activation and the window landed: the hide
+# click's toggle decision then reads a focused main window instead of
+# racing a half-raised one (frontmost alone can flip before focus).
+main_is_raised() {
+    [[ "$(frontmost_name)" == "anymatter" && "$(overlay_count)" == "2" ]]
+}
 TRAY_X="$(tray_center_x)"
 [[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the main-window click"
 events --fastclick "$TRAY_X" 10 || fail "S0: tray click 1 failed"
-sleep 1.0   # main window focuses; the app activates itself
-[[ "$(frontmost_name)" == "anymatter" ]] \
-    || fail "S0: tray click 1 did not raise the main window (frontmost=$(frontmost_name))"
+wait_until 5 main_is_raised \
+    || fail "S0: tray click 1 did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
 events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-sleep 1.0   # main window hides; macOS re-activates the app underneath
-[[ "$(overlay_count)" == "1" ]] \
+wait_until 5 overlay_is_visible \
     || fail "S0: main window still visible after tray hide click (windows=$(overlay_count))"
 note "S0: main window raised then hidden (windows back to rail-only)"
 activate_mail
@@ -485,9 +489,11 @@ sleep 0.8
 TRAY_X="$(tray_center_x)"
 [[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the main-window click"
 events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
-sleep 1.0   # main window shows; the app activates itself
+wait_until 5 main_is_raised \
+    || fail "S12: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
 events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-sleep 1.0   # main window hides; macOS re-activates the app underneath
+wait_until 5 overlay_is_visible \
+    || fail "S12: main window still visible after tray hide click (windows=$(overlay_count))"
 activate_mail
 sleep 0.5
 log_mark

@@ -6,6 +6,7 @@ import { $storeStatus, type StoreStatus } from "../store/store";
 
 function SettingsMenu() {
   const [open, setOpen] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
   function onReset() {
@@ -13,6 +14,7 @@ function SettingsMenu() {
       .then((status) => {
         $storeStatus.set(status);
         setResetError(null);
+        setConfirmingReset(false);
       })
       .catch(() => setResetError("Reset failed"));
   }
@@ -29,9 +31,29 @@ function SettingsMenu() {
       </button>
       {open && (
         <div className="settings-menu">
-          <button className="settings-item" onClick={onReset}>
-            Reset local data
-          </button>
+          {confirmingReset ? (
+            <div className="settings-confirm">
+              <span className="settings-confirm-text">Wipe mirror and ledger?</span>
+              <div className="settings-confirm-row">
+                <button className="settings-item danger" onClick={onReset}>
+                  Confirm
+                </button>
+                <button
+                  className="settings-item"
+                  onClick={() => setConfirmingReset(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              className="settings-item"
+              onClick={() => setConfirmingReset(true)}
+            >
+              Reset local data
+            </button>
+          )}
           <button
             className="settings-item"
             onClick={() => invoke(COMMANDS.overlayToggle).catch(() => {})}

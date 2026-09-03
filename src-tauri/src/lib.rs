@@ -34,9 +34,11 @@ fn overlay_toggle(app: tauri::AppHandle) {
     ui::overlay::toggle_enabled(&app);
 }
 
-/// Standard macOS menu bar: the predefined Quit (⌘Q) terminates
+/// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
 /// through ExitRequested — so shutdown still runs — and Close Window
-/// (⌘W) lands on our windows as a preventable CloseRequested.
+/// (⌘W) lands on our windows as a preventable CloseRequested. The
+/// Edit submenu exists for its key equivalents: WKWebView text
+/// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let app_submenu = Submenu::with_items(
         app,
@@ -52,6 +54,20 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::quit(app, None)?,
         ],
     )?;
+    let edit_submenu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
     let window_submenu = Submenu::with_items(
         app,
         "Window",
@@ -61,7 +77,10 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::close_window(app, None)?,
         ],
     )?;
-    app.set_menu(Menu::with_items(app, &[&app_submenu, &window_submenu])?)?;
+    app.set_menu(Menu::with_items(
+        app,
+        &[&app_submenu, &edit_submenu, &window_submenu],
+    )?)?;
     Ok(())
 }
 

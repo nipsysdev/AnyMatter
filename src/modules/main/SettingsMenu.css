@@ -57,6 +57,26 @@
   padding: 4px 10px 2px;
 }
 
+.settings-confirm-text {
+  font-size: 11px;
+  padding: 4px 10px 2px;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.settings-confirm-row {
+  display: flex;
+  gap: 4px;
+}
+
+.settings-confirm-row .settings-item {
+  flex: 1 1 0;
+  text-align: center;
+}
+
+.settings-item.danger {
+  color: #ff3b30;
+}
+
 @media (prefers-color-scheme: dark) {
   .gear {
     color: rgba(255, 255, 255, 0.5);
@@ -74,5 +94,9 @@
 
   .settings-item:hover {
     background: rgba(255, 255, 255, 0.1);
+  }
+
+  .settings-confirm-text {
+    color: rgba(255, 255, 255, 0.55);
   }
 }

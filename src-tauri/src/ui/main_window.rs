@@ -24,6 +24,21 @@ pub(crate) fn toggle_action(visible: bool, minimized: bool, focused: bool) -> Ma
     }
 }
 
+/// Full restore sequence, safe in every starting state: app.show()
+/// recovers a Cmd-H-hidden app (a plain window show cannot),
+/// unminimize + show recover hidden and Dock-minimized windows (a
+/// miniaturized window still reports is_visible() == true, so a
+/// visibility-gated show would skip it), focus brings it forward.
+fn raise(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.show();
+    }
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
 pub(crate) fn toggle_main(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -33,14 +48,7 @@ pub(crate) fn toggle_main(app: &tauri::AppHandle) {
         win.is_minimized().unwrap_or(false),
         win.is_focused().unwrap_or(false),
     ) {
-        MainToggle::Restore => {
-            // app.show() first: it also unhides a Cmd-H-hidden app,
-            // which a plain window show/focus cannot recover from.
-            let _ = app.show();
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
+        MainToggle::Restore => raise(app, &win),
         MainToggle::Focus => {
             let _ = win.set_focus();
         }
@@ -50,22 +58,23 @@ pub(crate) fn toggle_main(app: &tauri::AppHandle) {
             // mail client) instead of leaving an active, windowless
             // app. The rail shares the hide (canHide) and returns on
             // the next detect event.
-            let _ = app.hide();
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.hide();
+            }
         }
     }
 }
 
-/// Dock-icon reopen: show the main window when it is the hidden one —
-/// its own visibility, not has_visible_windows, because the overlay
-/// can be the visible window while main is hidden.
+/// Dock-icon reopen: raise main unconditionally — the raise sequence
+/// restores hidden, Cmd-H-hidden, and minimized alike, and the
+/// overlay can be the visible window while main is down, so there is
+/// no state worth checking first.
 pub(crate) fn reopen(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
-    if !win.is_visible().unwrap_or(false) {
-        let _ = win.show();
-    }
-    let _ = win.set_focus();
+    raise(app, &win);
 }
 
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
