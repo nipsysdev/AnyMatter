@@ -210,18 +210,23 @@ pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus,
     Ok(state.status())
 }
 
+/// The trusted surfaces for the destructive reset: the app's own
+/// decorated windows, never the floating overlay surfaces.
+fn reset_allowed_from(label: &str) -> bool {
+    matches!(label, "main" | "settings")
+}
+
 /// The "reset AnyMatter data" escape hatch: mirror and ledger are
 /// wiped and the jobs registry returns to Idle; a later ingest start
-/// re-syncs. Popover-only — a destructive reset must not be
-/// triggerable from the overlay windows.
+/// re-syncs. Allowed from the trusted window surfaces only.
 #[tauri::command]
 pub async fn store_reset(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Store>,
 ) -> Result<StoreStatus, String> {
-    if window.label() != "popover" {
-        return Err("store commands are popover-only".to_string());
+    if !reset_allowed_from(window.label()) {
+        return Err("store reset is not allowed from this window".to_string());
     }
     let status = state.reset(now_unix_ms())?;
     crate::jobs::reset(&app);
@@ -282,6 +287,14 @@ mod tests {
          VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')";
     const MESSAGE: &str =
         "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (10, 1, 1001)";
+
+    #[test]
+    fn reset_is_allowed_from_main_and_settings_only() {
+        assert!(reset_allowed_from("main"));
+        assert!(reset_allowed_from("settings"));
+        assert!(!reset_allowed_from("overlay"));
+        assert!(!reset_allowed_from("reply"));
+    }
 
     #[test]
     fn ensure_open_is_idempotent_and_reports_counts() {

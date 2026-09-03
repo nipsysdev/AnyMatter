@@ -14,7 +14,8 @@
 #   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
 #   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
 #   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
-#   click-focus steal, S12 popover self-activation gen hygiene.
+#   click-focus steal, S12 main-window self-activation gen hygiene,
+#   S13 settings window menu-open + ⌘W hide.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
@@ -23,9 +24,12 @@
 #   typing recipe only applies to a browser substrate.
 #
 # Exit: 0 pass, 1 fail (why-tag tail dumped), 2 SKIP (precondition
-# missing: locked screen, no swift, no debug binary, flags off, no
-# Mail detection within 10s). Every behavioral wait is capped ≤5s so a
-# wedged rail FAILS long before the app's 30s failsafes could mask it.
+# missing: locked screen, no swift, no debug binary, detection flag
+# off, no Mail detection within 10s). The overlay flag is NOT a
+# precondition: the suite snapshots it, enables it for the run, and
+# restores value-or-absence at teardown. Every behavioral wait is
+# capped ≤5s so a wedged rail FAILS long before the app's 30s
+# failsafes could mask it.
 
 SMOKE_DIR="${0:A:h}"
 cd "${SMOKE_DIR:h:h}" || { print -u2 "smoke: cannot cd to repo root"; exit 1 }
@@ -38,11 +42,11 @@ trap teardown EXIT
 command -v swift >/dev/null 2>&1 || skip "swift not on PATH"
 read_displays || skip "could not enumerate displays (events.swift --displays)"
 [[ -x "$APP_BIN" ]] || skip "debug binary missing ($APP_BIN — run cargo build)"
-[[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the popover first)"
-[[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" == "1" ]] || skip "overlay flag off (tray → Overlay Panel)"
+[[ "$(command cat "$APP_DATA_DIR/detection.enabled" 2>/dev/null)" == "1" ]] || skip "detection flag off (enable detection in the main window first)"
+snapshot_flags
+ensure_overlay_enabled
 note "margin=${MARGIN}pt titleband=${TITLE_BAND}pt (geometry.rs constants)"
 
-snapshot_flags
 SAVED_CURSOR="$(events --location)"
 
 # Normalize Mail (launch / open viewer window / un-minimize / exit
@@ -91,6 +95,34 @@ if ! wait_for_log 'docked' 8 'overlay placement'; then
     wait_for_log 'docked' 8 'overlay placement (retry)' \
         || fail "overlay never became ready after relaunch — startup pull or detect emit lost"
 fi
+
+# ---- S0: normalize — hide the main window -----------------------------------
+# The app launches with a visible main window; every window-count
+# probe below expects ONLY the rail. Two tray clicks: the first
+# focuses the visible-but-unfocused main window (the app activates —
+# a self-activation the detector ignores), the second hides it and
+# hands focus back to the app underneath. Mail's re-activation
+# re-shows the rail.
+step "S0: hide the main window via the tray toggle"
+# Raised means BOTH the activation and the window landed: the hide
+# click's toggle decision then reads a focused main window instead of
+# racing a half-raised one (frontmost alone can flip before focus).
+main_is_raised() {
+    [[ "$(frontmost_name)" == "anymatter" && "$(overlay_count)" == "2" ]]
+}
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the main-window click"
+events --fastclick "$TRAY_X" 10 || fail "S0: tray click 1 failed"
+wait_until 5 main_is_raised \
+    || fail "S0: tray click 1 did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+wait_until 5 overlay_is_visible \
+    || fail "S0: main window still visible after tray hide click (windows=$(overlay_count))"
+note "S0: main window raised then hidden (windows back to rail-only)"
+activate_mail
+sleep 0.5
+assert_visible_within 5
+heartbeat
 
 # Main display (CG origin 0,0) and the scenario frames. Even heights
 # keep the predicted rail y an integer.
@@ -444,34 +476,76 @@ done
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
 heartbeat
 
-# ---- S12: popover self-activation keeps push evals gen-current ---------------
+# ---- S12: main-window self-activation keeps push evals gen-current ---------
 
-# Opening the popover activates the app itself. A self-activation's
+# Opening the main window activates the app itself. A self-activation's
 # evaluation writes no state, so it must not advance the detect
 # generation — if it did, every push evaluation of the still-attached
 # mail app would be stale-discarded, and the flip below (move+narrow,
 # the exact composition that once tripped it) would read as a false
 # minimize departure off the stale stored frame.
-step "S12: popover interaction does not poison the detect generation"
+step "S12: main-window interaction does not poison the detect generation"
 activate_mail
 sleep 0.8
 TRAY_X="$(tray_center_x)"
-[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the popover click"
+[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the main-window click"
 events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
-sleep 1.0   # popover opens; the app activates itself
+wait_until 5 main_is_raised \
+    || fail "S12: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
 events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-sleep 1.0   # toggle closes; macOS re-activates the app underneath
+wait_until 5 overlay_is_visible \
+    || fail "S12: main window still visible after tray hide click (windows=$(overlay_count))"
 activate_mail
 sleep 0.5
 log_mark
 set_mail_frame "$BX" "$AY" "$FW_B" "$FH"
-wait_for_log 'motion -> true (follow arm)' 5 'follow arm after popover' \
-    || fail "S12: no follow arm after popover interaction (push evals dead?)"
+wait_for_log 'motion -> true (follow arm)' 5 'follow arm after main window' \
+    || fail "S12: no follow arm after main-window interaction (push evals dead?)"
 if print -r -- "$(log_new)" | grep -qF 'minimize departure'; then
-    fail "S12: false minimize departure after popover interaction (gen poisoned?)"
+    fail "S12: false minimize departure after main-window interaction (gen poisoned?)"
 fi
 assert_visible_within 5
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
+heartbeat
+
+# ---- S13: settings window opens from the app menu and hides on close --------
+
+# The rail survives the app's self-activation (S12's gen hygiene), so
+# counts here are rail + main + settings while all are up. ⌘W routes
+# as CloseRequested → hide + prevent: the window must hide, not die.
+# Geometry-only probes — sizes and counts, never titles.
+step "S13: Settings… opens its window; ⌘W hides it"
+settings_window_present() {
+    ax -e 'tell application "System Events" to tell process "anymatter"
+repeat with w in windows
+    set s to size of w
+    if (item 1 of s) > 500 and (item 1 of s) < 580 then return "yes"
+end repeat
+return "no"
+end tell' | grep -q yes
+}
+settings_is_open() { [[ "$(overlay_count)" == "3" ]] && settings_window_present }
+settings_is_closed() { [[ "$(overlay_count)" == "2" ]] && ! settings_window_present }
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S13: no tray rect for the main-window click"
+events --fastclick "$TRAY_X" 10 || fail "S13: tray click failed"
+wait_until 5 main_is_raised \
+    || fail "S13: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
+ax -e 'tell application "System Events" to tell process "anymatter"
+click menu item "Settings…" of menu "AnyMatter" of menu bar 1
+end tell' || fail "S13: could not click the Settings… menu item"
+wait_until 5 settings_is_open \
+    || fail "S13: settings window did not open (windows=$(overlay_count))"
+ax -e 'tell application "System Events" to keystroke "w" using command down' \
+    || fail "S13: ⌘W keystroke failed"
+wait_until 5 settings_is_closed \
+    || fail "S13: settings window did not hide on ⌘W (windows=$(overlay_count))"
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+wait_until 5 overlay_is_visible \
+    || fail "S13: main window still visible after tray hide click (windows=$(overlay_count))"
+activate_mail
+sleep 0.5
+assert_visible_within 5
 heartbeat
 
 note "all scenarios passed"

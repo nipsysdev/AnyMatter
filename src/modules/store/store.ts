@@ -34,10 +34,10 @@ function pullStoreStatus(): void {
 }
 
 // The store has no change event (unlike mlx/detect/ingest/jobs), so status
-// is pulled, never pushed: once at popover startup, and again on each window
-// focus — the popover webview lives for the whole app session, so focus is
-// the only signal that it was shown again. A pull while another is still in
-// flight is skipped; errors are logged, never thrown.
+// is pulled, never pushed: once at startup, and again on each window
+// focus — the main window's webview lives for the whole app session, so
+// focus is the only signal that it was shown again. A pull while another
+// is still in flight is skipped; errors are logged, never thrown.
 export function initStore(): void {
   if (inited) return;
   inited = true;

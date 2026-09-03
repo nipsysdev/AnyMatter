@@ -161,11 +161,11 @@ pub(super) fn evaluate(
     my_gen: u64,
     focus_pick: bool,
 ) {
-    // Ignore our own activations: opening the popover steals focus and fires
-    // didActivate for AnyMatter itself, which would wipe the detection state
-    // the user is trying to read. When the popover closes, macOS re-activates
-    // the app underneath, so the "last non-self frontmost app" shown here
-    // stays accurate.
+    // Ignore our own activations: opening our main window steals focus
+    // and fires didActivate for AnyMatter itself, which would wipe the
+    // detection state the user is trying to read. When the window hides,
+    // macOS re-activates the app underneath, so the "last non-self
+    // frontmost app" shown here stays accurate.
     if pid == std::process::id() as i32 {
         eprintln!("[anymatter:detect] ignoring self activation");
         return;
@@ -413,8 +413,8 @@ fn spawn_watchdog(app: AppHandle) {
 /// current gen unchanged: its evaluation returns at the self check
 /// without writing, and bumping anyway would stale-discard every push
 /// evaluation of the still-attached app (their ctx gen is frozen at
-/// attach time) until some gen-current evaluation lands — with the
-/// popover holding focus, none does.
+/// attach time) until some gen-current evaluation lands — with our
+/// main window holding focus, none does.
 fn activation_gen(current: u64, is_self: bool) -> u64 {
     if is_self {
         current

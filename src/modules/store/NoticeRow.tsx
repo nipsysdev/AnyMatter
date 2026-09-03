@@ -21,7 +21,7 @@ function NoticeRow() {
   const wipeUnixMs = status?.lastDerivationWipeUnixMs ?? null;
 
   // Level-triggered like JobsRow's dwell: the notice drops the moment
-  // the window expires, even while the popover stays open.
+  // the window expires, even while the window stays open.
   useEffect(() => {
     if (wipeUnixMs === null || !noticeVisible(wipeUnixMs, now)) return;
     const expiry = wipeUnixMs + NOTICE_WINDOW_MS;

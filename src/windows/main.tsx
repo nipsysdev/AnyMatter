@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import PopoverPanel from "../modules/popover/PopoverPanel";
+import MainPanel from "../modules/main/MainPanel";
 import { initMlx } from "../modules/mlx/store";
 import { initDetect } from "../modules/detect/store";
 import { initIngest } from "../modules/ingest/store";
@@ -17,6 +17,6 @@ initStore();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <PopoverPanel />
+    <MainPanel />
   </React.StrictMode>,
 );

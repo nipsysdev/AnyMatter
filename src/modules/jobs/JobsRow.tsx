@@ -66,7 +66,7 @@ function JobsRow() {
   const now = Date.now();
 
   // Auto-hide is level-triggered: stale done jobs are filtered at render
-  // time, so a popover reopened later never shows an old completion. The
+  // time, so the window reopened later never shows an old completion. The
   // timer re-arms on every expiry until no fresh done job remains — done
   // jobs landing less than DWELL_MS apart each get their own hide.
   useEffect(() => {
