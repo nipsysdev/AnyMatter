@@ -16,7 +16,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::Manager;
 
-use crate::ask::context::{answer_prompt, context_card, counts_sentence, plain_prompt};
+use crate::ask::context::{
+    answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
+    CardOrder,
+};
 use crate::ask::router::{
     fallback_decision, parse_router_output, router_prompt, Action, RouterDecision,
 };
@@ -127,7 +130,12 @@ pub async fn ask(
 /// (not a closure) because closures taking `&mut dyn FnMut` arguments
 /// cannot coerce to the higher-ranked trait object ask_once needs.
 trait Responder {
-    fn respond(&mut self, prompt: &str, on_delta: &mut dyn FnMut(&str)) -> Result<String, String>;
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String>;
 }
 
 struct StreamResponder {
@@ -136,10 +144,18 @@ struct StreamResponder {
 }
 
 impl Responder for StreamResponder {
-    fn respond(&mut self, prompt: &str, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
         let body = serde_json::json!({
             "model": self.model,
-            "messages": [ { "role": "user", "content": prompt } ],
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ],
             "max_tokens": RESPONDER_MAX_TOKENS,
             "stream": true,
         });
@@ -151,9 +167,8 @@ enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         own_addresses: Vec<String>,
-        // Read by the prompt layer of this story.
-        #[allow(dead_code)]
         directory: identity::Directory,
+        ambiguity: Option<String>,
     },
     Counts(executor::CountsSummary),
 }
@@ -168,6 +183,24 @@ fn scopes_for(
         senders: directory.scope_for(decision.sender.as_deref()),
         recipients: directory.scope_for(decision.to.as_deref()),
     }
+}
+
+/// The card note for a name that resolved to several contacts — the
+/// model must know the records may involve any of them.
+fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) -> Option<String> {
+    let mut notes: Vec<String> = Vec::new();
+    for value in [decision.sender.as_deref(), decision.to.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if let identity::Resolution::Ambiguous { addresses } = directory.resolve(value) {
+            notes.push(format!(
+                "The name \"{value}\" matches several contacts: {}.",
+                addresses.join(", ")
+            ));
+        }
+    }
+    (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
 fn execute(
@@ -186,6 +219,7 @@ fn execute(
         Action::Search => {
             let directory = identity::Directory::load(conn)?;
             let scopes = scopes_for(&directory, decision);
+            let ambiguity = ambiguity_note(&directory, decision);
             let has_contact = !scopes.senders.is_empty() || !scopes.recipients.is_empty();
             let hits = if decision.conversation && has_contact {
                 executor::conversation_hits(conn, &scopes)?
@@ -196,6 +230,7 @@ fn execute(
                 hits,
                 own_addresses: executor::own_addresses(conn)?,
                 directory,
+                ambiguity,
             })
         }
         // ask_once answers "none" questions without retrieving.
@@ -203,6 +238,7 @@ fn execute(
             hits: Vec::new(),
             own_addresses: Vec::new(),
             directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
+            ambiguity: None,
         }),
     }
 }
@@ -229,7 +265,8 @@ fn ask_once(
         emit(AskEvent::Status {
             phase: AskPhase::Generating,
         });
-        return stream_answer(&plain_prompt(question), responder, emit);
+        let messages = plain_messages(question);
+        return stream_answer(&messages.system, &messages.user, responder, emit);
     }
     match exec(&decision)? {
         Retrieval::Counts(c) => Ok(counts_sentence(
@@ -239,23 +276,52 @@ fn ask_once(
             decision.to.as_deref(),
             decision.since_days,
         )),
-        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(NO_MATCH_REPLY.to_string()),
+        // A question about a person that retrieved nothing is answered
+        // by code — the literal refusal, no model call to confabulate.
+        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(match person_named(&decision) {
+            Some(name) => person_refusal(name),
+            None => NO_MATCH_REPLY.to_string(),
+        }),
         Retrieval::Hits {
             hits,
             own_addresses,
-            ..
+            directory,
+            ambiguity,
         } => {
             emit(AskEvent::Status {
                 phase: AskPhase::Generating,
             });
-            let prompt = answer_prompt(question, &context_card(&hits, hits.len()), &own_addresses);
-            stream_answer(&prompt, responder, emit)
+            let order = if decision.conversation {
+                CardOrder::Conversation
+            } else if decision.order == Some(crate::ask::router::Order::Recent) {
+                CardOrder::Newest
+            } else {
+                CardOrder::Relevance
+            };
+            let identity = CardIdentity::new(&directory, &own_addresses);
+            let card = context_card(&hits, hits.len(), order, &identity);
+            let person = person_named(&decision);
+            let messages =
+                answer_messages(question, &card, &identity, ambiguity.as_deref(), person);
+            stream_answer(&messages.system, &messages.user, responder, emit)
         }
     }
 }
 
+/// The person a question is about, if it names one — the router's
+/// sender takes precedence over to.
+fn person_named(decision: &RouterDecision) -> Option<&str> {
+    decision
+        .sender
+        .as_deref()
+        .or(decision.to.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
 fn stream_answer(
-    prompt: &str,
+    system: &str,
+    user: &str,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
 ) -> Result<String, String> {
@@ -264,7 +330,7 @@ fn stream_answer(
             text: text.to_string(),
         })
     };
-    responder.respond(prompt, &mut forward)
+    responder.respond(system, user, &mut forward)
 }
 
 #[cfg(test)]
@@ -298,7 +364,8 @@ mod tests {
         reply: &'static str,
         deltas: &'static [&'static str],
         called: bool,
-        prompt: String,
+        system: String,
+        user: String,
     }
 
     fn unused_responder() -> FakeResponder {
@@ -306,18 +373,21 @@ mod tests {
             reply: "",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         }
     }
 
     impl Responder for FakeResponder {
         fn respond(
             &mut self,
-            prompt: &str,
+            system: &str,
+            user: &str,
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String, String> {
             self.called = true;
-            self.prompt = prompt.to_string();
+            self.system = system.to_string();
+            self.user = user.to_string();
             for delta in self.deltas {
                 on_delta(delta);
             }
@@ -367,7 +437,8 @@ mod tests {
             reply: "Two messages",
             deltas: &["Two ", "messages"],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
@@ -395,6 +466,7 @@ mod tests {
                     ],
                     own_addresses: vec!["me@x.test".to_string()],
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
@@ -403,20 +475,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result, "Two messages");
-        assert!(responder.prompt.starts_with("<<<RETRIEVED_MAIL_START\n"));
+        assert!(responder.system.starts_with("You are AnyMatter"));
         assert!(responder
-            .prompt
-            .contains("[1] from: sarah@x.test | 2025-02-19 | Contract"));
+            .system
+            .contains("reply exactly: \"I don't have any messages with sarah.\""));
+        assert!(responder.user.starts_with("<<<RETRIEVED_MAIL_START\n"));
         assert!(responder
-            .prompt
-            .contains("[2] sent to: sarah@x.test | 2025-02-19 | Re: Contract"));
+            .user
+            .contains("[1] sarah@x.test → You | 2025-02-19 | Contract"));
         assert!(responder
-            .prompt
+            .user
+            .contains("[2] You → sarah@x.test | 2025-02-19 | Re: Contract"));
+        assert!(responder
+            .user
             .contains("The user's own mail addresses are me@x.test"));
 
-        assert!(responder.prompt.contains("RETRIEVED_MAIL_END>>>"));
+        assert!(responder.user.contains("RETRIEVED_MAIL_END>>>"));
         assert!(responder
-            .prompt
+            .user
             .ends_with("what did sarah send about the contract?"));
         assert_eq!(
             events,
@@ -449,6 +525,7 @@ mod tests {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
@@ -467,13 +544,38 @@ mod tests {
     }
 
     #[test]
+    fn unknown_person_with_zero_hits_gets_deterministic_refusal() {
+        let mut responder = unused_responder();
+        let result = ask_once(
+            "who is Zorblax?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                })
+            },
+            &mut || Ok(r#"{"action":"search","terms":[],"sender":"Zorblax"}"#.to_string()),
+            &mut responder,
+            &mut |_| {},
+        )
+        .unwrap();
+        // The literal refusal sentence, straight from code — the
+        // model is never asked, so it cannot confabulate.
+        assert_eq!(result, "I don't have any messages with Zorblax.");
+        assert!(!responder.called);
+    }
+
+    #[test]
     fn none_action_skips_retrieval_entirely() {
         let mut exec_called = false;
         let mut responder = FakeResponder {
             reply: "I am your local mail assistant.",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "who are you?",
@@ -483,6 +585,7 @@ mod tests {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
                 })
             },
             &mut || Ok(r#"{"action":"none"}"#.to_string()),
@@ -492,8 +595,10 @@ mod tests {
         .unwrap();
         assert_eq!(result, "I am your local mail assistant.");
         assert!(!exec_called);
-        assert!(!responder.prompt.contains("RETRIEVED_MAIL"));
-        assert!(responder.prompt.contains("who are you?"));
+        assert!(responder.system.starts_with("You are AnyMatter"));
+        assert!(responder.system.contains("never deny it"));
+        assert!(!responder.user.contains("RETRIEVED_MAIL"));
+        assert_eq!(responder.user, "who are you?");
     }
 
     #[test]
@@ -503,7 +608,8 @@ mod tests {
             reply: "answer",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "quarterly numbers overview",
@@ -520,6 +626,7 @@ mod tests {
                     )],
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
                 })
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
@@ -546,7 +653,8 @@ mod tests {
             reply: "fallback answer",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "quarterly numbers",
@@ -562,6 +670,7 @@ mod tests {
                     )],
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
                 })
             },
             &mut || Err("completion request failed".to_string()),
