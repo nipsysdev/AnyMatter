@@ -14,7 +14,8 @@
 #   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
 #   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
 #   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
-#   click-focus steal, S12 main-window self-activation gen hygiene.
+#   click-focus steal, S12 main-window self-activation gen hygiene,
+#   S13 settings window menu-open + ⌘W hide.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
 #   System Events AX — roles walk returns nothing) and the search
@@ -505,6 +506,46 @@ if print -r -- "$(log_new)" | grep -qF 'minimize departure'; then
 fi
 assert_visible_within 5
 settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
+heartbeat
+
+# ---- S13: settings window opens from the app menu and hides on close --------
+
+# The rail survives the app's self-activation (S12's gen hygiene), so
+# counts here are rail + main + settings while all are up. ⌘W routes
+# as CloseRequested → hide + prevent: the window must hide, not die.
+# Geometry-only probes — sizes and counts, never titles.
+step "S13: Settings… opens its window; ⌘W hides it"
+settings_window_present() {
+    ax -e 'tell application "System Events" to tell process "anymatter"
+repeat with w in windows
+    set s to size of w
+    if (item 1 of s) > 500 and (item 1 of s) < 580 then return "yes"
+end repeat
+return "no"
+end tell' | grep -q yes
+}
+settings_is_open() { [[ "$(overlay_count)" == "3" ]] && settings_window_present }
+settings_is_closed() { [[ "$(overlay_count)" == "2" ]] && ! settings_window_present }
+TRAY_X="$(tray_center_x)"
+[[ "$TRAY_X" == <-> ]] || fail "S13: no tray rect for the main-window click"
+events --fastclick "$TRAY_X" 10 || fail "S13: tray click failed"
+wait_until 5 main_is_raised \
+    || fail "S13: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(overlay_count))"
+ax -e 'tell application "System Events" to tell process "anymatter"
+click menu item "Settings…" of menu "AnyMatter" of menu bar 1
+end tell' || fail "S13: could not click the Settings… menu item"
+wait_until 5 settings_is_open \
+    || fail "S13: settings window did not open (windows=$(overlay_count))"
+ax -e 'tell application "System Events" to keystroke "w" using command down' \
+    || fail "S13: ⌘W keystroke failed"
+wait_until 5 settings_is_closed \
+    || fail "S13: settings window did not hide on ⌘W (windows=$(overlay_count))"
+events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+wait_until 5 overlay_is_visible \
+    || fail "S13: main window still visible after tray hide click (windows=$(overlay_count))"
+activate_mail
+sleep 0.5
+assert_visible_within 5
 heartbeat
 
 note "all scenarios passed"
