@@ -70,12 +70,20 @@ fn strip_scope_filler(value: &str) -> String {
 }
 
 impl Directory {
-    #[allow(dead_code)] // wired into the ask flow with the executor layer
     pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
-        Ok(Self {
-            contacts: contact_display_names(conn)?,
-            own: own_identities(conn)?,
-        })
+        let own = own_identities(conn)?;
+        // The user is never their own correspondent: contact facts on
+        // own addresses ("Xavier" resolving to the user) would make
+        // the user a third party in cards, resolution, and greetings.
+        let own_addresses: std::collections::HashSet<String> = own
+            .iter()
+            .map(|(address, _)| address.to_lowercase())
+            .collect();
+        let contacts = contact_display_names(conn)?
+            .into_iter()
+            .filter(|(address, _)| !own_addresses.contains(&address.to_lowercase()))
+            .collect();
+        Ok(Self { contacts, own })
     }
 
     pub(crate) fn from_rows(contacts: Vec<(String, String)>, own: Vec<(String, String)>) -> Self {
@@ -85,6 +93,19 @@ impl Directory {
     #[allow(dead_code)] // wired into the ask flow with the prompt layer
     pub(crate) fn own(&self) -> &[(String, String)] {
         &self.own
+    }
+
+    /// A contact display name that belongs to the USER (an own
+    /// persona, exactly or as its first name) — greeting examples must
+    /// not offer "a conversation with yourself".
+    pub(crate) fn is_own_name(&self, name: &str) -> bool {
+        let folded = normalize_for_span(name);
+        self.own.iter().any(|(_, persona)| {
+            let person = normalize_for_span(persona);
+            person == folded
+                || (folded.split(' ').count() == 1
+                    && person.split(' ').next() == Some(folded.as_str()))
+        })
     }
 
     /// Best display name for an address, case-insensitive.
@@ -303,6 +324,22 @@ mod tests {
     }
 
     #[test]
+    fn own_names_never_become_contact_names() {
+        let dir = Directory::from_rows(
+            vec![("b@example.test".to_string(), "Xavier".to_string())],
+            vec![
+                ("me@x.test".to_string(), "Xavier Saliniere".to_string()),
+                ("alt@x.test".to_string(), "Xav".to_string()),
+            ],
+        );
+        assert!(dir.is_own_name("Xavier"));
+        assert!(dir.is_own_name("xavier saliniere"));
+        assert!(dir.is_own_name("XAV"));
+        assert!(!dir.is_own_name("Roch"));
+        assert!(!dir.is_own_name("Roch Xavier"));
+    }
+
+    #[test]
     fn directory_loads_from_a_synced_store_with_facts() {
         let dir = crate::store::testutil::scratch("ask-identity");
         let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
@@ -327,9 +364,19 @@ mod tests {
                 },
                 crate::store::facts::Fact {
                     kind: "own_identity".to_string(),
-                    subject: "b@example.test".to_string(),
+                    subject: "me@x.test".to_string(),
                     predicate: "display_name".to_string(),
                     value: "Xav".to_string(),
+                    status: crate::store::facts::FactStatus::AutoAccepted,
+                    evidence: vec![],
+                },
+                // Extraction also files contact facts on the user's own
+                // address — load must drop them.
+                crate::store::facts::Fact {
+                    kind: "contact_name".to_string(),
+                    subject: "me@x.test".to_string(),
+                    predicate: "display_name".to_string(),
+                    value: "Xavier Saliniere".to_string(),
                     status: crate::store::facts::FactStatus::AutoAccepted,
                     evidence: vec![],
                 },
@@ -348,8 +395,11 @@ mod tests {
         assert_eq!(loaded.display_name("b@example.test"), Some("Roch Dupont"));
         assert_eq!(
             loaded.own(),
-            &[("b@example.test".to_string(), "Xav".to_string())]
+            &[("me@x.test".to_string(), "Xav".to_string())]
         );
+        // The user is not their own correspondent.
+        assert_eq!(loaded.display_name("me@x.test"), None);
+        assert_eq!(loaded.resolve("Xavier Saliniere"), Resolution::PassThrough);
         drop(conn);
         drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();

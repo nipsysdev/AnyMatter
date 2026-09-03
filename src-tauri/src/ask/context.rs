@@ -5,6 +5,7 @@
 //! deterministic counts sentences.
 
 use crate::ask::identity::Directory;
+use crate::store::facts::layer1::normalize_for_span;
 use crate::store::search::SearchHit;
 
 const MAX_RECORDS: usize = 8;
@@ -72,26 +73,62 @@ impl<'a> CardIdentity<'a> {
         }
     }
 
-    /// The identity line for the user message: persona names when the
-    /// facts know them, else the bare own-address list.
+    /// The identity line for the user message, compact on purpose: the
+    /// canonical persona — the name carried by the most own addresses,
+    /// longest on ties — plus every own address. A wall of personas
+    /// ("Xav", "MONSIEUR SALINIERE XAVIER", "Username", …) reads to a
+    /// small model like a roster of people, and it starts narrating
+    /// them as senders.
     fn own_line(&self) -> String {
         let personas = self.directory.own();
-        if !personas.is_empty() {
-            let rendered: Vec<String> = personas
+        let mut addresses: Vec<String> = Vec::new();
+        let mut push_address = |address: &str| {
+            if !addresses
                 .iter()
-                .map(|(address, name)| format!("{name} ({address})"))
-                .collect();
+                .any(|known| known.eq_ignore_ascii_case(address))
+            {
+                addresses.push(address.to_string());
+            }
+        };
+        for (address, _) in personas {
+            push_address(address);
+        }
+        for own in self.own_addresses {
+            push_address(own);
+        }
+        if personas.is_empty() {
+            if addresses.is_empty() {
+                return String::new();
+            }
             return format!(
-                "The user is {}. Mail from those addresses, and every record starting with \"You\", is mail the user sent.\n",
-                rendered.join(", ")
+                "The user's own mail addresses are {}. Anything sent from them, and every record starting with \"You\", is mail the user sent.\n",
+                addresses.join(", ")
             );
         }
-        if self.own_addresses.is_empty() {
-            return String::new();
+        // Canonical persona: most addresses carrying it, then longest,
+        // then alphabetical — deterministic across re-extractions.
+        let mut by_name: std::collections::HashMap<String, (usize, String)> =
+            std::collections::HashMap::new();
+        for (_, name) in personas {
+            let entry = by_name
+                .entry(normalize_for_span(name))
+                .or_insert((0, name.clone()));
+            entry.0 += 1;
         }
+        let canonical = by_name
+            .iter()
+            .max_by(|a, b| {
+                (a.1 .0, a.1 .1.chars().count(), a.0.as_str()).cmp(&(
+                    b.1 .0,
+                    b.1 .1.chars().count(),
+                    b.0.as_str(),
+                ))
+            })
+            .map(|(_, (_, name))| name.clone())
+            .unwrap_or_default();
         format!(
-            "The user's own mail addresses are {}. Anything sent from them, and every record starting with \"You\", is mail the user sent.\n",
-            self.own_addresses.join(", ")
+            "The user is {canonical} ({addresses}). Mail from those addresses, and every record starting with \"You\", is mail the user sent.\n",
+            addresses = addresses.join(", ")
         )
     }
 }
@@ -631,6 +668,35 @@ mod tests {
         let messages = answer_messages("q", "[1] a | 1970-01-01 | s\n", &identity, None, None);
         assert!(messages.user.contains("The user is Xav (me@x.test)."));
         assert!(!messages.user.contains("The user's own mail addresses are"));
+    }
+
+    #[test]
+    fn own_line_collapses_many_personas_into_one_canonical_name() {
+        // The real-world shape: a dozen extraction personas across two
+        // addresses, including junk ("Username") and form artifacts.
+        let directory = Directory::from_rows(
+            Vec::new(),
+            vec![
+                ("me@x.test".to_string(), "Xav".to_string()),
+                ("me@x.test".to_string(), "Xavier Saliniere".to_string()),
+                ("alt@x.test".to_string(), "Xav".to_string()),
+                ("alt@x.test".to_string(), "Xavier Saliniere".to_string()),
+                ("alt@x.test".to_string(), "Username".to_string()),
+                ("alt@x.test".to_string(), "MONSIEUR X".to_string()),
+            ],
+        );
+        let own = ["me@x.test".to_string(), "alt@x.test".to_string()];
+        let identity = named_identity(&directory, &own);
+        let messages = answer_messages("q", "[1] a | 1970-01-01 | s\n", &identity, None, None);
+        assert!(
+            messages
+                .user
+                .contains("The user is Xavier Saliniere (me@x.test, alt@x.test)."),
+            "line was: {}",
+            messages.user
+        );
+        assert!(!messages.user.contains("Username"));
+        assert!(!messages.user.contains("MONSIEUR"));
     }
 
     #[test]

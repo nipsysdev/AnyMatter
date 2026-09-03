@@ -64,6 +64,11 @@ fn top_conversation_partners(
         {
             continue;
         }
+        // A partner sharing the user's own name reads as "a
+        // conversation with yourself" — skip for the examples.
+        if directory.is_own_name(name) {
+            continue;
+        }
         if !names.iter().any(|known| known == name) {
             names.push(name.to_string());
         }
@@ -268,6 +273,56 @@ mod tests {
         drop(conn);
         drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn greeting_skips_partners_sharing_the_users_own_name() {
+        let dir = scratch("ask-greeting-own-name");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        // The top partner happens to carry the user's own first name.
+        insert_sent_to(&fix.db, 2008, "cousin@x.test");
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        record_aggregate_facts(
+            &conn,
+            "test/layer0",
+            1,
+            &[
+                contact_name_fact("cousin@x.test", "Xavier"),
+                contact_name_fact("b@example.test", "Bob Bee"),
+                own_identity_fact("me@x.test", "Xavier Saliniere"),
+            ],
+            1_000,
+        )
+        .unwrap();
+        insert_sent_to(&fix.db, 2009, "b@example.test");
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let greeting = greeting(&conn).unwrap();
+        // "Conversation with Xavier" would read as talking to yourself;
+        // the next-named partner takes the chip instead.
+        assert_eq!(
+            greeting.examples,
+            vec![
+                "What's my latest conversation with Bob Bee about?".to_string(),
+                "Who emailed me this week?".to_string(),
+            ]
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn own_identity_fact(address: &str, name: &str) -> Fact {
+        Fact {
+            kind: "own_identity".to_string(),
+            subject: address.to_string(),
+            predicate: "display_name".to_string(),
+            value: name.to_string(),
+            status: FactStatus::AutoAccepted,
+            evidence: vec![],
+        }
     }
 
     #[test]
