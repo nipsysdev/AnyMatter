@@ -1,3 +1,4 @@
+import "../../styles/base.css";
 import "./MainPanel.css";
 import { useState } from "react";
 import ChatPanel from "../chat/ChatPanel";

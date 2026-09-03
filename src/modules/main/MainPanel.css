@@ -1,24 +1,12 @@
-/* Main window surface: global reset, app shell (toolbar / sidebar /
-   content), and the shared status-dot primitive used by the pill and
-   the status rows. */
-
-html,
-body,
-#root {
-  margin: 0;
-  height: 100%;
-}
+/* Main window surface: app shell (toolbar / sidebar / content) and
+   the shared status-dot primitive used by the pill and the status
+   rows. Document-level base styles live in styles/base.css. */
 
 .main {
   height: 100vh;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  color: rgba(0, 0, 0, 0.85);
-  background: rgba(246, 246, 248, 0.98);
 }
 
 /* Overlay title bar: the traffic lights sit over the toolbar's left
@@ -87,13 +75,6 @@ body,
   overflow: hidden;
 }
 
-.view {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
 .placeholder {
   flex: 1 1 auto;
   display: flex;
@@ -125,11 +106,6 @@ body,
 }
 
 @media (prefers-color-scheme: dark) {
-  .main {
-    color: rgba(255, 255, 255, 0.88);
-    background: rgba(38, 38, 42, 0.98);
-  }
-
   .toolbar {
     border-bottom-color: rgba(255, 255, 255, 0.1);
   }

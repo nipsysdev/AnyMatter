@@ -1,4 +1,6 @@
 .settings-view {
+  box-sizing: border-box;
+  padding: 14px 16px;
   gap: 2px;
   overflow-y: auto;
 }

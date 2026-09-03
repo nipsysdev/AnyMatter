@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
@@ -48,7 +48,18 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         "AnyMatter",
         true,
         &[
-            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::about(
+                app,
+                // Explicit title and identity: the dev binary's
+                // executable name would otherwise title and fill the
+                // panel lowercase ("About anymatter").
+                Some("About AnyMatter"),
+                Some(AboutMetadata {
+                    name: Some("AnyMatter".into()),
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
+                    ..Default::default()
+                }),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &settings,
             &PredefinedMenuItem::hide(app, None)?,
@@ -106,7 +117,6 @@ fn set_menu_item_symbols() {
     const ITEM_SYMBOLS: &[(&str, &str)] = &[
         ("Settings…", "gearshape"),
         ("About AnyMatter", "info.circle"),
-        ("About anymatter", "info.circle"),
     ];
 
     let Some(mtm) = MainThreadMarker::new() else {
