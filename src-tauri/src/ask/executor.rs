@@ -246,6 +246,8 @@ mod tests {
             mailbox: Mailbox::Any,
             since_days,
             unread_only,
+            order: None,
+            conversation: false,
         }
     }
 

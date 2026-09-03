@@ -16,6 +16,15 @@ pub(crate) enum Action {
     Counts,
 }
 
+/// Result ordering for search actions: relevance (bm25) by default,
+/// or strict recency for superlative questions.
+#[allow(dead_code)] // consumed by the executor layer of this story
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Order {
+    Recent,
+}
+
 /// Folder hint extracted from the question. Unknown values coerce to
 /// Any — it is a soft scoping hint, not a hard enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -42,6 +51,10 @@ pub(crate) struct RouterDecision {
     pub since_days: Option<u32>,
     #[serde(default)]
     pub unread_only: bool,
+    #[serde(default)]
+    pub order: Option<Order>,
+    #[serde(default)]
+    pub conversation: bool,
 }
 
 impl Default for RouterDecision {
@@ -54,6 +67,8 @@ impl Default for RouterDecision {
             mailbox: Mailbox::Any,
             since_days: None,
             unread_only: false,
+            order: None,
+            conversation: false,
         }
     }
 }
@@ -63,7 +78,7 @@ pub(crate) fn router_prompt(question: &str) -> String {
         "You convert a question about the user's email into a JSON lookup decision.
 
 Reply with a single JSON object of exactly this shape:
-{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false}}
+{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
 Field semantics:
 - action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email.
@@ -73,14 +88,20 @@ Field semantics:
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
 - since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
 - unread_only: true only for questions about unread mail; otherwise false.
+- order: \"recent\" when the question asks for the last/most recent/latest mail; null otherwise.
+- conversation: true when the question asks about a conversation or thread as a whole; false otherwise.
 
 Example:
 Question: how many unread emails are from Alice this week?
-{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"to\": null, \"mailbox\": \"any\", \"since_days\": 7, \"unread_only\": true}}
+{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"to\": null, \"mailbox\": \"any\", \"since_days\": 7, \"unread_only\": true, \"order\": null, \"conversation\": false}}
 
 Example:
 Question: what did I send to Bob about the contract last month?
-{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": null, \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"unread_only\": false}}
+{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": null, \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+
+Example:
+Question: what was my most recent conversation with Bob about?
+{{\"action\": \"search\", \"terms\": [], \"sender\": \"Bob\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": \"recent\", \"conversation\": true}}
 
 Question: {question}
 Respond with only the JSON object, no other text."
@@ -105,6 +126,8 @@ fn sanitize(decision: RouterDecision) -> RouterDecision {
         mailbox: decision.mailbox,
         since_days: decision.since_days.map(|d| clamp_since_days(d as f64)),
         unread_only: decision.unread_only,
+        order: decision.order,
+        conversation: decision.conversation,
     }
 }
 
@@ -141,6 +164,14 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         .get("unread_only")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let order = match value.get("order").and_then(|v| v.as_str()) {
+        Some("recent") => Some(Order::Recent),
+        _ => None,
+    };
+    let conversation = value
+        .get("conversation")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     Some(RouterDecision {
         action,
         terms,
@@ -149,6 +180,8 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         mailbox,
         since_days,
         unread_only,
+        order,
+        conversation,
     })
 }
 
@@ -176,14 +209,55 @@ fn clamp_since_days(n: f64) -> u32 {
 }
 
 const STOPWORDS: &[&str] = &[
-    "the", "a", "an", "of", "from", "about", "any", "me", "my", "i", "is", "are", "was", "what",
-    "when", "who", "how", "in", "on", "for", "to", "and", "or", "with", "last", "this", "that",
-    "do", "does", "did", "mail", "email",
+    "the",
+    "a",
+    "an",
+    "of",
+    "from",
+    "about",
+    "any",
+    "me",
+    "my",
+    "i",
+    "is",
+    "are",
+    "was",
+    "what",
+    "when",
+    "who",
+    "how",
+    "in",
+    "on",
+    "for",
+    "to",
+    "and",
+    "or",
+    "with",
+    "last",
+    "latest",
+    "recent",
+    "most",
+    "this",
+    "that",
+    "do",
+    "does",
+    "did",
+    "mail",
+    "email",
+    "conversation",
+    "thread",
 ];
 
+/// Recency words set order=recent and never leak into terms — "most
+/// recent" is the emphatic form of "recent", so one token set covers
+/// both.
+const RECENCY_TOKENS: &[&str] = &["last", "latest", "recent"];
+const CONVERSATION_TOKENS: &[&str] = &["conversation", "thread"];
+
 pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
-    let terms = question
-        .split_whitespace()
+    let tokens: Vec<String> = question.split_whitespace().map(str::to_string).collect();
+    let terms = tokens
+        .iter()
         .filter(|token| {
             !STOPWORDS.contains(&token.to_lowercase().as_str())
                 && token
@@ -191,11 +265,18 @@ pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
                     .all(|c| c.is_alphanumeric() || matches!(c, '@' | '.' | '-' | '_'))
         })
         .take(6)
-        .map(str::to_string)
+        .map(String::to_string)
         .collect();
+    let lower: Vec<String> = tokens.iter().map(|t| t.to_lowercase()).collect();
+    let recency = lower.iter().any(|t| RECENCY_TOKENS.contains(&t.as_str()));
+    let conversation = lower
+        .iter()
+        .any(|t| CONVERSATION_TOKENS.contains(&t.as_str()));
     RouterDecision {
         action: Action::Search,
         terms,
+        order: recency.then_some(Order::Recent),
+        conversation,
         ..Default::default()
     }
 }
@@ -207,7 +288,7 @@ mod tests {
     #[test]
     fn strict_json_parses_to_decision() {
         let d = parse_router_output(
-            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","to":null,"mailbox":"any","since_days":30,"unread_only":true}"#,
+            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","to":null,"mailbox":"any","since_days":30,"unread_only":true,"order":"recent","conversation":true}"#,
         )
         .unwrap();
         assert_eq!(
@@ -220,8 +301,31 @@ mod tests {
                 mailbox: Mailbox::Any,
                 since_days: Some(30),
                 unread_only: true,
+                order: Some(Order::Recent),
+                conversation: true,
             }
         );
+    }
+
+    #[test]
+    fn old_outputs_without_new_fields_parse_via_defaults() {
+        let d = parse_router_output(
+            r#"{"action":"search","terms":["invoice"],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false}"#,
+        )
+        .unwrap();
+        assert_eq!(d.order, None);
+        assert!(!d.conversation);
+    }
+
+    #[test]
+    fn unknown_order_value_coerces_to_none() {
+        let d = parse_router_output(
+            r#"Sure: {"action":"search","terms":["x"],"order":"oldest","conversation":"yes"} bye"#,
+        )
+        .unwrap();
+        assert_eq!(d.terms, vec!["x".to_string()]);
+        assert_eq!(d.order, None);
+        assert!(!d.conversation);
     }
 
     #[test]
@@ -338,7 +442,7 @@ mod tests {
         ));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Respond with only the JSON object, no other text."));
-        assert_eq!(p.matches("Question:").count(), 3);
+        assert_eq!(p.matches("Question:").count(), 4);
     }
 
     #[test]
@@ -370,5 +474,39 @@ mod tests {
     fn fallback_keeps_address_like_tokens_and_drops_punctuated_ones() {
         let d = fallback_decision("from alice@example.com (urgent)");
         assert_eq!(d.terms, vec!["alice@example.com".to_string()]);
+    }
+
+    #[test]
+    fn fallback_recency_keywords_set_order_recent() {
+        for question in [
+            "what was my last email to bob",
+            "show me the latest invoice",
+            "most recent message from alice",
+        ] {
+            let d = fallback_decision(question);
+            assert_eq!(d.order, Some(Order::Recent), "{question}");
+        }
+        // Recency words are structural: they never leak into terms
+        // (and "email" was always a stopword).
+        let d = fallback_decision("what was my last email to bob");
+        assert_eq!(d.terms, vec!["bob".to_string()]);
+    }
+
+    #[test]
+    fn fallback_conversation_keywords_set_conversation_flag() {
+        let d = fallback_decision("most recent conversation with urasie");
+        assert!(d.conversation);
+        assert_eq!(d.order, Some(Order::Recent));
+        assert_eq!(d.terms, vec!["urasie".to_string()]);
+        let d = fallback_decision("show the thread about the house");
+        assert!(d.conversation);
+        assert!(!d.order.is_some());
+    }
+
+    #[test]
+    fn fallback_without_keywords_leaves_order_and_conversation_unset() {
+        let d = fallback_decision("mail from alice about the q3 invoice");
+        assert_eq!(d.order, None);
+        assert!(!d.conversation);
     }
 }
