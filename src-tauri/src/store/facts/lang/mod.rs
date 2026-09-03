@@ -142,32 +142,6 @@ impl LanguageKit for MultiKit {
     }
 }
 
-/// The builtin French/English composite as a fixed two-kit stack: the
-/// same judgments as [`MultiKit::fr_en`] with no runtime assembly.
-pub(crate) struct FrEnKit;
-
-impl LanguageKit for FrEnKit {
-    fn id(&self) -> &'static str {
-        FR_EN_ID
-    }
-
-    fn clean_sender_display_name(&self, raw: &str) -> String {
-        composite_clean(&[&FrenchKit, &EnglishKit], raw)
-    }
-
-    fn person_name_plausible(&self, name: &str, address: &str) -> bool {
-        composite_plausible(&[&FrenchKit, &EnglishKit], name, address)
-    }
-
-    fn salutation_name(&self, line: &str, address: &str) -> Option<String> {
-        composite_salutation(&[&FrenchKit, &EnglishKit], line, address)
-    }
-
-    fn signature_name(&self, tail_lines: &[&str], address: &str) -> Option<String> {
-        composite_signature(&[&FrenchKit, &EnglishKit], tail_lines, address)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::english::EnglishKit;
@@ -296,73 +270,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fr_en_composite_keeps_the_builtin_id() {
-        assert_eq!(MultiKit::fr_en().id(), "builtin-fr-en-v1");
-        assert_eq!(FrEnKit.id(), MultiKit::fr_en().id());
-    }
-
     /// The runtime-assembled composite and the fixed two-kit stack
-    /// are the same judgment set: on a corpus spanning greetings,
-    /// sign-offs, honorifics, name shapes, and display-name cleaning,
-    /// every method must answer identically.
-    #[test]
-    fn multi_kit_fr_en_and_frenkit_agree_on_every_judgment() {
-        let multi = MultiKit::fr_en();
-        let fixed = FrEnKit;
-        let addr = "contact@corp.example";
-        for line in [
-            "Bonjour Roch,",
-            "Salut Élodie !",
-            "Hi Marie,",
-            "Cher Jean-Pierre,",
-            "Dear Madame,",
-            "Bonjour,",
-            "Bonjour à tous,",
-            "Voici le dossier.",
-        ] {
-            assert_eq!(
-                multi.salutation_name(line, addr),
-                fixed.salutation_name(line, addr),
-                "salutation_name disagrees on {line:?}"
-            );
-        }
-        for tail in [
-            vec!["Cordialement,", "Roch Dupont"],
-            vec!["Best regards,", "Marie Dupont"],
-        ] {
-            assert_eq!(
-                multi.signature_name(&tail, addr),
-                fixed.signature_name(&tail, addr),
-                "signature_name disagrees on {tail:?}"
-            );
-        }
-        for name in [
-            "Roch Dupont",
-            "Marie-Claire de la Fontaine",
-            "roch dupont",
-            "Monsieur",
-            "Team",
-        ] {
-            assert_eq!(
-                multi.person_name_plausible(name, addr),
-                fixed.person_name_plausible(name, addr),
-                "person_name_plausible disagrees on {name:?}"
-            );
-        }
-        for raw in [
-            "Roch Dupont",
-            "On 1 Jan 2026 Roch wrote:\n",
-            "De : a@x.test\nEnvoyé : hier\nRoch Dupont",
-            "> Roch Dupont",
-        ] {
-            assert_eq!(
-                multi.clean_sender_display_name(raw),
-                fixed.clean_sender_display_name(raw),
-                "clean_sender_display_name disagrees on {raw:?}"
-            );
-        }
-    }
 
     #[test]
     fn cross_kit_veto_rejects_the_other_kits_honorifics() {

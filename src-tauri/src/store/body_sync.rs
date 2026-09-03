@@ -432,91 +432,6 @@ fn write_outcomes(
     Ok(())
 }
 
-fn write_single(
-    conn: &Connection,
-    mail_rowid: i64,
-    outcome: &BodyOutcome,
-) -> Result<(), SyncError> {
-    let (state, text) = match outcome {
-        BodyOutcome::Ready { text, .. } => ("ready", Some(text.as_str())),
-        BodyOutcome::Unavailable => ("unavailable", None),
-        BodyOutcome::SkippedDeleted => ("skipped_deleted", None),
-    };
-    conn.execute(
-        &format!(
-            "UPDATE messages SET body_text = ?1, body_state = ?2,
-                   body_version = {BODIES_DERIVATION_VERSION}
-              WHERE mail_rowid = ?3 AND {}",
-            claimable("")
-        ),
-        params![text, state, mail_rowid],
-    )?;
-    Ok(())
-}
-
-enum SingleFetch {
-    Ready(Option<String>),
-    Pending(ClaimedRow),
-    /// `unavailable` or `skipped_deleted` — terminal, no body to serve.
-    Terminal,
-    Missing,
-}
-
-fn fetch_single(conn: &Connection, mail_rowid: i64) -> Result<SingleFetch, SyncError> {
-    let row = conn
-        .query_row(
-            &format!(
-                "SELECT m.mail_rowid, m.message_id, m.deleted, m.body_state, m.body_text,
-                        mb.account_uuid, mb.path,
-                        (SELECT b.body_text FROM messages b
-                          WHERE b.message_id = m.message_id AND b.body_state = 'ready'
-                            AND b.body_version = {BODIES_DERIVATION_VERSION}
-                            AND b.body_text IS NOT NULL LIMIT 1) AS sibling_body
-                 FROM messages m JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-                 WHERE m.mail_rowid = ?1"
-            ),
-            [mail_rowid],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((
-        mail_rowid,
-        message_id,
-        deleted,
-        state,
-        body_text,
-        account_uuid,
-        mailbox_path,
-        sibling_body,
-    )) = row
-    else {
-        return Ok(SingleFetch::Missing);
-    };
-    Ok(match state.as_str() {
-        "ready" => SingleFetch::Ready(body_text),
-        "pending" => SingleFetch::Pending(ClaimedRow {
-            mail_rowid,
-            message_id,
-            deleted,
-            account_uuid,
-            mailbox_path,
-            sibling_body,
-        }),
-        _ => SingleFetch::Terminal,
-    })
-}
-
 fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     let v: Option<i64> = conn
         .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
@@ -682,6 +597,28 @@ mod tests {
     }
 
     /// A version change is a deliberate release-time decision — tests, fixtures, and the bump checklist ride along.
+    fn write_single(
+        conn: &Connection,
+        mail_rowid: i64,
+        outcome: &BodyOutcome,
+    ) -> Result<(), SyncError> {
+        let (state, text) = match outcome {
+            BodyOutcome::Ready { text, .. } => ("ready", Some(text.as_str())),
+            BodyOutcome::Unavailable => ("unavailable", None),
+            BodyOutcome::SkippedDeleted => ("skipped_deleted", None),
+        };
+        conn.execute(
+            &format!(
+                "UPDATE messages SET body_text = ?1, body_state = ?2,
+                       body_version = {BODIES_DERIVATION_VERSION}
+                  WHERE mail_rowid = ?3 AND {}",
+                claimable("")
+            ),
+            params![text, state, mail_rowid],
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn bodies_derivation_version_is_deliberate() {
         assert_eq!(BODIES_DERIVATION_VERSION, 1);

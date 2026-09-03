@@ -103,6 +103,7 @@ pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON o
 /// line, then the body capped to `EXTRACTION_BODY_CAP` chars
 /// (truncation is char-boundary safe).
 pub(crate) struct ExtractionInput {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) message_id: i64,
     pub(crate) sender: Option<String>,
     pub(crate) recipients: Option<String>,

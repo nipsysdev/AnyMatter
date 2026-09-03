@@ -516,7 +516,7 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::super::lang::FrEnKit;
+    use super::super::lang::MultiKit;
     use super::*;
     use crate::store::facts::live_facts;
     use crate::store::schema;
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn signature_names_takes_last_cue_tail() {
-        let kit = FrEnKit;
+        let kit = MultiKit::fr_en();
         let body = "Merci pour le retour.\n\nCordialement,\nRoch Dupont\n\n--\nenvoyé depuis mon téléphone";
         let candidate =
             signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).unwrap();
@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn signature_names_ignores_quoted_tail() {
-        let kit = FrEnKit;
+        let kit = MultiKit::fr_en();
         let quoted = "Texte du message.\n\nCordialement,\n> Best,\n> Roch Dupont";
         assert!(
             signature_names(&miner_row(Some(quoted), Some("roch@corp.example")), &kit).is_none()
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn signature_names_skips_past_four_tail_lines() {
-        let kit = FrEnKit;
+        let kit = MultiKit::fr_en();
         let body = "Texte.\n\nCordialement,\nLigne 1\nLigne 2\nLigne 3\nLigne 4\nRoch Dupont";
         assert!(signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).is_none());
     }
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn sole_to_recipient_requires_exactly_one() {
-        let kit = FrEnKit;
+        let kit = MultiKit::fr_en();
         let one = sent_row(
             "Bonjour Roch,\nSuite demain.",
             "contact@corp.example",
@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(candidate.name, "Roc Duarte");
         assert_eq!(candidate.source, CandidateSource::Header);
         assert!(
-            header_names(&header, &FrEnKit).is_none(),
+            header_names(&header, &MultiKit::fr_en()).is_none(),
             "the builtin leaves Spanish reply noise in place"
         );
 
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(candidate.name, "Lucía");
         assert_eq!(candidate.source, CandidateSource::Salutation);
         assert!(
-            sent_salutations(&sent, &FrEnKit).is_none(),
+            sent_salutations(&sent, &MultiKit::fr_en()).is_none(),
             "the builtin knows no Spanish cues"
         );
         let honorific = sent_row(
@@ -860,7 +860,7 @@ mod tests {
         let candidate = signature_names(&signed, &kit).unwrap();
         assert_eq!(candidate.name, "Roc Duarte");
         assert_eq!(candidate.source, CandidateSource::Signature);
-        assert!(signature_names(&signed, &FrEnKit).is_none());
+        assert!(signature_names(&signed, &MultiKit::fr_en()).is_none());
     }
 
     #[test]
@@ -887,11 +887,11 @@ mod tests {
             }
             .add(&conn);
         }
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let es = SpanishKit;
         run(&conn, &es, 2_000).unwrap();
 
-        let builtin_id = layer0_model_id(FrEnKit.id());
+        let builtin_id = layer0_model_id(MultiKit::fr_en().id());
         let spanish_id = layer0_model_id(es.id());
 
         let contacto = live_facts(&conn, KIND_CONTACT_NAME, "contacto@corp.example").unwrap();
@@ -940,7 +940,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(
             (
                 counts.addresses_examined,
@@ -956,7 +956,7 @@ mod tests {
         assert_eq!(live[0].evidence.len(), 3);
         assert_eq!(
             live[0].model_id.as_deref(),
-            Some(layer0_model_id(FrEnKit.id()).as_str())
+            Some(layer0_model_id(MultiKit::fr_en().id()).as_str())
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -974,7 +974,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
         assert!(
             live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example")
@@ -1004,7 +1004,7 @@ mod tests {
             ..row(3, 103)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1027,7 +1027,7 @@ mod tests {
             }
             .add(&conn);
         }
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
 
         RowIn {
@@ -1044,7 +1044,7 @@ mod tests {
             ..row(4, 104)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 2_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 2_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1077,7 +1077,7 @@ mod tests {
             ..row(2, 202)
         }
         .add(&conn);
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.contact_facts, 1);
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
@@ -1121,7 +1121,7 @@ mod tests {
             ..row(3, 203)
         }
         .add(&conn);
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(
             (counts.contact_facts, counts.own_identity_facts),
             (0, 0),
@@ -1148,7 +1148,7 @@ mod tests {
             ..row(2, 102)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1169,7 +1169,7 @@ mod tests {
             ..row(1, 101)
         }
         .add(&conn);
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1194,7 +1194,7 @@ mod tests {
             ..row(3, 103)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1211,7 +1211,7 @@ mod tests {
             }
             .add(&conn);
         }
-        run(&conn, &FrEnKit, 2_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 2_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1254,7 +1254,7 @@ mod tests {
             ..row(9, 109)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
@@ -1301,7 +1301,7 @@ mod tests {
             }
             .add(&conn);
         }
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let me = live_facts(&conn, KIND_OWN_IDENTITY, "me@corp.example").unwrap();
         assert_eq!(
             values(&me),
@@ -1339,7 +1339,7 @@ mod tests {
             ..row(2, 202)
         }
         .add(&conn);
-        run(&conn, &FrEnKit, 1_000).unwrap();
+        run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let me = live_facts(&conn, KIND_OWN_IDENTITY, "me@corp.example").unwrap();
         assert_eq!(
             values(&me),
@@ -1361,7 +1361,7 @@ mod tests {
             ..row(1, 201)
         }
         .add(&conn);
-        let counts = run(&conn, &FrEnKit, 1_000).unwrap();
+        let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.own_identity_facts, 0);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1379,9 +1379,9 @@ mod tests {
             }
             .add(&conn);
         }
-        let first = run(&conn, &FrEnKit, 1_000).unwrap();
+        let first = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         let first_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
-        let second = run(&conn, &FrEnKit, 2_000).unwrap();
+        let second = run(&conn, &MultiKit::fr_en(), 2_000).unwrap();
         let second_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
         assert_eq!(first, second);
         assert_eq!(values(&first_live), values(&second_live));
