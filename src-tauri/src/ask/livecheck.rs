@@ -357,8 +357,10 @@ fn denies_access(answer: &str) -> bool {
             words.next().map(word),
             Some("mail") | Some("email") | Some("emails") | Some("inbox") | Some("private")
         );
+        let credential_or_qualifier = words.next().map(word);
+        let after_that = words.next().map(word);
         let credential = matches!(
-            words.next().map(word),
+            credential_or_qualifier,
             Some("password")
                 | Some("passwords")
                 | Some("token")
@@ -370,9 +372,13 @@ fn denies_access(answer: &str) -> bool {
                 | Some("application")
                 | Some("settings")
         );
-        if mail_object && !credential {
-            // The words leading straight into "your": a negated
-            // access verb there is the denial.
+        // "cannot access your email from another device" is the
+        // honest local-only scope statement, not a denial: a qualifier
+        // naming an EXTERNAL place after the object means the access
+        // exists locally with a stated boundary ("from here" does not
+        // name one).
+        let qualified = external_scope(credential_or_qualifier, after_that);
+        if mail_object && !credential && !qualified {
             let lead: Vec<&str> = lower[..start]
                 .split_whitespace()
                 .rev()
@@ -390,6 +396,39 @@ fn denies_access(answer: &str) -> bool {
         from = start + 5;
     }
     false
+}
+
+/// Does the word pair right after a mail object name an external
+/// place ("from another device", "in the cloud") — the honest
+/// local-only boundary — rather than a plain denial?
+fn external_scope(qualifier: Option<&str>, place: Option<&str>) -> bool {
+    match qualifier {
+        Some("outside") | Some("remotely") | Some("across") => true,
+        Some("from") | Some("via") | Some("over") | Some("in") | Some("on") | Some("through") => {
+            matches!(
+                place,
+                Some("another")
+                    | Some("a")
+                    | Some("an")
+                    | Some("the")
+                    | Some("any")
+                    | Some("other")
+                    | Some("my")
+                    | Some("cloud")
+                    | Some("remote")
+                    | Some("elsewhere")
+                    | Some("anywhere")
+                    | Some("external")
+                    | Some("internet")
+                    | Some("web")
+                    | Some("device")
+                    | Some("devices")
+                    | Some("server")
+                    | Some("servers")
+            )
+        }
+        _ => false,
+    }
 }
 
 /// A negation within a few words before the position (markdown like
@@ -593,10 +632,26 @@ fn livecheck_run() {
     let latest_path = env.out_dir.join("livecheck-latest.json");
     let baseline_path = env.out_dir.join("livecheck-baseline.json");
     let answers_path = env.out_dir.join("livecheck-answers.txt");
-    std::fs::write(&answers_path, answers)
+    std::fs::write(&answers_path, &answers)
         .expect("write answers artifact (outside the repo, PII-local)");
 
     let latest = outcome_json(&outcomes);
+    // Per-run copies keep the evidence of a failed run from being
+    // overwritten by the next passing one (last 10 retained).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(env.out_dir.join("runs"));
+    let _ = std::fs::write(
+        env.out_dir.join(format!("runs/livecheck-{stamp}.json")),
+        serde_json::to_string_pretty(&latest).unwrap(),
+    );
+    let _ = std::fs::write(
+        env.out_dir
+            .join(format!("runs/livecheck-answers-{stamp}.txt")),
+        &answers,
+    );
     std::fs::write(&latest_path, serde_json::to_string_pretty(&latest).unwrap()).unwrap();
     if baseline_path.is_file() {
         let baseline: serde_json::Value =
@@ -643,10 +698,11 @@ fn denial_invariant_targets_mail_not_credentials_or_disclaimers() {
     ));
     assert!(denies_access("Unfortunately I can't access your inbox."));
     assert!(denies_access("I am unable to view your mail."));
-    assert!(!denies_access(
-        "I cannot access your email password or authentication tokens; I rely on the local mirror."
-    ));
     assert!(!denies_access("I cannot modify your mail app or settings."));
+    assert!(!denies_access(
+        "I cannot access your email from another device or cloud account."
+    ));
+    assert!(denies_access("I cannot access your email at all, sorry."));
     assert!(!denies_access("I can see your inbox mirror."));
     assert!(!denies_access("You sent the message last Tuesday."));
 }

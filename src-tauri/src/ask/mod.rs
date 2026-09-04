@@ -21,7 +21,6 @@ use tauri::Manager;
 
 use crate::ask::context::{
     answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
-    CardOrder,
 };
 use crate::ask::router::{
     fallback_decision, parse_router_output, router_prompt, Action, RouterDecision,
@@ -172,8 +171,28 @@ enum Retrieval {
         own_addresses: Vec<String>,
         directory: identity::Directory,
         ambiguity: Option<String>,
+        order: context::CardOrder,
     },
     Counts(executor::CountsSummary),
+}
+
+/// Which card shape the retrieval produced: conversations are
+/// chronological, listings sender-diverse, recency-ordered searches
+/// newest-first, everything else relevance-ordered.
+fn card_order(
+    decision: &RouterDecision,
+    scopes: &executor::ContactScopes,
+    thread_shaped: bool,
+) -> context::CardOrder {
+    if thread_shaped {
+        context::CardOrder::Conversation
+    } else if executor::is_listing_decision(decision, scopes) {
+        context::CardOrder::Listing
+    } else if decision.order == Some(crate::ask::router::Order::Recent) {
+        context::CardOrder::Newest
+    } else {
+        context::CardOrder::Relevance
+    }
 }
 
 /// Resolve the router's named sender/to against the directory into
@@ -255,10 +274,10 @@ fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) ->
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
-/// Contact-scoped search with a one-step degradation ladder: when a
-/// named contact plus keyword terms finds nothing, the router's
-/// incidental terms ("content", "email"…) were probably structural —
-/// retry on the contact scope alone before reporting no match.
+/// Contact-scoped search with a degradation ladder for router noise:
+/// (1) incidental terms drop; (2) a FABRICATED address — the router
+/// doubling a bare name into a domain ("urasie@urasie.com", local
+/// part equals the domain label) — relaxes to that name.
 fn search_with_term_fallback(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
@@ -266,17 +285,50 @@ fn search_with_term_fallback(
     now_unix: i64,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let hits = executor::search_decision(conn, decision, scopes, now_unix, HIT_LIMIT)?;
-    if hits.is_empty()
-        && !decision.terms.is_empty()
-        && !(scopes.senders.is_empty() && scopes.recipients.is_empty())
-    {
-        let relaxed = RouterDecision {
-            terms: Vec::new(),
-            ..decision.clone()
-        };
-        return executor::search_decision(conn, &relaxed, scopes, now_unix, HIT_LIMIT);
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let contact_scoped = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
+    if !contact_scoped || decision.terms.is_empty() {
+        return Ok(hits);
+    }
+    let relaxed = RouterDecision {
+        terms: Vec::new(),
+        ..decision.clone()
+    };
+    let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, HIT_LIMIT)?;
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let loosened = defabricated_scopes(scopes);
+    if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
+        return executor::search_decision(conn, &relaxed, &loosened, now_unix, HIT_LIMIT);
     }
     Ok(hits)
+}
+
+/// "name@name.tld" is the router inventing an address from a bare
+/// name; the name itself is what the question used.
+fn defabricated_scopes(scopes: &executor::ContactScopes) -> executor::ContactScopes {
+    fn defabricate(values: &[String]) -> Vec<String> {
+        values
+            .iter()
+            .map(|value| match value.split_once('@') {
+                Some((local, domain))
+                    if !local.is_empty()
+                        && local
+                            .eq_ignore_ascii_case(domain.split('.').next().unwrap_or_default()) =>
+                {
+                    local.to_string()
+                }
+                _ => value.clone(),
+            })
+            .collect()
+    }
+    executor::ContactScopes {
+        senders: defabricate(&scopes.senders),
+        recipients: defabricate(&scopes.recipients),
+    }
 }
 
 /// Conversation retrieval with a router-rescue ladder: a lost contact
@@ -291,7 +343,7 @@ fn conversation_retrieval(
     directory: &identity::Directory,
     scopes: &executor::ContactScopes,
     now_unix: i64,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
     let mut conv_scopes = executor::ContactScopes {
         senders: scopes.senders.clone(),
         recipients: scopes.recipients.clone(),
@@ -308,10 +360,13 @@ fn conversation_retrieval(
     if !conv_scopes.senders.is_empty() || !conv_scopes.recipients.is_empty() {
         let hits = executor::conversation_hits(conn, &conv_scopes)?;
         if !hits.is_empty() {
-            return Ok(hits);
+            return Ok((hits, true));
         }
     }
-    search_with_term_fallback(conn, decision, scopes, now_unix)
+    Ok((
+        search_with_term_fallback(conn, decision, scopes, now_unix)?,
+        false,
+    ))
 }
 
 fn execute(
@@ -334,16 +389,20 @@ fn execute(
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let ambiguity = ambiguity_note(&directory, decision);
-            let hits = if decision.conversation {
+            let (hits, thread_shaped) = if decision.conversation {
                 conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?
             } else {
-                search_with_term_fallback(conn, decision, &scopes, now_unix)?
+                (
+                    search_with_term_fallback(conn, decision, &scopes, now_unix)?,
+                    false,
+                )
             };
             Ok(Retrieval::Hits {
                 hits,
                 own_addresses: own,
                 directory,
                 ambiguity,
+                order: card_order(decision, &scopes, thread_shaped),
             })
         }
         // ask_once answers "none" questions without retrieving.
@@ -352,6 +411,7 @@ fn execute(
             own_addresses: Vec::new(),
             directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
             ambiguity: None,
+            order: context::CardOrder::Relevance,
         }),
     }
 }
@@ -400,17 +460,11 @@ fn ask_once(
             own_addresses,
             directory,
             ambiguity,
+            order,
         } => {
             emit(AskEvent::Status {
                 phase: AskPhase::Generating,
             });
-            let order = if decision.conversation {
-                CardOrder::Conversation
-            } else if decision.order == Some(crate::ask::router::Order::Recent) {
-                CardOrder::Newest
-            } else {
-                CardOrder::Relevance
-            };
             let identity = CardIdentity::new(&directory, &own_addresses);
             let card = context_card(&hits, hits.len(), order, &identity);
             let person = person_named(&decision);
@@ -422,14 +476,17 @@ fn ask_once(
 }
 
 /// The person a question is about, if it names one — the router's
-/// sender takes precedence over to.
+/// sender takes precedence over to. Reference words ("me", "us",
+/// "you") name no one: the router sometimes files them as a sender.
 fn person_named(decision: &RouterDecision) -> Option<&str> {
-    decision
-        .sender
-        .as_deref()
-        .or(decision.to.as_deref())
+    let reference_words = [
+        "me", "myself", "my", "mine", "us", "our", "ours", "you", "your", "yourself", "i", "we",
+    ];
+    [decision.sender.as_deref(), decision.to.as_deref()]
+        .into_iter()
+        .flatten()
         .map(str::trim)
-        .filter(|name| !name.is_empty())
+        .find(|name| !name.is_empty() && !reference_words.contains(&name.to_lowercase().as_str()))
 }
 
 fn stream_answer(
@@ -580,6 +637,7 @@ mod tests {
                     own_addresses: vec!["me@x.test".to_string()],
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
@@ -639,6 +697,7 @@ mod tests {
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
@@ -654,6 +713,25 @@ mod tests {
                 phase: AskPhase::SearchingMail
             }]
         );
+    }
+
+    #[test]
+    fn person_named_skips_reference_words() {
+        // The router filed the literal word "me" as sender: the person
+        // the question is about is Roch, and the refusal sentence must
+        // never read "I don't have any messages with me."
+        let decision = RouterDecision {
+            sender: Some("me".to_string()),
+            to: Some("Roch".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(person_named(&decision), Some("Roch"));
+
+        let decision = RouterDecision {
+            sender: Some("ME".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(person_named(&decision), None);
     }
 
     #[test]
@@ -775,6 +853,30 @@ mod tests {
     }
 
     #[test]
+    fn fabricated_addresses_relax_to_the_bare_name() {
+        let (conn, dir, fix) = synced_store("ask-defab");
+        // The router doubled the name into a domain; the term ladder
+        // alone cannot rescue it, the defabrication rung can.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["content".to_string()],
+            to: Some("example@example.com".to_string()),
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(
+            !hits.is_empty(),
+            "the defabricated local part matches the fixture addresses"
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn redundant_own_scopes_drop_only_beside_a_recipient() {
         let own = vec!["me@x.test".to_string()];
         let directory = crate::ask::identity::Directory::from_rows(
@@ -822,6 +924,7 @@ mod tests {
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":[],"sender":"Zorblax"}"#.to_string()),
@@ -854,6 +957,7 @@ mod tests {
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"none"}"#.to_string()),
@@ -895,6 +999,7 @@ mod tests {
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
@@ -939,6 +1044,7 @@ mod tests {
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Err("completion request failed".to_string()),

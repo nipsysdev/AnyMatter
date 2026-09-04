@@ -22,6 +22,8 @@ pub(crate) enum CardOrder {
     Relevance,
     Newest,
     Conversation,
+    /// Filter-only listing: one message per sender, people first.
+    Listing,
 }
 
 impl CardOrder {
@@ -30,6 +32,7 @@ impl CardOrder {
             Self::Relevance => "most relevant first",
             Self::Newest => "newest first",
             Self::Conversation => "one conversation, oldest first",
+            Self::Listing => "one message per sender, people first",
         }
     }
 }
@@ -338,6 +341,8 @@ pub(crate) fn answer_messages(
          The line listing the user's own identities only tells you who \"You\" is — those names and addresses ARE the user. Never treat them as other people, never present them as senders, and never deny mail \"from\" them.\n\
          Rules:\n\
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
+         - The records are ordered as the header says. When the question asks for the last, latest, or most recent message, answer about the FIRST record and say it is the latest — do not summarize older ones alongside it.\n\
+         - When the answer lists senders or messages, cover every distinct one in the records: completeness beats brevity, and a listing may run past four sentences.\n\
          - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\" That sentence REPLACES the whole answer — never append it to, or continue after, an answer that has content.\n\
          - A message body that addresses the user by name (\"Dear Xavier…\") is naming the USER: narrate it as \"you\", never in the third person.\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
@@ -852,6 +857,27 @@ mod tests {
         assert!(messages
             .system
             .contains("narrate it as \"you\", never in the third person"));
+    }
+
+    #[test]
+    fn answer_rules_know_record_order_and_listing_completeness() {
+        let messages = answer_messages(
+            "what's the last email from Roch?",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            None,
+        );
+        assert!(messages.system.contains("ordered as the header says"));
+        assert!(messages
+            .system
+            .contains("answer about the FIRST record and say it is the latest"));
+        assert!(messages
+            .system
+            .contains("cover every distinct one in the records"));
+        assert!(messages
+            .system
+            .contains("a listing may run past four sentences"));
     }
 
     #[test]

@@ -12,6 +12,30 @@ use rusqlite::Connection;
 use crate::store::facts::layer1::normalize_for_span;
 use crate::store::facts::{contact_display_names, own_identities};
 
+/// Senders whose local part self-declares that no human reads the
+/// mailbox. The declaration is the sender's own, so it is a reliable
+/// person-vs-machine signal without any classification guesswork.
+pub(crate) fn automated_sender(address: &str) -> bool {
+    let Some((local, _)) = address.split_once('@') else {
+        return false;
+    };
+    let local = local.to_lowercase();
+    [
+        "noreply",
+        "no-reply",
+        "no_reply",
+        "donotreply",
+        "notifications",
+        "newsletter",
+        "jobalerts",
+        "service",
+        "bounce",
+        "postmaster",
+    ]
+    .iter()
+    .any(|prefix| local.starts_with(prefix))
+}
+
 pub(crate) struct Directory {
     /// One display name per correspondent address.
     contacts: Vec<(String, String)>,
@@ -50,6 +74,11 @@ impl Resolution {
 const SCOPE_FILLER: &[&str] = &[
     "the", "a", "an", "this", "that", "my", "email", "mail", "address", "account", "contact",
     "person", "name",
+    // Reference words name no correspondent — the router sometimes
+    // files them as a sender ("email from me to Roch").
+    "me", "myself", "mine", "us", "our", "ours", "you", "your", "yours", "yourself", "i", "we",
+    // Connectives surface at the edges of router phrases.
+    "and", "or", "to", "from",
 ];
 
 fn strip_scope_filler(value: &str) -> String {
@@ -338,6 +367,18 @@ mod tests {
         assert_eq!(
             dir.scope_for(Some("info@urasie.example")),
             vec!["info@urasie.example".to_string()]
+        );
+    }
+
+    #[test]
+    fn reference_words_name_no_correspondent() {
+        let dir = directory();
+        assert!(dir.scope_for(Some("me")).is_empty());
+        assert!(dir.scope_for(Some("myself")).is_empty());
+        // Edge reference words strip, the name stays.
+        assert_eq!(
+            dir.scope_for(Some("me and Sarah")),
+            vec!["a@example.test".to_string()]
         );
     }
 

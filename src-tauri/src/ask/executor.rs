@@ -29,6 +29,12 @@ const FETCH: i64 = 32;
 /// conversation's tail, presented oldest-first.
 pub(crate) const CONVERSATION_CAP: i64 = 20;
 
+/// True when the decision has no terms and no contact scope: the
+/// pure-filter listing path, where the card is sender-diverse.
+pub(crate) fn is_listing_decision(decision: &RouterDecision, scopes: &ContactScopes) -> bool {
+    match_query(decision, scopes).is_empty()
+}
+
 pub(crate) fn search_decision(
     conn: &Connection,
     decision: &RouterDecision,
@@ -43,7 +49,14 @@ pub(crate) fn search_decision(
     } else {
         fts_rows(conn, &query, cutoff, decision)?
     };
-    Ok(dedup_take(rows, limit))
+    if query.is_empty() {
+        // Listing questions want breadth: one record per sender (the
+        // sender's newest) so a day of automated mail cannot bury the
+        // only human message out of the card.
+        Ok(diverse_take(rows, limit))
+    } else {
+        Ok(dedup_take(rows, limit))
+    }
 }
 
 /// The newest conversation involving the scoped contact, capped and
@@ -363,6 +376,33 @@ fn dedup_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
     let mut seen = std::collections::HashSet::new();
     rows.into_iter()
         .filter(|hit| seen.insert(hit.message_id.clone()))
+        .take(limit as usize)
+        .collect()
+}
+
+/// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every
+/// person sender in the window claims a slot before automated senders
+/// fill the rest, so a day of machine mail cannot bury the humans out
+/// of a listing card.
+fn diverse_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
+    let mut seen = std::collections::HashSet::new();
+    let mut per_sender: Vec<SearchHit> = Vec::new();
+    for hit in rows {
+        if !seen.insert(hit.message_id.clone()) {
+            continue;
+        }
+        let sender = hit.sender.clone().unwrap_or_default();
+        if seen.insert(format!("s:{sender}")) {
+            per_sender.push(hit);
+        }
+    }
+    let (people, automated): (Vec<SearchHit>, Vec<SearchHit>) =
+        per_sender.into_iter().partition(|hit| {
+            !crate::ask::identity::automated_sender(hit.sender.as_deref().unwrap_or_default())
+        });
+    people
+        .into_iter()
+        .chain(automated)
         .take(limit as usize)
         .collect()
 }
@@ -701,6 +741,51 @@ mod tests {
         };
         let c = counts_scoped(&h.conn, &to, NOW).unwrap();
         assert_eq!((c.total, c.unread), (2, 2));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn filter_only_listing_covers_every_sender_once() {
+        let h = synced();
+        // A burst from one sender must not bury the others: each
+        // sender's newest appears, older same-sender copies drop.
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO addresses (address, comment) VALUES ('spam@x.test', '')",
+                [],
+            )
+            .unwrap();
+        let spam: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address='spam@x.test'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for (mid, sent, received) in [
+            (3001, 1740002000, 1740002100),
+            (3002, 1740001900, 1740002000),
+        ] {
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, sender, subject, summary,
+                        date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                     VALUES (?1, ?1, ?2, 1, NULL, ?3, ?4, 1, 0, 0, 0, 0, 512)",
+                    rusqlite::params![mid, spam, sent, received],
+                )
+                .unwrap();
+        }
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, false), NOW, 3).unwrap();
+        // Newest-first across senders, one record each: spam's newest
+        // (3001), then b@'s 1003, then a@'s 1002.
+        assert_eq!(ids(&hits), vec!["3001", "1003", "1002"]);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

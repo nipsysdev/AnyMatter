@@ -81,7 +81,7 @@ Reply with a single JSON object of exactly this shape:
 {{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
 Field semantics:
-- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email.
+- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as \"search\" with \"unread_only\": true, never as \"none\".
 - terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
 - sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Roch\", \"info@urasie.com\"), never a phrase like \"the urasie address\".
 - to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null. Same bare-name-or-address rule.
