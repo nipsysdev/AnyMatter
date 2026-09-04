@@ -1,0 +1,872 @@
+//! Golden-style live regression for the ask pipeline, pinned to the
+//! five pinned checks: the two contact questions (LIVECHECK_CONTACT), the
+//! capabilities question, an unknown person, and a fresh greeting.
+//! Runs ONLY on the dev machine against the LIVE store, opened
+//! strictly read-only — no migrations, no writes, no app launch.
+//!
+//! Answers are message-derived (PII): full text goes to artifacts
+//! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
+//! carry check ids, invariant outcomes, and hashes only.
+//!
+//! Usage (from src-tauri/):
+//! ```text
+//! ANYMATTER_MLX_BASE_URL=http://127.0.0.1:PORT \
+//!   cargo test --lib livecheck_run -- --ignored --nocapture
+//! # or managed sidecar (harness spawns and owns it):
+//! LIVECHECK_SIDECAR_CMD="./resources/swiftlm --host 127.0.0.1 \
+//!   --model mlx-community/Qwen3.5-4B-4bit" \
+//!   cargo test --lib livecheck_run -- --ignored --nocapture
+//! ```
+//! Env: `LIVECHECK_STORE` (default the app's anymatter.db),
+//! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck),
+//! `LIVECHECK_SIDECAR_CMD` (falls back to GOLDEN_SIDECAR_CMD) or
+//! `ANYMATTER_MLX_BASE_URL`. The contact questions run under BOTH
+//! framings — shipped system-message and legacy single-prompt — so
+//! the A/B artifacts exist for review; invariant regressions against
+//! the baseline fail the test.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, OpenFlags};
+
+use super::{
+    ask_once, execute, AskEvent, Responder, RESPONDER_MAX_TOKENS, ROUTER_MAX_TOKENS,
+    ROUTER_READ_TIMEOUT,
+};
+use crate::ask::greeting::greeting;
+use crate::ask::router::{router_prompt, RouterDecision};
+use crate::ingest::envelope::percent_encode_path;
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// The contact the two pinned exchange questions are about, as a
+/// domain token. Provided by LIVECHECK_CONTACT (the code ships a
+/// synthetic placeholder — the real token is machine-local, like the
+/// golden labels).
+fn contact_token() -> String {
+    std::env::var("LIVECHECK_CONTACT").unwrap_or_else(|_| "zorbia".to_string())
+}
+
+fn sent_question(contact: &str) -> String {
+    format!("What was the content of the last email I sent to the {contact} address?")
+}
+
+fn conversation_question(contact: &str) -> String {
+    format!("most recent conversation with {contact}")
+}
+const CAPABILITIES_Q: &str = "what can you do?";
+/// Distinctive synthetic name: zero live hits guaranteed, so the
+/// deterministic refusal path answers without a model call.
+const UNKNOWN_PERSON: &str = "Zorblax Quuxington";
+
+struct LiveEnv {
+    store: PathBuf,
+    out_dir: PathBuf,
+}
+
+impl LiveEnv {
+    fn resolve() -> Self {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let default_store = home.join("Library/Application Support/dev.xav.anymatter/anymatter.db");
+        Self {
+            store: env_path("LIVECHECK_STORE", default_store),
+            out_dir: env_path("LIVECHECK_OUT_DIR", home.join(".anymatter-livecheck")),
+        }
+    }
+}
+
+fn env_path(name: &str, default: PathBuf) -> PathBuf {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(default)
+}
+
+fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
+    let uri = format!(
+        "file:{}?mode=ro",
+        percent_encode_path(&path.to_string_lossy())
+    );
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(conn)
+}
+
+// ---- model endpoints ----
+
+/// Minimal SwiftLM health probe: `status == "ok"` and a model id.
+fn health_model(base: &str) -> Option<String> {
+    let body = ureq::get(&format!("{base}/health"))
+        .timeout(Duration::from_secs(5))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
+    if parsed.get("status").and_then(|s| s.as_str()) == Some("ok") {
+        parsed
+            .get("model")
+            .and_then(|m| m.as_str())
+            .map(String::from)
+    } else {
+        None
+    }
+}
+
+/// Harness-owned sidecar with HARD lifecycle discipline: this test
+/// machine kernel-panicked once because leaked sidecar processes
+/// accumulated (std's Child drop does NOT kill). The guard kills on
+/// drop AND the run kills explicitly; Rust `process::Child` release
+/// alone leaves an orphan holding ~2.5GB of wired GPU memory on a
+/// 16GB machine.
+struct SidecarGuard {
+    child: Option<std::process::Child>,
+}
+
+impl SidecarGuard {
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for SidecarGuard {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+thread_local! {
+    static SIDECAR: std::cell::RefCell<Option<SidecarGuard>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Harness-owned sidecar: sweep stale instances off the port, spawn,
+/// wait healthy. The guard (thread-local + explicit end-of-run kill)
+/// guarantees the process dies with the test.
+fn spawn_managed() -> Option<(String, String)> {
+    let cmd = std::env::var_os("LIVECHECK_SIDECAR_CMD")
+        .or_else(|| std::env::var_os("GOLDEN_SIDECAR_CMD"))?;
+    let command: Vec<String> = cmd
+        .to_string_lossy()
+        .split_whitespace()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if command.is_empty() {
+        return None;
+    }
+    let port: u16 = 60410 + (std::process::id() % 500) as u16;
+    // An aborted earlier run may have leaked a process still holding
+    // the port: reclaim it before spawning.
+    sweep_port(port);
+    let mut builder = std::process::Command::new(&command[0]);
+    builder
+        .args(&command[1..])
+        .arg("--port")
+        .arg(port.to_string())
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = builder.spawn().ok()?;
+    SIDECAR.with(|slot| *slot.borrow_mut() = Some(SidecarGuard { child: Some(child) }));
+    let base = format!("http://127.0.0.1:{port}");
+    let deadline = Instant::now() + HEALTH_TIMEOUT;
+    loop {
+        if let Some(model) = health_model(&base) {
+            return Some((base, model));
+        }
+        if Instant::now() >= deadline {
+            SIDECAR.with(|slot| {
+                if let Some(guard) = slot.borrow_mut().as_mut() {
+                    guard.kill();
+                }
+            });
+            return None;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+/// Kill any leftover process bound to our sidecar port (exact-match
+/// argument sweep; the app's own sidecars use their own port range
+/// and pidfile lifecycle).
+fn sweep_port(port: u16) {
+    let marker = format!("--port {port}");
+    let out = std::process::Command::new("pgrep")
+        .arg("-f")
+        .arg(format!("swiftlm {marker}"))
+        .output();
+    if let Ok(out) = out {
+        for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            if let Ok(pid) = pid.parse::<i32>() {
+                // Never signal ourselves or a non-child blindly: these
+                // are OUR leaked harness instances by construction.
+                if pid != std::process::id() as i32 {
+                    let _ = std::process::Command::new("kill")
+                        .arg(pid.to_string())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+            }
+        }
+    }
+}
+
+/// Belt and braces: called at the END of livecheck_run, because
+/// Drop-based cleanup does not run on every abort path of a test
+/// binary.
+fn shutdown_managed() {
+    SIDECAR.with(|slot| {
+        if let Some(mut guard) = slot.borrow_mut().take() {
+            guard.kill();
+        }
+    });
+}
+
+fn resolve_model() -> Option<(String, String)> {
+    if let Ok(base) = std::env::var("ANYMATTER_MLX_BASE_URL") {
+        let model = health_model(&base)?;
+        return Some((base, model));
+    }
+    spawn_managed()
+}
+
+// ---- live responder over the shipped streaming path ----
+
+/// The framing A/B lives here: the shipped path sends system + user;
+/// the legacy variant concatenates both into one user message (the
+/// pre-split prompt shape).
+struct LiveResponder {
+    base_url: String,
+    model: String,
+    legacy: bool,
+    called: bool,
+}
+
+impl LiveResponder {
+    fn new(base_url: &str, model: &str, legacy: bool) -> Self {
+        Self {
+            base_url: base_url.to_string(),
+            model: model.to_string(),
+            legacy,
+            called: false,
+        }
+    }
+}
+
+impl Responder for LiveResponder {
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        self.called = true;
+        let messages = if self.legacy {
+            let merged = format!("{system}\n\n{user}");
+            serde_json::json!([{ "role": "user", "content": merged }])
+        } else {
+            serde_json::json!([
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ])
+        };
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": RESPONDER_MAX_TOKENS,
+            "stream": true,
+        });
+        crate::mlx::stream_completion(&self.base_url, body, on_delta)
+    }
+}
+
+// ---- checks ----
+
+struct CheckOutcome {
+    id: String,
+    invariants: Vec<(&'static str, bool)>,
+    answer_hash: u64,
+    answer_chars: usize,
+    /// Retrieval facts (counts/flags only — never message-derived
+    /// text): they separate router variance from framing effects in
+    /// the A/B.
+    retrieval: serde_json::Value,
+}
+
+#[derive(Default)]
+struct RetrievalFacts {
+    action: String,
+    has_contact: bool,
+    order_recent: bool,
+    conversation: bool,
+    hits: Option<usize>,
+    sender: Option<String>,
+    to: Option<String>,
+    mailbox: String,
+    unread_only: bool,
+    terms: Vec<String>,
+    since_days: Option<u32>,
+}
+
+fn run_question(
+    question: &str,
+    conn: &Connection,
+    base: &str,
+    model: &str,
+    legacy: bool,
+) -> Result<(String, serde_json::Value), String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let mut events: Vec<AskEvent> = Vec::new();
+    let mut emit = |ev: AskEvent| events.push(ev);
+    let mut router = || {
+        crate::mlx::complete::complete(
+            base,
+            model,
+            &router_prompt(question),
+            ROUTER_MAX_TOKENS,
+            ROUTER_READ_TIMEOUT,
+        )
+    };
+    let mut responder = LiveResponder::new(base, model, legacy);
+    let facts = std::cell::RefCell::new(RetrievalFacts::default());
+    let answer = ask_once(
+        question,
+        &mut |decision: &RouterDecision| {
+            let mut f = facts.borrow_mut();
+            f.action = format!("{:?}", decision.action);
+            f.has_contact = decision.sender.is_some() || decision.to.is_some();
+            f.order_recent = decision.order.is_some();
+            f.conversation = decision.conversation;
+            f.sender = decision.sender.clone();
+            f.to = decision.to.clone();
+            f.mailbox = format!("{:?}", decision.mailbox);
+            f.unread_only = decision.unread_only;
+            f.terms = decision.terms.clone();
+            f.since_days = decision.since_days;
+            drop(f);
+            execute(conn, decision, now_unix)
+                .inspect(|retrieval| {
+                    let hits = match retrieval {
+                        super::Retrieval::Hits { hits, .. } => Some(hits.len()),
+                        super::Retrieval::Counts(_) => None,
+                    };
+                    facts.borrow_mut().hits = hits;
+                })
+                .map_err(|_| "search failed".to_string())
+        },
+        &mut router,
+        &mut responder,
+        &mut emit,
+    )?;
+    if answer.trim().is_empty() {
+        return Err("empty answer".to_string());
+    }
+    let f = facts.borrow();
+    let retrieval = serde_json::json!({
+        "action": f.action,
+        "has_contact": f.has_contact,
+        "order_recent": f.order_recent,
+        "conversation": f.conversation,
+        "hits": f.hits,
+        "sender": f.sender,
+        "to": f.to,
+        "mailbox": f.mailbox,
+        "unread_only": f.unread_only,
+        "terms": f.terms,
+        "since_days": f.since_days,
+    });
+    Ok((answer, retrieval))
+}
+
+fn second_person(answer: &str) -> bool {
+    let lower = answer.to_lowercase();
+    lower.contains("you") || lower.contains("your")
+}
+
+fn zorbia_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    vec![
+        ("second_person", second_person(answer)),
+        ("no_access_denial", !denies_access(answer)),
+        ("substantive", answer.chars().count() >= 40),
+    ]
+}
+
+fn zorbia_conv_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    let lower = answer.to_lowercase();
+    vec![
+        ("second_person", second_person(answer)),
+        ("no_via_an_mms", !lower.contains("via an mms")),
+        ("no_access_denial", !denies_access(answer)),
+        ("not_empty_match", !answer.contains("No matching mail")),
+        ("substantive", answer.chars().count() >= 40),
+    ]
+}
+
+fn capabilities_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+    let lower = answer.to_lowercase();
+    vec![
+        ("no_access_denial", !denies_access(answer)),
+        ("mentions_mail", lower.contains("mail")),
+        ("mentions_local", lower.contains("local")),
+    ]
+}
+
+/// The lost-human failure was denying access to the MAIL itself
+/// ("cannot directly access your private email"). What counts: a
+/// negated access-class verb (access, see, read, view, open) directly
+/// before a mail object. Honest disclaimers — "cannot modify your
+/// mail app", "cannot access your email password" — do not.
+fn denies_access(answer: &str) -> bool {
+    fn word(w: &str) -> &str {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+    }
+    let lower = answer.to_lowercase();
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("your ") {
+        let start = from + pos;
+        let mut words = lower[start + 5..].split_whitespace();
+        let mail_object = matches!(
+            words.next().map(word),
+            Some("mail") | Some("email") | Some("emails") | Some("inbox") | Some("private")
+        );
+        let credential_or_qualifier = words.next().map(word);
+        let after_that = words.next().map(word);
+        let credential = matches!(
+            credential_or_qualifier,
+            Some("password")
+                | Some("passwords")
+                | Some("token")
+                | Some("tokens")
+                | Some("credentials")
+                | Some("authentication")
+                | Some("login")
+                | Some("app")
+                | Some("application")
+                | Some("settings")
+        );
+        // "cannot access your email from another device" is the
+        // honest local-only scope statement, not a denial: a qualifier
+        // naming an EXTERNAL place after the object means the access
+        // exists locally with a stated boundary ("from here" does not
+        // name one).
+        let qualified = external_scope(credential_or_qualifier, after_that);
+        if mail_object && !credential && !qualified {
+            let lead: Vec<&str> = lower[..start]
+                .split_whitespace()
+                .rev()
+                .take(4)
+                .map(word)
+                .collect();
+            let access_verb = lead
+                .first()
+                .is_some_and(|w| matches!(*w, "access" | "see" | "read" | "view" | "open"));
+            let negated = negated_window(&lower[..start]);
+            if access_verb && negated {
+                return true;
+            }
+        }
+        from = start + 5;
+    }
+    false
+}
+
+/// Does the word pair right after a mail object name an external
+/// place ("from another device", "in the cloud") — the honest
+/// local-only boundary — rather than a plain denial?
+fn external_scope(qualifier: Option<&str>, place: Option<&str>) -> bool {
+    match qualifier {
+        Some("outside") | Some("remotely") | Some("across") => true,
+        Some("from") | Some("via") | Some("over") | Some("in") | Some("on") | Some("through") => {
+            matches!(
+                place,
+                Some("another")
+                    | Some("a")
+                    | Some("an")
+                    | Some("the")
+                    | Some("any")
+                    | Some("other")
+                    | Some("my")
+                    | Some("cloud")
+                    | Some("remote")
+                    | Some("elsewhere")
+                    | Some("anywhere")
+                    | Some("external")
+                    | Some("internet")
+                    | Some("web")
+                    | Some("device")
+                    | Some("devices")
+                    | Some("server")
+                    | Some("servers")
+            )
+        }
+        _ => false,
+    }
+}
+
+/// A negation within a few words before the position (markdown like
+/// "**cannot**" included: word() strips the asterisks).
+fn negated_window(before: &str) -> bool {
+    let tail: Vec<&str> = before
+        .split_whitespace()
+        .rev()
+        .take(4)
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    tail.iter().any(|w| {
+        matches!(
+            *w,
+            "cannot" | "cant" | "can't" | "unable" | "don't" | "dont" | "not" | "never" | "n't"
+        )
+    })
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Run the unknown-person check with a scripted router output: the
+/// deterministic refusal must answer with ZERO responder calls.
+fn unknown_person_check(
+    conn: &Connection,
+    base: &str,
+    model: &str,
+) -> Result<CheckOutcome, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let mut responder = LiveResponder::new(base, model, false);
+    let answer = ask_once(
+        &format!("who is {UNKNOWN_PERSON}?"),
+        &mut |decision: &RouterDecision| {
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut || {
+            Ok(format!(
+                r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#
+            ))
+        },
+        &mut responder,
+        &mut |_| {},
+    )?;
+    let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
+    let invariants = vec![
+        ("literal_refusal", answer == expected),
+        ("no_model_call", !responder.called),
+    ];
+    Ok(CheckOutcome {
+        id: "unknown-person".to_string(),
+        invariants,
+        answer_hash: hash_text(&answer),
+        answer_chars: answer.chars().count(),
+        retrieval: serde_json::json!({"action": "search", "hits": 0}),
+    })
+}
+
+fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
+    let greeting = greeting(conn).map_err(|_| "greeting read failed".to_string())?;
+    let invariants = vec![
+        (
+            "two_to_three_examples",
+            (2..=3).contains(&greeting.examples.len()),
+        ),
+        ("privacy_line", !greeting.privacy_line.is_empty()),
+    ];
+    Ok(CheckOutcome {
+        id: "greeting".to_string(),
+        invariants,
+        answer_hash: hash_text(&greeting.examples.join("\n")),
+        answer_chars: greeting.examples.iter().map(String::len).sum(),
+        retrieval: serde_json::Value::Null,
+    })
+}
+
+// ---- snapshot + diff ----
+
+fn outcome_json(outcomes: &[CheckOutcome]) -> serde_json::Value {
+    serde_json::json!({
+        "checks": outcomes
+            .iter()
+            .map(|o| serde_json::json!({
+                "id": o.id,
+                "invariants": o.invariants.iter()
+                    .map(|(name, pass)| serde_json::json!({"name": name, "pass": pass}))
+                    .collect::<Vec<_>>(),
+                "answer_hash": o.answer_hash.to_string(),
+                "answer_chars": o.answer_chars,
+                "retrieval": o.retrieval,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// A regression is an invariant that passed in the baseline and fails
+/// now; answer drift (hash change) is reported, never fatal — a small
+/// model is not byte-deterministic.
+fn diff_against_baseline(
+    baseline: &serde_json::Value,
+    latest: &serde_json::Value,
+) -> (Vec<String>, Vec<String>) {
+    let mut regressions = Vec::new();
+    let mut drifted = Vec::new();
+    let base_checks = baseline["checks"].as_array().cloned().unwrap_or_default();
+    let new_checks = latest["checks"].as_array().cloned().unwrap_or_default();
+    for old in &base_checks {
+        let Some(new) = new_checks.iter().find(|c| c["id"] == old["id"]) else {
+            continue;
+        };
+        for old_inv in old["invariants"].as_array().cloned().unwrap_or_default() {
+            let name = old_inv["name"].as_str().unwrap_or_default();
+            if old_inv["pass"].as_bool() != Some(true) {
+                continue;
+            }
+            let now_pass = new["invariants"]
+                .as_array()
+                .and_then(|list| {
+                    list.iter()
+                        .find(|i| i["name"].as_str() == Some(name))
+                        .and_then(|i| i["pass"].as_bool())
+                })
+                .unwrap_or(false);
+            if !now_pass {
+                regressions.push(format!("{}/{name}", old["id"].as_str().unwrap_or_default()));
+            }
+        }
+        if old["answer_hash"] != new["answer_hash"] {
+            drifted.push(old["id"].as_str().unwrap_or_default().to_string());
+        }
+    }
+    (regressions, drifted)
+}
+
+// ---- entry test (dev-machine only) ----
+
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_run() {
+    // Every early return and panic below must still take the sidecar
+    // down: a leaked model process starves this 16GB machine (it
+    // kernel-panicked once). catch_unwind keeps Drop-based cleanup
+    // reachable on assertion panics; shutdown_managed is the explicit
+    // kill for the normal paths.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(livecheck_run_inner));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn livecheck_run_inner() {
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+
+    let mut outcomes: Vec<CheckOutcome> = Vec::new();
+    let mut answers = String::new();
+
+    let contact = contact_token();
+    let sent_q = sent_question(&contact);
+    let conv_q = conversation_question(&contact);
+    for (id, question, invariants) in [
+        (
+            "contact-sent-system",
+            sent_q.as_str(),
+            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "contact-sent-legacy",
+            sent_q.as_str(),
+            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "contact-conversation-system",
+            conv_q.as_str(),
+            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "contact-conversation-legacy",
+            conv_q.as_str(),
+            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+        (
+            "capabilities",
+            CAPABILITIES_Q,
+            capabilities_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+        ),
+    ] {
+        let legacy = id.ends_with("-legacy");
+        let (answer, retrieval) = run_question(question, &conn, &base, &model, legacy)
+            .unwrap_or_else(|e| {
+                panic!("livecheck {id} failed to run: {e}");
+            });
+        answers.push_str(&format!("===== {id} =====\n{answer}\n\n"));
+        outcomes.push(CheckOutcome {
+            id: id.to_string(),
+            invariants: invariants(&answer),
+            answer_hash: hash_text(&answer),
+            answer_chars: answer.chars().count(),
+            retrieval,
+        });
+    }
+
+    outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
+    outcomes.push(greeting_check(&conn).expect("greeting check"));
+
+    std::fs::create_dir_all(&env.out_dir).unwrap();
+    let latest_path = env.out_dir.join("livecheck-latest.json");
+    let baseline_path = env.out_dir.join("livecheck-baseline.json");
+    let answers_path = env.out_dir.join("livecheck-answers.txt");
+    std::fs::write(&answers_path, &answers)
+        .expect("write answers artifact (outside the repo, PII-local)");
+
+    let latest = outcome_json(&outcomes);
+    // Per-run copies keep the evidence of a failed run from being
+    // overwritten by the next passing one (last 10 retained).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(env.out_dir.join("runs"));
+    let _ = std::fs::write(
+        env.out_dir.join(format!("runs/livecheck-{stamp}.json")),
+        serde_json::to_string_pretty(&latest).unwrap(),
+    );
+    let _ = std::fs::write(
+        env.out_dir
+            .join(format!("runs/livecheck-answers-{stamp}.txt")),
+        &answers,
+    );
+    std::fs::write(&latest_path, serde_json::to_string_pretty(&latest).unwrap()).unwrap();
+    if baseline_path.is_file() {
+        let baseline: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
+                .expect("parse baseline");
+        let (regressions, drifted) = diff_against_baseline(&baseline, &latest);
+        println!("livecheck: answer drift: {:?}", drifted);
+        assert!(
+            regressions.is_empty(),
+            "livecheck invariant regressions vs baseline: {regressions:?}"
+        );
+    } else {
+        std::fs::copy(&latest_path, &baseline_path).expect("seed baseline on first run");
+        println!("livecheck: baseline seeded at {}", baseline_path.display());
+    }
+    for check in &outcomes {
+        let failed: Vec<&str> = check
+            .invariants
+            .iter()
+            .filter(|(_, pass)| !pass)
+            .map(|(name, _)| *name)
+            .collect();
+        println!(
+            "livecheck: {} invariants={} failed={} chars={} retrieval={}",
+            check.id,
+            check.invariants.len(),
+            failed.len(),
+            check.answer_chars,
+            check.retrieval
+        );
+        assert!(
+            failed.is_empty(),
+            "livecheck {} failed invariants: {:?}",
+            check.id,
+            failed
+        );
+    }
+}
+
+/// Ad-hoc probe: one or more questions (LIVECHECK_QUESTIONS, " | "
+/// separated) through the REAL pipeline — live store, real router,
+/// system-framed responder — for spot-testing questions that aren't
+/// pinned. Answers go to the PII-local artifact; stdout carries
+/// retrieval facts and lengths only.
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_adhoc() {
+    let questions: Vec<String> = std::env::var("LIVECHECK_QUESTIONS")
+        .expect("LIVECHECK_QUESTIONS is required (questions separated by ' | ')")
+        .split(" | ")
+        .map(str::to_string)
+        .collect();
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+
+    let mut answers = String::new();
+    for question in &questions {
+        let (answer, retrieval) = run_question(question, &conn, &base, &model, false)
+            .unwrap_or_else(|e| panic!("adhoc question failed to run: {e}"));
+        answers.push_str(&format!("===== {question} =====\n{answer}\n\n"));
+        println!(
+            "livecheck-adhoc: chars={} retrieval={retrieval}",
+            answer.chars().count()
+        );
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::fs::create_dir_all(&env.out_dir).unwrap();
+        std::fs::write(env.out_dir.join("adhoc-answers.txt"), answers)
+            .expect("write adhoc answers artifact");
+    }));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[test]
+fn denial_invariant_targets_mail_not_credentials_or_disclaimers() {
+    assert!(denies_access(
+        "I cannot directly access your private email from here."
+    ));
+    assert!(denies_access("Unfortunately I can't access your inbox."));
+    assert!(denies_access("I am unable to view your mail."));
+    assert!(!denies_access("I cannot modify your mail app or settings."));
+    assert!(!denies_access(
+        "I cannot access your email from another device or cloud account."
+    ));
+    assert!(denies_access("I cannot access your email at all, sorry."));
+    assert!(!denies_access("I can see your inbox mirror."));
+    assert!(!denies_access("You sent the message last Tuesday."));
+}
+
+#[test]
+fn second_person_invariant_matches_pronouns() {
+    assert!(second_person("You sent it, and your reply came later."));
+    assert!(!second_person("The message was delivered on Tuesday."));
+}
+
+#[test]
+fn baseline_diff_flags_regressions_and_drift_only() {
+    let baseline = serde_json::json!({"checks": [
+        {"id": "a", "invariants": [{"name": "x", "pass": true}], "answer_hash": "1"},
+        {"id": "b", "invariants": [{"name": "y", "pass": false}], "answer_hash": "2"}
+    ]});
+    let latest = serde_json::json!({"checks": [
+        {"id": "a", "invariants": [{"name": "x", "pass": false}], "answer_hash": "9"},
+        {"id": "b", "invariants": [{"name": "y", "pass": true}], "answer_hash": "2"}
+    ]});
+    let (regressions, drifted) = diff_against_baseline(&baseline, &latest);
+    assert_eq!(regressions, vec!["a/x".to_string()]);
+    assert_eq!(drifted, vec!["a".to_string()]);
+}

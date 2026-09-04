@@ -6,7 +6,7 @@
 
 use rusqlite::{params_from_iter, types::Value, Connection};
 
-use crate::ask::router::{Mailbox, RouterDecision};
+use crate::ask::router::{Mailbox, Order, RouterDecision};
 use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL};
 
 pub(crate) struct CountsSummary {
@@ -14,29 +14,74 @@ pub(crate) struct CountsSummary {
     pub(crate) unread: i64,
 }
 
+/// One side of the address equation as resolved by the directory:
+/// non-empty means the question named someone, and the values are the
+/// addresses (or raw passthrough value) to filter by.
+pub(crate) struct ContactScopes {
+    pub(crate) senders: Vec<String>,
+    pub(crate) recipients: Vec<String>,
+}
+
 /// Fetch window shared by both search paths; `limit` only truncates
 /// further after dedup.
 const FETCH: i64 = 32;
+/// Prompt-budget cap for conversation-shaped retrieval: the newest
+/// conversation's tail, presented oldest-first.
+pub(crate) const CONVERSATION_CAP: i64 = 20;
+
+/// True when the decision has no terms and no contact scope: the
+/// pure-filter listing path, where the card is sender-diverse.
+pub(crate) fn is_listing_decision(decision: &RouterDecision, scopes: &ContactScopes) -> bool {
+    match_query(decision, scopes).is_empty()
+}
 
 pub(crate) fn search_decision(
     conn: &Connection,
     decision: &RouterDecision,
+    scopes: &ContactScopes,
     now_unix: i64,
     limit: u32,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
-    let query = match_query(decision);
+    let query = match_query(decision, scopes);
     let rows = if query.is_empty() {
         recent_rows(conn, cutoff, decision)?
     } else {
         fts_rows(conn, &query, cutoff, decision)?
     };
-    Ok(dedup_take(rows, limit))
+    if query.is_empty() {
+        // Listing questions want breadth: one record per sender (the
+        // sender's newest) so a day of automated mail cannot bury the
+        // only human message out of the card.
+        Ok(diverse_take(rows, limit))
+    } else {
+        Ok(dedup_take(rows, limit))
+    }
+}
+
+/// The newest conversation involving the scoped contact, capped and
+/// chronological. Unthreaded contacts (conversation_id 0/NULL), a
+/// derivation wipe that emptied the thread, and unknown names all
+/// fall back to the contact's own messages by date — conversation-
+/// shaped either way.
+pub(crate) fn conversation_hits(
+    conn: &Connection,
+    scopes: &ContactScopes,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    let Some(conversation_id) = newest_conversation(conn, scopes)? else {
+        return contact_messages_chronological(conn, scopes, None);
+    };
+    let hits = contact_messages_chronological(conn, scopes, Some(conversation_id))?;
+    if hits.is_empty() {
+        return contact_messages_chronological(conn, scopes, None);
+    }
+    Ok(hits)
 }
 
 pub(crate) fn counts(
     conn: &Connection,
     decision: &RouterDecision,
+    scopes: &ContactScopes,
     now_unix: i64,
 ) -> Result<CountsSummary, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
@@ -45,14 +90,8 @@ pub(crate) fn counts(
          FROM messages WHERE deleted = 0",
     );
     let mut values: Vec<Value> = Vec::new();
-    if let Some(sender) = &decision.sender {
-        sql.push_str(" AND sender LIKE ? ESCAPE '\\'");
-        values.push(Value::Text(like_pattern(sender)));
-    }
-    if let Some(to) = &decision.to {
-        sql.push_str(" AND recipients LIKE ? ESCAPE '\\'");
-        values.push(Value::Text(like_pattern(to)));
-    }
+    push_or_like(&mut sql, &mut values, "", &scopes.senders, "sender");
+    push_or_like(&mut sql, &mut values, "", &scopes.recipients, "recipients");
     if let Some(kind) = mailbox_kind(decision.mailbox) {
         sql.push_str(" AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE kind = ?)");
         values.push(Value::Text(kind.to_string()));
@@ -69,23 +108,36 @@ pub(crate) fn counts(
     })
 }
 
-/// Terms match any column; sender and to are column-filtered phrases
-/// so "from X" never matches X as a recipient and vice versa. Each
-/// value is quoted with internal quotes doubled, so router output can
-/// never inject FTS syntax.
-fn match_query(decision: &RouterDecision) -> String {
+/// Terms match any column; sender and recipient scopes are
+/// column-filtered phrases so "from X" never matches X as a recipient
+/// and vice versa. Multiple addresses for one name OR together inside
+/// a group. Each value is quoted with internal quotes doubled, so
+/// router output can never inject FTS syntax.
+fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     let mut parts: Vec<String> = decision
         .terms
         .iter()
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
         .collect();
-    if let Some(sender) = &decision.sender {
-        parts.push(format!("sender : \"{}\"", sender.replace('"', "\"\"")));
+    if !scopes.senders.is_empty() {
+        parts.push(column_group("sender", &scopes.senders));
     }
-    if let Some(to) = &decision.to {
-        parts.push(format!("recipients : \"{}\"", to.replace('"', "\"\"")));
+    if !scopes.recipients.is_empty() {
+        parts.push(column_group("recipients", &scopes.recipients));
     }
     parts.join(" ")
+}
+
+fn column_group(column: &str, values: &[String]) -> String {
+    let phrases: Vec<String> = values
+        .iter()
+        .map(|v| format!("{} : \"{}\"", column, v.replace('"', "\"\"")))
+        .collect();
+    if phrases.len() == 1 {
+        phrases.into_iter().next().unwrap_or_default()
+    } else {
+        format!("({})", phrases.join(" OR "))
+    }
 }
 
 fn mailbox_kind(mailbox: Mailbox) -> Option<&'static str> {
@@ -113,6 +165,28 @@ fn like_pattern(value: &str) -> String {
     )
 }
 
+/// Append `AND (col LIKE v1 OR col LIKE v2 …)` for a non-empty scope
+/// (`prefix` lets callers target an aliased column).
+fn push_or_like(
+    sql: &mut String,
+    values: &mut Vec<Value>,
+    prefix: &str,
+    scope: &[String],
+    column: &str,
+) {
+    if scope.is_empty() {
+        return;
+    }
+    let comparisons: Vec<String> = scope
+        .iter()
+        .map(|value| {
+            values.push(Value::Text(like_pattern(value)));
+            format!("{prefix}{column} LIKE ? ESCAPE '\\'")
+        })
+        .collect();
+    sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
+}
+
 /// Addresses the user sends from: distinct senders inside sent
 /// mailboxes. Derived from the data, so account aliases and secondary
 /// addresses are covered without knowing the Mail configuration.
@@ -136,7 +210,14 @@ fn fts_rows(
     let mut sql = String::from(FTS_MATCH_SQL);
     let mut values = vec![Value::Text(query.to_string())];
     append_filters(&mut sql, &mut values, decision, cutoff);
-    sql.push_str(&format!(" ORDER BY messages_fts.rank LIMIT {FETCH}"));
+    // Recency questions answer from the newest matches, not the
+    // best-ranked ones.
+    let ordering = if decision.order == Some(Order::Recent) {
+        "m.date_sent DESC"
+    } else {
+        "messages_fts.rank"
+    };
+    sql.push_str(&format!(" ORDER BY {ordering} LIMIT {FETCH}"));
     query_hits(conn, &sql, values)
 }
 
@@ -144,7 +225,10 @@ fn fts_rows(
 /// relevance ordering is impossible — recency stands in, scoped to the
 /// hinted mailbox. NULL/0.0 placeholders keep one row mapper for both
 /// paths; the body excerpt is real so filter-only questions can still
-/// ground in content.
+/// ground in content. Listing questions diversify by sender afterward,
+/// so the fetch is deep enough that distinct senders from across the
+/// whole window — not just the newest day of mail — compete for the
+/// card slots.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
@@ -160,12 +244,99 @@ fn recent_rows(
     );
     let mut values: Vec<Value> = Vec::new();
     append_filters(&mut sql, &mut values, decision, cutoff);
-    if let Some(to) = &decision.to {
-        sql.push_str(" AND m.recipients LIKE ? ESCAPE '\\'");
-        values.push(Value::Text(like_pattern(to)));
-    }
-    sql.push_str(&format!(" ORDER BY m.date_received DESC LIMIT {FETCH}"));
+    // Sender scopes only ever arrive with a non-empty match query (see
+    // match_query), so this path filters recipients alone.
+    let fetch = 512;
+    sql.push_str(&format!(" ORDER BY m.date_received DESC LIMIT {fetch}"));
     query_hits(conn, &sql, values)
+}
+
+/// Newest conversation (by its newest involving message) for the
+/// scoped contact on either side of the exchange. The 0 sentinel and
+/// NULL are unthreaded rows, not conversations.
+fn newest_conversation(
+    conn: &Connection,
+    scopes: &ContactScopes,
+) -> Result<Option<i64>, rusqlite::Error> {
+    let mut sql = String::from(
+        "SELECT m.conversation_id FROM messages m
+          WHERE m.deleted = 0 AND m.conversation_id IS NOT NULL AND m.conversation_id > 0",
+    );
+    let mut values: Vec<Value> = Vec::new();
+    let Some(filter) = involvement_filter(&mut values, scopes) else {
+        return Ok(None);
+    };
+    sql.push_str(&format!(" AND {filter} ORDER BY m.date_sent DESC LIMIT 1"));
+    conn.query_row(&sql, params_from_iter(values.iter()), |row| row.get(0))
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+}
+
+/// Messages involving any contact address on either side — a
+/// conversation with someone spans mail from them and to them, so
+/// every scoped address (sender- or recipient-named) checks both
+/// columns.
+fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option<String> {
+    let contacts: Vec<&String> = scopes
+        .senders
+        .iter()
+        .chain(scopes.recipients.iter())
+        .collect();
+    let mut comparisons: Vec<String> = Vec::new();
+    for value in contacts {
+        for column in ["sender", "recipients"] {
+            values.push(Value::Text(like_pattern(value)));
+            comparisons.push(format!("m.{column} LIKE ? ESCAPE '\\'"));
+        }
+    }
+    (!comparisons.is_empty()).then(|| comparisons.join(" OR "))
+}
+
+/// The conversation's member messages (or, with no conversation, the
+/// contact's own messages): newest CONVERSATION_CAP after collapsing
+/// mailbox multiplicity — the sent copy of a duplicated message wins,
+/// so You-perspective rendering stays correct — then reversed into
+/// chronological presentation order.
+fn contact_messages_chronological(
+    conn: &Connection,
+    scopes: &ContactScopes,
+    conversation_id: Option<i64>,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    let mut sql = String::from(
+        "SELECT mail_rowid, message_id, subject, sender, summary, recipients,
+                date_received, sent, snippet, rank, body_excerpt FROM (
+          SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
+                 m.recipients, m.date_received,
+                 COALESCE(mb.kind = 'sent', 0) AS sent,
+                 NULL AS snippet, 0.0 AS rank,
+                 substr(m.body_text, 1, 300) AS body_excerpt,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY m.message_id
+                   ORDER BY COALESCE(mb.kind = 'sent', 0) DESC, m.mail_rowid DESC) AS rn,
+                 m.date_sent AS ds
+            FROM messages m
+            LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+           WHERE m.deleted = 0",
+    );
+    let mut values: Vec<Value> = Vec::new();
+    if let Some(conversation_id) = conversation_id {
+        sql.push_str(" AND m.message_id IN (SELECT message_id FROM conversation_members WHERE conversation_id = ?)");
+        values.push(Value::Integer(conversation_id));
+    } else {
+        let Some(filter) = involvement_filter(&mut values, scopes) else {
+            return Ok(Vec::new());
+        };
+        sql.push_str(&format!(" AND ({filter})"));
+    }
+    sql.push_str(&format!(
+        ") WHERE rn = 1 ORDER BY ds DESC LIMIT {CONVERSATION_CAP}"
+    ));
+    let mut hits = query_hits(conn, &sql, values)?;
+    hits.reverse();
+    Ok(hits)
 }
 
 fn append_filters(
@@ -201,6 +372,33 @@ fn dedup_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
     let mut seen = std::collections::HashSet::new();
     rows.into_iter()
         .filter(|hit| seen.insert(hit.message_id.clone()))
+        .take(limit as usize)
+        .collect()
+}
+
+/// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every
+/// person sender in the window claims a slot before automated senders
+/// fill the rest, so a day of machine mail cannot bury the humans out
+/// of a listing card.
+fn diverse_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
+    let mut seen = std::collections::HashSet::new();
+    let mut per_sender: Vec<SearchHit> = Vec::new();
+    for hit in rows {
+        if !seen.insert(hit.message_id.clone()) {
+            continue;
+        }
+        let sender = hit.sender.clone().unwrap_or_default();
+        if seen.insert(format!("s:{sender}")) {
+            per_sender.push(hit);
+        }
+    }
+    let (people, automated): (Vec<SearchHit>, Vec<SearchHit>) =
+        per_sender.into_iter().partition(|hit| {
+            !crate::ask::identity::automated_sender(hit.sender.as_deref().unwrap_or_default())
+        });
+    people
+        .into_iter()
+        .chain(automated)
         .take(limit as usize)
         .collect()
 }
@@ -246,11 +444,47 @@ mod tests {
             mailbox: Mailbox::Any,
             since_days,
             unread_only,
+            order: None,
+            conversation: false,
+        }
+    }
+
+    /// Test scopes bypass the directory: raw router values pass
+    /// through verbatim, mirroring unresolved names.
+    fn scopes(decision: &RouterDecision) -> ContactScopes {
+        ContactScopes {
+            senders: decision
+                .sender
+                .as_deref()
+                .map(|s| vec![s.to_string()])
+                .unwrap_or_default(),
+            recipients: decision
+                .to
+                .as_deref()
+                .map(|s| vec![s.to_string()])
+                .unwrap_or_default(),
         }
     }
 
     fn ids(hits: &[SearchHit]) -> Vec<&str> {
         hits.iter().map(|hit| hit.message_id.as_str()).collect()
+    }
+
+    fn search_decision_scoped(
+        conn: &Connection,
+        decision: &RouterDecision,
+        now_unix: i64,
+        limit: u32,
+    ) -> Result<Vec<SearchHit>, rusqlite::Error> {
+        search_decision(conn, decision, &scopes(decision), now_unix, limit)
+    }
+
+    fn counts_scoped(
+        conn: &Connection,
+        decision: &RouterDecision,
+        now_unix: i64,
+    ) -> Result<CountsSummary, rusqlite::Error> {
+        counts(conn, decision, &scopes(decision), now_unix)
     }
 
     /// The same message_id appears twice in the mirror: once in the
@@ -273,7 +507,7 @@ mod tests {
     #[test]
     fn term_search_ranks_subject_above_summary() {
         let h = synced();
-        let hits = search_decision(
+        let hits = search_decision_scoped(
             &h.conn,
             &decision(&["quarterly"], None, None, false),
             NOW,
@@ -289,7 +523,7 @@ mod tests {
     #[test]
     fn sender_phrase_matches_sender_column_only() {
         let h = synced();
-        let hits = search_decision(
+        let hits = search_decision_scoped(
             &h.conn,
             &decision(&[], Some("b@example.test"), None, false),
             NOW,
@@ -305,7 +539,7 @@ mod tests {
     #[test]
     fn since_days_window_narrows_results() {
         let h = synced();
-        let hits = search_decision(
+        let hits = search_decision_scoped(
             &h.conn,
             &decision(&["quarterly"], None, Some(1), false),
             NOW,
@@ -321,7 +555,8 @@ mod tests {
     #[test]
     fn unread_only_returns_recent_unread_first() {
         let h = synced();
-        let hits = search_decision(&h.conn, &decision(&[], None, None, true), NOW, 10).unwrap();
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, true), NOW, 10).unwrap();
         // 1002 is read; newest-first order for the rest.
         assert_eq!(ids(&hits), vec!["1003", "1001"]);
         drop(h.conn);
@@ -331,7 +566,8 @@ mod tests {
     #[test]
     fn filter_only_path_returns_all_recent_first() {
         let h = synced();
-        let hits = search_decision(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
         assert_eq!(ids(&hits), vec!["1003", "1002", "1001"]);
         assert!(hits
             .iter()
@@ -350,7 +586,8 @@ mod tests {
                 [],
             )
             .unwrap();
-        let hits = search_decision(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, false), NOW, 10).unwrap();
         assert_eq!(
             hits[0].body_excerpt.as_deref(),
             Some("the cleaned body of the newest message")
@@ -363,7 +600,7 @@ mod tests {
     #[test]
     fn limit_truncates_results() {
         let h = synced();
-        let hits = search_decision(
+        let hits = search_decision_scoped(
             &h.conn,
             &decision(&["quarterly"], None, None, false),
             NOW,
@@ -379,7 +616,7 @@ mod tests {
     fn duplicate_message_ids_collapse_to_one_hit() {
         let h = synced();
         insert_mail_duplicate(&h);
-        let hits = search_decision(
+        let hits = search_decision_scoped(
             &h.conn,
             &decision(&["quarterly"], None, None, false),
             NOW,
@@ -398,7 +635,7 @@ mod tests {
     #[test]
     fn counts_over_whole_mirror() {
         let h = synced();
-        let c = counts(&h.conn, &RouterDecision::default(), NOW).unwrap();
+        let c = counts_scoped(&h.conn, &RouterDecision::default(), NOW).unwrap();
         assert_eq!((c.total, c.unread), (3, 2));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
@@ -407,14 +644,15 @@ mod tests {
     #[test]
     fn counts_sender_substring_and_exact() {
         let h = synced();
-        let exact = counts(
+        let exact = counts_scoped(
             &h.conn,
             &decision(&[], Some("a@example.test"), None, false),
             NOW,
         )
         .unwrap();
         assert_eq!((exact.total, exact.unread), (1, 0));
-        let substring = counts(&h.conn, &decision(&[], Some("example"), None, false), NOW).unwrap();
+        let substring =
+            counts_scoped(&h.conn, &decision(&[], Some("example"), None, false), NOW).unwrap();
         assert_eq!((substring.total, substring.unread), (2, 1));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
@@ -423,7 +661,7 @@ mod tests {
     #[test]
     fn counts_with_date_window() {
         let h = synced();
-        let c = counts(&h.conn, &decision(&[], None, Some(1), false), NOW).unwrap();
+        let c = counts_scoped(&h.conn, &decision(&[], None, Some(1), false), NOW).unwrap();
         assert_eq!((c.total, c.unread), (1, 1));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
@@ -438,7 +676,7 @@ mod tests {
             mailbox: Mailbox::Sent,
             ..decision(&[], None, None, false)
         };
-        let hits = search_decision(&h.conn, &d, NOW, 10).unwrap();
+        let hits = search_decision_scoped(&h.conn, &d, NOW, 10).unwrap();
         assert_eq!(ids(&hits), vec!["1003"]);
         assert!(hits.iter().all(|hit| hit.sent));
         drop(h.conn);
@@ -466,7 +704,7 @@ mod tests {
             mailbox: Mailbox::Sent,
             ..decision(&[], None, None, false)
         };
-        let hits = search_decision(&h.conn, &d, NOW, 10).unwrap();
+        let hits = search_decision_scoped(&h.conn, &d, NOW, 10).unwrap();
         assert_eq!(ids(&hits), vec!["1003"]);
         assert_eq!(hits[0].recipients.as_deref(), Some("a@example.test"));
 
@@ -475,7 +713,7 @@ mod tests {
             to: Some("a@example.test".to_string()),
             ..decision(&[], None, None, false)
         };
-        let hits = search_decision(&h.conn, &d, NOW, 10).unwrap();
+        let hits = search_decision_scoped(&h.conn, &d, NOW, 10).unwrap();
         let mut found = ids(&hits).to_vec();
         found.sort_unstable();
         assert_eq!(found, vec!["1001", "1003"]);
@@ -490,15 +728,60 @@ mod tests {
             mailbox: Mailbox::Sent,
             ..decision(&[], None, None, false)
         };
-        let c = counts(&h.conn, &sent, NOW).unwrap();
+        let c = counts_scoped(&h.conn, &sent, NOW).unwrap();
         assert_eq!((c.total, c.unread), (1, 1));
 
         let to = RouterDecision {
             to: Some("a@example.test".to_string()),
             ..decision(&[], None, None, false)
         };
-        let c = counts(&h.conn, &to, NOW).unwrap();
+        let c = counts_scoped(&h.conn, &to, NOW).unwrap();
         assert_eq!((c.total, c.unread), (2, 2));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn filter_only_listing_covers_every_sender_once() {
+        let h = synced();
+        // A burst from one sender must not bury the others: each
+        // sender's newest appears, older same-sender copies drop.
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO addresses (address, comment) VALUES ('spam@x.test', '')",
+                [],
+            )
+            .unwrap();
+        let spam: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address='spam@x.test'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for (mid, sent, received) in [
+            (3001, 1740002000, 1740002100),
+            (3002, 1740001900, 1740002000),
+        ] {
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, sender, subject, summary,
+                        date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                     VALUES (?1, ?1, ?2, 1, NULL, ?3, ?4, 1, 0, 0, 0, 0, 512)",
+                    rusqlite::params![mid, spam, sent, received],
+                )
+                .unwrap();
+        }
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, false), NOW, 3).unwrap();
+        // Newest-first across senders, one record each: spam's newest
+        // (3001), then b@'s 1003, then a@'s 1002.
+        assert_eq!(ids(&hits), vec!["3001", "1003", "1002"]);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -508,6 +791,198 @@ mod tests {
         assert_eq!(like_pattern("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
     }
 
+    /// Newer fixture rows for conversation shaping: 1005 from
+    /// a@example.test inside conversation 1, member row included.
+    fn insert_conv_message(h: &Harness) {
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO messages
+                   (message_id, global_message_id, sender, subject, date_sent, date_received,
+                    mailbox, flags, read, flagged, deleted, size, conversation_id)
+                 VALUES (1005, 2005, 1, 1, 1740000800, 1740000900, 1, 0, 0, 0, 0, 2048, 1)",
+                [],
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO conversation_id_message_id (conversation_id, message_id, date_sent)
+                 VALUES (1, 1005, 1740000800)",
+                [],
+            )
+            .unwrap();
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+    }
+
+    /// An unthreaded contact message: conversation_id 0 is a sentinel,
+    /// not a conversation.
+    fn insert_unthreaded_message(h: &Harness) {
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO addresses (address, comment) VALUES ('zz@example.test', '')",
+                [],
+            )
+            .unwrap();
+        let rowid: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address = 'zz@example.test'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO messages
+                   (message_id, global_message_id, sender, subject, date_sent, date_received,
+                    mailbox, flags, read, flagged, deleted, size, conversation_id)
+                 VALUES (1006, 2006, ?1, 1, 1740001000, 1740001100, 1, 0, 0, 0, 0, 2048, 0)",
+                [rowid],
+            )
+            .unwrap();
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+    }
+
+    fn scope(senders: &[&str], recipients: &[&str]) -> ContactScopes {
+        ContactScopes {
+            senders: senders.iter().map(|s| s.to_string()).collect(),
+            recipients: recipients.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn order_recent_ranks_by_date_sent_not_bm25() {
+        let h = synced();
+        set_body(&h, 2, "a quarterly note buried in the body only");
+        let ranked = search_decision_scoped(
+            &h.conn,
+            &decision(&["quarterly"], None, None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert_eq!(ids(&ranked), vec!["1003", "1001", "1002"]);
+
+        let recency = RouterDecision {
+            order: Some(crate::ask::router::Order::Recent),
+            ..decision(&["quarterly"], None, None, false)
+        };
+        let ordered = search_decision_scoped(&h.conn, &recency, NOW, 10).unwrap();
+        assert_eq!(ids(&ordered), vec!["1003", "1002", "1001"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    fn set_body(h: &Harness, mail_rowid: i64, body: &str) {
+        h.conn
+            .execute(
+                "UPDATE messages SET body_text = ?1, body_state = 'ready' WHERE mail_rowid = ?2",
+                rusqlite::params![body, mail_rowid],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn conversation_hits_return_newest_thread_chronological() {
+        let h = synced();
+        insert_conv_message(&h);
+        // a@ involves conversations 1 (sender of 1002/1005, recipient
+        // of 1001) and 2 (recipient of 1003); the newest involving
+        // message (1005) picks thread 1.
+        let hits = conversation_hits(&h.conn, &scope(&["a@example.test"], &[])).unwrap();
+        assert_eq!(ids(&hits), vec!["1001", "1002", "1005"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_hits_dedup_multiplicity_preferring_sent_copy() {
+        let h = synced();
+        insert_mail_duplicate(&h);
+        let hits = conversation_hits(&h.conn, &scope(&["b@example.test"], &[])).unwrap();
+        assert_eq!(ids(&hits), vec!["1003"]);
+        assert!(hits[0].sent);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_hits_fall_back_when_contact_unthreaded() {
+        let h = synced();
+        insert_unthreaded_message(&h);
+        let hits = conversation_hits(&h.conn, &scope(&["zz@example.test"], &[])).unwrap();
+        assert_eq!(ids(&hits), vec!["1006"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_hits_fall_back_when_members_drained() {
+        let h = synced();
+        insert_conv_message(&h);
+        // a@'s newest involving message (1005) picks thread 1; the
+        // thread rows then vanish (derivation wipe shape) while the
+        // messages stay: retrieval falls back to the contact's own
+        // messages by date, still conversation-shaped. The member path
+        // would have returned 1001/1002/1005 without 1003.
+        h.conn
+            .execute(
+                "DELETE FROM conversation_members WHERE conversation_id = 1",
+                [],
+            )
+            .unwrap();
+        let hits = conversation_hits(&h.conn, &scope(&["a@example.test"], &[])).unwrap();
+        assert_eq!(ids(&hits), vec!["1001", "1002", "1003", "1005"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_hits_without_a_contact_are_empty() {
+        let h = synced();
+        assert!(conversation_hits(&h.conn, &scope(&[], &[]))
+            .unwrap()
+            .is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn ambiguous_sender_scope_ors_senders_together() {
+        let h = synced();
+        let d = decision(&[], None, None, false);
+        let scoped = ContactScopes {
+            senders: vec!["a@example.test".to_string(), "b@example.test".to_string()],
+            recipients: Vec::new(),
+        };
+        // A multi-address scope rides the FTS path, so ordering is
+        // bm25's — assert membership, not rank.
+        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap();
+        let mut found = ids(&hits).to_vec();
+        found.sort_unstable();
+        assert_eq!(found, vec!["1002", "1003"]);
+
+        let c = counts(&h.conn, &d, &scoped, NOW).unwrap();
+        assert_eq!((c.total, c.unread), (2, 1));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn match_query_groups_ambiguous_scopes_with_or() {
+        let d = decision(&["house"], None, None, false);
+        let scoped = ContactScopes {
+            senders: vec!["rollo@x.test".to_string(), "roch2@x.test".to_string()],
+            recipients: vec!["info@zorbia.example".to_string()],
+        };
+        assert_eq!(
+            match_query(&d, &scoped),
+            "\"house\" (sender : \"rollo@x.test\" OR sender : \"roch2@x.test\") recipients : \"info@zorbia.example\""
+        );
+    }
+
     #[test]
     fn match_query_quotes_phrases_and_column_filters() {
         let d = RouterDecision {
@@ -515,9 +990,15 @@ mod tests {
             ..decision(&["say \"hi\"", "now"], Some("Bob"), None, false)
         };
         assert_eq!(
-            match_query(&d),
+            match_query(&d, &scopes(&d)),
             "\"say \"\"hi\"\"\" \"now\" sender : \"Bob\" recipients : \"Sarah Smith\""
         );
-        assert_eq!(match_query(&RouterDecision::default()), "");
+        assert_eq!(
+            match_query(
+                &RouterDecision::default(),
+                &scopes(&RouterDecision::default())
+            ),
+            ""
+        );
     }
 }

@@ -18,8 +18,8 @@ import {
   readyStatus,
   startingStatus,
 } from "../mlx/fixtures";
-import { $error, $input, $phase, $reply, $sending, setInput } from "./store";
-import type { AskEvent } from "./store";
+import { $error, $greeting, $input, $phase, $reply, $sending, setInput } from "./store";
+import type { AskEvent, Greeting } from "./store";
 
 type AskInvokePayload = {
   question: string;
@@ -33,6 +33,7 @@ beforeEach(() => {
   $sending.set(false);
   $error.set(null);
   $phase.set(null);
+  $greeting.set(null);
 });
 
 afterEach(() => {
@@ -246,6 +247,78 @@ describe("chat store setInput", () => {
 
     setInput("world");
     expect($input.get()).toBe("world");
+    expect($error.get()).toBeNull();
+  });
+});
+
+describe("ChatPanel greeting", () => {
+  const greeting: Greeting = {
+    examples: [
+      "What's my latest conversation with Rollo about?",
+      "What did Sarah send me this week?",
+      "Who emailed me this week?",
+    ],
+    privacyLine: "AnyMatter runs fully on this Mac — your mail never leaves it.",
+  };
+
+  it("loads the greeting once ready and renders examples plus privacy line", async () => {
+    mockCommands((cmd) => {
+      if (cmd === COMMANDS.askGreeting) return Promise.resolve(greeting);
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+
+    expect(
+      await screen.findByText("What's my latest conversation with Rollo about?"),
+    ).toBeDefined();
+    expect(screen.getByText("What did Sarah send me this week?")).toBeDefined();
+    expect(screen.getByText(greeting.privacyLine)).toBeDefined();
+  });
+
+  it("clicking an example puts it in the input", async () => {
+    mockCommands((cmd) => {
+      if (cmd === COMMANDS.askGreeting) return Promise.resolve(greeting);
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+
+    const example = await screen.findByRole("button", {
+      name: "Who emailed me this week?",
+    });
+    await act(async () => {
+      fireEvent.click(example);
+    });
+
+    expect($input.get()).toBe("Who emailed me this week?");
+    expect(
+      (screen.getByRole("textbox") as HTMLInputElement).value,
+    ).toBe("Who emailed me this week?");
+  });
+
+  it("keeps the plain empty state when the greeting payload is empty", async () => {
+    mockCommands((cmd) => {
+      if (cmd === COMMANDS.askGreeting) return Promise.resolve(null);
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+
+    expect(await screen.findByText("Ask me anything.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: /conversation with/ })).toBeNull();
+  });
+
+  it("keeps the plain empty state when the greeting command fails", async () => {
+    mockCommands((cmd) => {
+      if (cmd === COMMANDS.askGreeting) return Promise.reject("store inactive");
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+
+    expect(await screen.findByText("Ask me anything.")).toBeDefined();
+    // A failed greeting never surfaces as an ask error.
     expect($error.get()).toBeNull();
   });
 });

@@ -169,16 +169,16 @@ mod tests {
     fn person_shape_rejects_noise() {
         let kit = MultiKit::fr_en();
         for name in [
-            "roch dupont",
-            "de Roch",
-            "Roch dupont@example.test",
+            "rollo dupont",
+            "de Rollo",
+            "Rollo dupont@example.test",
             "Jean Pierre/http://x",
-            "Http Roch",
+            "Http Rollo",
             "Team",
             "Monsieur",
             "R",
-            "Roch Dupont Fontaine Marie Claire",
-            "Roch-Dupont-De-La-Fontaine-Extra-Long",
+            "Rollo Dupont Fontaine Marie Claire",
+            "Rollo-Dupont-De-La-Fontaine-Extra-Long",
         ] {
             assert!(
                 !kit.person_name_plausible(name, "someone@corp.example"),
@@ -186,7 +186,7 @@ mod tests {
             );
         }
         assert!(
-            !kit.person_name_plausible("Roch", "roch@corp.example"),
+            !kit.person_name_plausible("Rollo", "rollo@corp.example"),
             "local part"
         );
         assert!(
@@ -198,18 +198,21 @@ mod tests {
     #[test]
     fn quoted_reply_prefixes_are_stripped() {
         let kit = MultiKit::fr_en();
-        assert_eq!(kit.clean_sender_display_name("Roch Dupont"), "Roch Dupont");
         assert_eq!(
-            kit.clean_sender_display_name("On 1 Jan 2026 Roch wrote:\n"),
+            kit.clean_sender_display_name("Rollo Dupont"),
+            "Rollo Dupont"
+        );
+        assert_eq!(
+            kit.clean_sender_display_name("On 1 Jan 2026 Rollo wrote:\n"),
             ""
         );
         assert_eq!(
-            kit.clean_sender_display_name("Le 1 janvier, Roch a écrit :"),
+            kit.clean_sender_display_name("Le 1 janvier, Rollo a écrit :"),
             ""
         );
         assert_eq!(
-            kit.clean_sender_display_name("De : a@x.test\nEnvoyé : hier\nRoch Dupont"),
-            "Roch Dupont",
+            kit.clean_sender_display_name("De : a@x.test\nEnvoyé : hier\nRollo Dupont"),
+            "Rollo Dupont",
             "multi-line FR forward block"
         );
         assert_eq!(
@@ -217,7 +220,7 @@ mod tests {
             "",
             "single-line FR forward block"
         );
-        assert_eq!(kit.clean_sender_display_name("> Roch Dupont"), "");
+        assert_eq!(kit.clean_sender_display_name("> Rollo Dupont"), "");
     }
 
     #[test]
@@ -225,9 +228,9 @@ mod tests {
         let kit = MultiKit::fr_en();
         let addr = "contact@corp.example";
         let extracts = [
-            ("Bonjour Roch,", "Roch"),
-            ("Salut Roch", "Roch"),
-            ("Hi Roch,", "Roch"),
+            ("Bonjour Rollo,", "Rollo"),
+            ("Salut Rollo", "Rollo"),
+            ("Hi Rollo,", "Rollo"),
             ("Cher Jean-Pierre,", "Jean-Pierre"),
             ("bonsoir Élodie !", "Élodie"),
         ];
@@ -244,7 +247,7 @@ mod tests {
             assert_eq!(kit.salutation_name(line, addr), None, "{line}");
         }
         assert_eq!(
-            kit.salutation_name("Bonjour Roch,", "roch@corp.example"),
+            kit.salutation_name("Bonjour Rollo,", "rollo@corp.example"),
             None,
             "the greeted name is the address local part"
         );
@@ -352,6 +355,9 @@ mod tests {
         );
         assert!(!kit.person_name_plausible("Alpha", addr));
         assert!(kit.person_name_plausible("Beta", addr));
-        assert_eq!(kit.clean_sender_display_name("Roch Dupont"), "Roch Dupont");
+        assert_eq!(
+            kit.clean_sender_display_name("Rollo Dupont"),
+            "Rollo Dupont"
+        );
     }
 }

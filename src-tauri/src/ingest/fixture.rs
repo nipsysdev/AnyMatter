@@ -118,7 +118,7 @@ CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
 /// three of them, Apple-style summaries on two), two conversations
 /// linked through conversation_id_message_id, recipients of type 0
 /// (to) and 1 (cc) with display names in addresses.comment ('' =
-/// nameless; 'Roch Dupont' = named; 'null' = a comment that is itself
+/// nameless; 'Rollo Dupont' = named; 'null' = a comment that is itself
 /// valid JSON text — it mirrors through as the string "null", since
 /// only json()-produced values carry the JSON subtype), unix-epoch
 /// dates, fake addresses only.
@@ -127,7 +127,7 @@ INSERT INTO subjects (subject) VALUES ('Hello'), ('Quarterly report');
 INSERT INTO summaries (summary) VALUES ('quarterly numbers overview'), ('lunch on friday');
 INSERT INTO addresses (address, comment) VALUES
  ('a@example.test', ''),
- ('b@example.test', 'Roch Dupont'),
+ ('b@example.test', 'Rollo Dupont'),
  ('c@example.test', 'null');
 INSERT INTO mailboxes (url) VALUES
  ('imap://FD0BACE8-1111-2222-3333-444455556666/INBOX'),

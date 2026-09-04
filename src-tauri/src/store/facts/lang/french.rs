@@ -91,22 +91,22 @@ mod tests {
         let kit = FrenchKit;
         let addr = "contact@corp.example";
         assert_eq!(
-            kit.salutation_name("Bonjour Roch,", addr).as_deref(),
-            Some("Roch")
+            kit.salutation_name("Bonjour Rollo,", addr).as_deref(),
+            Some("Rollo")
         );
         assert_eq!(
-            kit.signature_name(&["Cordialement", "Roch Dupont"], addr)
+            kit.signature_name(&["Cordialement", "Rollo Dupont"], addr)
                 .as_deref(),
-            Some("Roch Dupont")
+            Some("Rollo Dupont")
         );
         assert_eq!(
-            kit.clean_sender_display_name("Le 1 janvier, Roch a écrit :"),
+            kit.clean_sender_display_name("Le 1 janvier, Rollo a écrit :"),
             ""
         );
-        assert_eq!(kit.salutation_name("Hello Roch,", addr), None);
-        assert_eq!(kit.signature_name(&["Best,", "Roch Dupont"], addr), None);
+        assert_eq!(kit.salutation_name("Hello Rollo,", addr), None);
+        assert_eq!(kit.signature_name(&["Best,", "Rollo Dupont"], addr), None);
         assert!(!kit
-            .clean_sender_display_name("On 1 Jan 2026 Roch wrote:")
+            .clean_sender_display_name("On 1 Jan 2026 Rollo wrote:")
             .is_empty());
     }
 }

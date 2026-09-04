@@ -9,15 +9,32 @@ export type AskEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "done"; data: { text: string } };
 
+export type Greeting = {
+  examples: string[];
+  privacyLine: string;
+};
+
 export const $input = atom("");
 export const $reply = atom("");
 export const $sending = atom(false);
 export const $error = atom<string | null>(null);
 export const $phase = atom<AskPhase | null>(null);
+export const $greeting = atom<Greeting | null>(null);
 
 export function setInput(v: string): void {
   $input.set(v);
   if ($error.get()) $error.set(null);
+}
+
+/// One-shot on mount; a null/failed result keeps the plain empty
+/// state. Contact names render in-process and never reach logs.
+export async function loadGreeting(): Promise<void> {
+  try {
+    const greeting = await invoke<Greeting | null>(COMMANDS.askGreeting);
+    if (greeting?.examples?.length) $greeting.set(greeting);
+  } catch {
+    // A dead greeting is cosmetic: the empty state stays.
+  }
 }
 
 export async function send(): Promise<void> {
