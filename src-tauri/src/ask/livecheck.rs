@@ -304,6 +304,7 @@ struct RetrievalFacts {
     mailbox: String,
     unread_only: bool,
     terms: Vec<String>,
+    since_days: Option<u32>,
 }
 
 fn run_question(
@@ -343,6 +344,7 @@ fn run_question(
             f.mailbox = format!("{:?}", decision.mailbox);
             f.unread_only = decision.unread_only;
             f.terms = decision.terms.clone();
+            f.since_days = decision.since_days;
             drop(f);
             execute(conn, decision, now_unix)
                 .inspect(|retrieval| {
@@ -373,6 +375,7 @@ fn run_question(
         "mailbox": f.mailbox,
         "unread_only": f.unread_only,
         "terms": f.terms,
+        "since_days": f.since_days,
     });
     Ok((answer, retrieval))
 }
@@ -772,6 +775,46 @@ fn livecheck_run_inner() {
             check.id,
             failed
         );
+    }
+}
+
+/// Ad-hoc probe: one or more questions (LIVECHECK_QUESTIONS, " | "
+/// separated) through the REAL pipeline — live store, real router,
+/// system-framed responder — for spot-testing questions that aren't
+/// pinned. Answers go to the PII-local artifact; stdout carries
+/// retrieval facts and lengths only.
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_adhoc() {
+    let questions: Vec<String> = std::env::var("LIVECHECK_QUESTIONS")
+        .expect("LIVECHECK_QUESTIONS is required (questions separated by ' | ')")
+        .split(" | ")
+        .map(str::to_string)
+        .collect();
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+
+    let mut answers = String::new();
+    for question in &questions {
+        let (answer, retrieval) = run_question(question, &conn, &base, &model, false)
+            .unwrap_or_else(|e| panic!("adhoc question failed to run: {e}"));
+        answers.push_str(&format!("===== {question} =====\n{answer}\n\n"));
+        println!(
+            "livecheck-adhoc: chars={} retrieval={retrieval}",
+            answer.chars().count()
+        );
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::fs::create_dir_all(&env.out_dir).unwrap();
+        std::fs::write(env.out_dir.join("adhoc-answers.txt"), answers)
+            .expect("write adhoc answers artifact");
+    }));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
     }
 }
 

@@ -29,6 +29,11 @@ use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — matches the card's record cap.
 const HIT_LIMIT: u32 = 8;
+
+/// Listing questions are sender-diverse: every slot is a DIFFERENT
+/// sender, so the cap counts senders, not messages — and a window can
+/// hold dozens of distinct automated senders between its human mail.
+const LISTING_HIT_LIMIT: u32 = 16;
 const ROUTER_MAX_TOKENS: u32 = 96;
 const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const RESPONDER_MAX_TOKENS: u32 = 512;
@@ -274,8 +279,20 @@ fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) ->
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
+fn listing_or_default(decision: &RouterDecision, scopes: &executor::ContactScopes) -> u32 {
+    if executor::is_listing_decision(decision, scopes) {
+        LISTING_HIT_LIMIT
+    } else {
+        HIT_LIMIT
+    }
+}
+
 /// Contact-scoped search with a degradation ladder for router noise:
-/// (1) incidental terms drop; (2) a FABRICATED address — the router
+/// incidental terms ("forgot", "reply", "content") drop when the
+/// result is empty AND some real filter remains to make the retry
+/// meaningful — a contact scope, a mailbox hint, an unread filter, or
+/// a time window. A bare keyword search that finds nothing keeps its
+/// honest "no match". Lower rungs: a FABRICATED address — the router
 /// doubling a bare name into a domain ("urasie@urasie.com", local
 /// part equals the domain label) — relaxes to that name.
 fn search_with_term_fallback(
@@ -284,25 +301,30 @@ fn search_with_term_fallback(
     scopes: &executor::ContactScopes,
     now_unix: i64,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    let hits = executor::search_decision(conn, decision, scopes, now_unix, HIT_LIMIT)?;
+    let limit_for = |d: &RouterDecision| listing_or_default(d, scopes);
+    let hits = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
     if !hits.is_empty() {
         return Ok(hits);
     }
-    let contact_scoped = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
-    if !contact_scoped || decision.terms.is_empty() {
+    let has_contact = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
+    let meaningful_retry = has_contact
+        || decision.mailbox != crate::ask::router::Mailbox::Any
+        || decision.unread_only
+        || decision.since_days.is_some();
+    if decision.terms.is_empty() || !meaningful_retry {
         return Ok(hits);
     }
     let relaxed = RouterDecision {
         terms: Vec::new(),
         ..decision.clone()
     };
-    let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, HIT_LIMIT)?;
+    let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
     if !hits.is_empty() {
         return Ok(hits);
     }
     let loosened = defabricated_scopes(scopes);
     if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
-        return executor::search_decision(conn, &relaxed, &loosened, now_unix, HIT_LIMIT);
+        return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed));
     }
     Ok(hits)
 }
@@ -732,6 +754,43 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(person_named(&decision), None);
+    }
+
+    #[test]
+    fn incidental_terms_drop_beside_real_filters_but_not_alone() {
+        let (conn, dir, fix) = synced_store("ask-term-ladder");
+        // "emails I forgot to reply to": the router put structural
+        // words into terms and set unread_only. The terms AND to zero,
+        // but the unread filter alone is a meaningful retry.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["forgot".to_string(), "reply".to_string()],
+            unread_only: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        let mut ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["1001", "1003"]);
+
+        // A bare keyword search with no filters that finds nothing
+        // keeps its honest empty result.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["xyzzy".to_string()],
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(hits.is_empty());
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

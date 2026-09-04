@@ -45,7 +45,7 @@ pub(crate) fn search_decision(
     let cutoff = since_cutoff(decision, now_unix);
     let query = match_query(decision, scopes);
     let rows = if query.is_empty() {
-        recent_rows(conn, cutoff, decision, scopes)?
+        recent_rows(conn, cutoff, decision)?
     } else {
         fts_rows(conn, &query, cutoff, decision)?
     };
@@ -225,12 +225,14 @@ fn fts_rows(
 /// relevance ordering is impossible — recency stands in, scoped to the
 /// hinted mailbox. NULL/0.0 placeholders keep one row mapper for both
 /// paths; the body excerpt is real so filter-only questions can still
-/// ground in content.
+/// ground in content. Listing questions diversify by sender afterward,
+/// so the fetch is deep enough that distinct senders from across the
+/// whole window — not just the newest day of mail — compete for the
+/// card slots.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
     decision: &RouterDecision,
-    scopes: &ContactScopes,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut sql = String::from(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
@@ -244,14 +246,8 @@ fn recent_rows(
     append_filters(&mut sql, &mut values, decision, cutoff);
     // Sender scopes only ever arrive with a non-empty match query (see
     // match_query), so this path filters recipients alone.
-    push_or_like(
-        &mut sql,
-        &mut values,
-        "m.",
-        &scopes.recipients,
-        "recipients",
-    );
-    sql.push_str(&format!(" ORDER BY m.date_received DESC LIMIT {FETCH}"));
+    let fetch = 512;
+    sql.push_str(&format!(" ORDER BY m.date_received DESC LIMIT {fetch}"));
     query_hits(conn, &sql, values)
 }
 

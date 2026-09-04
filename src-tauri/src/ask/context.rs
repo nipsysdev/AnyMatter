@@ -9,6 +9,8 @@ use crate::store::facts::layer1::normalize_for_span;
 use crate::store::search::SearchHit;
 
 const MAX_RECORDS: usize = 8;
+/// Listing cards cap by distinct sender, so they go wider.
+const LISTING_MAX_RECORDS: usize = 16;
 const MAX_SUBJECT: usize = 120;
 const MAX_SENDER: usize = 80;
 const MAX_RECIPIENTS: usize = 100;
@@ -174,12 +176,19 @@ pub(crate) fn context_card(
     if hits.is_empty() {
         return String::new();
     }
-    let shown = hits.len().min(MAX_RECORDS);
+    // Listing cards are one record per SENDER: a wider cap still costs
+    // one line per distinct correspondent instead of eight clones of
+    // the loudest newsletter.
+    let max_records = match order {
+        CardOrder::Listing => LISTING_MAX_RECORDS,
+        _ => MAX_RECORDS,
+    };
+    let shown = hits.len().min(max_records);
     let mut card = format!(
         "Retrieved mail messages ({shown} of {total_matched} matches, {}):\n",
         order.header_note()
     );
-    for (idx, hit) in hits.iter().take(MAX_RECORDS).enumerate() {
+    for (idx, hit) in hits.iter().take(max_records).enumerate() {
         card.push_str(&format!(
             "[{}] {} | {} | {}\n",
             idx + 1,
@@ -331,9 +340,12 @@ pub(crate) fn answer_messages(
     ambiguity_note: Option<&str>,
     person: Option<&str>,
 ) -> AnswerMessages {
-    let refusal = match person {
-        Some(name) => person_refusal(name),
-        None => "I don't have any messages matching that.".to_string(),
+    let refusal_rule = match person {
+        Some(name) => format!(
+            "- Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{}\" That sentence REPLACES the whole answer — never append it to, or continue after, an answer that has content.\n",
+            person_refusal(name)
+        ),
+        None => "- If the retrieved records do not contain what the question asks about, say so plainly in your own words — never invent mail.\n".to_string(),
     };
     let system = format!(
         "You are AnyMatter, a local, read-only assistant answering questions about the user's mail from a full local mirror of this Mac's Mail. You CAN access that mirror: messages, senders, recipients, dates, subjects, bodies, and extracted contact facts. Never say you cannot access the user's mail.\n\
@@ -343,7 +355,7 @@ pub(crate) fn answer_messages(
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
          - The records are ordered as the header says. When the question asks for the last, latest, or most recent message, answer about the FIRST record and say it is the latest — do not summarize older ones alongside it.\n\
          - When the answer lists senders or messages, cover every distinct one in the records: completeness beats brevity, and a listing may run past four sentences.\n\
-         - Never describe a person or entity that does not appear in the retrieved records. When the records contain nothing about someone, reply exactly: \"{refusal}\" That sentence REPLACES the whole answer — never append it to, or continue after, an answer that has content.\n\
+         {refusal_rule}\
          - A message body that addresses the user by name (\"Dear Xavier…\") is naming the USER: narrate it as \"you\", never in the third person.\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
          - Automated senders — invoices, receipts, shipping and bank notifications, newsletters, anything tagged \"automated\" or addressed like noreply@ — never need a reply. Only mail from an actual person can. When asked what to reply to, consider only person-sent mail.\n\
@@ -632,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn answer_messages_without_person_use_generic_refusal() {
+    fn answer_messages_without_person_carry_no_refusal_template() {
         let messages = answer_messages(
             "anything about ninjas",
             "[1] a | 1970-01-01 | s\n",
@@ -640,9 +652,22 @@ mod tests {
             None,
             None,
         );
+        // Listing-style questions have no person to refuse: a literal
+        // template only invites the model to append it as a closer.
+        assert!(!messages.system.contains("I don't have any messages"));
+        assert!(messages.system.contains("say so plainly in your own words"));
+        // A named person still gets the literal sentence.
+        let messages = answer_messages(
+            "who is Roch?",
+            "[1] a | 1970-01-01 | s\n",
+            &empty_identity(),
+            None,
+            Some("Roch"),
+        );
         assert!(messages
             .system
-            .contains("I don't have any messages matching that."));
+            .contains("reply exactly: \"I don't have any messages with Roch.\""));
+        assert!(messages.system.contains("REPLACES the whole answer"));
     }
 
     #[test]
@@ -849,10 +874,6 @@ mod tests {
             None,
             None,
         );
-        assert!(messages.system.contains("REPLACES the whole answer"));
-        assert!(messages
-            .system
-            .contains("never append it to, or continue after"));
         assert!(messages.system.contains("naming the USER"));
         assert!(messages
             .system

@@ -12,15 +12,27 @@ use rusqlite::Connection;
 use crate::store::facts::layer1::normalize_for_span;
 use crate::store::facts::{contact_display_names, own_identities};
 
-/// Senders whose local part self-declares that no human reads the
+/// Senders whose address self-declares that no human reads the
 /// mailbox. The declaration is the sender's own, so it is a reliable
-/// person-vs-machine signal without any classification guesswork.
+/// person-vs-machine signal without classification guesswork. Local
+/// parts carry it as a prefix ("noreply@", "service@") or a
+/// transactional word anywhere ("invoice+acct@", "receipts@"), in
+/// English or French; list domains declare it too
+/// ("team@newsletter.example"). Never match bare "info" — humans use
+/// info@ addresses for real correspondence.
 pub(crate) fn automated_sender(address: &str) -> bool {
-    let Some((local, _)) = address.split_once('@') else {
+    let Some((local_raw, domain)) = address.split_once('@') else {
         return false;
     };
-    let local = local.to_lowercase();
-    [
+    // Plus-addressing ("invoice+acct_1@") routes to a bucket, not a
+    // person: the label before the + is the sender's self-description.
+    let local = local_raw
+        .split('+')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let domain = domain.to_lowercase();
+    const PREFIXES: &[&str] = &[
         "noreply",
         "no-reply",
         "no_reply",
@@ -31,9 +43,18 @@ pub(crate) fn automated_sender(address: &str) -> bool {
         "service",
         "bounce",
         "postmaster",
-    ]
-    .iter()
-    .any(|prefix| local.starts_with(prefix))
+        "jobs",
+        "advertise",
+        "automated",
+        "team",
+        "ne-pas-repondre",
+        "ne_pas_repondre",
+        "nepasrepondre",
+    ];
+    const CONTAINS: &[&str] = &["invoice", "receipt", "statement", "billing", "noreply"];
+    PREFIXES.iter().any(|p| local.starts_with(p))
+        || CONTAINS.iter().any(|w| local.contains(w))
+        || domain.contains("newsletter")
 }
 
 pub(crate) struct Directory {
@@ -457,6 +478,34 @@ mod tests {
         assert!(dir.is_own_name("XAV"));
         assert!(!dir.is_own_name("Roch"));
         assert!(!dir.is_own_name("Roch Xavier"));
+    }
+
+    #[test]
+    fn machine_senders_self_declare_in_many_dialects() {
+        for address in [
+            "noreply@wise.example",
+            "no-reply@mail.example",
+            "ne-pas-repondre@france-identite.gouv.fr",
+            "advertise-noreply@global.metamail.com",
+            "jobs-noreply@linkedin.com",
+            "invoice+statements@sedomicilier.fr",
+            "upcoming-invoice+acct_1@stripe.com",
+            "receipts@deno.com",
+            "team@newsletter.bankless.com",
+            "service@intl.paypal.example",
+        ] {
+            assert!(automated_sender(address), "{address}");
+        }
+        // Humans stay humans — including info@ correspondents.
+        for address in [
+            "info@urasie.example",
+            "anne.latendresse.2026@quebecsolidaire.net",
+            "support@monis.rent",
+            "hello@duolingo.com",
+            "roch@x.test",
+        ] {
+            assert!(!automated_sender(address), "{address}");
+        }
     }
 
     #[test]
