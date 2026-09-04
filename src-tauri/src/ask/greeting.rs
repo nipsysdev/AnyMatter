@@ -289,9 +289,9 @@ mod tests {
             "test/layer0",
             1,
             &[
-                contact_name_fact("cousin@x.test", "Xavier"),
+                contact_name_fact("cousin@x.test", "Alex"),
                 contact_name_fact("b@example.test", "Bob Bee"),
-                own_identity_fact("me@x.test", "Xavier Saliniere"),
+                own_identity_fact("me@x.test", "Alex Salinas"),
             ],
             1_000,
         )
@@ -300,7 +300,7 @@ mod tests {
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
         let greeting = greeting(&conn).unwrap();
-        // "Conversation with Xavier" would read as talking to yourself;
+        // "Conversation with Alex" would read as talking to yourself;
         // the next-named partner takes the chip instead.
         assert_eq!(
             greeting.examples,

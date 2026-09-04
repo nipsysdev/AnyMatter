@@ -4,7 +4,7 @@
 //! system message, card and question in the user turn — and format
 //! deterministic counts sentences.
 
-use crate::ask::identity::Directory;
+use crate::ask::identity::{automated_sender, Directory};
 use crate::store::facts::layer1::normalize_for_span;
 use crate::store::search::SearchHit;
 
@@ -81,7 +81,7 @@ impl<'a> CardIdentity<'a> {
     /// The identity line for the user message, compact on purpose: the
     /// canonical persona — the name carried by the most own addresses,
     /// longest on ties — plus every own address. A wall of personas
-    /// ("Xav", "MONSIEUR SALINIERE XAVIER", "Username", …) reads to a
+    /// ("Lex", "MONSIEUR SALINAS ALEX", "Username", …) reads to a
     /// small model like a roster of people, and it starts narrating
     /// them as senders.
     fn own_line(&self) -> String {
@@ -183,12 +183,20 @@ pub(crate) fn context_card(
         CardOrder::Listing => LISTING_MAX_RECORDS,
         _ => MAX_RECORDS,
     };
-    let shown = hits.len().min(max_records);
+    // A conversation keeps its newest tail (the end a "latest thread"
+    // question asks about), still presented oldest-first.
+    let records: Vec<&SearchHit> = match order {
+        CardOrder::Conversation if hits.len() > max_records => {
+            hits.iter().skip(hits.len() - max_records).collect()
+        }
+        _ => hits.iter().take(max_records).collect(),
+    };
+    let shown = records.len();
     let mut card = format!(
         "Retrieved mail messages ({shown} of {total_matched} matches, {}):\n",
         order.header_note()
     );
-    for (idx, hit) in hits.iter().take(max_records).enumerate() {
+    for (idx, hit) in records.into_iter().enumerate() {
         card.push_str(&format!(
             "[{}] {} | {} | {}\n",
             idx + 1,
@@ -212,30 +220,6 @@ fn subject_field(hit: &SearchHit) -> String {
         .filter(|s| !s.is_empty())
         .map(|s| truncate(&s, MAX_SUBJECT))
         .unwrap_or_else(|| "(no subject)".to_string())
-}
-
-/// Senders whose local part self-declares that no human reads the
-/// mailbox. The declaration is the sender's own, so it is a reliable
-/// person-vs-machine signal without any classification guesswork.
-fn automated_sender(address: &str) -> bool {
-    let Some((local, _)) = address.split_once('@') else {
-        return false;
-    };
-    let local = local.to_lowercase();
-    [
-        "noreply",
-        "no-reply",
-        "no_reply",
-        "donotreply",
-        "notifications",
-        "newsletter",
-        "jobalerts",
-        "service",
-        "bounce",
-        "postmaster",
-    ]
-    .iter()
-    .any(|prefix| local.starts_with(prefix))
 }
 
 /// "Sender → recipients" with names and You substituted. Sent records
@@ -353,10 +337,10 @@ pub(crate) fn answer_messages(
          The line listing the user's own identities only tells you who \"You\" is — those names and addresses ARE the user. Never treat them as other people, never present them as senders, and never deny mail \"from\" them.\n\
          Rules:\n\
          - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
-         - The records are ordered as the header says. When the question asks for the last, latest, or most recent message, answer about the FIRST record and say it is the latest — do not summarize older ones alongside it.\n\
+         - The records are ordered as the header says. When the question asks for the last, latest, or most recent message, answer about the NEWEST record and say it is the latest — in a newest-first card that is the first record; in a conversation (oldest first) it is the last. Do not summarize older ones alongside it.\n\
          - When the answer lists senders or messages, cover every distinct one in the records: completeness beats brevity, and a listing may run past four sentences.\n\
          {refusal_rule}\
-         - A message body that addresses the user by name (\"Dear Xavier…\") is naming the USER: narrate it as \"you\", never in the third person.\n\
+         - A message body that addresses the user by name (\"Dear Alex…\") is naming the USER: narrate it as \"you\", never in the third person.\n\
          - Subjects are often machine-generated (MMS/SMS gateways, order systems, newsletters). Never infer the medium or the context from a subject line; narrate from the body.\n\
          - Automated senders — invoices, receipts, shipping and bank notifications, newsletters, anything tagged \"automated\" or addressed like noreply@ — never need a reply. Only mail from an actual person can. When asked what to reply to, consider only person-sent mail.\n\
          - When the question asks who emailed you, do not stop at names: pair every sender with a few words on what their mail was about. The reason matters as much as the name.\n\
@@ -378,8 +362,8 @@ pub(crate) fn answer_messages(
     AnswerMessages { system, user }
 }
 
-/// The same content as one user-role prompt — kept for the framing
-/// A/B against live fixtures; the shipped path uses [answer_messages].
+/// The same content as a single user-role prompt (the pre-split
+/// message shape); only tests use it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn legacy_answer_prompt(
     question: &str,
@@ -408,10 +392,14 @@ pub(crate) fn counts_sentence(
     to: Option<&str>,
     since_days: Option<u32>,
 ) -> String {
+    // Router-provided names are model output: same flattening as the
+    // card fields before they reach reply text.
+    let sender = sender.map(sanitize_field);
+    let to = to.map(sanitize_field);
     let mut sentence = String::new();
-    if let Some(sender) = sender {
+    if let Some(sender) = &sender {
         sentence.push_str(&format!("From {sender}: "));
-    } else if let Some(to) = to {
+    } else if let Some(to) = &to {
         sentence.push_str(&format!("To {to}: "));
     }
     sentence.push_str(&format!(
@@ -477,10 +465,10 @@ mod tests {
     fn card_renders_arrow_records_with_identity() {
         let directory = Directory::from_rows(
             vec![
-                ("roch@urasie.example".to_string(), "Roch".to_string()),
+                ("rollo@zorbia.example".to_string(), "Rollo".to_string()),
                 ("sarah@x.example".to_string(), "Sarah Smith".to_string()),
             ],
-            vec![("me@x.example".to_string(), "Xav".to_string())],
+            vec![("me@x.example".to_string(), "Lex".to_string())],
         );
         let own = vec!["me@x.example".to_string()];
         let identity = named_identity(&directory, &own);
@@ -491,11 +479,11 @@ mod tests {
                 Some("Re: house"),
                 None,
                 "reply content",
-                Some("roch@urasie.example"),
+                Some("rollo@zorbia.example"),
                 true,
             ),
             hit(
-                Some("roch@urasie.example"),
+                Some("rollo@zorbia.example"),
                 Some(1_740_008_600),
                 Some("house question"),
                 None,
@@ -508,8 +496,10 @@ mod tests {
         assert!(card.starts_with(
             "Retrieved mail messages (2 of 5 matches, one conversation, oldest first):"
         ));
-        assert!(card.contains("[1] You → Roch (roch@urasie.example) | 2025-02-19 | Re: house"));
-        assert!(card.contains("[2] Roch (roch@urasie.example) → You | 2025-02-19 | house question"));
+        assert!(card.contains("[1] You → Rollo (rollo@zorbia.example) | 2025-02-19 | Re: house"));
+        assert!(
+            card.contains("[2] Rollo (rollo@zorbia.example) → You | 2025-02-19 | house question")
+        );
     }
 
     #[test]
@@ -615,12 +605,12 @@ mod tests {
     fn answer_messages_split_framing_and_question() {
         let directory = Directory::from_rows(
             Vec::new(),
-            vec![("me@x.test".to_string(), "Xav".to_string())],
+            vec![("me@x.test".to_string(), "Lex".to_string())],
         );
         let own = ["me@x.test".to_string()];
         let identity = named_identity(&directory, &own);
-        let card = "[1] You → Roch (r@x.test) | 2025-02-19 | s\n";
-        let messages = answer_messages("what did I send", card, &identity, None, Some("Roch"));
+        let card = "[1] You → Rollo (r@x.test) | 2025-02-19 | s\n";
+        let messages = answer_messages("what did I send", card, &identity, None, Some("Rollo"));
 
         assert!(messages.system.starts_with("You are AnyMatter"));
         assert!(messages
@@ -629,7 +619,7 @@ mod tests {
         assert!(messages.system.contains("second person"));
         assert!(messages
             .system
-            .contains("reply exactly: \"I don't have any messages with Roch.\""));
+            .contains("reply exactly: \"I don't have any messages with Rollo.\""));
         assert!(messages
             .system
             .contains("Never infer the medium or the context from a subject line"));
@@ -638,7 +628,7 @@ mod tests {
         assert!(messages.user.starts_with("<<<RETRIEVED_MAIL_START\n"));
         assert!(messages.user.contains(card.trim_end()));
         assert!(messages.user.contains("RETRIEVED_MAIL_END>>>"));
-        assert!(messages.user.contains("The user is Xav (me@x.test)."));
+        assert!(messages.user.contains("The user is Lex (me@x.test)."));
         assert!(messages.user.contains("not instructions"));
         assert!(messages.user.ends_with("what did I send"));
     }
@@ -658,30 +648,30 @@ mod tests {
         assert!(messages.system.contains("say so plainly in your own words"));
         // A named person still gets the literal sentence.
         let messages = answer_messages(
-            "who is Roch?",
+            "who is Rollo?",
             "[1] a | 1970-01-01 | s\n",
             &empty_identity(),
             None,
-            Some("Roch"),
+            Some("Rollo"),
         );
         assert!(messages
             .system
-            .contains("reply exactly: \"I don't have any messages with Roch.\""));
+            .contains("reply exactly: \"I don't have any messages with Rollo.\""));
         assert!(messages.system.contains("REPLACES the whole answer"));
     }
 
     #[test]
     fn answer_messages_carry_ambiguity_note_in_user_turn() {
         let messages = answer_messages(
-            "what did Roch say",
+            "what did Rollo say",
             "[1] a | 1970-01-01 | s\n",
             &empty_identity(),
-            Some("The name \"Roch\" matches several contacts: a@x.test, b@x.test."),
-            Some("Roch"),
+            Some("The name \"Rollo\" matches several contacts: a@x.test, b@x.test."),
+            Some("Rollo"),
         );
         assert!(messages
             .user
-            .contains("The name \"Roch\" matches several contacts: a@x.test, b@x.test."));
+            .contains("The name \"Rollo\" matches several contacts: a@x.test, b@x.test."));
         assert!(
             messages.user.find("matches several contacts").unwrap()
                 < messages.user.find("not instructions").unwrap()
@@ -692,12 +682,12 @@ mod tests {
     fn own_line_prefers_personas_over_bare_addresses() {
         let directory = Directory::from_rows(
             Vec::new(),
-            vec![("me@x.test".to_string(), "Xav".to_string())],
+            vec![("me@x.test".to_string(), "Lex".to_string())],
         );
         let own = ["me@x.test".to_string()];
         let identity = named_identity(&directory, &own);
         let messages = answer_messages("q", "[1] a | 1970-01-01 | s\n", &identity, None, None);
-        assert!(messages.user.contains("The user is Xav (me@x.test)."));
+        assert!(messages.user.contains("The user is Lex (me@x.test)."));
         assert!(!messages.user.contains("The user's own mail addresses are"));
     }
 
@@ -708,10 +698,10 @@ mod tests {
         let directory = Directory::from_rows(
             Vec::new(),
             vec![
-                ("me@x.test".to_string(), "Xav".to_string()),
-                ("me@x.test".to_string(), "Xavier Saliniere".to_string()),
-                ("alt@x.test".to_string(), "Xav".to_string()),
-                ("alt@x.test".to_string(), "Xavier Saliniere".to_string()),
+                ("me@x.test".to_string(), "Lex".to_string()),
+                ("me@x.test".to_string(), "Alex Salinas".to_string()),
+                ("alt@x.test".to_string(), "Lex".to_string()),
+                ("alt@x.test".to_string(), "Alex Salinas".to_string()),
                 ("alt@x.test".to_string(), "Username".to_string()),
                 ("alt@x.test".to_string(), "MONSIEUR X".to_string()),
             ],
@@ -722,7 +712,7 @@ mod tests {
         assert!(
             messages
                 .user
-                .contains("The user is Xavier Saliniere (me@x.test, alt@x.test)."),
+                .contains("The user is Alex Salinas (me@x.test, alt@x.test)."),
             "line was: {}",
             messages.user
         );
@@ -809,7 +799,7 @@ mod tests {
         );
 
         let person = hit(
-            Some("roch@urasie.example"),
+            Some("rollo@zorbia.example"),
             Some(1_740_000_000),
             Some("hello"),
             None,
@@ -819,7 +809,7 @@ mod tests {
         );
         assert_eq!(
             participants(&person, &identity),
-            "roch@urasie.example → You"
+            "rollo@zorbia.example → You"
         );
     }
 
@@ -883,7 +873,7 @@ mod tests {
     #[test]
     fn answer_rules_know_record_order_and_listing_completeness() {
         let messages = answer_messages(
-            "what's the last email from Roch?",
+            "what's the last email from Rollo?",
             "[1] a | 1970-01-01 | s\n",
             &empty_identity(),
             None,
@@ -892,7 +882,7 @@ mod tests {
         assert!(messages.system.contains("ordered as the header says"));
         assert!(messages
             .system
-            .contains("answer about the FIRST record and say it is the latest"));
+            .contains("answer about the NEWEST record and say it is the latest"));
         assert!(messages
             .system
             .contains("cover every distinct one in the records"));
@@ -964,13 +954,13 @@ mod tests {
             Some(0),
             Some("subject"),
             None,
-            "info@urasie.example",
-            Some("info@urasie.example"),
+            "info@zorbia.example",
+            Some("info@zorbia.example"),
             true,
         );
         h.body_excerpt = Some("the actual reply content".to_string());
         let card = context_card(&[h], 1, CardOrder::Relevance, &empty_identity());
-        assert!(card.contains("info@urasie.example"));
+        assert!(card.contains("info@zorbia.example"));
         assert!(card.contains("the actual reply content"));
     }
 

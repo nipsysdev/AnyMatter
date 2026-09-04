@@ -18,7 +18,6 @@ pub(crate) enum Action {
 
 /// Result ordering for search actions: relevance (bm25) by default,
 /// or strict recency for superlative questions.
-#[allow(dead_code)] // consumed by the executor layer of this story
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Order {
@@ -83,7 +82,7 @@ Reply with a single JSON object of exactly this shape:
 Field semantics:
 - action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as \"search\" with \"unread_only\": true, never as \"none\".
 - terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
-- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Roch\", \"info@urasie.com\"), never a phrase like \"the urasie address\".
+- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
 - to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null. Same bare-name-or-address rule.
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
 - since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
@@ -543,10 +542,10 @@ mod tests {
 
     #[test]
     fn fallback_conversation_keywords_set_conversation_flag() {
-        let d = fallback_decision("most recent conversation with urasie");
+        let d = fallback_decision("most recent conversation with zorbia");
         assert!(d.conversation);
         assert_eq!(d.order, Some(Order::Recent));
-        assert_eq!(d.terms, vec!["urasie".to_string()]);
+        assert_eq!(d.terms, vec!["zorbia".to_string()]);
         let d = fallback_decision("show the thread about the house");
         assert!(d.conversation);
         assert!(!d.order.is_some());
@@ -562,17 +561,17 @@ mod tests {
     #[test]
     fn structural_words_never_leak_into_router_terms() {
         let d = parse_router_output(
-            r#"{"action":"search","terms":["conversation","urasie","latest"],"order":"recent"}"#,
+            r#"{"action":"search","terms":["conversation","zorbia","latest"],"order":"recent"}"#,
         )
         .unwrap();
-        assert_eq!(d.terms, vec!["urasie".to_string()]);
+        assert_eq!(d.terms, vec!["zorbia".to_string()]);
         assert_eq!(d.order, Some(Order::Recent));
     }
 
     #[test]
     fn recency_order_supersedes_a_time_window() {
         let d = parse_router_output(
-            r#"{"action":"search","terms":[],"sender":"urasie","since_days":7,"order":"recent"}"#,
+            r#"{"action":"search","terms":[],"sender":"zorbia","since_days":7,"order":"recent"}"#,
         )
         .unwrap();
         assert_eq!(d.since_days, None);

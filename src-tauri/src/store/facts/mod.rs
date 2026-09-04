@@ -37,12 +37,11 @@ pub(crate) mod layer1;
 
 /// Statuses a user decision may land on; the rest belong to the
 /// extraction pipeline.
-#[allow(dead_code)] // read by the #47/#53 effective views
 const USER_STATUSES: &str = "'user_confirmed','user_rejected','user_override'";
 /// Statuses a model row may hold while still displacement-eligible.
 const MODEL_LIVE_STATUSES: &str = "'candidate','auto_accepted'";
 
-#[allow(dead_code)] // constructed by the #48 user-write path
+#[allow(dead_code)] // constructed by the user-write path
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FactSource {
     Model,
@@ -388,7 +387,7 @@ fn insert_model_rows(
 /// `record_user_fact`) and moves the row's created_at to the decision
 /// time so the effective view orders it as the user's latest word.
 /// Returns false when no row carries `fact_id`.
-#[allow(dead_code)] // awaiting #48 (correction UI) — the user-wins write path
+#[allow(dead_code)] // user-wins write path; no production caller yet
 pub(crate) fn promote_fact(
     conn: &Connection,
     fact_id: i64,
@@ -451,7 +450,7 @@ pub(crate) fn record_user_fact(
 /// — a user_rejected hides it, a user_confirmed/user_override serves
 /// it — and only predicates with no user word fall to the newest live
 /// model row. Superseded rows never surface.
-#[allow(dead_code)] // awaiting #47/#53 — resolved knowledge view
+#[allow(dead_code)] // resolved knowledge view; no production caller yet
 pub(crate) fn effective_facts(
     conn: &Connection,
     kind: &str,
@@ -466,7 +465,7 @@ pub(crate) fn effective_facts(
 /// superseded — live model rows AND every user row, however many
 /// share a predicate. Unlike `effective_facts` this resolves nothing;
 /// consumers that need one value per predicate use the effective view.
-#[allow(dead_code)] // awaiting #53 (aggregation) — raw promotion material
+#[allow(dead_code)] // raw promotion material; no production caller yet
 pub(crate) fn live_facts(
     conn: &Connection,
     kind: &str,
@@ -486,7 +485,6 @@ pub(crate) fn live_facts(
 /// Knowledge view over kind='contact_name': each address with its best
 /// display name — a user word first, else the newest live model row;
 /// addresses whose newest user word is a rejection are absent.
-#[allow(dead_code)] // awaiting #47 — the contact directory query
 pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = conn.prepare(&effective_sql(false, false))?;
     let rows = stmt.query_map(["contact_name"], map_fact_outcome)?;
@@ -515,7 +513,6 @@ pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(
 /// every live model persona (a mailbox with several signatures stays
 /// multi-name). Superseded rows and addresses whose newest user word
 /// is a rejection are absent.
-#[allow(dead_code)] // awaiting #47 — the ask identity layer
 pub(crate) fn own_identities(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT f.subject, f.value FROM facts f
@@ -1354,8 +1351,8 @@ mod tests {
             "builtin/layer0-v1",
             1,
             &[
-                fact("own_identity", "me@x.test", "display_name", "Roch Dupont"),
-                fact("own_identity", "me@x.test", "display_name", "Xav"),
+                fact("own_identity", "me@x.test", "display_name", "Rollo Dupont"),
+                fact("own_identity", "me@x.test", "display_name", "Lex"),
                 fact("own_identity", "alt@x.test", "display_name", "R. Dupont"),
                 fact("own_identity", "gone@x.test", "display_name", "Ghost"),
             ],
@@ -1367,20 +1364,20 @@ mod tests {
             vec![
                 ("alt@x.test".to_string(), "R. Dupont".to_string()),
                 ("gone@x.test".to_string(), "Ghost".to_string()),
-                ("me@x.test".to_string(), "Roch Dupont".to_string()),
-                ("me@x.test".to_string(), "Xav".to_string()),
+                ("me@x.test".to_string(), "Lex".to_string()),
+                ("me@x.test".to_string(), "Rollo Dupont".to_string()),
             ]
         );
 
         // A layer re-run supersedes its own rows per address and lands
-        // a fresh persona set (Xav dropped, Rochy added).
+        // a fresh persona set (Lex dropped, Rolloy added).
         record_aggregate_facts(
             &conn,
             "builtin/layer0-v1",
             1,
             &[
-                fact("own_identity", "me@x.test", "display_name", "Roch Dupont"),
-                fact("own_identity", "me@x.test", "display_name", "Rochy"),
+                fact("own_identity", "me@x.test", "display_name", "Rollo Dupont"),
+                fact("own_identity", "me@x.test", "display_name", "Rolloy"),
             ],
             1_500,
         )
@@ -1390,8 +1387,8 @@ mod tests {
             vec![
                 ("alt@x.test".to_string(), "R. Dupont".to_string()),
                 ("gone@x.test".to_string(), "Ghost".to_string()),
-                ("me@x.test".to_string(), "Roch Dupont".to_string()),
-                ("me@x.test".to_string(), "Rochy".to_string()),
+                ("me@x.test".to_string(), "Rollo Dupont".to_string()),
+                ("me@x.test".to_string(), "Rolloy".to_string()),
             ]
         );
 
@@ -1419,8 +1416,8 @@ mod tests {
             own_identities(&conn).unwrap(),
             vec![
                 ("alt@x.test".to_string(), "Official Name".to_string()),
-                ("me@x.test".to_string(), "Roch Dupont".to_string()),
-                ("me@x.test".to_string(), "Rochy".to_string()),
+                ("me@x.test".to_string(), "Rollo Dupont".to_string()),
+                ("me@x.test".to_string(), "Rolloy".to_string()),
             ]
         );
         drop(conn);

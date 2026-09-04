@@ -64,7 +64,6 @@ pub(crate) struct Directory {
     own: Vec<(String, String)>,
 }
 
-#[allow(dead_code)] // wired into the ask flow with the executor layer
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Resolution {
     /// Already an address, or no directory match: keep the raw value.
@@ -89,14 +88,14 @@ impl Resolution {
 
 #[allow(dead_code)] // wired into the ask flow with the executor layer
 /// Articles and email nouns carry no identity semantics, but the
-/// router sometimes emits them anyway ("the urasie address"). They
+/// router sometimes emits them anyway ("the zorbia address"). They
 /// are stripped from the EDGES of a scope value only — never between
 /// name tokens.
 const SCOPE_FILLER: &[&str] = &[
     "the", "a", "an", "this", "that", "my", "email", "mail", "address", "account", "contact",
     "person", "name",
     // Reference words name no correspondent — the router sometimes
-    // files them as a sender ("email from me to Roch").
+    // files them as a sender ("email from me to Rollo").
     "me", "myself", "mine", "us", "our", "ours", "you", "your", "yours", "yourself", "i", "we",
     // Connectives surface at the edges of router phrases.
     "and", "or", "to", "from",
@@ -119,7 +118,7 @@ fn strip_scope_filler(value: &str) -> String {
     tokens.join(" ")
 }
 
-/// "urasie.address": the router sometimes turns a phrase into a
+/// "zorbia.address": the router sometimes turns a phrase into a
 /// pseudo-address — but a dot-token that IS a filler word ("address",
 /// "email") is not a domain label, so it strips like the word it is.
 fn strip_dotted_filler(value: &str) -> String {
@@ -138,7 +137,7 @@ impl Directory {
     pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
         let own = own_identities(conn)?;
         // The user is never their own correspondent: contact facts on
-        // own addresses ("Xavier" resolving to the user) would make
+        // own addresses ("Alex" resolving to the user) would make
         // the user a third party in cards, resolution, and greetings.
         let own_addresses: std::collections::HashSet<String> = own
             .iter()
@@ -155,7 +154,6 @@ impl Directory {
         Self { contacts, own }
     }
 
-    #[allow(dead_code)] // wired into the ask flow with the prompt layer
     pub(crate) fn own(&self) -> &[(String, String)] {
         &self.own
     }
@@ -174,7 +172,6 @@ impl Directory {
     }
 
     /// Best display name for an address, case-insensitive.
-    #[allow(dead_code)] // wired into the ask flow with the card layer
     pub(crate) fn display_name(&self, address: &str) -> Option<&str> {
         self.contacts
             .iter()
@@ -186,7 +183,7 @@ impl Directory {
         if raw.is_empty() || raw.contains('@') {
             return Resolution::PassThrough;
         }
-        // Questions arrive possessive ("Roch's latest message"); the
+        // Questions arrive possessive ("Rollo's latest message"); the
         // directory holds bare names.
         let folded = normalize_for_span(raw);
         let needle = folded
@@ -232,12 +229,7 @@ impl Directory {
         };
         let cleaned = strip_scope_filler(raw);
         let cleaned = if !cleaned.contains('@') {
-            let dedotted = strip_dotted_filler(&cleaned);
-            if dedotted.is_empty() {
-                cleaned
-            } else {
-                dedotted
-            }
+            strip_dotted_filler(&cleaned)
         } else {
             cleaned
         };
@@ -247,7 +239,7 @@ impl Directory {
         match self.resolve(&cleaned) {
             Resolution::PassThrough => {
                 // The router sometimes mangles an address with an
-                // internal space ("ura sie.com"); the squashed twin
+                // internal space ("zor bia.example"); the squashed twin
                 // phrases and LIKEs correctly, so both ride along.
                 if !cleaned.contains('@') && cleaned.contains('.') && cleaned.contains(' ') {
                     let squashed = cleaned.replace(' ', "");
@@ -267,12 +259,12 @@ mod tests {
     fn directory() -> Directory {
         Directory::from_rows(
             vec![
-                ("b@example.test".to_string(), "Roch Dupont".to_string()),
-                ("r2@example.test".to_string(), "Roch Ferrand".to_string()),
+                ("b@example.test".to_string(), "Rollo Dupont".to_string()),
+                ("r2@example.test".to_string(), "Rollo Ferrand".to_string()),
                 ("a@example.test".to_string(), "Sarah Smith".to_string()),
                 ("m@example.test".to_string(), "Mécrin Lys".to_string()),
             ],
-            vec![("me@x.test".to_string(), "Xav".to_string())],
+            vec![("me@x.test".to_string(), "Lex".to_string())],
         )
     }
 
@@ -295,7 +287,7 @@ mod tests {
             }
         );
         assert_eq!(
-            directory().resolve("Roch"),
+            directory().resolve("Rollo"),
             Resolution::Ambiguous {
                 addresses: vec!["b@example.test".to_string(), "r2@example.test".to_string()]
             }
@@ -311,7 +303,7 @@ mod tests {
             }
         );
         assert_eq!(
-            directory().resolve("  ROCH   DUPONT "),
+            directory().resolve("  ROLLO   DUPONT "),
             Resolution::Unique {
                 address: "b@example.test".to_string()
             }
@@ -321,7 +313,7 @@ mod tests {
     #[test]
     fn possessive_names_resolve_to_the_bare_name() {
         assert_eq!(
-            directory().resolve("Roch's"),
+            directory().resolve("Rollo's"),
             Resolution::Ambiguous {
                 addresses: vec!["b@example.test".to_string(), "r2@example.test".to_string()]
             }
@@ -339,7 +331,7 @@ mod tests {
     #[test]
     fn addresses_and_unknown_names_pass_through() {
         assert_eq!(
-            directory().resolve("roch@example.test"),
+            directory().resolve("rollo@example.test"),
             Resolution::PassThrough
         );
         assert_eq!(directory().resolve("Nobody Known"), Resolution::PassThrough);
@@ -348,15 +340,15 @@ mod tests {
 
     #[test]
     fn partial_multi_token_names_do_not_first_name_match() {
-        // "Roch D" is not a directory name and is not a bare first
+        // "Rollo D" is not a directory name and is not a bare first
         // name: no first-token rescue, pass through as today.
-        assert_eq!(directory().resolve("Roch D"), Resolution::PassThrough);
+        assert_eq!(directory().resolve("Rollo D"), Resolution::PassThrough);
     }
 
     #[test]
     fn resolution_addresses_expose_every_match() {
         assert_eq!(
-            directory().resolve("Roch").addresses(),
+            directory().resolve("Rollo").addresses(),
             ["b@example.test".to_string(), "r2@example.test".to_string()]
         );
         assert!(directory().resolve("Unknown").addresses().is_empty());
@@ -375,7 +367,7 @@ mod tests {
             vec!["sarah@corp.example".to_string()]
         );
         assert_eq!(
-            dir.scope_for(Some("Roch")),
+            dir.scope_for(Some("Rollo")),
             vec!["b@example.test".to_string(), "r2@example.test".to_string()]
         );
     }
@@ -383,11 +375,11 @@ mod tests {
     #[test]
     fn scope_for_strips_edge_filler_from_router_phrases() {
         let dir = directory();
-        // "the urasie address" arrives as one router value; the edges
+        // "the zorbia address" arrives as one router value; the edges
         // are filler, the middle is the searchable token.
         assert_eq!(
-            dir.scope_for(Some("the urasie address")),
-            vec!["urasie".to_string()]
+            dir.scope_for(Some("the zorbia address")),
+            vec!["zorbia".to_string()]
         );
         // Filler never strips between name tokens.
         assert_eq!(
@@ -402,8 +394,8 @@ mod tests {
     fn scope_for_adds_a_squashed_twin_for_space_mangled_addresses() {
         let dir = directory();
         assert_eq!(
-            dir.scope_for(Some("ura sie.com")),
-            vec!["ura sie.com".to_string(), "urasie.com".to_string()]
+            dir.scope_for(Some("zor bia.com")),
+            vec!["zor bia.com".to_string(), "zorbia.com".to_string()]
         );
         // Names without dots, and true addresses, stay single.
         assert_eq!(
@@ -411,8 +403,8 @@ mod tests {
             vec!["a@example.test".to_string()]
         );
         assert_eq!(
-            dir.scope_for(Some("info@urasie.example")),
-            vec!["info@urasie.example".to_string()]
+            dir.scope_for(Some("info@zorbia.example")),
+            vec!["info@zorbia.example".to_string()]
         );
     }
 
@@ -432,20 +424,20 @@ mod tests {
     fn pseudo_addresses_with_filler_domains_strip_to_the_name() {
         let dir = directory();
         assert_eq!(
-            dir.scope_for(Some("urasie.address")),
-            vec!["urasie".to_string()]
+            dir.scope_for(Some("zorbia.address")),
+            vec!["zorbia".to_string()]
         );
         // When the stripped name matches the directory, it resolves
         // like any other name.
         assert_eq!(
-            dir.scope_for(Some("roch.email")),
+            dir.scope_for(Some("rollo.email")),
             vec!["b@example.test".to_string(), "r2@example.test".to_string()]
         );
         // Real dot-bearing values keep their dots (squashed-twin and
         // domain-phrase paths depend on them).
         assert_eq!(
-            dir.scope_for(Some("ura sie.com")),
-            vec!["ura sie.com".to_string(), "urasie.com".to_string()]
+            dir.scope_for(Some("zor bia.com")),
+            vec!["zor bia.com".to_string(), "zorbia.com".to_string()]
         );
         // A dotted human name rides with its squashed twin — harmless
         // OR widening.
@@ -459,7 +451,7 @@ mod tests {
     fn display_name_lookup_is_case_insensitive() {
         assert_eq!(
             directory().display_name("B@EXAMPLE.TEST"),
-            Some("Roch Dupont")
+            Some("Rollo Dupont")
         );
         assert_eq!(directory().display_name("zz@x.test"), None);
     }
@@ -467,17 +459,17 @@ mod tests {
     #[test]
     fn own_names_never_become_contact_names() {
         let dir = Directory::from_rows(
-            vec![("b@example.test".to_string(), "Xavier".to_string())],
+            vec![("b@example.test".to_string(), "Alex".to_string())],
             vec![
-                ("me@x.test".to_string(), "Xavier Saliniere".to_string()),
-                ("alt@x.test".to_string(), "Xav".to_string()),
+                ("me@x.test".to_string(), "Alex Salinas".to_string()),
+                ("alt@x.test".to_string(), "Lex".to_string()),
             ],
         );
-        assert!(dir.is_own_name("Xavier"));
-        assert!(dir.is_own_name("xavier saliniere"));
-        assert!(dir.is_own_name("XAV"));
-        assert!(!dir.is_own_name("Roch"));
-        assert!(!dir.is_own_name("Roch Xavier"));
+        assert!(dir.is_own_name("Alex"));
+        assert!(dir.is_own_name("alex salinas"));
+        assert!(dir.is_own_name("LEX"));
+        assert!(!dir.is_own_name("Rollo"));
+        assert!(!dir.is_own_name("Rollo Alex"));
     }
 
     #[test]
@@ -498,11 +490,11 @@ mod tests {
         }
         // Humans stay humans — including info@ correspondents.
         for address in [
-            "info@urasie.example",
-            "anne.latendresse.2026@quebecsolidaire.net",
+            "info@zorbia.example",
+            "ava.ledger@example.net",
             "support@monis.rent",
             "hello@duolingo.com",
-            "roch@x.test",
+            "rollo@x.test",
         ] {
             assert!(!automated_sender(address), "{address}");
         }
@@ -516,7 +508,7 @@ mod tests {
         crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
 
         let empty = Directory::load(&conn).unwrap();
-        assert_eq!(empty.resolve("Roch"), Resolution::PassThrough);
+        assert_eq!(empty.resolve("Rollo"), Resolution::PassThrough);
 
         crate::store::facts::record_aggregate_facts(
             &conn,
@@ -527,7 +519,7 @@ mod tests {
                     kind: "contact_name".to_string(),
                     subject: "b@example.test".to_string(),
                     predicate: "display_name".to_string(),
-                    value: "Roch Dupont".to_string(),
+                    value: "Rollo Dupont".to_string(),
                     status: crate::store::facts::FactStatus::AutoAccepted,
                     evidence: vec![],
                 },
@@ -535,7 +527,7 @@ mod tests {
                     kind: "own_identity".to_string(),
                     subject: "me@x.test".to_string(),
                     predicate: "display_name".to_string(),
-                    value: "Xav".to_string(),
+                    value: "Lex".to_string(),
                     status: crate::store::facts::FactStatus::AutoAccepted,
                     evidence: vec![],
                 },
@@ -545,7 +537,7 @@ mod tests {
                     kind: "contact_name".to_string(),
                     subject: "me@x.test".to_string(),
                     predicate: "display_name".to_string(),
-                    value: "Xavier Saliniere".to_string(),
+                    value: "Alex Salinas".to_string(),
                     status: crate::store::facts::FactStatus::AutoAccepted,
                     evidence: vec![],
                 },
@@ -556,19 +548,19 @@ mod tests {
 
         let loaded = Directory::load(&conn).unwrap();
         assert_eq!(
-            loaded.resolve("Roch"),
+            loaded.resolve("Rollo"),
             Resolution::Unique {
                 address: "b@example.test".to_string()
             }
         );
-        assert_eq!(loaded.display_name("b@example.test"), Some("Roch Dupont"));
+        assert_eq!(loaded.display_name("b@example.test"), Some("Rollo Dupont"));
         assert_eq!(
             loaded.own(),
-            &[("me@x.test".to_string(), "Xav".to_string())]
+            &[("me@x.test".to_string(), "Lex".to_string())]
         );
         // The user is not their own correspondent.
         assert_eq!(loaded.display_name("me@x.test"), None);
-        assert_eq!(loaded.resolve("Xavier Saliniere"), Resolution::PassThrough);
+        assert_eq!(loaded.resolve("Alex Salinas"), Resolution::PassThrough);
         drop(conn);
         drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();

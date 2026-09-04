@@ -184,14 +184,10 @@ enum Retrieval {
 /// Which card shape the retrieval produced: conversations are
 /// chronological, listings sender-diverse, recency-ordered searches
 /// newest-first, everything else relevance-ordered.
-fn card_order(
-    decision: &RouterDecision,
-    scopes: &executor::ContactScopes,
-    thread_shaped: bool,
-) -> context::CardOrder {
+fn card_order(decision: &RouterDecision, listing: bool, thread_shaped: bool) -> context::CardOrder {
     if thread_shaped {
         context::CardOrder::Conversation
-    } else if executor::is_listing_decision(decision, scopes) {
+    } else if listing {
         context::CardOrder::Listing
     } else if decision.order == Some(crate::ask::router::Order::Recent) {
         context::CardOrder::Newest
@@ -293,18 +289,22 @@ fn listing_or_default(decision: &RouterDecision, scopes: &executor::ContactScope
 /// meaningful — a contact scope, a mailbox hint, an unread filter, or
 /// a time window. A bare keyword search that finds nothing keeps its
 /// honest "no match". Lower rungs: a FABRICATED address — the router
-/// doubling a bare name into a domain ("urasie@urasie.com", local
+/// doubling a bare name into a domain ("zorbia@zorbia.com", local
 /// part equals the domain label) — relaxes to that name.
 fn search_with_term_fallback(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
     scopes: &executor::ContactScopes,
     now_unix: i64,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
+    // The flag reports whether the hits came from the sender-diverse
+    // listing path — the card header must describe the retrieval that
+    // actually ran, and the term-drop retry turns a scoped query into
+    // a listing mid-ladder.
     let limit_for = |d: &RouterDecision| listing_or_default(d, scopes);
     let hits = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
     if !hits.is_empty() {
-        return Ok(hits);
+        return Ok((hits, executor::is_listing_decision(decision, scopes)));
     }
     let has_contact = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
     let meaningful_retry = has_contact
@@ -312,23 +312,24 @@ fn search_with_term_fallback(
         || decision.unread_only
         || decision.since_days.is_some();
     if decision.terms.is_empty() || !meaningful_retry {
-        return Ok(hits);
+        return Ok((hits, executor::is_listing_decision(decision, scopes)));
     }
     let relaxed = RouterDecision {
         terms: Vec::new(),
         ..decision.clone()
     };
+    let listing = executor::is_listing_decision(&relaxed, scopes);
     let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
     if !hits.is_empty() {
-        return Ok(hits);
+        return Ok((hits, listing));
     }
     let loosened = defabricated_scopes(scopes);
     if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
-        return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed));
+        return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed))
+            .map(|hits| (hits, listing));
     }
-    Ok(hits)
+    Ok((hits, listing))
 }
-
 /// "name@name.tld" is the router inventing an address from a bare
 /// name; the name itself is what the question used.
 fn defabricated_scopes(scopes: &executor::ContactScopes) -> executor::ContactScopes {
@@ -385,10 +386,7 @@ fn conversation_retrieval(
             return Ok((hits, true));
         }
     }
-    Ok((
-        search_with_term_fallback(conn, decision, scopes, now_unix)?,
-        false,
-    ))
+    search_with_term_fallback(conn, decision, scopes, now_unix)
 }
 
 fn execute(
@@ -411,20 +409,20 @@ fn execute(
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let ambiguity = ambiguity_note(&directory, decision);
-            let (hits, thread_shaped) = if decision.conversation {
-                conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?
+            let (hits, order) = if decision.conversation {
+                let (hits, thread_shaped) =
+                    conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
+                (hits, card_order(decision, false, thread_shaped))
             } else {
-                (
-                    search_with_term_fallback(conn, decision, &scopes, now_unix)?,
-                    false,
-                )
+                let (hits, listing) = search_with_term_fallback(conn, decision, &scopes, now_unix)?;
+                (hits, card_order(decision, listing, false))
             };
             Ok(Retrieval::Hits {
                 hits,
                 own_addresses: own,
                 directory,
                 ambiguity,
-                order: card_order(decision, &scopes, thread_shaped),
+                order,
             })
         }
         // ask_once answers "none" questions without retrieving.
@@ -740,14 +738,14 @@ mod tests {
     #[test]
     fn person_named_skips_reference_words() {
         // The router filed the literal word "me" as sender: the person
-        // the question is about is Roch, and the refusal sentence must
+        // the question is about is Rollo, and the refusal sentence must
         // never read "I don't have any messages with me."
         let decision = RouterDecision {
             sender: Some("me".to_string()),
-            to: Some("Roch".to_string()),
+            to: Some("Rollo".to_string()),
             ..Default::default()
         };
-        assert_eq!(person_named(&decision), Some("Roch"));
+        assert_eq!(person_named(&decision), Some("Rollo"));
 
         let decision = RouterDecision {
             sender: Some("ME".to_string()),
@@ -795,7 +793,7 @@ mod tests {
 
     #[test]
     fn misfiled_sent_sender_moves_to_recipients() {
-        let contact = vec!["info@urasie.example".to_string()];
+        let contact = vec!["info@zorbia.example".to_string()];
         let own = vec!["me@x.test".to_string()];
 
         // The router filed the contact as sender inside the sent
@@ -855,7 +853,7 @@ mod tests {
                 kind: "contact_name".to_string(),
                 subject: "b@example.test".to_string(),
                 predicate: "display_name".to_string(),
-                value: "Roch Dupont".to_string(),
+                value: "Rollo Dupont".to_string(),
                 status: crate::store::facts::FactStatus::AutoAccepted,
                 evidence: vec![],
             }],
@@ -871,7 +869,7 @@ mod tests {
         // The router dropped sender/to and left only the name term.
         let decision = RouterDecision {
             action: Action::Search,
-            terms: vec!["Roch".to_string()],
+            terms: vec!["Rollo".to_string()],
             order: Some(crate::ask::router::Order::Recent),
             conversation: true,
             ..Default::default()
@@ -940,36 +938,36 @@ mod tests {
         let own = vec!["me@x.test".to_string()];
         let directory = crate::ask::identity::Directory::from_rows(
             Vec::new(),
-            vec![("me@x.test".to_string(), "Xav Person".to_string())],
+            vec![("me@x.test".to_string(), "Lex Person".to_string())],
         );
 
         // Router filled both fields: the user as sender (by persona
         // name) AND the contact as recipient — the own side drops.
         let mut scopes = executor::ContactScopes {
-            senders: vec!["Xav Person".to_string()],
-            recipients: vec!["info@urasie.example".to_string()],
+            senders: vec!["Lex Person".to_string()],
+            recipients: vec!["info@zorbia.example".to_string()],
         };
         drop_redundant_own_scopes(&mut scopes, &directory, &own);
         assert!(scopes.senders.is_empty());
-        assert_eq!(scopes.recipients, vec!["info@urasie.example".to_string()]);
+        assert_eq!(scopes.recipients, vec!["info@zorbia.example".to_string()]);
 
-        // An own recipient ("did urasie write to me") drops too.
+        // An own recipient ("did zorbia write to me") drops too.
         let mut scopes = executor::ContactScopes {
-            senders: vec!["info@urasie.example".to_string()],
+            senders: vec!["info@zorbia.example".to_string()],
             recipients: vec!["me@x.test".to_string()],
         };
         drop_redundant_own_scopes(&mut scopes, &directory, &own);
-        assert_eq!(scopes.senders, vec!["info@urasie.example".to_string()]);
+        assert_eq!(scopes.senders, vec!["info@zorbia.example".to_string()]);
         assert!(scopes.recipients.is_empty());
 
         // Standalone, an own sender scope stays ("from my alt
         // address") — with no recipient, nothing drops.
         let mut scopes = executor::ContactScopes {
-            senders: vec!["Xav Person".to_string()],
+            senders: vec!["Lex Person".to_string()],
             recipients: Vec::new(),
         };
         drop_redundant_own_scopes(&mut scopes, &directory, &own);
-        assert_eq!(scopes.senders, vec!["Xav Person".to_string()]);
+        assert_eq!(scopes.senders, vec!["Lex Person".to_string()]);
     }
 
     #[test]

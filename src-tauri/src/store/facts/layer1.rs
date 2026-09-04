@@ -43,7 +43,7 @@ You extract structured facts from one email message. Reply with a single JSON ob
 Field semantics:
 - language: the ISO 639-1 two-letter code of the language the message body is written in (\"en\", \"fr\", ...). Always answer this field; an empty string is never valid.
 - sender_class: the kind of sender — one of \"person\", \"business\", \"system\", \"newsletter\". Always answer this field; an empty string is never valid.
-- salutation_name: the personal name of the person the greeting addresses (the To: recipient) — given name and/or family name, quoted verbatim from the greeting line, at most 10 consecutive words, WITHOUT courtesy titles (\"Ms Besty\" → \"Besty\"). This includes a company greeting its recipient by their account name (\"Bonjour Xavier Saliniere,\" → \"Xavier Saliniere\"). The greeting word itself is not a name (\"Bonjour,\" alone → null). The value must read as a person's name, never a description or collective phrase (\"les jeunes mariés\", \"Chère cliente\", \"Hello everyone\" → null). When the greeting DOES name a person, extract that name decisively; abstain only when it names no one. null = the greeting names no specific person; never invent.
+- salutation_name: the personal name of the person the greeting addresses (the To: recipient) — given name and/or family name, quoted verbatim from the greeting line, at most 10 consecutive words, WITHOUT courtesy titles (\"Ms Besty\" → \"Besty\"). This includes a company greeting its recipient by their account name (\"Bonjour Alex Salinas,\" → \"Alex Salinas\"). The greeting word itself is not a name (\"Bonjour,\" alone → null). The value must read as a person's name, never a description or collective phrase (\"les jeunes mariés\", \"Chère cliente\", \"Hello everyone\" → null). When the greeting DOES name a person, extract that name decisively; abstain only when it names no one. null = the greeting names no specific person; never invent.
 - signature_name: the personal name of the human who wrote and signs the message (the From: sender) — given name and/or family name, quoted verbatim from the sign-off, at most 10 consecutive words, WITHOUT courtesy titles or roles (\"Ms. Besty (manager)\" → \"Besty\"). A name that appears only in the greeting line or in an account/identification line is NOT a signature. Teams, brands, companies, agencies, mascots, and sign-off phrases are NOT personal names (\"L'équipe Malt\", \"ChopValue Team\", \"DEPT Agency\", \"Duo the Owl\", \"Bonne route\" → null). When a signature block lists several people, use the one whose name stands nearest the closing phrase. When a human signs with their personal name, extract it decisively; null = no human personal name signs the message; never invent.
 - topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
 - transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
@@ -572,17 +572,17 @@ mod tests {
     fn input(body: &str) -> ExtractionInput {
         ExtractionInput {
             message_id: 1001,
-            sender: Some("roch@corp.example".to_string()),
+            sender: Some("rollo@corp.example".to_string()),
             recipients: Some("marie@corp.example".to_string()),
             subject: Some("Le dossier".to_string()),
             body_text: body.to_string(),
         }
     }
 
-    const CLEAN_EN: &str = r#"{"language":"en","sender_class":"business","salutation_name":"Marie","signature_name":"Roch Dupont","topics":["invoice","acme"],"transaction_kind":"bill"}"#;
+    const CLEAN_EN: &str = r#"{"language":"en","sender_class":"business","salutation_name":"Marie","signature_name":"Rollo Dupont","topics":["invoice","acme"],"transaction_kind":"bill"}"#;
 
     fn body_with_names() -> String {
-        "Hello Marie,\n\nPlease find the invoice attached.\n\nCordialement,\nRoch Dupont"
+        "Hello Marie,\n\nPlease find the invoice attached.\n\nCordialement,\nRollo Dupont"
             .to_string()
     }
 
@@ -606,7 +606,7 @@ mod tests {
         assert_eq!(product.output.salutation_name.as_deref(), Some("Marie"));
         assert_eq!(
             product.output.signature_name.as_deref(),
-            Some("Roch Dupont")
+            Some("Rollo Dupont")
         );
         assert_eq!(
             product.output.topics,
@@ -860,7 +860,7 @@ mod tests {
         let ExtractionResult::Extracted(product) = result else {
             panic!("expected Extracted");
         };
-        let facts = facts_for(1001, Some("roch@corp.example"), &product.output);
+        let facts = facts_for(1001, Some("rollo@corp.example"), &product.output);
         assert_eq!(facts.len(), 7);
         assert_eq!(facts[0].kind, "message_meta");
         assert_eq!(facts[0].subject, "1001");
@@ -884,10 +884,10 @@ mod tests {
         );
         for (kind, expected_name) in [
             ("salutation_name", "Marie"),
-            ("signature_name", "Roch Dupont"),
+            ("signature_name", "Rollo Dupont"),
         ] {
             let mention = facts.iter().find(|f| f.kind == kind).unwrap();
-            assert_eq!(mention.subject, "roch@corp.example");
+            assert_eq!(mention.subject, "rollo@corp.example");
             assert_eq!(mention.predicate, "mention");
             assert_eq!(mention.value, expected_name);
             assert_eq!(
@@ -971,7 +971,7 @@ mod tests {
         assert_eq!(retry[6].0, "user");
         assert_eq!(retry[6].1, RETRY_NOTICE);
         assert!(doc.starts_with(
-            "From: roch@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
+            "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
         ));
         assert_eq!(system, SYSTEM_PROMPT);
         assert_eq!(fewshots.len(), FEWSHOTS.len());

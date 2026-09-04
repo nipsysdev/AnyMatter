@@ -254,7 +254,7 @@ describe("chat store setInput", () => {
 describe("ChatPanel greeting", () => {
   const greeting: Greeting = {
     examples: [
-      "What's my latest conversation with Roch about?",
+      "What's my latest conversation with Rollo about?",
       "What did Sarah send me this week?",
       "Who emailed me this week?",
     ],
@@ -270,7 +270,7 @@ describe("ChatPanel greeting", () => {
     render(<ChatPanel />);
 
     expect(
-      await screen.findByText("What's my latest conversation with Roch about?"),
+      await screen.findByText("What's my latest conversation with Rollo about?"),
     ).toBeDefined();
     expect(screen.getByText("What did Sarah send me this week?")).toBeDefined();
     expect(screen.getByText(greeting.privacyLine)).toBeDefined();

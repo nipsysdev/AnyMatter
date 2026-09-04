@@ -1,5 +1,5 @@
 //! Golden-style live regression for the ask pipeline, pinned to the
-//! five checks from the story: the two urasie questions, the
+//! five pinned checks: the two contact questions (LIVECHECK_CONTACT), the
 //! capabilities question, an unknown person, and a fresh greeting.
 //! Runs ONLY on the dev machine against the LIVE store, opened
 //! strictly read-only — no migrations, no writes, no app launch.
@@ -20,7 +20,7 @@
 //! Env: `LIVECHECK_STORE` (default the app's anymatter.db),
 //! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck),
 //! `LIVECHECK_SIDECAR_CMD` (falls back to GOLDEN_SIDECAR_CMD) or
-//! `ANYMATTER_MLX_BASE_URL`. The urasie questions run under BOTH
+//! `ANYMATTER_MLX_BASE_URL`. The contact questions run under BOTH
 //! framings — shipped system-message and legacy single-prompt — so
 //! the A/B artifacts exist for review; invariant regressions against
 //! the baseline fail the test.
@@ -43,8 +43,21 @@ use crate::ingest::envelope::percent_encode_path;
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 
-const URASIE_SENT_Q: &str = "What was the content of the last email I sent to the urasie address?";
-const URASIE_CONV_Q: &str = "most recent conversation with urasie";
+/// The contact the two pinned exchange questions are about, as a
+/// domain token. Provided by LIVECHECK_CONTACT (the code ships a
+/// synthetic placeholder — the real token is machine-local, like the
+/// golden labels).
+fn contact_token() -> String {
+    std::env::var("LIVECHECK_CONTACT").unwrap_or_else(|_| "zorbia".to_string())
+}
+
+fn sent_question(contact: &str) -> String {
+    format!("What was the content of the last email I sent to the {contact} address?")
+}
+
+fn conversation_question(contact: &str) -> String {
+    format!("most recent conversation with {contact}")
+}
 const CAPABILITIES_Q: &str = "what can you do?";
 /// Distinctive synthetic name: zero live hits guaranteed, so the
 /// deterministic refusal path answers without a model call.
@@ -385,7 +398,7 @@ fn second_person(answer: &str) -> bool {
     lower.contains("you") || lower.contains("your")
 }
 
-fn urasie_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+fn zorbia_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
     vec![
         ("second_person", second_person(answer)),
         ("no_access_denial", !denies_access(answer)),
@@ -393,7 +406,7 @@ fn urasie_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
     ]
 }
 
-fn urasie_conv_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+fn zorbia_conv_invariants(answer: &str) -> Vec<(&'static str, bool)> {
     let lower = answer.to_lowercase();
     vec![
         ("second_person", second_person(answer)),
@@ -670,26 +683,29 @@ fn livecheck_run_inner() {
     let mut outcomes: Vec<CheckOutcome> = Vec::new();
     let mut answers = String::new();
 
+    let contact = contact_token();
+    let sent_q = sent_question(&contact);
+    let conv_q = conversation_question(&contact);
     for (id, question, invariants) in [
         (
-            "urasie-sent-system",
-            URASIE_SENT_Q,
-            urasie_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            "contact-sent-system",
+            sent_q.as_str(),
+            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
         ),
         (
-            "urasie-sent-legacy",
-            URASIE_SENT_Q,
-            urasie_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            "contact-sent-legacy",
+            sent_q.as_str(),
+            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
         ),
         (
-            "urasie-conversation-system",
-            URASIE_CONV_Q,
-            urasie_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            "contact-conversation-system",
+            conv_q.as_str(),
+            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
         ),
         (
-            "urasie-conversation-legacy",
-            URASIE_CONV_Q,
-            urasie_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            "contact-conversation-legacy",
+            conv_q.as_str(),
+            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
         ),
         (
             "capabilities",

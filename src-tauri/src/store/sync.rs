@@ -1193,7 +1193,7 @@ mod tests {
         );
         let _ = to_names;
 
-        // Sent message 3: sender b carries 'Roch Dupont'; its single
+        // Sent message 3: sender b carries 'Rollo Dupont'; its single
         // To recipient a is nameless.
         let sender_name: Option<String> = conn
             .query_row(
@@ -1202,7 +1202,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(sender_name.as_deref(), Some("Roch Dupont"));
+        assert_eq!(sender_name.as_deref(), Some("Rollo Dupont"));
         let map = to_names_map(&conn, 3);
         assert_eq!(map.len(), 1);
         assert_eq!(
@@ -1258,7 +1258,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(sender_name.as_deref(), Some("Roch Dupont"));
+        assert_eq!(sender_name.as_deref(), Some("Rollo Dupont"));
         let map = to_names_map(&conn, 1);
         assert_eq!(map.len(), 2);
         assert_eq!(
@@ -1298,7 +1298,7 @@ CREATE TABLE conversation_id_message_id (conversation_id INTEGER, message_id INT
  date_sent INTEGER, PRIMARY KEY(conversation_id, message_id));
 INSERT INTO mailboxes (ROWID, url) VALUES (1, 'imap://relaxed/INBOX');
 INSERT INTO subjects (ROWID, subject) VALUES (1, 'Hello');
-INSERT INTO addresses (ROWID, address, comment) VALUES (1, 'named@x.test', 'Roch Dupont'), (2, 'nameless@x.test', NULL);
+INSERT INTO addresses (ROWID, address, comment) VALUES (1, 'named@x.test', 'Rollo Dupont'), (2, 'nameless@x.test', NULL);
 INSERT INTO messages (ROWID, message_id, subject, mailbox, read, flagged, deleted) VALUES (10, 3001, 1, 1, 0, 0, 0);
 INSERT INTO recipients (message, address, type, position) VALUES (10, 1, 0, 0), (10, 2, 0, 1);
 "#,
@@ -1311,7 +1311,7 @@ INSERT INTO recipients (message, address, type, position) VALUES (10, 1, 0, 0), 
         let map = to_names_map(&conn, 10);
         assert_eq!(
             map.get("named@x.test"),
-            Some(&serde_json::Value::String("Roch Dupont".to_string()))
+            Some(&serde_json::Value::String("Rollo Dupont".to_string()))
         );
         assert_eq!(map.get("nameless@x.test"), Some(&serde_json::Value::Null));
 

@@ -974,12 +974,12 @@ mod tests {
     fn match_query_groups_ambiguous_scopes_with_or() {
         let d = decision(&["house"], None, None, false);
         let scoped = ContactScopes {
-            senders: vec!["roch@x.test".to_string(), "roch2@x.test".to_string()],
-            recipients: vec!["info@urasie.example".to_string()],
+            senders: vec!["rollo@x.test".to_string(), "roch2@x.test".to_string()],
+            recipients: vec!["info@zorbia.example".to_string()],
         };
         assert_eq!(
             match_query(&d, &scoped),
-            "\"house\" (sender : \"roch@x.test\" OR sender : \"roch2@x.test\") recipients : \"info@urasie.example\""
+            "\"house\" (sender : \"rollo@x.test\" OR sender : \"roch2@x.test\") recipients : \"info@zorbia.example\""
         );
     }
 
