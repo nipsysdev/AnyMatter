@@ -98,6 +98,21 @@ fn strip_scope_filler(value: &str) -> String {
     tokens.join(" ")
 }
 
+/// "urasie.address": the router sometimes turns a phrase into a
+/// pseudo-address — but a dot-token that IS a filler word ("address",
+/// "email") is not a domain label, so it strips like the word it is.
+fn strip_dotted_filler(value: &str) -> String {
+    let filler = |token: &str| SCOPE_FILLER.contains(&token.to_lowercase().as_str());
+    let mut tokens: Vec<&str> = value.split('.').collect();
+    while tokens.first().is_some_and(|t| filler(t)) {
+        tokens.remove(0);
+    }
+    while tokens.last().is_some_and(|t| filler(t)) {
+        tokens.pop();
+    }
+    tokens.join(".")
+}
+
 impl Directory {
     pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
         let own = own_identities(conn)?;
@@ -195,6 +210,16 @@ impl Directory {
             return Vec::new();
         };
         let cleaned = strip_scope_filler(raw);
+        let cleaned = if !cleaned.contains('@') {
+            let dedotted = strip_dotted_filler(&cleaned);
+            if dedotted.is_empty() {
+                cleaned
+            } else {
+                dedotted
+            }
+        } else {
+            cleaned
+        };
         if cleaned.is_empty() {
             return Vec::new();
         }
@@ -379,6 +404,33 @@ mod tests {
         assert_eq!(
             dir.scope_for(Some("me and Sarah")),
             vec!["a@example.test".to_string()]
+        );
+    }
+
+    #[test]
+    fn pseudo_addresses_with_filler_domains_strip_to_the_name() {
+        let dir = directory();
+        assert_eq!(
+            dir.scope_for(Some("urasie.address")),
+            vec!["urasie".to_string()]
+        );
+        // When the stripped name matches the directory, it resolves
+        // like any other name.
+        assert_eq!(
+            dir.scope_for(Some("roch.email")),
+            vec!["b@example.test".to_string(), "r2@example.test".to_string()]
+        );
+        // Real dot-bearing values keep their dots (squashed-twin and
+        // domain-phrase paths depend on them).
+        assert_eq!(
+            dir.scope_for(Some("ura sie.com")),
+            vec!["ura sie.com".to_string(), "urasie.com".to_string()]
+        );
+        // A dotted human name rides with its squashed twin — harmless
+        // OR widening.
+        assert_eq!(
+            dir.scope_for(Some("St. Laurent")),
+            vec!["St. Laurent".to_string(), "St.Laurent".to_string()]
         );
     }
 
