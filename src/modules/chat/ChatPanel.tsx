@@ -1,8 +1,40 @@
 import "./ChatPanel.css";
-import { useRef, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, type ChangeEvent, type KeyboardEvent } from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
-import { $error, $input, $phase, $reply, $sending, send, setInput } from "./store";
+import {
+  $error,
+  $greeting,
+  $input,
+  $phase,
+  $reply,
+  $sending,
+  loadGreeting,
+  send,
+  setInput,
+} from "./store";
+
+function GreetingBlock() {
+  const greeting = useStore($greeting);
+  if (!greeting) return <span className="muted">Ask me anything.</span>;
+  return (
+    <div className="greeting">
+      <span className="muted">Ask me anything.</span>
+      <div className="examples">
+        {greeting.examples.map((example) => (
+          <button
+            key={example}
+            className="example"
+            onClick={() => setInput(example)}
+          >
+            {example}
+          </button>
+        ))}
+      </div>
+      <span className="privacy-line">{greeting.privacyLine}</span>
+    </div>
+  );
+}
 
 function ChatPanel() {
   const status = useStore($mlxStatus);
@@ -15,6 +47,10 @@ function ChatPanel() {
 
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
+
+  useEffect(() => {
+    if (ready) void loadGreeting();
+  }, [ready]);
 
   // Focus-after-settle is a DOM concern: it stays out of the store.
   function onSend() {
@@ -62,7 +98,7 @@ function ChatPanel() {
             ) : sending ? (
               <span className="muted">…</span>
             ) : (
-              <span className="muted">Ask me anything.</span>
+              <GreetingBlock />
             )}
           </div>
           {reply && sending && <div className="generating">Generating…</div>}

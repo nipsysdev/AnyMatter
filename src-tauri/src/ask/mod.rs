@@ -8,6 +8,10 @@
 
 pub(crate) mod context;
 pub(crate) mod executor;
+pub(crate) mod greeting;
+pub(crate) mod identity;
+#[cfg(test)]
+mod livecheck;
 pub(crate) mod router;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,7 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::Manager;
 
-use crate::ask::context::{answer_prompt, context_card, counts_sentence, plain_prompt};
+use crate::ask::context::{
+    answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
+};
 use crate::ask::router::{
     fallback_decision, parse_router_output, router_prompt, Action, RouterDecision,
 };
@@ -23,6 +29,11 @@ use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — matches the card's record cap.
 const HIT_LIMIT: u32 = 8;
+
+/// Listing questions are sender-diverse: every slot is a DIFFERENT
+/// sender, so the cap counts senders, not messages — and a window can
+/// hold dozens of distinct automated senders between its human mail.
+const LISTING_HIT_LIMIT: u32 = 16;
 const ROUTER_MAX_TOKENS: u32 = 96;
 const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const RESPONDER_MAX_TOKENS: u32 = 512;
@@ -126,7 +137,12 @@ pub async fn ask(
 /// (not a closure) because closures taking `&mut dyn FnMut` arguments
 /// cannot coerce to the higher-ranked trait object ask_once needs.
 trait Responder {
-    fn respond(&mut self, prompt: &str, on_delta: &mut dyn FnMut(&str)) -> Result<String, String>;
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String>;
 }
 
 struct StreamResponder {
@@ -135,10 +151,18 @@ struct StreamResponder {
 }
 
 impl Responder for StreamResponder {
-    fn respond(&mut self, prompt: &str, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
+    fn respond(
+        &mut self,
+        system: &str,
+        user: &str,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
         let body = serde_json::json!({
             "model": self.model,
-            "messages": [ { "role": "user", "content": prompt } ],
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ],
             "max_tokens": RESPONDER_MAX_TOKENS,
             "stream": true,
         });
@@ -150,8 +174,219 @@ enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         own_addresses: Vec<String>,
+        directory: identity::Directory,
+        ambiguity: Option<String>,
+        order: context::CardOrder,
     },
     Counts(executor::CountsSummary),
+}
+
+/// Which card shape the retrieval produced: conversations are
+/// chronological, listings sender-diverse, recency-ordered searches
+/// newest-first, everything else relevance-ordered.
+fn card_order(decision: &RouterDecision, listing: bool, thread_shaped: bool) -> context::CardOrder {
+    if thread_shaped {
+        context::CardOrder::Conversation
+    } else if listing {
+        context::CardOrder::Listing
+    } else if decision.order == Some(crate::ask::router::Order::Recent) {
+        context::CardOrder::Newest
+    } else {
+        context::CardOrder::Relevance
+    }
+}
+
+/// Resolve the router's named sender/to against the directory into
+/// address scopes (raw values pass through when unresolved).
+fn scopes_for(
+    directory: &identity::Directory,
+    decision: &RouterDecision,
+) -> executor::ContactScopes {
+    executor::ContactScopes {
+        senders: directory.scope_for(decision.sender.as_deref()),
+        recipients: directory.scope_for(decision.to.as_deref()),
+    }
+}
+
+/// "Mail I sent" from anyone but the user is a router field mix-up:
+/// sent mail is FROM the user, TO the contact. When the sent mailbox
+/// is scoped and the named sender is not one of the user's own
+/// addresses, the contact belongs on the recipient side.
+fn swap_misfiled_sent_sender(
+    scopes: &mut executor::ContactScopes,
+    mailbox: crate::ask::router::Mailbox,
+    own_addresses: &[String],
+) {
+    let sender_is_own = scopes.senders.iter().any(|sender| {
+        own_addresses
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(sender))
+    });
+    if mailbox == crate::ask::router::Mailbox::Sent
+        && !scopes.senders.is_empty()
+        && scopes.recipients.is_empty()
+        && !sender_is_own
+    {
+        scopes.recipients = std::mem::take(&mut scopes.senders);
+    }
+}
+
+/// When the router fills BOTH fields, it often names the user as the
+/// sender — and sender columns hold addresses, so a persona name (or
+/// a redundant own address) ANDs the query to zero beside an already
+/// named recipient. A recipient-side own filter is also redundant:
+/// "to me" is the mailbox's business. Standalone, an own sender scope
+/// stays — it means "from my alt address".
+fn drop_redundant_own_scopes(
+    scopes: &mut executor::ContactScopes,
+    directory: &identity::Directory,
+    own_addresses: &[String],
+) {
+    if scopes.recipients.is_empty() {
+        return;
+    }
+    let is_own = |value: &str| {
+        own_addresses
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(value))
+            || directory.own().iter().any(|(address, name)| {
+                address.eq_ignore_ascii_case(value) || name.eq_ignore_ascii_case(value)
+            })
+    };
+    scopes.senders.retain(|sender| !is_own(sender));
+    scopes.recipients.retain(|recipient| !is_own(recipient));
+}
+
+/// The card note for a name that resolved to several contacts — the
+/// model must know the records may involve any of them.
+fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) -> Option<String> {
+    let mut notes: Vec<String> = Vec::new();
+    for value in [decision.sender.as_deref(), decision.to.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if let identity::Resolution::Ambiguous { addresses } = directory.resolve(value) {
+            notes.push(format!(
+                "The name \"{value}\" matches several contacts: {}.",
+                addresses.join(", ")
+            ));
+        }
+    }
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+fn listing_or_default(decision: &RouterDecision, scopes: &executor::ContactScopes) -> u32 {
+    if executor::is_listing_decision(decision, scopes) {
+        LISTING_HIT_LIMIT
+    } else {
+        HIT_LIMIT
+    }
+}
+
+/// Contact-scoped search with a degradation ladder for router noise:
+/// incidental terms ("forgot", "reply", "content") drop when the
+/// result is empty AND some real filter remains to make the retry
+/// meaningful — a contact scope, a mailbox hint, an unread filter, or
+/// a time window. A bare keyword search that finds nothing keeps its
+/// honest "no match". Lower rungs: a FABRICATED address — the router
+/// doubling a bare name into a domain ("zorbia@zorbia.com", local
+/// part equals the domain label) — relaxes to that name.
+fn search_with_term_fallback(
+    conn: &rusqlite::Connection,
+    decision: &RouterDecision,
+    scopes: &executor::ContactScopes,
+    now_unix: i64,
+) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
+    // The flag reports whether the hits came from the sender-diverse
+    // listing path — the card header must describe the retrieval that
+    // actually ran, and the term-drop retry turns a scoped query into
+    // a listing mid-ladder.
+    let limit_for = |d: &RouterDecision| listing_or_default(d, scopes);
+    let hits = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
+    if !hits.is_empty() {
+        return Ok((hits, executor::is_listing_decision(decision, scopes)));
+    }
+    let has_contact = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
+    let meaningful_retry = has_contact
+        || decision.mailbox != crate::ask::router::Mailbox::Any
+        || decision.unread_only
+        || decision.since_days.is_some();
+    if decision.terms.is_empty() || !meaningful_retry {
+        return Ok((hits, executor::is_listing_decision(decision, scopes)));
+    }
+    let relaxed = RouterDecision {
+        terms: Vec::new(),
+        ..decision.clone()
+    };
+    let listing = executor::is_listing_decision(&relaxed, scopes);
+    let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
+    if !hits.is_empty() {
+        return Ok((hits, listing));
+    }
+    let loosened = defabricated_scopes(scopes);
+    if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
+        return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed))
+            .map(|hits| (hits, listing));
+    }
+    Ok((hits, listing))
+}
+/// "name@name.tld" is the router inventing an address from a bare
+/// name; the name itself is what the question used.
+fn defabricated_scopes(scopes: &executor::ContactScopes) -> executor::ContactScopes {
+    fn defabricate(values: &[String]) -> Vec<String> {
+        values
+            .iter()
+            .map(|value| match value.split_once('@') {
+                Some((local, domain))
+                    if !local.is_empty()
+                        && local
+                            .eq_ignore_ascii_case(domain.split('.').next().unwrap_or_default()) =>
+                {
+                    local.to_string()
+                }
+                _ => value.clone(),
+            })
+            .collect()
+    }
+    executor::ContactScopes {
+        senders: defabricate(&scopes.senders),
+        recipients: defabricate(&scopes.recipients),
+    }
+}
+
+/// Conversation retrieval with a router-rescue ladder: a lost contact
+/// is mined from the decision's terms (a term naming a known person —
+/// or any name-like word — scopes the thread via involvement
+/// matching), and a mined thread that comes back empty falls through
+/// to the ordinary term search, so topic-shaped questions never
+/// regress.
+fn conversation_retrieval(
+    conn: &rusqlite::Connection,
+    decision: &RouterDecision,
+    directory: &identity::Directory,
+    scopes: &executor::ContactScopes,
+    now_unix: i64,
+) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
+    let mut conv_scopes = executor::ContactScopes {
+        senders: scopes.senders.clone(),
+        recipients: scopes.recipients.clone(),
+    };
+    if conv_scopes.senders.is_empty() && conv_scopes.recipients.is_empty() {
+        for term in &decision.terms {
+            let mined = directory.scope_for(Some(term));
+            if !mined.is_empty() {
+                conv_scopes.senders = mined;
+                break;
+            }
+        }
+    }
+    if !conv_scopes.senders.is_empty() || !conv_scopes.recipients.is_empty() {
+        let hits = executor::conversation_hits(conn, &conv_scopes)?;
+        if !hits.is_empty() {
+            return Ok((hits, true));
+        }
+    }
+    search_with_term_fallback(conn, decision, scopes, now_unix)
 }
 
 fn execute(
@@ -160,17 +395,43 @@ fn execute(
     now_unix: i64,
 ) -> Result<Retrieval, rusqlite::Error> {
     match decision.action {
-        Action::Counts => Ok(Retrieval::Counts(executor::counts(
-            conn, decision, now_unix,
-        )?)),
-        Action::Search => Ok(Retrieval::Hits {
-            hits: executor::search_decision(conn, decision, now_unix, HIT_LIMIT)?,
-            own_addresses: executor::own_addresses(conn)?,
-        }),
+        Action::Counts => {
+            let directory = identity::Directory::load(conn)?;
+            let scopes = scopes_for(&directory, decision);
+            Ok(Retrieval::Counts(executor::counts(
+                conn, decision, &scopes, now_unix,
+            )?))
+        }
+        Action::Search => {
+            let directory = identity::Directory::load(conn)?;
+            let own = executor::own_addresses(conn)?;
+            let mut scopes = scopes_for(&directory, decision);
+            swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
+            drop_redundant_own_scopes(&mut scopes, &directory, &own);
+            let ambiguity = ambiguity_note(&directory, decision);
+            let (hits, order) = if decision.conversation {
+                let (hits, thread_shaped) =
+                    conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
+                (hits, card_order(decision, false, thread_shaped))
+            } else {
+                let (hits, listing) = search_with_term_fallback(conn, decision, &scopes, now_unix)?;
+                (hits, card_order(decision, listing, false))
+            };
+            Ok(Retrieval::Hits {
+                hits,
+                own_addresses: own,
+                directory,
+                ambiguity,
+                order,
+            })
+        }
         // ask_once answers "none" questions without retrieving.
         Action::None => Ok(Retrieval::Hits {
             hits: Vec::new(),
             own_addresses: Vec::new(),
+            directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
+            ambiguity: None,
+            order: context::CardOrder::Relevance,
         }),
     }
 }
@@ -197,7 +458,8 @@ fn ask_once(
         emit(AskEvent::Status {
             phase: AskPhase::Generating,
         });
-        return stream_answer(&plain_prompt(question), responder, emit);
+        let messages = plain_messages(question);
+        return stream_answer(&messages.system, &messages.user, responder, emit);
     }
     match exec(&decision)? {
         Retrieval::Counts(c) => Ok(counts_sentence(
@@ -207,22 +469,49 @@ fn ask_once(
             decision.to.as_deref(),
             decision.since_days,
         )),
-        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(NO_MATCH_REPLY.to_string()),
+        // A question about a person that retrieved nothing is answered
+        // by code — the literal refusal, no model call to confabulate.
+        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(match person_named(&decision) {
+            Some(name) => person_refusal(name),
+            None => NO_MATCH_REPLY.to_string(),
+        }),
         Retrieval::Hits {
             hits,
             own_addresses,
+            directory,
+            ambiguity,
+            order,
         } => {
             emit(AskEvent::Status {
                 phase: AskPhase::Generating,
             });
-            let prompt = answer_prompt(question, &context_card(&hits, hits.len()), &own_addresses);
-            stream_answer(&prompt, responder, emit)
+            let identity = CardIdentity::new(&directory, &own_addresses);
+            let card = context_card(&hits, hits.len(), order, &identity);
+            let person = person_named(&decision);
+            let messages =
+                answer_messages(question, &card, &identity, ambiguity.as_deref(), person);
+            stream_answer(&messages.system, &messages.user, responder, emit)
         }
     }
 }
 
+/// The person a question is about, if it names one — the router's
+/// sender takes precedence over to. Reference words ("me", "us",
+/// "you") name no one: the router sometimes files them as a sender.
+fn person_named(decision: &RouterDecision) -> Option<&str> {
+    let reference_words = [
+        "me", "myself", "my", "mine", "us", "our", "ours", "you", "your", "yourself", "i", "we",
+    ];
+    [decision.sender.as_deref(), decision.to.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty() && !reference_words.contains(&name.to_lowercase().as_str()))
+}
+
 fn stream_answer(
-    prompt: &str,
+    system: &str,
+    user: &str,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
 ) -> Result<String, String> {
@@ -231,7 +520,7 @@ fn stream_answer(
             text: text.to_string(),
         })
     };
-    responder.respond(prompt, &mut forward)
+    responder.respond(system, user, &mut forward)
 }
 
 #[cfg(test)]
@@ -265,7 +554,8 @@ mod tests {
         reply: &'static str,
         deltas: &'static [&'static str],
         called: bool,
-        prompt: String,
+        system: String,
+        user: String,
     }
 
     fn unused_responder() -> FakeResponder {
@@ -273,18 +563,21 @@ mod tests {
             reply: "",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         }
     }
 
     impl Responder for FakeResponder {
         fn respond(
             &mut self,
-            prompt: &str,
+            system: &str,
+            user: &str,
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String, String> {
             self.called = true;
-            self.prompt = prompt.to_string();
+            self.system = system.to_string();
+            self.user = user.to_string();
             for delta in self.deltas {
                 on_delta(delta);
             }
@@ -334,7 +627,8 @@ mod tests {
             reply: "Two messages",
             deltas: &["Two ", "messages"],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
@@ -361,6 +655,9 @@ mod tests {
                         ),
                     ],
                     own_addresses: vec!["me@x.test".to_string()],
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
@@ -369,20 +666,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result, "Two messages");
-        assert!(responder.prompt.starts_with("<<<RETRIEVED_MAIL_START\n"));
+        assert!(responder.system.starts_with("You are AnyMatter"));
         assert!(responder
-            .prompt
-            .contains("[1] from: sarah@x.test | 2025-02-19 | Contract"));
+            .system
+            .contains("reply exactly: \"I don't have any messages with sarah.\""));
+        assert!(responder.user.starts_with("<<<RETRIEVED_MAIL_START\n"));
         assert!(responder
-            .prompt
-            .contains("[2] sent to: sarah@x.test | 2025-02-19 | Re: Contract"));
+            .user
+            .contains("[1] sarah@x.test → You | 2025-02-19 | Contract"));
         assert!(responder
-            .prompt
+            .user
+            .contains("[2] You → sarah@x.test | 2025-02-19 | Re: Contract"));
+        assert!(responder
+            .user
             .contains("The user's own mail addresses are me@x.test"));
 
-        assert!(responder.prompt.contains("RETRIEVED_MAIL_END>>>"));
+        assert!(responder.user.contains("RETRIEVED_MAIL_END>>>"));
         assert!(responder
-            .prompt
+            .user
             .ends_with("what did sarah send about the contract?"));
         assert_eq!(
             events,
@@ -414,6 +715,9 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
@@ -432,13 +736,274 @@ mod tests {
     }
 
     #[test]
+    fn person_named_skips_reference_words() {
+        // The router filed the literal word "me" as sender: the person
+        // the question is about is Rollo, and the refusal sentence must
+        // never read "I don't have any messages with me."
+        let decision = RouterDecision {
+            sender: Some("me".to_string()),
+            to: Some("Rollo".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(person_named(&decision), Some("Rollo"));
+
+        let decision = RouterDecision {
+            sender: Some("ME".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(person_named(&decision), None);
+    }
+
+    #[test]
+    fn incidental_terms_drop_beside_real_filters_but_not_alone() {
+        let (conn, dir, fix) = synced_store("ask-term-ladder");
+        // "emails I forgot to reply to": the router put structural
+        // words into terms and set unread_only. The terms AND to zero,
+        // but the unread filter alone is a meaningful retry.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["forgot".to_string(), "reply".to_string()],
+            unread_only: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        let mut ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["1001", "1003"]);
+
+        // A bare keyword search with no filters that finds nothing
+        // keeps its honest empty result.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["xyzzy".to_string()],
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(hits.is_empty());
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn misfiled_sent_sender_moves_to_recipients() {
+        let contact = vec!["info@zorbia.example".to_string()];
+        let own = vec!["me@x.test".to_string()];
+
+        // The router filed the contact as sender inside the sent
+        // mailbox: the contact moves to the recipient side.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert!(scopes.senders.is_empty());
+        assert_eq!(scopes.recipients, contact);
+
+        // The user's own address as sender is legitimate ("what did I
+        // send from my alt address") and stays.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["me@x.test".to_string()],
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert_eq!(scopes.senders, vec!["me@x.test".to_string()]);
+
+        // Outside the sent mailbox, a contact as sender is "mail from
+        // them" and is untouched.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: Vec::new(),
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Any, &own);
+        assert_eq!(scopes.senders, contact);
+
+        // An explicit recipient already names the contact: no swap.
+        let mut scopes = executor::ContactScopes {
+            senders: contact.clone(),
+            recipients: vec!["other@x.test".to_string()],
+        };
+        swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
+        assert_eq!(scopes.senders, contact);
+    }
+
+    /// A synced store with a named contact, for execute() integration.
+    fn synced_store(
+        tag: &str,
+    ) -> (
+        rusqlite::Connection,
+        std::path::PathBuf,
+        crate::ingest::fixture::Fixture,
+    ) {
+        let dir = crate::store::testutil::scratch(tag);
+        let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = crate::ingest::fixture::build();
+        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        crate::store::facts::record_aggregate_facts(
+            &conn,
+            "test/layer0",
+            1,
+            &[crate::store::facts::Fact {
+                kind: "contact_name".to_string(),
+                subject: "b@example.test".to_string(),
+                predicate: "display_name".to_string(),
+                value: "Rollo Dupont".to_string(),
+                status: crate::store::facts::FactStatus::AutoAccepted,
+                evidence: vec![],
+            }],
+            1_000,
+        )
+        .unwrap();
+        (conn, dir, fix)
+    }
+
+    #[test]
+    fn conversation_mines_a_lost_contact_from_terms() {
+        let (conn, dir, fix) = synced_store("ask-conv-mine");
+        // The router dropped sender/to and left only the name term.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["Rollo".to_string()],
+            order: Some(crate::ask::router::Order::Recent),
+            conversation: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        let ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
+        assert_eq!(ids, vec!["1003"], "thread of the mined contact");
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conversation_with_a_topic_term_falls_through_to_search() {
+        let (conn, dir, fix) = synced_store("ask-conv-topic");
+        // No contact anywhere: the mined "quarterly" involvement finds
+        // no thread, and the ladder lands on ordinary term search.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["quarterly".to_string()],
+            conversation: true,
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(
+            !hits.is_empty(),
+            "term search fallback keeps topic questions working"
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fabricated_addresses_relax_to_the_bare_name() {
+        let (conn, dir, fix) = synced_store("ask-defab");
+        // The router doubled the name into a domain; the term ladder
+        // alone cannot rescue it, the defabrication rung can.
+        let decision = RouterDecision {
+            action: Action::Search,
+            terms: vec!["content".to_string()],
+            to: Some("example@example.com".to_string()),
+            ..Default::default()
+        };
+        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let Retrieval::Hits { hits, .. } = retrieval else {
+            panic!("expected hits");
+        };
+        assert!(
+            !hits.is_empty(),
+            "the defabricated local part matches the fixture addresses"
+        );
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn redundant_own_scopes_drop_only_beside_a_recipient() {
+        let own = vec!["me@x.test".to_string()];
+        let directory = crate::ask::identity::Directory::from_rows(
+            Vec::new(),
+            vec![("me@x.test".to_string(), "Lex Person".to_string())],
+        );
+
+        // Router filled both fields: the user as sender (by persona
+        // name) AND the contact as recipient — the own side drops.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["Lex Person".to_string()],
+            recipients: vec!["info@zorbia.example".to_string()],
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert!(scopes.senders.is_empty());
+        assert_eq!(scopes.recipients, vec!["info@zorbia.example".to_string()]);
+
+        // An own recipient ("did zorbia write to me") drops too.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["info@zorbia.example".to_string()],
+            recipients: vec!["me@x.test".to_string()],
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert_eq!(scopes.senders, vec!["info@zorbia.example".to_string()]);
+        assert!(scopes.recipients.is_empty());
+
+        // Standalone, an own sender scope stays ("from my alt
+        // address") — with no recipient, nothing drops.
+        let mut scopes = executor::ContactScopes {
+            senders: vec!["Lex Person".to_string()],
+            recipients: Vec::new(),
+        };
+        drop_redundant_own_scopes(&mut scopes, &directory, &own);
+        assert_eq!(scopes.senders, vec!["Lex Person".to_string()]);
+    }
+
+    #[test]
+    fn unknown_person_with_zero_hits_gets_deterministic_refusal() {
+        let mut responder = unused_responder();
+        let result = ask_once(
+            "who is Zorblax?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut || Ok(r#"{"action":"search","terms":[],"sender":"Zorblax"}"#.to_string()),
+            &mut responder,
+            &mut |_| {},
+        )
+        .unwrap();
+        // The literal refusal sentence, straight from code — the
+        // model is never asked, so it cannot confabulate.
+        assert_eq!(result, "I don't have any messages with Zorblax.");
+        assert!(!responder.called);
+    }
+
+    #[test]
     fn none_action_skips_retrieval_entirely() {
         let mut exec_called = false;
         let mut responder = FakeResponder {
             reply: "I am your local mail assistant.",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "who are you?",
@@ -447,6 +1012,9 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok(r#"{"action":"none"}"#.to_string()),
@@ -456,8 +1024,10 @@ mod tests {
         .unwrap();
         assert_eq!(result, "I am your local mail assistant.");
         assert!(!exec_called);
-        assert!(!responder.prompt.contains("RETRIEVED_MAIL"));
-        assert!(responder.prompt.contains("who are you?"));
+        assert!(responder.system.starts_with("You are AnyMatter"));
+        assert!(responder.system.contains("never deny it"));
+        assert!(!responder.user.contains("RETRIEVED_MAIL"));
+        assert_eq!(responder.user, "who are you?");
     }
 
     #[test]
@@ -467,7 +1037,8 @@ mod tests {
             reply: "answer",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "quarterly numbers overview",
@@ -483,6 +1054,9 @@ mod tests {
                         false,
                     )],
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
@@ -509,7 +1083,8 @@ mod tests {
             reply: "fallback answer",
             deltas: &[],
             called: false,
-            prompt: String::new(),
+            system: String::new(),
+            user: String::new(),
         };
         let result = ask_once(
             "quarterly numbers",
@@ -524,6 +1099,9 @@ mod tests {
                         false,
                     )],
                     own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
                 })
             },
             &mut || Err("completion request failed".to_string()),

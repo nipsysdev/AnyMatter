@@ -14,6 +14,7 @@ export const COMMANDS = {
   mlxStatus: "mlx_status",
   mlxChat: "mlx_chat",
   ask: "ask",
+  askGreeting: "ask_greeting",
   detectStatus: "detect_status",
   detectStart: "detect_start",
   openAccessibilitySettings: "open_accessibility_settings",

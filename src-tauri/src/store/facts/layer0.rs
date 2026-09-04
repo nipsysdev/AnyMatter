@@ -170,8 +170,8 @@ fn sent_salutations(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandid
 }
 
 /// The local part read as a name — dots and underscores become
-/// spaces, case-folded — so "roch.dupont@x" normalizes to
-/// "roch dupont".
+/// spaces, case-folded — so "rollo.dupont@x" normalizes to
+/// "rollo dupont".
 fn local_part_name(address: &str) -> String {
     let local = address.split('@').next().unwrap_or(address);
     fold(
@@ -604,35 +604,37 @@ mod tests {
     #[test]
     fn signature_names_takes_last_cue_tail() {
         let kit = MultiKit::fr_en();
-        let body = "Merci pour le retour.\n\nCordialement,\nRoch Dupont\n\n--\nenvoyé depuis mon téléphone";
+        let body = "Merci pour le retour.\n\nCordialement,\nRollo Dupont\n\n--\nenvoyé depuis mon téléphone";
         let candidate =
-            signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).unwrap();
-        assert_eq!(candidate.name, "Roch Dupont");
+            signature_names(&miner_row(Some(body), Some("rollo@corp.example")), &kit).unwrap();
+        assert_eq!(candidate.name, "Rollo Dupont");
         assert_eq!(candidate.source, CandidateSource::Signature);
-        assert_eq!(candidate.span, "Roch Dupont");
+        assert_eq!(candidate.span, "Rollo Dupont");
     }
 
     #[test]
     fn signature_names_ignores_quoted_tail() {
         let kit = MultiKit::fr_en();
-        let quoted = "Texte du message.\n\nCordialement,\n> Best,\n> Roch Dupont";
+        let quoted = "Texte du message.\n\nCordialement,\n> Best,\n> Rollo Dupont";
         assert!(
-            signature_names(&miner_row(Some(quoted), Some("roch@corp.example")), &kit).is_none()
+            signature_names(&miner_row(Some(quoted), Some("rollo@corp.example")), &kit).is_none()
         );
-        let later_real = "Un mot.\nBest,\n> quoted noise\n\nRoch Dupont";
+        let later_real = "Un mot.\nBest,\n> quoted noise\n\nRollo Dupont";
         let candidate = signature_names(
-            &miner_row(Some(later_real), Some("roch@corp.example")),
+            &miner_row(Some(later_real), Some("rollo@corp.example")),
             &kit,
         )
         .unwrap();
-        assert_eq!(candidate.name, "Roch Dupont");
+        assert_eq!(candidate.name, "Rollo Dupont");
     }
 
     #[test]
     fn signature_names_skips_past_four_tail_lines() {
         let kit = MultiKit::fr_en();
-        let body = "Texte.\n\nCordialement,\nLigne 1\nLigne 2\nLigne 3\nLigne 4\nRoch Dupont";
-        assert!(signature_names(&miner_row(Some(body), Some("roch@corp.example")), &kit).is_none());
+        let body = "Texte.\n\nCordialement,\nLigne 1\nLigne 2\nLigne 3\nLigne 4\nRollo Dupont";
+        assert!(
+            signature_names(&miner_row(Some(body), Some("rollo@corp.example")), &kit).is_none()
+        );
     }
 
     fn sent_row(body: &str, recipients: &str, to_names: &str) -> MirrorRow {
@@ -651,17 +653,17 @@ mod tests {
     fn sole_to_recipient_requires_exactly_one() {
         let kit = MultiKit::fr_en();
         let one = sent_row(
-            "Bonjour Roch,\nSuite demain.",
+            "Bonjour Rollo,\nSuite demain.",
             "contact@corp.example",
             r#"{"contact@corp.example":""}"#,
         );
         let candidate = sent_salutations(&one, &kit).unwrap();
-        assert_eq!(candidate.name, "Roch");
+        assert_eq!(candidate.name, "Rollo");
         assert_eq!(candidate.address, "contact@corp.example");
         assert_eq!(candidate.source, CandidateSource::Salutation);
 
         let two = sent_row(
-            "Bonjour Roch,",
+            "Bonjour Rollo,",
             "contact@corp.example marie@corp.example",
             r#"{"contact@corp.example":""}"#,
         );
@@ -669,7 +671,7 @@ mod tests {
         let received = MirrorRow {
             mailbox_kind: "inbox".to_string(),
             ..sent_row(
-                "Bonjour Roch,",
+                "Bonjour Rollo,",
                 "contact@corp.example",
                 r#"{"contact@corp.example":""}"#,
             )
@@ -868,8 +870,8 @@ mod tests {
         let (conn, dir) = opened("l0-es-coexist");
         for (rowid, mid) in [(1, 101), (2, 102)] {
             RowIn {
-                sender: Some("roch@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender: Some("rollo@corp.example"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
@@ -899,24 +901,24 @@ mod tests {
         assert_eq!(contacto[0].value, "Roc Duarte");
         assert_eq!(contacto[0].model_id.as_deref(), Some(spanish_id.as_str()));
 
-        let roch = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
-        assert_eq!(roch.len(), 2, "both kits extracted the Latin name");
-        assert!(roch
+        let rollo = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
+        assert_eq!(rollo.len(), 2, "both kits extracted the Latin name");
+        assert!(rollo
             .iter()
             .any(|f| f.model_id.as_deref() == Some(builtin_id.as_str())));
-        assert!(roch
+        assert!(rollo
             .iter()
             .any(|f| f.model_id.as_deref() == Some(spanish_id.as_str())));
         assert!(
-            roch.iter().all(|f| f.status != FactStatus::Superseded),
+            rollo.iter().all(|f| f.status != FactStatus::Superseded),
             "a kit's run never retires another kit's rows"
         );
 
         run(&conn, &es, 3_000).unwrap();
-        let roch = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
-        assert_eq!(roch.len(), 2);
+        let rollo = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
+        assert_eq!(rollo.len(), 2);
         assert!(
-            roch.iter().any(|f| {
+            rollo.iter().any(|f| {
                 f.model_id.as_deref() == Some(builtin_id.as_str())
                     && f.status == FactStatus::Candidate
             }),
@@ -933,8 +935,8 @@ mod tests {
         let (conn, dir) = opened("l0-header");
         for (rowid, mid) in [(1, 101), (2, 102), (3, 103)] {
             RowIn {
-                sender: Some("roch@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender: Some("rollo@corp.example"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
@@ -949,9 +951,9 @@ mod tests {
             ),
             (1, 1, 0)
         );
-        let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        let live = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
         assert_eq!(live.len(), 1);
-        assert_eq!(live[0].value, "Roch Dupont");
+        assert_eq!(live[0].value, "Rollo Dupont");
         assert_eq!(live[0].status, FactStatus::AutoAccepted);
         assert_eq!(live[0].evidence.len(), 3);
         assert_eq!(
@@ -967,8 +969,8 @@ mod tests {
         let (conn, dir) = opened("l0-echo");
         for (rowid, mid) in [(1, 101), (2, 102), (3, 103), (4, 104)] {
             RowIn {
-                sender: Some("roch.dupont@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender: Some("rollo.dupont@corp.example"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
@@ -977,7 +979,7 @@ mod tests {
         let counts = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
         assert_eq!(counts.contact_facts, 0);
         assert!(
-            live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example")
+            live_facts(&conn, KIND_CONTACT_NAME, "rollo.dupont@corp.example")
                 .unwrap()
                 .is_empty()
         );
@@ -990,25 +992,25 @@ mod tests {
         let (conn, dir) = opened("l0-echo-signature");
         for (rowid, mid) in [(1, 101), (2, 102)] {
             RowIn {
-                sender: Some("roch.dupont@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender: Some("rollo.dupont@corp.example"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
             .add(&conn);
         }
         RowIn {
-            sender: Some("roch.dupont@corp.example"),
-            body: Some("Voici le fichier.\n\nBien cordialement,\nRoch Dupont"),
+            sender: Some("rollo.dupont@corp.example"),
+            body: Some("Voici le fichier.\n\nBien cordialement,\nRollo Dupont"),
             date_sent: 1_740_000_200,
             ..row(3, 103)
         }
         .add(&conn);
         run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
-        let live = live_facts(&conn, KIND_CONTACT_NAME, "roch.dupont@corp.example").unwrap();
+        let live = live_facts(&conn, KIND_CONTACT_NAME, "rollo.dupont@corp.example").unwrap();
         assert_eq!(
             values(&live),
-            vec![("Roch Dupont".to_string(), FactStatus::AutoAccepted)],
+            vec![("Rollo Dupont".to_string(), FactStatus::AutoAccepted)],
             "a typed signature makes the echo key independently seen"
         );
         drop(conn);
@@ -1020,8 +1022,8 @@ mod tests {
         let (conn, dir) = opened("l0-quoted-prefix");
         for (rowid, mid) in [(1, 101), (2, 102)] {
             RowIn {
-                sender: Some("roch@corp.example"),
-                sender_name: Some("On 1 Jan 2026, at 10:00, roch@corp.example wrote:"),
+                sender: Some("rollo@corp.example"),
+                sender_name: Some("On 1 Jan 2026, at 10:00, rollo@corp.example wrote:"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
@@ -1031,24 +1033,24 @@ mod tests {
         assert_eq!(counts.contact_facts, 0);
 
         RowIn {
-            sender: Some("roch@corp.example"),
-            sender_name: Some("De : a@x.test\nEnvoyé : hier\nRoch Dupont"),
+            sender: Some("rollo@corp.example"),
+            sender_name: Some("De : a@x.test\nEnvoyé : hier\nRollo Dupont"),
             date_sent: 1_740_000_300,
             ..row(3, 103)
         }
         .add(&conn);
         RowIn {
-            sender: Some("roch@corp.example"),
-            sender_name: Some("Roch Dupont"),
+            sender: Some("rollo@corp.example"),
+            sender_name: Some("Rollo Dupont"),
             date_sent: 1_740_000_400,
             ..row(4, 104)
         }
         .add(&conn);
         run(&conn, &MultiKit::fr_en(), 2_000).unwrap();
-        let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        let live = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
         assert_eq!(
             values(&live),
-            vec![("Roch Dupont".to_string(), FactStatus::Candidate)]
+            vec![("Rollo Dupont".to_string(), FactStatus::Candidate)]
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1062,7 +1064,7 @@ mod tests {
             sender: Some("me@corp.example"),
             recipients: Some("contact@corp.example"),
             to_names: Some(r#"{"contact@corp.example":""}"#),
-            body: Some("Bonjour Roch,\n\nVoici le dossier demandé."),
+            body: Some("Bonjour Rollo,\n\nVoici le dossier demandé."),
             date_sent: 1_740_000_100,
             ..row(1, 201)
         }
@@ -1072,7 +1074,7 @@ mod tests {
             sender: Some("me@corp.example"),
             recipients: Some("contact@corp.example"),
             to_names: Some(r#"{"contact@corp.example":""}"#),
-            body: Some("Salut Roch\nOn voit ça demain."),
+            body: Some("Salut Rollo\nOn voit ça demain."),
             date_sent: 1_740_000_200,
             ..row(2, 202)
         }
@@ -1082,7 +1084,7 @@ mod tests {
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
-            vec![("Roch".to_string(), FactStatus::Candidate)]
+            vec![("Rollo".to_string(), FactStatus::Candidate)]
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1106,7 +1108,7 @@ mod tests {
             sender: Some("me@corp.example"),
             recipients: Some("contact@corp.example marie@corp.example"),
             to_names: Some(r#"{"contact@corp.example":""}"#),
-            body: Some("Bonjour Roch,\n\nLe dossier."),
+            body: Some("Bonjour Rollo,\n\nLe dossier."),
             date_sent: 1_740_000_200,
             ..row(2, 202)
         }
@@ -1135,24 +1137,24 @@ mod tests {
     fn two_sources_on_two_messages_auto_accept() {
         let (conn, dir) = opened("l0-two-sources");
         RowIn {
-            sender: Some("roch@corp.example"),
-            sender_name: Some("Roch Dupont"),
+            sender: Some("rollo@corp.example"),
+            sender_name: Some("Rollo Dupont"),
             date_sent: 1_740_000_100,
             ..row(1, 101)
         }
         .add(&conn);
         RowIn {
-            sender: Some("roch@corp.example"),
-            body: Some("Parfait.\n\nCordialement,\nRoch Dupont"),
+            sender: Some("rollo@corp.example"),
+            body: Some("Parfait.\n\nCordialement,\nRollo Dupont"),
             date_sent: 1_740_000_200,
             ..row(2, 102)
         }
         .add(&conn);
         run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
-        let live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        let live = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
         assert_eq!(
             values(&live),
-            vec![("Roch Dupont".to_string(), FactStatus::AutoAccepted)],
+            vec![("Rollo Dupont".to_string(), FactStatus::AutoAccepted)],
             "header + signature agreeing on two messages"
         );
         drop(conn);
@@ -1163,8 +1165,8 @@ mod tests {
     fn single_sighting_never_lands() {
         let (conn, dir) = opened("l0-single");
         RowIn {
-            sender: Some("roch@corp.example"),
-            sender_name: Some("Roch Dupont"),
+            sender: Some("rollo@corp.example"),
+            sender_name: Some("Rollo Dupont"),
             date_sent: 1_740_000_100,
             ..row(1, 101)
         }
@@ -1181,7 +1183,7 @@ mod tests {
         for (rowid, mid) in [(1, 101), (2, 102)] {
             RowIn {
                 sender: Some("contact@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
@@ -1198,7 +1200,7 @@ mod tests {
         let live = live_facts(&conn, KIND_CONTACT_NAME, "contact@corp.example").unwrap();
         assert_eq!(
             values(&live),
-            vec![("Roch Dupont".to_string(), FactStatus::Candidate)],
+            vec![("Rollo Dupont".to_string(), FactStatus::Candidate)],
             "the lone competitor stays below the D bar"
         );
 
@@ -1216,8 +1218,8 @@ mod tests {
         assert_eq!(
             values(&live),
             vec![
-                ("Roch Dupont".to_string(), FactStatus::Candidate),
                 ("Rock Dupont".to_string(), FactStatus::AutoAccepted),
+                ("Rollo Dupont".to_string(), FactStatus::Candidate),
             ],
             "3 of 5 sightings with majority share auto-accepts"
         );
@@ -1231,7 +1233,7 @@ mod tests {
         for (rowid, mid, conversation) in [(1, 101, Some(7)), (2, 102, None), (3, 103, None)] {
             RowIn {
                 sender: Some("contact@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender_name: Some("Rollo Dupont"),
                 conversation_id: conversation,
                 date_sent: 100 + mid,
                 ..row(rowid, mid)
@@ -1259,8 +1261,8 @@ mod tests {
         assert_eq!(
             values(&live),
             vec![
-                ("Roch Dupont".to_string(), FactStatus::AutoAccepted),
                 ("Rock Dupont".to_string(), FactStatus::Candidate),
+                ("Rollo Dupont".to_string(), FactStatus::AutoAccepted),
             ],
             "weight 4 vs 3 — the reply turned the 3/6 tie into a 4/7 majority"
         );
@@ -1372,17 +1374,17 @@ mod tests {
         let (conn, dir) = opened("l0-idempotent");
         for (rowid, mid) in [(1, 101), (2, 102), (3, 103)] {
             RowIn {
-                sender: Some("roch@corp.example"),
-                sender_name: Some("Roch Dupont"),
+                sender: Some("rollo@corp.example"),
+                sender_name: Some("Rollo Dupont"),
                 date_sent: 1_740_000_000 + mid,
                 ..row(rowid, mid)
             }
             .add(&conn);
         }
         let first = run(&conn, &MultiKit::fr_en(), 1_000).unwrap();
-        let first_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        let first_live = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
         let second = run(&conn, &MultiKit::fr_en(), 2_000).unwrap();
-        let second_live = live_facts(&conn, KIND_CONTACT_NAME, "roch@corp.example").unwrap();
+        let second_live = live_facts(&conn, KIND_CONTACT_NAME, "rollo@corp.example").unwrap();
         assert_eq!(first, second);
         assert_eq!(values(&first_live), values(&second_live));
         assert_eq!(first_live.len(), 1);
