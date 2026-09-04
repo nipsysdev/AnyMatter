@@ -107,8 +107,39 @@ fn health_model(base: &str) -> Option<String> {
     }
 }
 
-/// Harness-owned sidecar: spawn, wait healthy, keep alive for the
-/// run, kill on thread-local drop (test harness exit also reaps it).
+/// Harness-owned sidecar with HARD lifecycle discipline: this test
+/// machine kernel-panicked once because leaked sidecar processes
+/// accumulated (std's Child drop does NOT kill). The guard kills on
+/// drop AND the run kills explicitly; Rust `process::Child` release
+/// alone leaves an orphan holding ~2.5GB of wired GPU memory on a
+/// 16GB machine.
+struct SidecarGuard {
+    child: Option<std::process::Child>,
+}
+
+impl SidecarGuard {
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for SidecarGuard {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+thread_local! {
+    static SIDECAR: std::cell::RefCell<Option<SidecarGuard>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Harness-owned sidecar: sweep stale instances off the port, spawn,
+/// wait healthy. The guard (thread-local + explicit end-of-run kill)
+/// guarantees the process dies with the test.
 fn spawn_managed() -> Option<(String, String)> {
     let cmd = std::env::var_os("LIVECHECK_SIDECAR_CMD")
         .or_else(|| std::env::var_os("GOLDEN_SIDECAR_CMD"))?;
@@ -121,7 +152,10 @@ fn spawn_managed() -> Option<(String, String)> {
     if command.is_empty() {
         return None;
     }
-    let port = 60410 + (std::process::id() % 500);
+    let port: u16 = 60410 + (std::process::id() % 500) as u16;
+    // An aborted earlier run may have leaked a process still holding
+    // the port: reclaim it before spawning.
+    sweep_port(port);
     let mut builder = std::process::Command::new(&command[0]);
     builder
         .args(&command[1..])
@@ -131,7 +165,7 @@ fn spawn_managed() -> Option<(String, String)> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     let child = builder.spawn().ok()?;
-    SIDECAR.with(|slot| *slot.borrow_mut() = Some(child));
+    SIDECAR.with(|slot| *slot.borrow_mut() = Some(SidecarGuard { child: Some(child) }));
     let base = format!("http://127.0.0.1:{port}");
     let deadline = Instant::now() + HEALTH_TIMEOUT;
     loop {
@@ -139,15 +173,52 @@ fn spawn_managed() -> Option<(String, String)> {
             return Some((base, model));
         }
         if Instant::now() >= deadline {
+            SIDECAR.with(|slot| {
+                if let Some(guard) = slot.borrow_mut().as_mut() {
+                    guard.kill();
+                }
+            });
             return None;
         }
         std::thread::sleep(Duration::from_secs(3));
     }
 }
 
-thread_local! {
-    static SIDECAR: std::cell::RefCell<Option<std::process::Child>> =
-        const { std::cell::RefCell::new(None) };
+/// Kill any leftover process bound to our sidecar port (exact-match
+/// argument sweep; the app's own sidecars use their own port range
+/// and pidfile lifecycle).
+fn sweep_port(port: u16) {
+    let marker = format!("--port {port}");
+    let out = std::process::Command::new("pgrep")
+        .arg("-f")
+        .arg(format!("swiftlm {marker}"))
+        .output();
+    if let Ok(out) = out {
+        for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            if let Ok(pid) = pid.parse::<i32>() {
+                // Never signal ourselves or a non-child blindly: these
+                // are OUR leaked harness instances by construction.
+                if pid != std::process::id() as i32 {
+                    let _ = std::process::Command::new("kill")
+                        .arg(pid.to_string())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+            }
+        }
+    }
+}
+
+/// Belt and braces: called at the END of livecheck_run, because
+/// Drop-based cleanup does not run on every abort path of a test
+/// binary.
+fn shutdown_managed() {
+    SIDECAR.with(|slot| {
+        if let Some(mut guard) = slot.borrow_mut().take() {
+            guard.kill();
+        }
+    });
 }
 
 fn resolve_model() -> Option<(String, String)> {
@@ -574,6 +645,19 @@ fn diff_against_baseline(
 #[test]
 #[ignore = "dev-machine: live store + local model, writes local artifacts"]
 fn livecheck_run() {
+    // Every early return and panic below must still take the sidecar
+    // down: a leaked model process starves this 16GB machine (it
+    // kernel-panicked once). catch_unwind keeps Drop-based cleanup
+    // reachable on assertion panics; shutdown_managed is the explicit
+    // kill for the normal paths.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(livecheck_run_inner));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn livecheck_run_inner() {
     let env = LiveEnv::resolve();
     let conn =
         open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
