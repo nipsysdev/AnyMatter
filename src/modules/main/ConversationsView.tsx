@@ -1,5 +1,5 @@
 import "./ConversationsView.css";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS, toError } from "../ipc";
 import { formatAge } from "./BriefingView";
@@ -45,21 +45,15 @@ function ConversationsView() {
   const [doc, setDoc] = useState<ConversationsDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const inFlight = useRef(false);
 
   const load = useCallback(() => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    invoke<ConversationsDoc>(COMMANDS.conversations)
+    return invoke<ConversationsDoc>(COMMANDS.conversations)
       .then((d) => {
         setDoc(d);
         setError(null);
       })
       .catch((e) => setError(toError(e)))
-      .finally(() => {
-        inFlight.current = false;
-        setLoading(false);
-      });
+      .finally(() => setLoading(false));
   }, []);
 
   useRefreshOnFocus(load);
@@ -68,14 +62,19 @@ function ConversationsView() {
 
   return (
     <div className="view conversations-view">
-      {error && <div className="conversations-status err">{error}</div>}
-      {!error && loading && doc === null && (
+      {doc === null && error && (
+        <div className="conversations-status err">{error}</div>
+      )}
+      {doc === null && !error && loading && (
         <div className="conversations-status">Loading…</div>
       )}
-      {!error && doc !== null && doc.conversations.length === 0 && (
+      {doc !== null && error && (
+        <div className="conversations-status err">{error}</div>
+      )}
+      {doc !== null && doc.conversations.length === 0 && (
         <div className="conversations-status">No active conversations.</div>
       )}
-      {!error && doc !== null && doc.conversations.length > 0 && (
+      {doc !== null && doc.conversations.length > 0 && (
         <ul className="conversations-rows">
           {doc.conversations.map((row) => (
             <li key={row.conversation_id} className="conversations-row">

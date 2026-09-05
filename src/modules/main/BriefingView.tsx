@@ -1,5 +1,5 @@
 import "./BriefingView.css";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COMMANDS, toError } from "../ipc";
 import { useRefreshOnFocus } from "./useRefreshOnFocus";
@@ -60,21 +60,15 @@ function BriefingView() {
   const [doc, setDoc] = useState<BriefingDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const inFlight = useRef(false);
 
   const load = useCallback(() => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    invoke<BriefingDoc>(COMMANDS.briefing)
+    return invoke<BriefingDoc>(COMMANDS.briefing)
       .then((d) => {
         setDoc(d);
         setError(null);
       })
       .catch((e) => setError(toError(e)))
-      .finally(() => {
-        inFlight.current = false;
-        setLoading(false);
-      });
+      .finally(() => setLoading(false));
   }, []);
 
   useRefreshOnFocus(load);
@@ -83,12 +77,15 @@ function BriefingView() {
 
   return (
     <div className="view briefing-view">
-      {error && <div className="briefing-status err">{error}</div>}
-      {!error && loading && doc === null && (
+      {doc === null && error && (
+        <div className="briefing-status err">{error}</div>
+      )}
+      {doc === null && !error && loading && (
         <div className="briefing-status">Loading…</div>
       )}
-      {!error && doc !== null && (
+      {doc !== null && (
         <>
+          {error && <div className="briefing-status err">{error}</div>}
           <header className="briefing-header">
             <h2>Since you last looked</h2>
             <span className="briefing-since">

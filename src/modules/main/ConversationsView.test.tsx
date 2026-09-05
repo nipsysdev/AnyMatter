@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { TauriEvent, emit } from "@tauri-apps/api/event";
 import ConversationsView, {
   type ConversationRow,
   type ConversationsDoc,
@@ -137,5 +138,27 @@ describe("ConversationsView", () => {
     render(<ConversationsView />);
 
     expect(await screen.findByText("conversations failed")).toBeDefined();
+  });
+
+  it("keeps the last-good rows visible when a focus refresh rejects", async () => {
+    let pulls = 0;
+    mockCommands((cmd) => {
+      if (cmd !== COMMANDS.conversations) return null;
+      pulls += 1;
+      return pulls === 1
+        ? Promise.resolve(conversationsDoc())
+        : Promise.reject("conversations failed");
+    });
+    render(<ConversationsView />);
+    expect(
+      await screen.findByText("Quarterly review · Boss Person, Peer Person · 7"),
+    ).toBeDefined();
+
+    await emit(TauriEvent.WINDOW_FOCUS);
+
+    expect(await screen.findByText("conversations failed")).toBeDefined();
+    expect(
+      screen.getByText("Quarterly review · Boss Person, Peer Person · 7"),
+    ).toBeDefined();
   });
 });

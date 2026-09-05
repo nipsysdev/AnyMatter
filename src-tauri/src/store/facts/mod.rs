@@ -482,13 +482,24 @@ pub(crate) fn live_facts(
     rows.collect()
 }
 
+/// The effective view for every subject of a kind at once: the
+/// precedence law resolved per (subject, predicate) by the canonical
+/// SQL — the batch shape for callers classifying whole kinds, so the
+/// law never gets re-implemented at the call site.
+pub(crate) fn effective_facts_by_kind(
+    conn: &Connection,
+    kind: &str,
+) -> rusqlite::Result<Vec<FactOutcome>> {
+    let mut stmt = conn.prepare(&effective_sql(false, false))?;
+    let rows = stmt.query_map(params![kind], map_fact_outcome)?;
+    rows.collect()
+}
+
 /// Knowledge view over kind='contact_name': each address with its best
 /// display name — a user word first, else the newest live model row;
 /// addresses whose newest user word is a rejection are absent.
 pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
-    let mut stmt = conn.prepare(&effective_sql(false, false))?;
-    let rows = stmt.query_map(["contact_name"], map_fact_outcome)?;
-    let mut facts: Vec<FactOutcome> = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut facts = effective_facts_by_kind(conn, "contact_name")?;
     // One predicate per address is the shape; if more ever appear,
     // user words outrank model rows, then the newest wins.
     facts.sort_by(|a, b| {

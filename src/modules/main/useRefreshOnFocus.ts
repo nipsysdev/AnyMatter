@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { listen, TauriEvent, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -15,13 +15,43 @@ function callUnlisten(fn: UnlistenFn): void {
 // still resolving by then. Subscribing via the window-scoped event
 // listen keeps the unlisten promise in our hands; Window#onFocusChanged
 // discards its inner unlisten promises, so its teardown errors cannot
-// be handled.
-export function useRefreshOnFocus(refresh: () => void): void {
+// be handled. Refresh returns its pull promise so pulls run one at a
+// time; focus events arriving mid-pull collapse into one pending flag
+// that triggers exactly one follow-up pull when the active one settles.
+// The flight guard lives in refs, not effect closures: StrictMode runs
+// effects twice on one fiber in dev, and only ref state survives that,
+// so the second run coalesces into the first pull instead of issuing a
+// duplicate backend call.
+export function useRefreshOnFocus(refresh: () => void | Promise<void>): void {
+  const inFlight = useRef(false);
+  const pending = useRef(false);
   useEffect(() => {
-    refresh();
     let unlisten: UnlistenFn | null = null;
     let disposed = false;
-    listen(TauriEvent.WINDOW_FOCUS, () => refresh(), {
+
+    const pull = () => {
+      inFlight.current = true;
+      Promise.resolve(refresh())
+        .catch((e) => console.error("[anymatter] refresh failed:", e))
+        .finally(() => {
+          inFlight.current = false;
+          if (pending.current && !disposed) {
+            pending.current = false;
+            pull();
+          }
+        });
+    };
+
+    const requestPull = () => {
+      if (inFlight.current) {
+        pending.current = true;
+        return;
+      }
+      pull();
+    };
+
+    requestPull();
+    listen(TauriEvent.WINDOW_FOCUS, requestPull, {
       target: { kind: "Window", label: getCurrentWindow().label },
     })
       .then((fn) => {

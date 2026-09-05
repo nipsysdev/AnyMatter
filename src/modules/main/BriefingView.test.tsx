@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { TauriEvent, emit } from "@tauri-apps/api/event";
 import BriefingView, {
   formatAge,
   type BriefingAutomatedRow,
@@ -164,6 +165,27 @@ describe("BriefingView", () => {
     expect(await screen.findByText("briefing failed")).toBeDefined();
     expect(screen.queryByText("Since you last looked")).toBeNull();
   });
+
+  it("keeps the last-good rows visible when a focus refresh rejects", async () => {
+    let pulls = 0;
+    mockCommands((cmd) => {
+      if (cmd !== COMMANDS.briefing) return null;
+      pulls += 1;
+      return pulls === 1
+        ? Promise.resolve(briefingDoc())
+        : Promise.reject("briefing failed");
+    });
+    render(<BriefingView />);
+    expect(
+      await screen.findByText("Boss Person · Quarterly review · 3"),
+    ).toBeDefined();
+
+    await emit(TauriEvent.WINDOW_FOCUS);
+
+    expect(await screen.findByText("briefing failed")).toBeDefined();
+    expect(screen.getByText("Since you last looked")).toBeDefined();
+    expect(screen.getByText("Boss Person · Quarterly review · 3")).toBeDefined();
+  });
 });
 
 describe("formatAge", () => {
@@ -172,6 +194,11 @@ describe("formatAge", () => {
   it("says just now inside the first minute", () => {
     expect(formatAge(now, now)).toBe("just now");
     expect(formatAge(now - 59_000, now)).toBe("just now");
+  });
+
+  it("clamps future dates to just now", () => {
+    expect(formatAge(now + 59_000, now)).toBe("just now");
+    expect(formatAge(now + 24 * HOUR, now)).toBe("just now");
   });
 
   it("counts minutes under an hour", () => {

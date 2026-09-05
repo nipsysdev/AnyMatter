@@ -1,9 +1,12 @@
 //! Briefing and active-conversation reads for the HUD: deterministic
 //! SQL over the mirror, no model on the path. The mirror stores
-//! Apple Mail's unix-SECOND dates; the wire contract is unix
-//! MILLISECONDS, so every comparison happens in the ms domain
-//! (`date_received * 1000` against an ms bound) and rows serialize
-//! ms dates and 63-bit ids as strings/numbers the frontend can hold.
+//! Apple Mail's unix-SECOND dates while the wire contract is unix
+//! MILLISECONDS, so every ms bound converts to seconds once at the
+//! Rust boundary (`bound_ms.div_euclid(1000)`, exact because
+//! `d * 1000 > c` holds exactly when `d > floor(c / 1000)` does)
+//! and every SQL predicate compares plain `date_received` — the
+//! only form the date index can constrain. Rows serialize ms dates
+//! and 63-bit ids as strings/numbers the frontend can hold.
 //!
 //! The briefing watermark ("since you last looked") is read and
 //! advanced under the store lock in one pass — the read computes the
@@ -15,13 +18,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::ask::executor::own_addresses;
 use crate::ask::identity::automated_sender;
-use crate::store::facts::contact_display_names;
+use crate::store::facts::{contact_display_names, effective_facts_by_kind};
 use crate::store::Store;
 
 const WATERMARK_KEY: &str = "briefing_watermark_unix_ms";
@@ -106,13 +108,19 @@ pub(crate) fn read_watermark(conn: &Connection) -> rusqlite::Result<Option<i64>>
     Ok(stored.and_then(|v| v.parse().ok()))
 }
 
-pub(crate) fn advance_watermark(conn: &Connection, now_unix_ms: i64) -> rusqlite::Result<()> {
-    conn.execute(
+/// Store `now_unix_ms` as the watermark unless a larger value is
+/// already stored — a clock step-back must not re-open a window the
+/// briefing already consumed. Returns the value now in force.
+pub(crate) fn advance_watermark(conn: &Connection, now_unix_ms: i64) -> rusqlite::Result<i64> {
+    let stored: String = conn.query_row(
         "INSERT INTO meta (k, v) VALUES (?1, ?2)
-         ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+          ON CONFLICT(k) DO UPDATE
+           SET v = CAST(MAX(CAST(meta.v AS INTEGER), CAST(excluded.v AS INTEGER)) AS TEXT)
+          RETURNING v",
         params![WATERMARK_KEY, now_unix_ms.to_string()],
+        |r| r.get(0),
     )?;
-    Ok(())
+    Ok(stored.parse().unwrap_or(now_unix_ms))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,73 +144,17 @@ fn sender_kind(fact: Option<&str>, address: &str, cadence_automated: bool) -> Se
     }
 }
 
-/// Effective sender_class value per message id, resolved for every
-/// subject at once under the facts precedence law: the newest user
-/// word decides (a rejection hides the key), and only keys with no
-/// user word at all fall to the newest live model row.
+/// Effective sender_class value per message id: the canonical facts
+/// precedence law via `effective_facts_by_kind`, narrowed to the
+/// sender_class predicate. User authority is the STATUS — a promoted
+/// row keeps source='model' and still outranks every model row.
 fn effective_sender_classes(conn: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
-    let mut stmt = conn.prepare(
-        "SELECT subject, value, status, source, created_at_unix_ms, id
-           FROM facts
-          WHERE kind = 'message_meta' AND predicate = 'sender_class'
-            AND status != 'superseded'",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, i64>(4)?,
-            row.get::<_, i64>(5)?,
-        ))
-    })?;
-
-    struct Best {
-        user_word: bool,
-        created_at: i64,
-        id: i64,
-        value: Option<String>,
-    }
-    let mut best: HashMap<i64, Best> = HashMap::new();
-    for row in rows {
-        let (subject, value, status, source, created_at, id) = row?;
-        let Ok(message_id) = subject.parse::<i64>() else {
-            continue;
-        };
-        let (user_word, value) = match (source.as_str(), status.as_str()) {
-            ("user", "user_confirmed") | ("user", "user_override") => (true, Some(value)),
-            ("user", "user_rejected") => (true, None),
-            ("model", "candidate") | ("model", "auto_accepted") => (false, Some(value)),
-            _ => continue,
-        };
-        let candidate = Best {
-            user_word,
-            created_at,
-            id,
-            value,
-        };
-        match best.get_mut(&message_id) {
-            Some(current) => {
-                let wins = match (candidate.user_word, current.user_word) {
-                    (true, false) => true,
-                    (false, true) => false,
-                    _ => (candidate.created_at, candidate.id) > (current.created_at, current.id),
-                };
-                if wins {
-                    *current = candidate;
-                }
-            }
-            None => {
-                best.insert(message_id, candidate);
-            }
-        }
-    }
-
     let mut effective = HashMap::new();
-    for (message_id, winner) in best {
-        if let Some(value) = winner.value {
-            effective.insert(message_id, value);
+    for fact in effective_facts_by_kind(conn, "message_meta")? {
+        if fact.predicate == "sender_class" {
+            if let Ok(message_id) = fact.subject.parse::<i64>() {
+                effective.insert(message_id, fact.value);
+            }
         }
     }
     Ok(effective)
@@ -220,58 +172,77 @@ fn contact_name_map(conn: &Connection) -> rusqlite::Result<HashMap<String, Strin
 /// High-volume, zero-reply senders behave like machines even when the
 /// address reads human: at least CADENCE_VOLUME_MIN messages inside
 /// the trailing CADENCE_WINDOW_DAYS and no own-sent message in any
-/// conversation that also carries one of theirs.
-fn cadence_automated(
-    conn: &Connection,
-    address: &str,
-    now_unix: i64,
-    own: &[String],
-) -> rusqlite::Result<bool> {
-    let cutoff_ms = (now_unix - CADENCE_WINDOW_DAYS * SECONDS_PER_DAY) * 1000;
-    let volume: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM messages
-          WHERE deleted = 0 AND sender = ? AND date_received * 1000 > ?",
-        params![address, cutoff_ms],
-        |r| r.get(0),
-    )?;
-    if volume < CADENCE_VOLUME_MIN {
-        return Ok(false);
-    }
-    // No own addresses means no sent mail at all: zero reply evidence
-    // by definition (and an empty IN list is not valid SQL).
-    if own.is_empty() {
-        return Ok(true);
-    }
-    let placeholders = vec!["?"; own.len()].join(",");
-    let sql = format!(
-        "SELECT EXISTS (
-           SELECT 1
-             FROM messages s
-             JOIN messages mine ON mine.conversation_id = s.conversation_id
-             JOIN mailboxes mb ON mb.mail_rowid = mine.mailbox_id
-            WHERE s.sender = ?
-              AND s.deleted = 0
-              AND s.conversation_id IS NOT NULL AND s.conversation_id > 0
-              AND mb.kind = 'sent'
-              AND mine.sender IN ({placeholders}))"
-    );
-    let mut values: Vec<Value> = Vec::with_capacity(own.len() + 1);
-    values.push(Value::Text(address.to_string()));
-    values.extend(own.iter().map(|a| Value::Text(a.clone())));
-    let replied: i64 = conn.query_row(&sql, params_from_iter(values.iter()), |r| r.get(0))?;
-    Ok(replied == 0)
+/// conversation that also carries one of theirs. Both halves load
+/// set-wide in two queries (senders lowercase everywhere, matching
+/// `is_own`'s case-insensitive own-address matching).
+struct Cadence {
+    volume: HashMap<String, i64>,
+    replied: HashSet<String>,
 }
 
-/// Sender classification with per-invocation memoization: facts come
-/// from the preloaded map and the cadence probe is the only per-sender
-/// SQL, run only when neither a fact nor the address self-declaration
-/// decided.
+impl Cadence {
+    fn load(conn: &Connection, now_unix: i64, own: &[String]) -> rusqlite::Result<Self> {
+        let cutoff_s = now_unix - CADENCE_WINDOW_DAYS * SECONDS_PER_DAY;
+        let mut volume = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT lower(sender), COUNT(*)
+                   FROM messages
+                  WHERE date_received > ? AND deleted = 0
+                    AND sender IS NOT NULL AND sender != ''
+                  GROUP BY lower(sender)",
+            )?;
+            let rows = stmt.query_map(params![cutoff_s], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (sender, count) = row?;
+                volume.insert(sender, count);
+            }
+        }
+        // No own addresses means no sent mail at all: zero reply
+        // evidence by definition (and an empty IN list is not valid
+        // SQL).
+        let replied = if own.is_empty() {
+            HashSet::new()
+        } else {
+            let placeholders = vec!["?"; own.len()].join(",");
+            let sql = format!(
+                "SELECT DISTINCT lower(s.sender)
+                   FROM messages s
+                   JOIN messages mine ON mine.conversation_id = s.conversation_id
+                   JOIN mailboxes mb ON mb.mail_rowid = mine.mailbox_id
+                  WHERE s.deleted = 0
+                    AND s.conversation_id IS NOT NULL AND s.conversation_id > 0
+                    AND mb.kind = 'sent'
+                    AND lower(mine.sender) IN ({placeholders})"
+            );
+            let own_lower: Vec<String> = own.iter().map(|a| a.to_lowercase()).collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(own_lower.iter()), |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.collect::<rusqlite::Result<HashSet<_>>>()?
+        };
+        Ok(Self { volume, replied })
+    }
+
+    fn automated(&self, address: &str) -> bool {
+        let key = address.to_lowercase();
+        self.volume
+            .get(&key)
+            .is_some_and(|&count| count >= CADENCE_VOLUME_MIN)
+            && !self.replied.contains(&key)
+    }
+}
+
+/// Sender classification: facts come from the preloaded map and the
+/// cadence evidence from set-wide maps loaded once — no per-sender
+/// SQL anywhere on the path.
 struct SenderClassifier<'a> {
-    conn: &'a Connection,
     facts: &'a HashMap<i64, String>,
     own_lower: HashSet<String>,
-    own: Vec<String>,
-    now_unix: i64,
+    cadence: Cadence,
     cache: HashMap<String, SenderKind>,
 }
 
@@ -283,12 +254,11 @@ impl<'a> SenderClassifier<'a> {
     ) -> rusqlite::Result<Self> {
         let own = own_addresses(conn)?;
         let own_lower = own.iter().map(|a| a.to_lowercase()).collect();
+        let cadence = Cadence::load(conn, now_unix_ms / 1000, &own)?;
         Ok(Self {
-            conn,
             facts,
             own_lower,
-            own,
-            now_unix: now_unix_ms / 1000,
+            cadence,
             cache: HashMap::new(),
         })
     }
@@ -300,9 +270,9 @@ impl<'a> SenderClassifier<'a> {
     /// `ids_newest_first` are the sender's messages in scope: the
     /// newest message carrying a sender_class fact decides the sender,
     /// else the heuristics run on the address alone.
-    fn kind(&mut self, address: &str, ids_newest_first: &[i64]) -> rusqlite::Result<SenderKind> {
+    fn kind(&mut self, address: &str, ids_newest_first: &[i64]) -> SenderKind {
         if let Some(kind) = self.cache.get(address) {
-            return Ok(*kind);
+            return *kind;
         }
         let fact = ids_newest_first
             .iter()
@@ -314,11 +284,11 @@ impl<'a> SenderClassifier<'a> {
         let cadence = if fact_decides || automated_sender(address) {
             false
         } else {
-            cadence_automated(self.conn, address, self.now_unix, &self.own)?
+            self.cadence.automated(address)
         };
         let kind = sender_kind(fact, address, cadence);
         self.cache.insert(address.to_string(), kind);
-        Ok(kind)
+        kind
     }
 }
 
@@ -329,18 +299,24 @@ struct WindowMessage {
     date_received: i64,
 }
 
+/// Own sent copies never become briefing rows: the window fetch
+/// excludes sent mailboxes outright, so an alias beyond the
+/// own-address cap cannot surface as "From people". Conversations
+/// keep sent rows on purpose (direction and counts need them).
 fn fetch_window(conn: &Connection, since_unix_ms: i64) -> rusqlite::Result<Vec<WindowMessage>> {
+    let since_s = since_unix_ms.div_euclid(1000);
     let mut stmt = conn.prepare(
-        "SELECT message_id, sender, subject, date_received
-           FROM messages
-          WHERE deleted = 0
-            AND sender IS NOT NULL AND sender != ''
-            AND date_received IS NOT NULL
-            AND date_received * 1000 > ?
-          ORDER BY date_received DESC, mail_rowid DESC
+        "SELECT m.message_id, m.sender, m.subject, m.date_received
+           FROM messages m
+           JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+          WHERE m.deleted = 0
+            AND m.sender IS NOT NULL AND m.sender != ''
+            AND m.date_received > ?
+            AND mb.kind != 'sent'
+          ORDER BY m.date_received DESC, m.mail_rowid DESC
           LIMIT ?",
     )?;
-    let rows = stmt.query_map(params![since_unix_ms, WINDOW_FETCH], |row| {
+    let rows = stmt.query_map(params![since_s, WINDOW_FETCH], |row| {
         Ok(WindowMessage {
             message_id: row.get(0)?,
             sender: row.get(1)?,
@@ -392,10 +368,13 @@ pub(crate) fn briefing_doc(
         let ids: Vec<i64> = messages.iter().map(|m| m.message_id).collect();
         let newest = &messages[0];
         let count = messages.len() as u32;
-        match classifier.kind(sender, &ids)? {
+        match classifier.kind(sender, &ids) {
             SenderKind::Human => people.push(PersonRow {
                 sender: sender.clone(),
                 display: display(sender),
+                // The newest message's own subject, empty or not: the row
+                // previews that exact message (conversations fall back to
+                // the latest non-empty subject instead).
                 subject: newest.subject.clone().unwrap_or_default(),
                 message_count: count,
                 message_id: newest.message_id.to_string(),
@@ -444,46 +423,56 @@ struct ThreadMessage {
 /// Conversations with a message newer than the cutoff, most recently
 /// active first (thread recency = its newest live message).
 fn active_conversation_ids(conn: &Connection, cutoff_ms: i64) -> rusqlite::Result<Vec<i64>> {
+    let cutoff_s = cutoff_ms.div_euclid(1000);
     let mut stmt = conn.prepare(
         "SELECT conversation_id FROM messages
           WHERE deleted = 0
             AND conversation_id IS NOT NULL AND conversation_id > 0
-            AND date_received IS NOT NULL AND date_received * 1000 > ?
+            AND date_received > ?
           GROUP BY conversation_id
           ORDER BY MAX(date_received) DESC
           LIMIT ?",
     )?;
-    let rows = stmt.query_map(params![cutoff_ms, CANDIDATE_CONVERSATIONS as i64], |r| {
+    let rows = stmt.query_map(params![cutoff_s, CANDIDATE_CONVERSATIONS as i64], |r| {
         r.get(0)
     })?;
     rows.collect()
 }
 
+/// Thread rows for the candidate conversations, fetched newest
+/// candidate first under one shared row ceiling: overflow trims the
+/// least-recent threads' oldest rows, never a whole most-recent
+/// thread. Within a conversation rows stay (date_received,
+/// mail_rowid)-ascending.
 fn fetch_threads(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<(i64, ThreadMessage)>> {
-    let placeholders = vec!["?"; ids.len()].join(",");
-    let sql = format!(
-        "SELECT conversation_id, message_id, sender, subject, recipients, date_received
+    let mut stmt = conn.prepare(
+        "SELECT message_id, sender, subject, recipients, date_received
            FROM messages
-          WHERE deleted = 0 AND conversation_id IN ({placeholders})
-          ORDER BY conversation_id, date_received, mail_rowid
-          LIMIT ?"
-    );
-    let mut values: Vec<Value> = ids.iter().map(|id| Value::Integer(*id)).collect();
-    values.push(Value::Integer(THREAD_ROWS_FETCH));
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(values.iter()), |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            ThreadMessage {
-                message_id: row.get(1)?,
-                sender: row.get(2)?,
-                subject: row.get(3)?,
-                recipients: row.get(4)?,
-                date_received: row.get(5)?,
-            },
-        ))
-    })?;
-    rows.collect()
+          WHERE deleted = 0 AND conversation_id = ?1
+          ORDER BY date_received, mail_rowid
+          LIMIT ?2",
+    )?;
+    let mut out = Vec::new();
+    let mut remaining = THREAD_ROWS_FETCH;
+    for &conversation_id in ids {
+        if remaining <= 0 {
+            break;
+        }
+        let rows: Vec<ThreadMessage> = stmt
+            .query_map(params![conversation_id, remaining], |row| {
+                Ok(ThreadMessage {
+                    message_id: row.get(0)?,
+                    sender: row.get(1)?,
+                    subject: row.get(2)?,
+                    recipients: row.get(3)?,
+                    date_received: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        remaining -= rows.len() as i64;
+        out.extend(rows.into_iter().map(|message| (conversation_id, message)));
+    }
+    Ok(out)
 }
 
 /// Active conversations, Apple Mail threading untouched: a thread
@@ -500,14 +489,13 @@ pub(crate) fn conversations_doc(
     let mut classifier = SenderClassifier::new(conn, &facts, now_unix_ms)?;
 
     let mut by_conversation: HashMap<i64, Vec<ThreadMessage>> = HashMap::new();
-    let candidates = active_conversation_ids(conn, cutoff_ms)?;
-    if !candidates.is_empty() {
-        for (conversation_id, message) in fetch_threads(conn, &candidates)? {
-            by_conversation
-                .entry(conversation_id)
-                .or_default()
-                .push(message);
-        }
+    for (conversation_id, message) in
+        fetch_threads(conn, &active_conversation_ids(conn, cutoff_ms)?)?
+    {
+        by_conversation
+            .entry(conversation_id)
+            .or_default()
+            .push(message);
     }
 
     let display = |address: &str| -> String {
@@ -544,7 +532,7 @@ pub(crate) fn conversations_doc(
         }
         let mut human_signal = false;
         for (sender, ids) in &in_window_senders {
-            if classifier.kind(sender, ids)? == SenderKind::Human {
+            if classifier.kind(sender, ids) == SenderKind::Human {
                 human_signal = true;
                 break;
             }
@@ -607,7 +595,12 @@ pub(crate) fn conversations_doc(
     rows.sort_by(|a, b| {
         b.last_date_unix_ms
             .cmp(&a.last_date_unix_ms)
-            .then_with(|| a.conversation_id.cmp(&b.conversation_id))
+            // ids are numeric text: "9" must sort before "10"
+            .then_with(|| {
+                let a_id = a.conversation_id.parse::<i64>().unwrap_or(0);
+                let b_id = b.conversation_id.parse::<i64>().unwrap_or(0);
+                a_id.cmp(&b_id)
+            })
     });
     rows.truncate(CONVERSATIONS_CAP);
     Ok(ConversationsDoc {
@@ -617,25 +610,33 @@ pub(crate) fn conversations_doc(
 
 // ---- Tauri commands ----
 
-/// "Since you last looked": computes the briefing from the previous
-/// watermark (first run falls back to the trailing day) and advances
-/// the watermark to now under the same lock, so the window is never
-/// observed twice. Fixed error strings only — rusqlite messages can
-/// embed SQL.
+/// "Since you last looked" as one composed read-compute-advance
+/// pass: the window comes from the PREVIOUS watermark (first run
+/// falls back to the trailing day), the doc computes from it, and
+/// only a successful compute advances the watermark — so a window is
+/// never observed twice and a failure never burns one. Returns the
+/// doc plus the watermark now in force.
+pub(crate) fn briefing_snapshot(
+    conn: &Connection,
+    now_unix_ms: i64,
+) -> rusqlite::Result<(BriefingDoc, i64)> {
+    let previous = read_watermark(conn)?;
+    let since = previous.unwrap_or(now_unix_ms - FIRST_RUN_WINDOW_HOURS * MS_PER_HOUR);
+    let doc = briefing_doc(conn, now_unix_ms, since)?;
+    let watermark = advance_watermark(conn, now_unix_ms)?;
+    Ok((doc, watermark))
+}
+
+/// Fixed error strings only — rusqlite messages can embed SQL.
 #[tauri::command]
 pub async fn briefing(state: tauri::State<'_, Store>) -> Result<BriefingDoc, String> {
     let guard = state.inner.lock().unwrap();
     let Some(conn) = guard.conn.as_ref() else {
         return Err("store inactive".to_string());
     };
-    let now = super::now_unix_ms() as i64;
-    let since = read_watermark(conn)
-        .ok()
-        .flatten()
-        .unwrap_or(now - FIRST_RUN_WINDOW_HOURS * MS_PER_HOUR);
-    let doc = briefing_doc(conn, now, since).map_err(|_| "briefing failed".to_string())?;
-    advance_watermark(conn, now).map_err(|_| "briefing failed".to_string())?;
-    Ok(doc)
+    briefing_snapshot(conn, super::now_unix_ms() as i64)
+        .map(|(doc, _)| doc)
+        .map_err(|_| "briefing failed".to_string())
 }
 
 /// Active-conversation listing; read-only, no watermark involved.
@@ -653,7 +654,9 @@ pub async fn conversations(state: tauri::State<'_, Store>) -> Result<Conversatio
 mod tests {
     use super::*;
     use crate::ingest::fixture;
-    use crate::store::facts::{record_aggregate_facts, record_model_facts, Fact, FactStatus};
+    use crate::store::facts::{
+        promote_fact, record_aggregate_facts, record_model_facts, Fact, FactStatus,
+    };
     use crate::store::schema;
     use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
@@ -689,6 +692,7 @@ mod tests {
         conversation_id: Option<i64>,
         sent: bool,
         deleted: bool,
+        read: bool,
     }
 
     fn at(message_id: i64, date_received: i64) -> Seed<'static> {
@@ -707,7 +711,7 @@ mod tests {
             "INSERT INTO messages
                (mailbox_id, message_id, sender, recipients, subject, date_sent, date_received,
                 read, flagged, deleted, conversation_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
             params![
                 if s.sent { 2 } else { 1 },
                 s.message_id,
@@ -716,6 +720,7 @@ mod tests {
                 s.subject,
                 s.date_sent,
                 s.date_received,
+                s.read,
                 s.deleted,
                 s.conversation_id
             ],
@@ -802,7 +807,7 @@ mod tests {
     // ---- watermark ----
 
     #[test]
-    fn watermark_is_absent_until_advanced_and_overwrites() {
+    fn watermark_is_absent_until_advanced_and_advance_is_monotonic() {
         let h = synced("watermark");
         assert_eq!(read_watermark(&h.conn).unwrap(), None);
         h.conn
@@ -816,9 +821,15 @@ mod tests {
             None,
             "an unparseable stamp degrades to the fallback, never to a panic"
         );
-        advance_watermark(&h.conn, 5_000).unwrap();
+        assert_eq!(advance_watermark(&h.conn, 5_000).unwrap(), 5_000);
         assert_eq!(read_watermark(&h.conn).unwrap(), Some(5_000));
-        advance_watermark(&h.conn, 9_000).unwrap();
+        assert_eq!(advance_watermark(&h.conn, 9_000).unwrap(), 9_000);
+        assert_eq!(read_watermark(&h.conn).unwrap(), Some(9_000));
+        assert_eq!(
+            advance_watermark(&h.conn, 7_000).unwrap(),
+            9_000,
+            "a clock step-back cannot re-open an already-consumed window"
+        );
         assert_eq!(read_watermark(&h.conn).unwrap(), Some(9_000));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
@@ -845,6 +856,68 @@ mod tests {
         let doc = briefing_doc(&h.conn, NOW_MS, since).unwrap();
         assert_eq!(doc.people.len(), 1);
         assert_eq!(doc.people[0].sender, "fresh@humans.example");
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn briefing_snapshot_never_observes_a_window_twice() {
+        let h = synced("snapshot-chain");
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("fresh@humans.example"),
+                subject: Some("first window only"),
+                ..at(5401, NOW_S - 3_600)
+            },
+        );
+        let (doc1, mark1) = briefing_snapshot(&h.conn, NOW_MS).unwrap();
+        assert_eq!(
+            doc1.since_unix_ms,
+            NOW_MS - FIRST_RUN_WINDOW_HOURS * MS_PER_HOUR
+        );
+        assert_eq!(mark1, NOW_MS);
+        assert_eq!(doc1.people[0].sender, "fresh@humans.example");
+
+        let later = NOW_MS + MS_PER_HOUR;
+        let (doc2, mark2) = briefing_snapshot(&h.conn, later).unwrap();
+        assert_eq!(
+            doc2.since_unix_ms, NOW_MS,
+            "the second window starts where the first advanced to"
+        );
+        assert_eq!(mark2, later);
+        assert!(
+            doc2.people
+                .iter()
+                .all(|row| row.sender != "fresh@humans.example"),
+            "a message inside the first window is never re-served"
+        );
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn failed_snapshot_compute_leaves_the_watermark_untouched() {
+        let h = synced("snapshot-failure");
+        let seeded_mark = NOW_MS - 10 * MS_PER_HOUR;
+        assert_eq!(
+            advance_watermark(&h.conn, seeded_mark).unwrap(),
+            seeded_mark
+        );
+        h.conn.execute("DROP TABLE messages", []).unwrap();
+        assert!(briefing_snapshot(&h.conn, NOW_MS).is_err());
+        assert_eq!(read_watermark(&h.conn).unwrap(), Some(seeded_mark));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn snapshot_watermark_read_failure_propagates_instead_of_degrading() {
+        let h = synced("snapshot-read-fail");
+        h.conn.execute("DROP TABLE meta", []).unwrap();
+        // A transient read error must fail the briefing, not narrow
+        // the window to the 24-hour fallback and burn the watermark.
+        assert!(briefing_snapshot(&h.conn, NOW_MS).is_err());
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -877,15 +950,26 @@ mod tests {
                 ..at(5004, NOW_S - 1_000)
             },
         );
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("seen@humans.example"),
+                subject: Some("already read"),
+                read: true,
+                ..at(5007, NOW_S - 1_500)
+            },
+        );
 
         let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
-        assert_eq!(doc.people.len(), 2);
-        assert_eq!(doc.people[0].sender, "c@humans.example");
-        assert_eq!(doc.people[0].display, "c@humans.example");
-        assert_eq!(doc.people[0].subject, "plain note");
-        assert_eq!(doc.people[1].sender, "a@example.test");
-        assert_eq!(doc.people[1].display, "Alice Aster");
-        assert_eq!(doc.people[1].message_id, "1002");
+        assert_eq!(doc.people.len(), 3);
+        assert_eq!(doc.people[0].sender, "seen@humans.example");
+        // The window is watermark-gated only; read status never filters it.
+        assert_eq!(doc.people[1].sender, "c@humans.example");
+        assert_eq!(doc.people[1].display, "c@humans.example");
+        assert_eq!(doc.people[1].subject, "plain note");
+        assert_eq!(doc.people[2].sender, "a@example.test");
+        assert_eq!(doc.people[2].display, "Alice Aster");
+        assert_eq!(doc.people[2].message_id, "1002");
         assert_eq!(doc.automated.len(), 1);
         assert_eq!(doc.automated[0].sender, "noreply@machines.example");
         assert_eq!(doc.automated[0].message_count, 2);
@@ -913,6 +997,45 @@ mod tests {
             .automated
             .iter()
             .all(|row| row.sender != "b@example.test"));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Six aliases in the sent mailbox plus the fixture's own sender
+    /// exceed the own_addresses LIMIT-5 cap: a6 and b are NOT own by
+    /// classification, and only the sent-mailbox exclusion keeps
+    /// their sent copies out of "From people".
+    #[test]
+    fn sent_mailbox_rows_are_excluded_from_the_briefing_window() {
+        let h = synced("sent-excluded");
+        for i in 1..=6 {
+            seed(
+                &h.conn,
+                Seed {
+                    sender: Some(&format!("a{i}@aliases.test")),
+                    subject: Some("from an alias"),
+                    sent: true,
+                    ..at(5300 + i, NOW_S - 100 - i)
+                },
+            );
+        }
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("inbox@humans.example"),
+                subject: Some("control row"),
+                ..at(5310, NOW_S - 50)
+            },
+        );
+        let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
+        for sender in ["a6@aliases.test", "b@example.test"] {
+            assert!(
+                doc.people.iter().all(|row| row.sender != sender),
+                "{sender} must not surface from a sent-mailbox row"
+            );
+            assert!(doc.automated.iter().all(|row| row.sender != sender));
+        }
+        assert_eq!(doc.people[0].sender, "inbox@humans.example");
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -1060,6 +1183,147 @@ mod tests {
         let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
         assert_eq!(doc.people[0].sender, "hello@brand.example");
         assert!(doc.automated.is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The own-address match in the reply-evidence query is
+    /// case-insensitive, mirroring is_own: a mixed-case alias in the
+    /// sent mailbox still counts as the user replying.
+    #[test]
+    fn cadence_reply_evidence_matches_own_addresses_case_insensitively() {
+        let h = synced("cadence-case-reply");
+        for i in 0..10 {
+            seed(
+                &h.conn,
+                Seed {
+                    sender: Some("hello@brand.example"),
+                    conversation_id: Some(901),
+                    ..at(6400 + i, NOW_S - 100 - i)
+                },
+            );
+        }
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("B@Example.Test"),
+                sent: true,
+                conversation_id: Some(901),
+                ..at(6499, NOW_S - 50)
+            },
+        );
+        let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
+        assert_eq!(doc.people[0].sender, "hello@brand.example");
+        assert!(doc.automated.is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Volume counts key on the lowercased sender, so casing variants
+    /// of one address pool into a single cadence judgment.
+    #[test]
+    fn cadence_volume_merges_casing_variants() {
+        let h = synced("cadence-case-volume");
+        for i in 0..5 {
+            seed(
+                &h.conn,
+                Seed {
+                    sender: Some("hello@brand.example"),
+                    ..at(6600 + i, NOW_S - 100 - i)
+                },
+            );
+            seed(
+                &h.conn,
+                Seed {
+                    sender: Some("HELLO@BRAND.EXAMPLE"),
+                    ..at(6650 + i, NOW_S - 100 - i)
+                },
+            );
+        }
+        let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
+        assert!(doc
+            .people
+            .iter()
+            .all(|row| !row.sender.eq_ignore_ascii_case("hello@brand.example")));
+        let variants: Vec<&str> = doc
+            .automated
+            .iter()
+            .map(|row| row.sender.as_str())
+            .collect();
+        assert!(variants.contains(&"hello@brand.example"));
+        assert!(variants.contains(&"HELLO@BRAND.EXAMPLE"));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A promoted fact keeps source='model' while carrying a user
+    /// STATUS: the precedence law counts it as a user word (source
+    /// alone would miss it), so it outranks every later model row and
+    /// a rejection hides the key outright.
+    #[test]
+    fn promoted_user_word_decides_sender_class() {
+        let h = synced("fact-promoted");
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("friend@humans.example"),
+                subject: Some("lunch"),
+                ..at(7101, NOW_S - 50)
+            },
+        );
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("plain@humans.example"),
+                ..at(7102, NOW_S - 60)
+            },
+        );
+        // Two live model rows on the same key: the second lands from a
+        // different message so the first survives the supersede pass.
+        land_fact(&h.conn, sender_class_fact(7101, "newsletter"));
+        record_model_facts(
+            &h.conn,
+            7200,
+            Some(7200),
+            1,
+            Some("briefing-test"),
+            None,
+            &[sender_class_fact(7101, "person")],
+            2_000,
+        )
+        .unwrap();
+        let fact_id: i64 = h
+            .conn
+            .query_row(
+                "SELECT id FROM facts WHERE value = 'newsletter' AND status != 'superseded'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(promote_fact(&h.conn, fact_id, FactStatus::UserConfirmed, 3_000).unwrap());
+        let classes = effective_sender_classes(&h.conn).unwrap();
+        assert_eq!(classes.get(&7101).map(String::as_str), Some("newsletter"));
+
+        land_fact(&h.conn, sender_class_fact(7102, "system"));
+        let fact_id: i64 = h
+            .conn
+            .query_row(
+                "SELECT id FROM facts WHERE subject = '7102' AND status != 'superseded'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(promote_fact(&h.conn, fact_id, FactStatus::UserRejected, 4_000).unwrap());
+        assert!(!effective_sender_classes(&h.conn)
+            .unwrap()
+            .contains_key(&7102));
+
+        let doc = briefing_doc(&h.conn, NOW_MS, 0).unwrap();
+        assert_eq!(doc.automated[0].sender, "friend@humans.example");
+        assert!(doc
+            .people
+            .iter()
+            .any(|row| row.sender == "plain@humans.example"));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -1457,6 +1721,34 @@ mod tests {
         let mut sorted = dates.clone();
         sorted.sort_unstable_by(|a, b| b.cmp(a));
         assert_eq!(dates, sorted, "rows arrive newest-thread-first");
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Equal-recency threads tiebreak on the numeric conversation id:
+    /// text order would put "10" before "9".
+    #[test]
+    fn conversation_tiebreak_sorts_ids_numerically() {
+        let h = synced("conv-tiebreak");
+        for (id, conversation) in [(9901, 9), (9902, 10)] {
+            seed(
+                &h.conn,
+                Seed {
+                    sender: Some(&format!("t{id}@humans.example")),
+                    subject: Some("same instant"),
+                    conversation_id: Some(conversation),
+                    ..at(id, NOW_S - 100)
+                },
+            );
+        }
+        let doc = conversations_doc(&h.conn, NOW_MS).unwrap();
+        let tiebroken: Vec<&str> = doc
+            .conversations
+            .iter()
+            .filter(|row| row.subject == "same instant")
+            .map(|row| row.conversation_id.as_str())
+            .collect();
+        assert_eq!(tiebroken, vec!["9", "10"]);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
