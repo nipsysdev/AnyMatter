@@ -345,7 +345,9 @@ pub fn run() {
             jobs::jobs_status,
             store::store_status,
             store::store_reset,
-            store::store_search
+            store::store_search,
+            store::briefing::briefing,
+            store::briefing::conversations
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
