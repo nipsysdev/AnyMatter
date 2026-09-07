@@ -1,15 +1,19 @@
 # AnyMatter
 
-Local-first, read-only AI inbox intelligence companion for macOS. A floating HUD
-that surfaces intelligence over the email client you already use — not an email
-client (no compose, no send), not an extension, not cloud. All inference runs
-locally on Apple Silicon via [SwiftLM](https://github.com/SharpAI/SwiftLM) (MLX).
+Local-first email collaboration with AI knowledge-base extraction for macOS.
+AnyMatter reads your mail locally, builds a knowledge base — matters, entities,
+relationships, action items — and answers questions about it through an
+ask-only UI. It never composes, sends, or replies. All inference runs locally
+on Apple Silicon via [SwiftLM](https://github.com/SharpAI/SwiftLM) (MLX) — no
+cloud, no telemetry. Open-source core, AGPL-3.0.
 
 ## Status
 
-Early spike: a regular windowed macOS app (main + settings windows, tray
-toggle, floating overlay HUD) with local SwiftLM sidecar inference working
-end-to-end.
+Early stage: a windowed macOS app (main + settings windows, tray menu,
+floating overlay rail) with local SwiftLM sidecar inference working
+end-to-end — mail mirroring, briefing, grounded ask, and fact extraction all
+run locally. The knowledge-base pipeline and a synthetic eval harness are
+the active build tracks.
 
 ## Prerequisites
 
