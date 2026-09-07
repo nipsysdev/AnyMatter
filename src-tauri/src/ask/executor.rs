@@ -35,13 +35,21 @@ pub(crate) fn is_listing_decision(decision: &RouterDecision, scopes: &ContactSco
     match_query(decision, scopes).is_empty()
 }
 
+pub(crate) struct SearchOutcome {
+    pub hits: Vec<SearchHit>,
+    /// Unique matches before the limit truncated the hit list — lets
+    /// the grounding card say "(8 of 41 matches)" instead of lying
+    /// with "(8 of 8)".
+    pub total_matched: usize,
+}
+
 pub(crate) fn search_decision(
     conn: &Connection,
     decision: &RouterDecision,
     scopes: &ContactScopes,
     now_unix: i64,
     limit: u32,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<SearchOutcome, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
     let query = match_query(decision, scopes);
     let rows = if query.is_empty() {
@@ -49,13 +57,21 @@ pub(crate) fn search_decision(
     } else {
         fts_rows(conn, &query, cutoff, decision)?
     };
+    let unique = dedup_keep_best(rows);
+    let total_matched = unique.len();
     if query.is_empty() {
         // Listing questions want breadth: one record per sender (the
         // sender's newest) so a day of automated mail cannot bury the
         // only human message out of the card.
-        Ok(diverse_take(rows, limit))
+        Ok(SearchOutcome {
+            hits: diverse_take(unique, limit),
+            total_matched,
+        })
     } else {
-        Ok(dedup_take(rows, limit))
+        Ok(SearchOutcome {
+            hits: unique.into_iter().take(limit as usize).collect(),
+            total_matched,
+        })
     }
 }
 
@@ -90,6 +106,15 @@ pub(crate) fn counts(
          FROM messages WHERE deleted = 0",
     );
     let mut values: Vec<Value> = Vec::new();
+    if !decision.terms.is_empty() {
+        // A term-scoped count question ("how many mention the
+        // contract?") must scope the count, or the number is a lie.
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM messages_fts \
+               WHERE messages_fts.rowid = messages.mail_rowid AND messages_fts MATCH ?)",
+        );
+        values.push(Value::Text(quoted_terms(&decision.terms)));
+    }
     push_or_like(&mut sql, &mut values, "", &scopes.senders, "sender");
     push_or_like(&mut sql, &mut values, "", &scopes.recipients, "recipients");
     if let Some(kind) = mailbox_kind(decision.mailbox) {
@@ -108,17 +133,27 @@ pub(crate) fn counts(
     })
 }
 
+/// Terms as quoted FTS phrases with internal quotes doubled, so
+/// router output can never inject FTS syntax.
+fn quoted_terms(terms: &[String]) -> String {
+    terms
+        .iter()
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Terms match any column; sender and recipient scopes are
 /// column-filtered phrases so "from X" never matches X as a recipient
 /// and vice versa. Multiple addresses for one name OR together inside
 /// a group. Each value is quoted with internal quotes doubled, so
 /// router output can never inject FTS syntax.
 fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
-    let mut parts: Vec<String> = decision
-        .terms
-        .iter()
-        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-        .collect();
+    let mut parts: Vec<String> = Vec::new();
+    let terms = quoted_terms(&decision.terms);
+    if !terms.is_empty() {
+        parts.push(terms);
+    }
     if !scopes.senders.is_empty() {
         parts.push(column_group("sender", &scopes.senders));
     }
@@ -368,11 +403,10 @@ fn query_hits(
     rows.collect()
 }
 
-fn dedup_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
+fn dedup_keep_best(rows: Vec<SearchHit>) -> Vec<SearchHit> {
     let mut seen = std::collections::HashSet::new();
     rows.into_iter()
         .filter(|hit| seen.insert(hit.message_id.clone()))
-        .take(limit as usize)
         .collect()
 }
 
@@ -476,7 +510,7 @@ mod tests {
         now_unix: i64,
         limit: u32,
     ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-        search_decision(conn, decision, &scopes(decision), now_unix, limit)
+        Ok(search_decision(conn, decision, &scopes(decision), now_unix, limit)?.hits)
     }
 
     fn counts_scoped(
@@ -787,6 +821,33 @@ mod tests {
     }
 
     #[test]
+    fn counts_with_terms_scopes_via_fts() {
+        let h = synced();
+        // "how many emails mention quarterly" must not answer with the
+        // whole-mirror count.
+        let c = counts_scoped(&h.conn, &decision(&["quarterly"], None, None, false), NOW).unwrap();
+        assert_eq!((c.total, c.unread), (2, 2));
+        let c = counts_scoped(&h.conn, &decision(&["lunch"], None, None, false), NOW).unwrap();
+        assert_eq!((c.total, c.unread), (1, 1));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn total_matched_counts_unique_matches_before_limit() {
+        let h = synced();
+        let d = decision(&["quarterly"], None, None, false);
+        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 10).unwrap();
+        assert_eq!(out.total_matched, 2);
+        assert_eq!(out.hits.len(), 2);
+        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 1).unwrap();
+        assert_eq!(out.total_matched, 2);
+        assert_eq!(out.hits.len(), 1);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
     fn like_pattern_escapes_wildcards() {
         assert_eq!(like_pattern("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
     }
@@ -959,7 +1020,7 @@ mod tests {
         };
         // A multi-address scope rides the FTS path, so ordering is
         // bm25's — assert membership, not rank.
-        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap();
+        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap().hits;
         let mut found = ids(&hits).to_vec();
         found.sort_unstable();
         assert_eq!(found, vec!["1002", "1003"]);

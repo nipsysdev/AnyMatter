@@ -106,7 +106,7 @@ impl<'a> CardIdentity<'a> {
                 return String::new();
             }
             return format!(
-                "The user's own mail addresses are {}. Anything sent from them, and every record starting with \"You\", is mail the user sent.\n",
+                "The user's own mail addresses include {}. Anything sent from them, and every record starting with \"You\", is mail the user sent.\n",
                 addresses.join(", ")
             );
         }
@@ -336,7 +336,7 @@ pub(crate) fn answer_messages(
          The user is \"You\". Narrate in the second person: \"You sent…\", \"You received…\". People appear as Name (address) on first mention, then Name alone.\n\
          The line listing the user's own identities only tells you who \"You\" is — those names and addresses ARE the user. Never treat them as other people, never present them as senders, and never deny mail \"from\" them.\n\
          Rules:\n\
-         - Answer only from the retrieved records. Cite the sender and date when you reference a message.\n\
+         - Answer only from the retrieved records. Cite who a message was from or sent to, and its date, when you reference it.\n\
          - The records are ordered as the header says. When the question asks for the last, latest, or most recent message, answer about the NEWEST record and say it is the latest — in a newest-first card that is the first record; in a conversation (oldest first) it is the last. Do not summarize older ones alongside it.\n\
          - When the answer lists senders or messages, cover every distinct one in the records: completeness beats brevity, and a listing may run past four sentences.\n\
          {refusal_rule}\
@@ -391,6 +391,7 @@ pub(crate) fn counts_sentence(
     sender: Option<&str>,
     to: Option<&str>,
     since_days: Option<u32>,
+    unread_only: bool,
 ) -> String {
     // Router-provided names are model output: same flattening as the
     // card fields before they reach reply text.
@@ -402,9 +403,16 @@ pub(crate) fn counts_sentence(
     } else if let Some(to) = &to {
         sentence.push_str(&format!("To {to}: "));
     }
-    sentence.push_str(&format!(
-        "{unread} unread of {total} messages in your local mirror."
-    ));
+    let plural = if total == 1 { "message" } else { "messages" };
+    if unread_only {
+        sentence.push_str(&format!(
+            "{unread} unread of {total} {plural} in your indexed mail."
+        ));
+    } else {
+        sentence.push_str(&format!(
+            "{total} {plural} ({unread} unread) in your indexed mail."
+        ));
+    }
     if let Some(days) = since_days {
         sentence.push_str(&format!(" (last {days} days)"));
     }
@@ -734,7 +742,7 @@ mod tests {
         );
         assert!(messages
             .user
-            .contains("The user's own mail addresses are me@x.test, alt@x.test"));
+            .contains("The user's own mail addresses include me@x.test, alt@x.test"));
     }
 
     #[test]
@@ -894,40 +902,56 @@ mod tests {
     #[test]
     fn counts_sentence_plain() {
         assert_eq!(
-            counts_sentence(120, 3, None, None, None),
-            "3 unread of 120 messages in your local mirror."
+            counts_sentence(120, 3, None, None, None, true),
+            "3 unread of 120 messages in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(120, 3, None, None, None, false),
+            "120 messages (3 unread) in your indexed mail."
+        );
+    }
+
+    #[test]
+    fn counts_sentence_singular_total_is_pluralized() {
+        assert_eq!(
+            counts_sentence(1, 1, None, None, None, true),
+            "1 unread of 1 message in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(1, 0, None, None, None, false),
+            "1 message (0 unread) in your indexed mail."
         );
     }
 
     #[test]
     fn counts_sentence_with_sender() {
         assert_eq!(
-            counts_sentence(10, 2, Some("Alice"), None, None),
-            "From Alice: 2 unread of 10 messages in your local mirror."
+            counts_sentence(10, 2, Some("Alice"), None, None, true),
+            "From Alice: 2 unread of 10 messages in your indexed mail."
         );
     }
 
     #[test]
     fn counts_sentence_with_since() {
         assert_eq!(
-            counts_sentence(10, 2, None, None, Some(7)),
-            "2 unread of 10 messages in your local mirror. (last 7 days)"
+            counts_sentence(10, 2, None, None, Some(7), true),
+            "2 unread of 10 messages in your indexed mail. (last 7 days)"
         );
     }
 
     #[test]
     fn counts_sentence_with_sender_and_since() {
         assert_eq!(
-            counts_sentence(10, 2, Some("bob@x.com"), None, Some(30)),
-            "From bob@x.com: 2 unread of 10 messages in your local mirror. (last 30 days)"
+            counts_sentence(10, 2, Some("bob@x.com"), None, Some(30), true),
+            "From bob@x.com: 2 unread of 10 messages in your indexed mail. (last 30 days)"
         );
     }
 
     #[test]
     fn counts_sentence_with_to() {
         assert_eq!(
-            counts_sentence(10, 2, None, Some("Alice"), None),
-            "To Alice: 2 unread of 10 messages in your local mirror."
+            counts_sentence(10, 2, None, Some("Alice"), None, true),
+            "To Alice: 2 unread of 10 messages in your indexed mail."
         );
     }
 

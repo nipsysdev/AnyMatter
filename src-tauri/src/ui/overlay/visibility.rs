@@ -65,9 +65,6 @@ fn vis_action(show_wanted: bool, visible: bool, fade_out_in_flight: bool) -> Vis
     }
 }
 
-// pub(crate): reply's open/close re-run it so the rail re-anchors for
-// the pair (or back to rail-only) immediately, not on the next detect
-// event.
 pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
     let cb_app = app.clone();
     // Non-blocking enqueue: safe from the detect worker (inside the
@@ -83,9 +80,6 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
         let status = cb_app
             .try_state::<detect::DetectServer>()
             .map(|s| detect::detect_status(s));
-        // Pair-aware anchoring: with the reply panel wanted, the side
-        // must fit rail+panel as a unit (see rail_anchor).
-        let pair_extra = crate::ui::reply::pair_extra(&cb_app);
         // Re-anchor on every frame-bearing event, ordered before the
         // show below so the window can't flash at a stale spot. Always
         // places: side anchor or docked-out — `None` (no geometry at
@@ -93,7 +87,7 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
         let docked = status
             .as_ref()
             .and_then(|s| s.frame.as_ref())
-            .and_then(|frame| position_overlay(&cb_app, frame, margin, pair_extra));
+            .and_then(|frame| position_overlay(&cb_app, frame, margin));
         // Visibility gate (see `gate`): detected, at rest, space
         // active — plus placement existing above.
         let detected = detected_with_placement(status.as_ref(), docked.is_some());
@@ -109,10 +103,6 @@ pub(crate) fn reconcile_visibility(app: &tauri::AppHandle) {
             VisAction::Hide => hide_overlay(&cb_app, "disabled, no mail frontmost, or moving"),
             VisAction::None => {}
         }
-        // Attachment sync: the reply panel follows the rail (pair
-        // model). Docked mode changes the panel's rules: position below
-        // the mini-rail, park on focus loss (never sink behind mail).
-        crate::ui::reply::sync_with_rail(&cb_app, shown(enabled, detected), docked == Some(true));
     });
 }
 

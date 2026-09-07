@@ -12,9 +12,8 @@
 #   hide/release, S5 fast-click strand, S6 release-gated re-show
 #   (held-button programmatic drag), S7 minimize onset/restore,
 #   S7b app-hide detection drop + reactivation re-show, S8 fullscreen
-#   toggle + all_spaces membership, S9 reply-panel pair anchor/flip,
-#   S10 grip drag (slide/glue/double-click reset), S11 docked pair +
-#   click-focus steal, S12 main-window self-activation gen hygiene,
+#   toggle + all_spaces membership, S10 grip drag (slide/glue/
+#   double-click reset), S12 main-window self-activation gen hygiene,
 #   S13 settings window menu-open + ⌘W hide.
 # S3 (key routing / focus-survives-click) is MANUAL-FOREVER on the Mail
 #   substrate: the compose window is WKWebView-backed (invisible to
@@ -146,18 +145,18 @@ BX=$(( MDX + MDW - 400 ))                 # window hugs the right edge → left-
 # intended left-flip.
 FW_B=$(( FW > 700 ? 700 : FW ))
 # Docked-out anchor (maximized/fullscreen → no side room anywhere):
-# the rail centers UNDER THE TRAY ICON (mirrors overlay.rs
+# the rail centers UNDER THE TRAY ICON (mirrors geometry.rs
 # docked_anchor: TrayIcon rect → center, clamp; fallback right-aligned
 # with a 12pt side gap).
 TRAY_CX="$(tray_center_x)"
 if [[ "$TRAY_CX" == <-> ]]; then
-    DX=$(( TRAY_CX - 124 ))
+    DX=$(( TRAY_CX - 102 ))
     (( DX < MDX )) && DX=$MDX
-    (( DX > MDX + MDW - 248 )) && DX=$(( MDX + MDW - 248 ))
+    (( DX > MDX + MDW - 204 )) && DX=$(( MDX + MDW - 204 ))
 else
-    DX=$(( MDX + MDW - 248 - 12 ))
+    DX=$(( MDX + MDW - 204 - 12 ))
 fi
-# (DOCKED 248×52; fallback side gap 12; top gap 40 = menu-bar bottom +
+# (DOCKED 204×52; fallback side gap 12; top gap 40 = menu-bar bottom +
 # the same 10pt clearance as the mail↔rail margin).
 DOCKED="$DX,$(( MDY + 40 ))"
 
@@ -358,40 +357,6 @@ wait_for_rail_at "$PRED_A" 5 \
 assert_visible_within 5
 heartbeat
 
-# ---- S9: reply panel — open at pair anchor, follow, flip together ----
-
-panel_is_up() { [[ "$(panel_window_index)" == <-> ]] }
-panel_is_closed() { [[ -z "$(panel_window_index)" ]] }
-
-step "S9: panel opens at the pair anchor; pair flips together"
-# Prime the WKWebView first-click swallow with a throwaway rail click.
-click_at "$(( ${RAIL%%,*} + 24 ))" "$(( ${RAIL#*,} + 120 ))" >/dev/null 2>&1
-sleep 0.3
-RAIL="$(rail_position)"; RX="${RAIL%%,*}"; RY="${RAIL#*,}"
-log_mark
-click_at "$(( RX + 24 ))" "$(( RY + 164 ))" || fail "S9: slot-3 click failed"
-wait_for_log 'rail icon clicked: slot=3' 5 'slot-3 log' || fail "S9: no slot-3 log"
-wait_until 5 panel_is_up || fail "S9: panel window not up"
-PWI="$(panel_window_index)"
-P9="$(ax -e "tell application \"System Events\" to tell process \"anymatter\" to set p to position of window ${PWI}
-return ((item 1 of p) as string) & \",\" & ((item 2 of p) as string)")"
-PRED9="$(( RX + 48 + 8 )),$(( RY + 164 - 90 ))"
-[[ "$P9" == "$PRED9" ]] || fail "S9: panel at '$P9', expected '$PRED9' (pair anchor)"
-# Flip the pair: mail to the right edge → left-flip → panel left of rail.
-set_mail_frame "$BX" "$AY" "$FW_B" "$FH"
-wait_until 5 panel_is_up || fail "S9: panel vanished on flip"
-RAIL2="$(rail_position)"; R2X="${RAIL2%%,*}"; R2Y="${RAIL2#*,}"
-PWI2="$(panel_window_index)"
-P92="$(ax -e "tell application \"System Events\" to tell process \"anymatter\" to set p to position of window ${PWI2}
-return ((item 1 of p) as string) & \",\" & ((item 2 of p) as string)")"
-PRED92="$(( R2X - 8 - 340 )),$(( R2Y + 164 - 90 ))"
-[[ "$P92" == "$PRED92" ]] || fail "S9: after flip panel at '$P92', expected '$PRED92'"
-# Close via the toggle again.
-click_at "$(( R2X + 24 ))" "$(( R2Y + 164 ))" || fail "S9: close click failed"
-wait_until 5 panel_is_closed || fail "S9: panel did not close"
-settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
-heartbeat
-
 # ---- S10: grip drag — slide, clamp, glue, double-click reset ---------
 
 step "S10: grip drag slides on-axis; mail moves keep it glued"
@@ -421,59 +386,9 @@ wait_for_log 'user-slide cleared — re-anchoring' 5 'slide reset' || fail "S10:
 # Auto-anchor re-centers on the mail window's CURRENT position (the
 # glue step moved it to AY+100).
 F10R=("${(@s:,:)$(mail_frame)}")
-PRED10="$RX,$(( F10R[2] + F10R[4] / 2 - 120 ))"
+PRED10="$RX,$(( F10R[2] + F10R[4] / 2 - 96 ))"
 RAILR="$(rail_position)"
 [[ "$RAILR" == "$PRED10" ]] || fail "S10: re-anchor at '$RAILR', expected '$PRED10'"
-heartbeat
-
-# ---- S11: docked panel — level choreography + click-focus steal ------
-
-step "S11: docked pair opens; level flips with activation; click steals focus"
-set_mail_frame "$MDX" "$MDY" "$MDW" "$MDH"
-wait_for_rail_at "$DOCKED" 5 || fail "S11: rail not docked at $DOCKED"
-RAILD="$(rail_position)"; RDX="${RAILD%%,*}"; RDY="${RAILD#*,}"
-# Prime + open slot 3 in the docked rail (slots right-aligned in the
-# 248pt bar: from the right edge — 10 pad, slot4 32, 12 gap, then slot3
-# — center at 10+32+12+16 = 70 from the right; y center 26 in 52pt).
-S3DX="$(( RDX + 248 - 70 ))"; S3DY="$(( RDY + 26 ))"
-# NB: no priming click here — it would land ON slot 3 and toggle the
-# panel closed again; click_at's retries cover the transient AX errors.
-click_at "$S3DX" "$S3DY" || fail "S11: slot-3 click failed"
-wait_until 5 panel_is_up || fail "S11: panel not up over docked rail"
-# The panel opens floating while the app is inactive (level log may
-# precede this point). Deactivating (Mail) must NOT park it — rail
-# parity: it stays visible.
-osascript -e 'tell application "Mail" to activate' 2>/dev/null
-sleep 1.2
-panel_is_up || fail "S11: panel parked on deactivation (rail parity broken)"
-PWI3="$(panel_window_index)"
-# Click inside the panel: press_watch steals it (activate+focus), the
-# activation observer drops the level to normal (IME-safe).
-P11="$(ax -e "tell application \"System Events\" to tell process \"anymatter\" to set p to position of window ${PWI3}
-return ((item 1 of p) as string) & \",\" & ((item 2 of p) as string)")"
-log_mark
-# CGEvent click (not SE click-at): the focus steal only needs the
-# physical button-down, which press_watch samples globally — immune to
-# the AX -25204 churn the SE path hits after heavy event traffic.
-events --fastclick "$(( ${P11%%,*} + 170 ))" "$(( ${P11#*,} + 60 ))"
-sleep 0.8
-wait_for_log 'level -> normal' 5 'drop to normal' || fail "S11: no normal-level log after click-focus"
-osascript -e 'tell application "System Events" to keystroke "s11check"' 2>/dev/null
-sleep 0.8
-PWI4="$(panel_window_index)"
-V11="$(ax -e "tell application \"System Events\" to tell process \"anymatter\" to return value of attribute \"AXValue\" of text area 1 of UI element 1 of scroll area 1 of group 1 of group 1 of window ${PWI4}" 2>/dev/null)"
-[[ "$V11" == *"s11check"* ]] || fail "S11: typed text did not land in the panel (got '${V11:-<empty>}')"
-# Close the panel (toggle) before restoring geometry. One click per
-# attempt — a rapid pair would toggle twice (open again); the app is
-# active now, so the first click may be swallowed (WKWebView) and a
-# later attempt lands.
-S11_CLOSED=0
-for _attempt in 1 2 3; do
-    click_at "$S3DX" "$S3DY" >/dev/null 2>&1
-    if wait_until 2 panel_is_closed; then S11_CLOSED=1; break; fi
-done
-(( S11_CLOSED )) || fail "S11: panel did not close"
-settle_frame "$AX" "$AY" "$FW" "$FH" > /dev/null
 heartbeat
 
 # ---- S12: main-window self-activation keeps push evals gen-current ---------

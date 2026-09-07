@@ -654,9 +654,7 @@ pub async fn conversations(state: tauri::State<'_, Store>) -> Result<Conversatio
 mod tests {
     use super::*;
     use crate::ingest::fixture;
-    use crate::store::facts::{
-        promote_fact, record_aggregate_facts, record_model_facts, Fact, FactStatus,
-    };
+    use crate::store::facts::{record_aggregate_facts, record_model_facts, Fact, FactStatus};
     use crate::store::schema;
     use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
@@ -752,6 +750,18 @@ mod tests {
             1_000,
         )
         .unwrap();
+    }
+
+    /// Turn an existing fact row into a user word: the status and
+    /// recency stamp a user decision carries.
+    fn set_user_status(conn: &Connection, fact_id: i64, status: FactStatus, now_unix_ms: i64) {
+        let changed = conn
+            .execute(
+                "UPDATE facts SET status = ?1, created_at_unix_ms = ?2 WHERE id = ?3",
+                params![status.as_str(), now_unix_ms, fact_id],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
     }
 
     fn land_contact(conn: &Connection, address: &str, name: &str) {
@@ -1300,7 +1310,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(promote_fact(&h.conn, fact_id, FactStatus::UserConfirmed, 3_000).unwrap());
+        set_user_status(&h.conn, fact_id, FactStatus::UserConfirmed, 3_000);
         let classes = effective_sender_classes(&h.conn).unwrap();
         assert_eq!(classes.get(&7101).map(String::as_str), Some("newsletter"));
 
@@ -1313,7 +1323,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(promote_fact(&h.conn, fact_id, FactStatus::UserRejected, 4_000).unwrap());
+        set_user_status(&h.conn, fact_id, FactStatus::UserRejected, 4_000);
         assert!(!effective_sender_classes(&h.conn)
             .unwrap()
             .contains_key(&7102));
