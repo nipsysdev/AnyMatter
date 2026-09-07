@@ -35,10 +35,13 @@ const HIT_LIMIT: u32 = 8;
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
 const ROUTER_MAX_TOKENS: u32 = 96;
-const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(20);
+/// Router decode is ~96 tokens plus prefill; anything beyond this is
+/// a wedged sidecar, not a slow one — fall back to keyword search
+/// instead of freezing the chat panel.
+const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
 const RESPONDER_MAX_TOKENS: u32 = 512;
 const MAX_QUESTION_CHARS: usize = 1000;
-const NO_MATCH_REPLY: &str = "No matching mail in your local mirror.";
+const NO_MATCH_REPLY: &str = "I couldn't find any matching mail.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +78,12 @@ pub async fn ask(
     let base = state
         .base_url()
         .ok_or_else(|| "MLX server has no base URL".to_string())?;
+    if !base.starts_with("http://127.0.0.1") && !base.starts_with("http://localhost") {
+        // Retrieved mail may only reach a loopback model — an
+        // external base URL (dev override) must never receive a
+        // grounding card.
+        return Err("ask requires the local model".into());
+    }
     let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
     let question: String = question.chars().take(MAX_QUESTION_CHARS).collect();
     if question.trim().is_empty() {
@@ -102,6 +111,7 @@ pub async fn ask(
             &router_prompt(&router_question),
             ROUTER_MAX_TOKENS,
             ROUTER_READ_TIMEOUT,
+            0.0,
         )
     };
 
@@ -173,6 +183,7 @@ impl Responder for StreamResponder {
 enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
+        total_matched: usize,
         own_addresses: Vec<String>,
         directory: identity::Directory,
         ambiguity: Option<String>,
@@ -296,15 +307,15 @@ fn search_with_term_fallback(
     decision: &RouterDecision,
     scopes: &executor::ContactScopes,
     now_unix: i64,
-) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
+) -> Result<(executor::SearchOutcome, bool), rusqlite::Error> {
     // The flag reports whether the hits came from the sender-diverse
     // listing path — the card header must describe the retrieval that
     // actually ran, and the term-drop retry turns a scoped query into
     // a listing mid-ladder.
     let limit_for = |d: &RouterDecision| listing_or_default(d, scopes);
-    let hits = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
-    if !hits.is_empty() {
-        return Ok((hits, executor::is_listing_decision(decision, scopes)));
+    let outcome = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
+    if !outcome.hits.is_empty() {
+        return Ok((outcome, executor::is_listing_decision(decision, scopes)));
     }
     let has_contact = !(scopes.senders.is_empty() && scopes.recipients.is_empty());
     let meaningful_retry = has_contact
@@ -312,23 +323,23 @@ fn search_with_term_fallback(
         || decision.unread_only
         || decision.since_days.is_some();
     if decision.terms.is_empty() || !meaningful_retry {
-        return Ok((hits, executor::is_listing_decision(decision, scopes)));
+        return Ok((outcome, executor::is_listing_decision(decision, scopes)));
     }
     let relaxed = RouterDecision {
         terms: Vec::new(),
         ..decision.clone()
     };
     let listing = executor::is_listing_decision(&relaxed, scopes);
-    let hits = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
-    if !hits.is_empty() {
-        return Ok((hits, listing));
+    let outcome = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
+    if !outcome.hits.is_empty() {
+        return Ok((outcome, listing));
     }
     let loosened = defabricated_scopes(scopes);
     if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
         return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed))
-            .map(|hits| (hits, listing));
+            .map(|outcome| (outcome, listing));
     }
-    Ok((hits, listing))
+    Ok((outcome, listing))
 }
 /// "name@name.tld" is the router inventing an address from a bare
 /// name; the name itself is what the question used.
@@ -366,7 +377,7 @@ fn conversation_retrieval(
     directory: &identity::Directory,
     scopes: &executor::ContactScopes,
     now_unix: i64,
-) -> Result<(Vec<SearchHit>, bool), rusqlite::Error> {
+) -> Result<(executor::SearchOutcome, bool), rusqlite::Error> {
     let mut conv_scopes = executor::ContactScopes {
         senders: scopes.senders.clone(),
         recipients: scopes.recipients.clone(),
@@ -383,7 +394,16 @@ fn conversation_retrieval(
     if !conv_scopes.senders.is_empty() || !conv_scopes.recipients.is_empty() {
         let hits = executor::conversation_hits(conn, &conv_scopes)?;
         if !hits.is_empty() {
-            return Ok((hits, true));
+            // A conversation is the whole retrieval — its hit list is
+            // the match count, not a truncation of a wider set.
+            let total = hits.len();
+            return Ok((
+                executor::SearchOutcome {
+                    hits,
+                    total_matched: total,
+                },
+                true,
+            ));
         }
     }
     search_with_term_fallback(conn, decision, scopes, now_unix)
@@ -409,25 +429,28 @@ fn execute(
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let ambiguity = ambiguity_note(&directory, decision);
-            let (hits, order) = if decision.conversation {
-                let (hits, thread_shaped) =
+            let (outcome, card) = if decision.conversation {
+                let (outcome, thread_shaped) =
                     conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
-                (hits, card_order(decision, false, thread_shaped))
+                (outcome, card_order(decision, false, thread_shaped))
             } else {
-                let (hits, listing) = search_with_term_fallback(conn, decision, &scopes, now_unix)?;
-                (hits, card_order(decision, listing, false))
+                let (outcome, listing) =
+                    search_with_term_fallback(conn, decision, &scopes, now_unix)?;
+                (outcome, card_order(decision, listing, false))
             };
             Ok(Retrieval::Hits {
-                hits,
+                hits: outcome.hits,
+                total_matched: outcome.total_matched,
                 own_addresses: own,
                 directory,
                 ambiguity,
-                order,
+                order: card,
             })
         }
         // ask_once answers "none" questions without retrieving.
         Action::None => Ok(Retrieval::Hits {
             hits: Vec::new(),
+            total_matched: 0,
             own_addresses: Vec::new(),
             directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
             ambiguity: None,
@@ -468,6 +491,7 @@ fn ask_once(
             decision.sender.as_deref(),
             decision.to.as_deref(),
             decision.since_days,
+            decision.unread_only,
         )),
         // A question about a person that retrieved nothing is answered
         // by code — the literal refusal, no model call to confabulate.
@@ -477,6 +501,7 @@ fn ask_once(
         }),
         Retrieval::Hits {
             hits,
+            total_matched,
             own_addresses,
             directory,
             ambiguity,
@@ -486,7 +511,7 @@ fn ask_once(
                 phase: AskPhase::Generating,
             });
             let identity = CardIdentity::new(&directory, &own_addresses);
-            let card = context_card(&hits, hits.len(), order, &identity);
+            let card = context_card(&hits, total_matched, order, &identity);
             let person = person_named(&decision);
             let messages =
                 answer_messages(question, &card, &identity, ambiguity.as_deref(), person);
@@ -610,7 +635,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             result,
-            "12 unread of 40 messages in your local mirror. (last 7 days)"
+            "12 unread of 40 messages in your indexed mail. (last 7 days)"
         );
         assert!(!responder.called);
         assert_eq!(
@@ -654,6 +679,7 @@ mod tests {
                             true,
                         ),
                     ],
+                    total_matched: 5,
                     own_addresses: vec!["me@x.test".to_string()],
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -671,6 +697,7 @@ mod tests {
             .system
             .contains("reply exactly: \"I don't have any messages with sarah.\""));
         assert!(responder.user.starts_with("<<<RETRIEVED_MAIL_START\n"));
+        assert!(responder.user.contains("(2 of 5 matches"));
         assert!(responder
             .user
             .contains("[1] sarah@x.test → You | 2025-02-19 | Contract"));
@@ -679,7 +706,7 @@ mod tests {
             .contains("[2] You → sarah@x.test | 2025-02-19 | Re: Contract"));
         assert!(responder
             .user
-            .contains("The user's own mail addresses are me@x.test"));
+            .contains("The user's own mail addresses include me@x.test"));
 
         assert!(responder.user.contains("RETRIEVED_MAIL_END>>>"));
         assert!(responder
@@ -714,6 +741,7 @@ mod tests {
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
+                    total_matched: 0,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -725,7 +753,7 @@ mod tests {
             &mut emit,
         )
         .unwrap();
-        assert_eq!(result, "No matching mail in your local mirror.");
+        assert_eq!(result, "I couldn't find any matching mail.");
         assert!(!responder.called);
         assert_eq!(
             events,
@@ -978,6 +1006,7 @@ mod tests {
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
+                    total_matched: 0,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -1011,6 +1040,7 @@ mod tests {
                 exec_called = true;
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
+                    total_matched: 0,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -1053,6 +1083,7 @@ mod tests {
                         None,
                         false,
                     )],
+                    total_matched: 1,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -1098,6 +1129,7 @@ mod tests {
                         None,
                         false,
                     )],
+                    total_matched: 1,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
@@ -1142,6 +1174,21 @@ mod tests {
             })
             .unwrap(),
             r#"{"event":"delta","data":{"text":"hi"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&AskEvent::Status {
+                phase: AskPhase::Generating
+            })
+            .unwrap(),
+            r#"{"event":"status","data":{"phase":"generating"}}"#
+        );
+        // Done is the only authoritative final reply — pin it hardest.
+        assert_eq!(
+            serde_json::to_string(&AskEvent::Done {
+                text: "full answer".to_string()
+            })
+            .unwrap(),
+            r#"{"event":"done","data":{"text":"full answer"}}"#
         );
     }
 }

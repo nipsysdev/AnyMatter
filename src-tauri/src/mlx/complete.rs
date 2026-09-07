@@ -1,5 +1,5 @@
 //! One-shot, non-streaming chat completion: the /v1/chat/completions
-//! counterpart to the SSE streaming in `mlx_chat`, for router-style calls
+//! counterpart to the SSE streaming path (mlx/stream_completion), for router-style calls
 //! that want a small full answer in a single blocking request.
 
 use std::time::Duration;
@@ -64,11 +64,13 @@ pub(crate) fn complete(
     prompt: &str,
     max_tokens: u32,
     read_timeout: Duration,
+    temperature: f64,
 ) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "messages": [ { "role": "user", "content": prompt } ],
         "max_tokens": max_tokens,
+        "temperature": temperature,
         "stream": false,
     });
 
@@ -295,7 +297,8 @@ mod tests {
                 "m",
                 "p",
                 64,
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                0.0
             ),
             Ok("router says hi".to_string())
         );
@@ -313,7 +316,8 @@ mod tests {
                 "m",
                 "p",
                 64,
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                0.0
             ),
             Err("completion failed".to_string())
         );
@@ -328,7 +332,8 @@ mod tests {
                 "m",
                 "p",
                 64,
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                0.0
             ),
             Err("completion parse failed".to_string())
         );
@@ -348,7 +353,8 @@ mod tests {
                 "m",
                 "p",
                 64,
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                0.0
             ),
             Err("completion request failed".to_string())
         );

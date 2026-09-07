@@ -29,8 +29,6 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod extraction;
-#[cfg(test)]
-pub(crate) mod golden;
 pub(crate) mod lang;
 pub(crate) mod layer0;
 pub(crate) mod layer1;
@@ -41,7 +39,7 @@ const USER_STATUSES: &str = "'user_confirmed','user_rejected','user_override'";
 /// Statuses a model row may hold while still displacement-eligible.
 const MODEL_LIVE_STATUSES: &str = "'candidate','auto_accepted'";
 
-#[allow(dead_code)] // constructed by the user-write path
+#[allow(dead_code)] // constructed only by tests; read-side mapping for legacy user rows
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FactSource {
     Model,
@@ -138,9 +136,8 @@ pub(crate) struct EvidenceSpan {
     pub(crate) span: String,
 }
 
-/// An incoming fact. `record_model_facts` honors `status` (candidate,
-/// or auto_accepted for the deterministic layer); `record_user_fact`
-/// decides the user status itself and ignores it.
+/// An incoming fact. `record_model_facts_tx` honors `status`
+/// (candidate, or auto_accepted for the deterministic layer).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fact {
     pub(crate) kind: String,
@@ -179,39 +176,10 @@ pub(crate) struct FactOutcome {
 /// User-touched rows are never modified (the precedence law).
 /// Incoming rows insert as source='model' at `version`, and the
 /// message's extraction bookkeeping lands state='extracted' with
-/// `raw_output` (the model's full reply, store-only audit material)
-/// stamped on the upsert. A zero-fact batch still stamps the
-/// extraction as complete.
-#[allow(dead_code)] // test-facing wrapper; the worker writes via record_model_facts_tx
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn record_model_facts(
-    conn: &Connection,
-    message_id: i64,
-    source_message_id: Option<i64>,
-    version: u64,
-    model_id: Option<&str>,
-    raw_output: Option<&str>,
-    facts: &[Fact],
-    now_unix_ms: u64,
-) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    record_model_facts_tx(
-        &tx,
-        message_id,
-        source_message_id,
-        version,
-        model_id,
-        raw_output,
-        facts,
-        now_unix_ms,
-    )?;
-    tx.commit()
-}
-
-/// [`record_model_facts`] inside a caller-owned transaction — the
-/// extraction tick lands its facts and advances its cursor atomically,
-/// so a crash between the two can neither skip nor double-process a
-/// message.
+/// [`record_model_facts_tx`] on a caller-owned transaction is the
+/// write path; the extraction tick lands its facts and advances its
+/// cursor atomically, so a crash between the two can neither skip nor
+/// double-process a message.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -380,106 +348,6 @@ fn insert_model_rows(
         ])?;
     }
     Ok(())
-}
-
-/// Land a user decision on one existing row: sets a user status in
-/// place (source stays as-is — authoring a correction is
-/// `record_user_fact`) and moves the row's created_at to the decision
-/// time so the effective view orders it as the user's latest word.
-/// Returns false when no row carries `fact_id`.
-#[allow(dead_code)] // user-wins write path; no production caller yet
-pub(crate) fn promote_fact(
-    conn: &Connection,
-    fact_id: i64,
-    status: FactStatus,
-    now_unix_ms: u64,
-) -> rusqlite::Result<bool> {
-    match status {
-        FactStatus::UserConfirmed | FactStatus::UserRejected | FactStatus::UserOverride => {}
-        _ => {
-            return Err(rusqlite::Error::InvalidParameterName(
-                "promote_fact requires a user status".to_string(),
-            ))
-        }
-    }
-    let changed = conn.execute(
-        "UPDATE facts SET status = ?1, created_at_unix_ms = ?2 WHERE id = ?3",
-        params![status.as_str(), now_unix_ms as i64, fact_id],
-    )?;
-    Ok(changed == 1)
-}
-
-/// Author a user fact: inserts source='user' with status
-/// 'user_override' when an effective fact for the key already exists,
-/// else 'user_confirmed'. The fact's own status field is ignored.
-#[allow(dead_code)] // awaiting #48 (correction UI) — the user-wins write path
-pub(crate) fn record_user_fact(
-    conn: &Connection,
-    fact: &Fact,
-    now_unix_ms: u64,
-) -> rusqlite::Result<()> {
-    let replaces_effective = {
-        let mut stmt = conn.prepare(&effective_sql(true, true))?;
-        stmt.exists(params![fact.kind, fact.subject, fact.predicate])?
-    };
-    let status = if replaces_effective {
-        FactStatus::UserOverride
-    } else {
-        FactStatus::UserConfirmed
-    };
-    conn.execute(
-        "INSERT INTO facts
-           (kind, subject, predicate, value, status, source, model_id,
-            extraction_version, evidence, created_at_unix_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'user', NULL, 0, ?6, ?7)",
-        params![
-            fact.kind,
-            fact.subject,
-            fact.predicate,
-            fact.value,
-            status.as_str(),
-            evidence_json(&fact.evidence)?,
-            now_unix_ms as i64
-        ],
-    )?;
-    Ok(())
-}
-
-/// The knowledge view for one (kind, subject): the rows currently in
-/// effect, one per predicate. The newest user word decides a predicate
-/// — a user_rejected hides it, a user_confirmed/user_override serves
-/// it — and only predicates with no user word fall to the newest live
-/// model row. Superseded rows never surface.
-#[allow(dead_code)] // resolved knowledge view; no production caller yet
-pub(crate) fn effective_facts(
-    conn: &Connection,
-    kind: &str,
-    subject: &str,
-) -> rusqlite::Result<Vec<FactOutcome>> {
-    let mut stmt = conn.prepare(&effective_sql(true, false))?;
-    let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
-    rows.collect()
-}
-
-/// The raw-material view for one (kind, subject): every row not
-/// superseded — live model rows AND every user row, however many
-/// share a predicate. Unlike `effective_facts` this resolves nothing;
-/// consumers that need one value per predicate use the effective view.
-#[allow(dead_code)] // raw promotion material; no production caller yet
-pub(crate) fn live_facts(
-    conn: &Connection,
-    kind: &str,
-    subject: &str,
-) -> rusqlite::Result<Vec<FactOutcome>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, subject, predicate, value, status, source,
-                model_id, extraction_version, evidence, created_at_unix_ms
-           FROM facts
-          WHERE kind = ?1 AND subject = ?2 AND status != 'superseded'
-          ORDER BY subject, predicate, created_at_unix_ms, id",
-    )?;
-    let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
-    rows.collect()
 }
 
 /// The effective view for every subject of a kind at once: the
@@ -651,6 +519,9 @@ fn parse_evidence(json: &str) -> rusqlite::Result<Vec<EvidenceSpan>> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{live_facts, record_model_facts};
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ingest::fixture;
@@ -694,6 +565,97 @@ mod tests {
             |r| r.get(0),
         )
         .unwrap()
+    }
+
+    /// One extraction write in its own committed transaction — the
+    /// test-only shape of the production caller-owned-transaction path.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_model_facts(
+        conn: &Connection,
+        message_id: i64,
+        source_message_id: Option<i64>,
+        version: u64,
+        model_id: Option<&str>,
+        raw_output: Option<&str>,
+        facts: &[Fact],
+        now_unix_ms: u64,
+    ) -> rusqlite::Result<()> {
+        let tx = conn.unchecked_transaction()?;
+        record_model_facts_tx(
+            &tx,
+            message_id,
+            source_message_id,
+            version,
+            model_id,
+            raw_output,
+            facts,
+            now_unix_ms,
+        )?;
+        tx.commit()
+    }
+
+    /// Raw-row audit view: every non-superseded row for one
+    /// (kind, subject), user words and coexisting model rows included.
+    pub(crate) fn live_facts(
+        conn: &Connection,
+        kind: &str,
+        subject: &str,
+    ) -> rusqlite::Result<Vec<FactOutcome>> {
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, subject, predicate, value, status, source,
+                    model_id, extraction_version, evidence, created_at_unix_ms
+               FROM facts
+              WHERE kind = ?1 AND subject = ?2 AND status != 'superseded'
+              ORDER BY subject, predicate, created_at_unix_ms, id",
+        )?;
+        let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
+        rows.collect()
+    }
+
+    /// The effective view narrowed to one subject, composed from the
+    /// kind-wide production read.
+    fn effective_for_subject(
+        conn: &Connection,
+        kind: &str,
+        subject: &str,
+    ) -> rusqlite::Result<Vec<FactOutcome>> {
+        Ok(effective_facts_by_kind(conn, kind)?
+            .into_iter()
+            .filter(|fact| fact.subject == subject)
+            .collect())
+    }
+
+    /// Turn an existing row into a user word: exactly the status and
+    /// recency stamp a user decision carries.
+    fn set_user_status(conn: &Connection, fact_id: i64, status: FactStatus, now_unix_ms: u64) {
+        let changed = conn
+            .execute(
+                "UPDATE facts SET status = ?1, created_at_unix_ms = ?2 WHERE id = ?3",
+                params![status.as_str(), now_unix_ms as i64, fact_id],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    /// A user-authored row as it exists in the store: source='user',
+    /// no model, no extraction version.
+    fn insert_user_fact(conn: &Connection, fact: &Fact, status: FactStatus, now_unix_ms: u64) {
+        conn.execute(
+            "INSERT INTO facts
+               (kind, subject, predicate, value, status, source, model_id,
+                extraction_version, evidence, created_at_unix_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'user', NULL, 0, ?6, ?7)",
+            params![
+                fact.kind,
+                fact.subject,
+                fact.predicate,
+                fact.value,
+                status.as_str(),
+                evidence_json(&fact.evidence).unwrap(),
+                now_unix_ms as i64
+            ],
+        )
+        .unwrap();
     }
 
     #[test]
@@ -769,7 +731,7 @@ mod tests {
             r#"[{"message_id":1001,"span":"old quote"}]"#
         );
 
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "New Name");
         assert_eq!(effective[0].status, FactStatus::Candidate);
@@ -957,7 +919,7 @@ mod tests {
     #[test]
     fn aggregate_write_never_touches_user_rows() {
         let (conn, dir) = opened("aggregate-user-wins");
-        record_user_fact(
+        insert_user_fact(
             &conn,
             &fact(
                 "contact_name",
@@ -965,9 +927,9 @@ mod tests {
                 "display_name",
                 "User Name",
             ),
+            FactStatus::UserConfirmed,
             1_000,
-        )
-        .unwrap();
+        );
         record_aggregate_facts(
             &conn,
             "builtin/layer0-v1",
@@ -985,7 +947,7 @@ mod tests {
             status_of(&conn, sole_id(&conn, "User Name")),
             "user_confirmed"
         );
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "User Name");
         assert_eq!(effective[0].source, FactSource::User);
@@ -996,7 +958,7 @@ mod tests {
     #[test]
     fn model_after_user_never_touches_user_row() {
         let (conn, dir) = opened("model-after-user");
-        record_user_fact(
+        insert_user_fact(
             &conn,
             &fact(
                 "contact_name",
@@ -1004,9 +966,9 @@ mod tests {
                 "display_name",
                 "User Name",
             ),
+            FactStatus::UserConfirmed,
             1_000,
-        )
-        .unwrap();
+        );
         record_model_facts(
             &conn,
             1001,
@@ -1028,7 +990,7 @@ mod tests {
             status_of(&conn, sole_id(&conn, "User Name")),
             "user_confirmed"
         );
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "User Name");
         assert_eq!(effective[0].source, FactSource::User);
@@ -1058,51 +1020,9 @@ mod tests {
         }
 
         assert_eq!(count(&conn, "facts"), 2);
-        let effective = effective_facts(&conn, "topic", "1001").unwrap();
+        let effective = effective_for_subject(&conn, "topic", "1001").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "fixture-topic");
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn user_fact_replacing_effective_fact_lands_as_override() {
-        let (conn, dir) = opened("user-override");
-        record_model_facts(
-            &conn,
-            1001,
-            Some(1001),
-            1,
-            Some("gemma-x"),
-            None,
-            &[fact(
-                "contact_name",
-                "a@example.test",
-                "display_name",
-                "Model Name",
-            )],
-            1_000,
-        )
-        .unwrap();
-        record_user_fact(
-            &conn,
-            &fact(
-                "contact_name",
-                "a@example.test",
-                "display_name",
-                "User Name",
-            ),
-            2_000,
-        )
-        .unwrap();
-
-        assert_eq!(
-            status_of(&conn, sole_id(&conn, "User Name")),
-            "user_override"
-        );
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
-        assert_eq!(effective.len(), 1);
-        assert_eq!(effective[0].value, "User Name");
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1122,9 +1042,9 @@ mod tests {
         )
         .unwrap();
         let model_row = sole_id(&conn, "fixture-topic");
-        assert!(promote_fact(&conn, model_row, FactStatus::UserRejected, 2_000).unwrap());
+        set_user_status(&conn, model_row, FactStatus::UserRejected, 2_000);
         assert_eq!(
-            effective_facts(&conn, "topic", "1001").unwrap(),
+            effective_for_subject(&conn, "topic", "1001").unwrap(),
             Vec::<FactOutcome>::new()
         );
 
@@ -1145,16 +1065,10 @@ mod tests {
             "the rejected row keeps its user word"
         );
         assert_eq!(
-            effective_facts(&conn, "topic", "1001").unwrap(),
+            effective_for_subject(&conn, "topic", "1001").unwrap(),
             Vec::<FactOutcome>::new(),
             "no model row beats a user word"
         );
-
-        // A later user word overrides the earlier rejection.
-        record_user_fact(&conn, &fact("topic", "1001", "topic", "back-on"), 4_000).unwrap();
-        let effective = effective_facts(&conn, "topic", "1001").unwrap();
-        assert_eq!(effective.len(), 1);
-        assert_eq!(effective[0].value, "back-on");
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1173,13 +1087,12 @@ mod tests {
             1_000,
         )
         .unwrap();
-        assert!(promote_fact(
+        set_user_status(
             &conn,
             sole_id(&conn, "first-model"),
             FactStatus::UserConfirmed,
-            2_000
-        )
-        .unwrap());
+            2_000,
+        );
         record_model_facts(
             &conn,
             1001,
@@ -1192,36 +1105,10 @@ mod tests {
         )
         .unwrap();
 
-        let effective = effective_facts(&conn, "topic", "1001").unwrap();
+        let effective = effective_for_subject(&conn, "topic", "1001").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "first-model");
         assert_eq!(effective[0].status, FactStatus::UserConfirmed);
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn promote_fact_rejects_non_user_statuses_and_missing_ids() {
-        let (conn, dir) = opened("promote-validation");
-        record_model_facts(
-            &conn,
-            1001,
-            Some(1001),
-            1,
-            None,
-            None,
-            &[fact("topic", "1001", "topic", "fixture-topic")],
-            1_000,
-        )
-        .unwrap();
-        assert!(promote_fact(
-            &conn,
-            sole_id(&conn, "fixture-topic"),
-            FactStatus::Candidate,
-            2_000
-        )
-        .is_err());
-        assert!(!promote_fact(&conn, 999_999, FactStatus::UserConfirmed, 2_000).unwrap());
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1249,7 +1136,7 @@ mod tests {
             1_000,
         )
         .unwrap();
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective[0].status, FactStatus::AutoAccepted);
 
         let bogus = Fact {
@@ -1324,14 +1211,13 @@ mod tests {
             2_000,
         )
         .unwrap();
-        assert!(promote_fact(
+        set_user_status(
             &conn,
             sole_id(&conn, "Rejected Name"),
             FactStatus::UserRejected,
-            3_000
-        )
-        .unwrap());
-        record_user_fact(
+            3_000,
+        );
+        insert_user_fact(
             &conn,
             &fact(
                 "contact_name",
@@ -1339,9 +1225,9 @@ mod tests {
                 "display_name",
                 "Final Name",
             ),
+            FactStatus::UserOverride,
             4_000,
-        )
-        .unwrap();
+        );
 
         assert_eq!(
             contact_display_names(&conn).unwrap(),
@@ -1405,14 +1291,13 @@ mod tests {
 
         // A user rejection hides one address; a user word on another
         // replaces its model personas.
-        assert!(promote_fact(
+        set_user_status(
             &conn,
             sole_id(&conn, "Ghost"),
             FactStatus::UserRejected,
-            2_000
-        )
-        .unwrap());
-        record_user_fact(
+            2_000,
+        );
+        insert_user_fact(
             &conn,
             &fact(
                 "own_identity",
@@ -1420,9 +1305,9 @@ mod tests {
                 "display_name",
                 "Official Name",
             ),
+            FactStatus::UserOverride,
             3_000,
-        )
-        .unwrap();
+        );
         assert_eq!(
             own_identities(&conn).unwrap(),
             vec![
@@ -1658,7 +1543,7 @@ mod tests {
             1_000,
         )
         .unwrap();
-        record_user_fact(
+        insert_user_fact(
             &conn,
             &fact(
                 "contact_name",
@@ -1666,16 +1551,16 @@ mod tests {
                 "display_name",
                 "User Name",
             ),
+            FactStatus::UserConfirmed,
             2_000,
-        )
-        .unwrap();
+        );
 
         wipe_derived(&conn).unwrap();
 
         assert_eq!(count(&conn, "messages"), 0);
         assert_eq!(count(&conn, "facts"), 2);
         assert_eq!(count(&conn, "message_extractions"), 1);
-        let effective = effective_facts(&conn, "contact_name", "a@example.test").unwrap();
+        let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].value, "User Name");
         drop(conn);
@@ -1690,7 +1575,7 @@ mod tests {
         store.ensure_open(1_000).unwrap();
         store
             .with_conn(|conn| {
-                record_user_fact(
+                insert_user_fact(
                     conn,
                     &fact(
                         "contact_name",
@@ -1698,10 +1583,10 @@ mod tests {
                         "display_name",
                         "User Name",
                     ),
+                    FactStatus::UserConfirmed,
                     1_000,
-                )
+                );
             })
-            .unwrap()
             .unwrap();
         assert_eq!(store.with_conn(|conn| count(conn, "facts")).unwrap(), 1);
 

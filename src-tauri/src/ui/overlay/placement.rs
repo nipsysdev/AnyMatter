@@ -40,8 +40,8 @@ pub(crate) fn display_bounds(app: &tauri::AppHandle) -> Vec<DisplayBounds> {
         .unwrap_or_default()
 }
 
-/// The rail's window size in the given mode: side 48×240 ⇄ docked
-/// 248×52.
+/// The rail's window size in the given mode: side 48×192 ⇄ docked
+/// 204×52.
 fn mode_size(docked: bool) -> (f64, f64) {
     if docked {
         (DOCKED_WIDTH, DOCKED_HEIGHT)
@@ -50,12 +50,12 @@ fn mode_size(docked: bool) -> (f64, f64) {
     }
 }
 
-/// Pure placement decision: the auto anchor (side when the rail — or
-/// rail+panel pair — fits, else DOCKED-OUT under the menu bar) with
-/// the user slide re-derived from the CURRENT frame/display when its
-/// axis still applies, so the rail stays glued to the window through
-/// moves and resizes. `slide_stale` marks a stored slide whose axis
-/// flipped with the mode: the caller drops it (auto re-anchor).
+/// Pure placement decision: the auto anchor (side when the rail fits,
+/// else DOCKED-OUT under the menu bar) with the user slide re-derived
+/// from the CURRENT frame/display when its axis still applies, so the
+/// rail stays glued to the window through moves and resizes.
+/// `slide_stale` marks a stored slide whose axis flipped with the
+/// mode: the caller drops it (auto re-anchor).
 struct RailPlacement {
     docked: bool,
     x: f64,
@@ -69,16 +69,14 @@ fn rail_placement(
     tray_center_x: Option<f64>,
     slid: Option<Slide>,
     margin: f64,
-    pair_extra: f64,
 ) -> RailPlacement {
-    let (docked, x, y) =
-        match rail_anchor(frame, display, RAIL_WIDTH, RAIL_HEIGHT, margin, pair_extra) {
-            Some((sx, sy)) => (false, sx, sy),
-            None => {
-                let (dx, dy) = docked_anchor(display, tray_center_x);
-                (true, dx, dy)
-            }
-        };
+    let (docked, x, y) = match rail_anchor(frame, display, RAIL_WIDTH, RAIL_HEIGHT, margin) {
+        Some((sx, sy)) => (false, sx, sy),
+        None => {
+            let (dx, dy) = docked_anchor(display, tray_center_x);
+            (true, dx, dy)
+        }
+    };
     match slide_applies(slid, docked) {
         SlideUse::KeepSide => RailPlacement {
             docked: false,
@@ -142,7 +140,6 @@ fn sync_window_mode(win: &tauri::WebviewWindow, scale: f64, docked: bool) {
 }
 
 /// Change-only docked bookkeeping (this runs per detect event): the
-/// reply panel reads the flag for its level choreography, and the
 /// transition log stays quiet in steady state. The frame feeds the
 /// press watcher's rail-rect exclusion (always, both modes).
 fn record_placement(app: &tauri::AppHandle, docked: bool, placed: (f64, f64, f64, f64)) {
@@ -161,18 +158,17 @@ fn record_placement(app: &tauri::AppHandle, docked: bool, placed: (f64, f64, f64
     }
 }
 
-/// Place the rail: side anchor when it fits (pair-aware, see
-/// rail_anchor), else DOCKED-OUT — the horizontal mini-rail under the
-/// menu bar (no side room for the rail means no side room at all; the
-/// HUD stays present instead of hiding). Returns Some(docked) when
-/// placed (or already user-pinned), None when no geometry exists (no
-/// window/display). Main thread only; logical points. Does not show
-/// the window — that's visibility's job.
+/// Place the rail: side anchor when it fits (see rail_anchor), else
+/// DOCKED-OUT — the horizontal mini-rail under the menu bar (no side
+/// room for the rail means no side room at all; the HUD stays present
+/// instead of hiding). Returns Some(docked) when placed (or already
+/// user-pinned), None when no geometry exists (no window/display).
+/// Main thread only; logical points. Does not show the window —
+/// that's visibility's job.
 pub(super) fn position_overlay(
     app: &tauri::AppHandle,
     frame: &detect::Frame,
     margin: f64,
-    pair_extra: f64,
 ) -> Option<bool> {
     let win = app.get_webview_window("overlay")?;
     // An armed grip drag owns positioning: a reconcile landing mid-drag
@@ -191,7 +187,7 @@ pub(super) fn position_overlay(
     let slid = app
         .try_state::<OverlayState>()
         .and_then(|s| s.inner.lock().ok().and_then(|i| i.user_slide));
-    let placement = rail_placement(frame, &display, tray_cx, slid, margin, pair_extra);
+    let placement = rail_placement(frame, &display, tray_cx, slid, margin);
     if placement.slide_stale {
         if let Some(state) = app.try_state::<OverlayState>() {
             if let Ok(mut inner) = state.inner.lock() {
@@ -226,10 +222,10 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
 }
 
 /// Moved maintains the rail rect while a user slide is active (press
-/// exclusion + panel follow). Arming lives in the grip command — a
-/// Moved-based arm (move + button held) false-positives on our own
-/// reconcile positioning during held-button scenarios (a real
-/// button-down composed with programmatic mail moves).
+/// exclusion). Arming lives in the grip command — a Moved-based arm
+/// (move + button held) false-positives on our own reconcile
+/// positioning during held-button scenarios (a real button-down
+/// composed with programmatic mail moves).
 fn maintain_moved_rail_rect(window: &tauri::Window, pos: &tauri::PhysicalPosition<i32>) {
     let app = window.app_handle();
     let pinned = app
@@ -250,7 +246,6 @@ fn maintain_moved_rail_rect(window: &tauri::Window, pos: &tauri::PhysicalPositio
             inner.rail_frame = Some((x, y, w, h));
         }
     }
-    crate::ui::reply::on_rail_moved(app);
 }
 
 /// The rail window's on-screen rect in logical points, read live from
@@ -298,7 +293,7 @@ mod tests {
         // Mail window at (100,50) 1200×800 on a 1920×1080 display,
         // margin 12: right room 620 ≥ 60 → RIGHT; near edge 12 from the
         // window's right edge; centered on the window's center (450) →
-        // y = 450 − 120. Literals pin the formula against constant and
+        // y = 450 − 96. Literals pin the formula against constant and
         // mutation swaps.
         let (x, y) = rail_anchor(
             &frame(100.0, 50.0, 1200.0, 800.0),
@@ -306,7 +301,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("right room fits");
         assert_eq!((x, y), (1312.0, 330.0));
@@ -320,7 +314,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("both sides fit");
         assert_eq!(x, 560.0 + 800.0 + 12.0);
@@ -337,7 +330,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("left room fits");
         assert_eq!(x, 1860.0 - 12.0 - 48.0);
@@ -354,7 +346,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .is_none());
         // Near-maximized: slivers on both sides, each < rail+margin.
@@ -364,62 +355,8 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .is_none());
-    }
-
-    #[test]
-    fn rail_pair_flips_together_when_near_side_cannot_fit_both() {
-        // Panel open (pair_extra 348 = 8 gap + 340 panel): window at
-        // (1250,50) 630×800 → right room 40 < 48+12+348, left room
-        // 1250 ≥ 408 → the PAIR flips left; the rail (not the panel
-        // alone) mirrors to the window's left edge.
-        let (x, _) = rail_anchor(
-            &frame(1250.0, 50.0, 630.0, 800.0),
-            &display(0.0, 0.0, 1920.0, 1080.0),
-            48.0,
-            240.0,
-            12.0,
-            348.0,
-        )
-        .expect("left fits the pair");
-        assert_eq!(x, 1250.0 - 12.0 - 48.0);
-        // Same window, rail-only: right room 100 ≥ 60 → RIGHT stays.
-        let (x, _) = rail_anchor(
-            &frame(1190.0, 50.0, 630.0, 800.0),
-            &display(0.0, 0.0, 1920.0, 1080.0),
-            48.0,
-            240.0,
-            12.0,
-            0.0,
-        )
-        .expect("rail-only right fits");
-        assert_eq!(x, 1190.0 + 630.0 + 12.0);
-        // With the pair: right room 100 < 408 → the pair flips LEFT
-        // (the pair is what forces the flip, not the geometry alone).
-        let (x, _) = rail_anchor(
-            &frame(1190.0, 50.0, 630.0, 800.0),
-            &display(0.0, 0.0, 1920.0, 1080.0),
-            48.0,
-            240.0,
-            12.0,
-            348.0,
-        )
-        .expect("left fits the pair");
-        assert_eq!(x, 1190.0 - 12.0 - 48.0);
-    }
-
-    #[test]
-    fn rail_pair_hides_together_when_neither_side_fits_both() {
-        // Window centered with ~300 each side: rail-only fits either
-        // side, but 300 < 48+12+348 → with the panel open NEITHER side
-        // fits → None (both hide together — no room for the panel
-        // means no room for the rail).
-        let f = frame(300.0, 50.0, 1320.0, 800.0);
-        let d = display(0.0, 0.0, 1920.0, 1080.0);
-        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_some());
-        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 348.0).is_none());
     }
 
     #[test]
@@ -490,7 +427,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("exact fit must fit");
         assert_eq!(x, 1872.0);
@@ -501,7 +437,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .is_none());
         // Exactly 60 on the left (right has 58): LEFT, flush to the
@@ -512,7 +447,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("exact left fit must fit");
         assert_eq!(x, 0.0);
@@ -528,7 +462,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 200.0);
@@ -544,7 +477,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 840.0);
@@ -560,7 +492,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("room fits");
         assert_eq!(y, 0.0);
@@ -574,7 +505,6 @@ mod tests {
             48.0,
             240.0,
             0.0,
-            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 1300.0);
@@ -585,7 +515,6 @@ mod tests {
             &display(0.0, 0.0, 1920.0, 1080.0),
             48.0,
             240.0,
-            0.0,
             0.0,
         )
         .expect("left room fits");
@@ -602,7 +531,6 @@ mod tests {
             48.0,
             240.0,
             12.0,
-            0.0,
         )
         .expect("room fits");
         assert_eq!(x, 512.0);
@@ -629,7 +557,7 @@ mod tests {
         for (fx, fy, fw, fh) in frames {
             let f = frame(fx, fy, fw, fh);
             let d = containing_display(&f, &displays).expect("one display intersects");
-            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).expect("room on some side");
+            let (x, y) = rail_anchor(&f, &d, 48.0, 240.0, 12.0).expect("room on some side");
             let gap_right = x - (fx + fw);
             let gap_left = fx - (x + 48.0);
             assert!(
@@ -655,7 +583,7 @@ mod tests {
         let f = frame(-960.0, 100.0, 940.0, 800.0); // spans -960..-20
         let d = containing_display(&f, &displays).expect("display 2 dominates");
         assert_eq!(d, displays[1]);
-        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0, 0.0).is_none());
+        assert!(rail_anchor(&f, &d, 48.0, 240.0, 12.0).is_none());
     }
 
     #[test]
@@ -703,10 +631,9 @@ mod tests {
             None,
             None,
             12.0,
-            0.0,
         );
         assert!(!p.docked);
-        assert_eq!((p.x, p.y), (1312.0, 330.0));
+        assert_eq!((p.x, p.y), (1312.0, 354.0));
         assert!(!p.slide_stale);
     }
 
@@ -721,7 +648,6 @@ mod tests {
             None,
             None,
             12.0,
-            0.0,
         );
         assert!(p.docked);
         assert_eq!((p.x, p.y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));
@@ -736,7 +662,6 @@ mod tests {
             Some(1549.0),
             None,
             12.0,
-            0.0,
         );
         assert!(p.docked);
         assert_eq!((p.x, p.y), (1549.0 - DOCKED_WIDTH / 2.0, DOCK_TOP_GAP));
@@ -757,7 +682,6 @@ mod tests {
             None,
             slid,
             12.0,
-            0.0,
         );
         assert!(!p.docked);
         assert_eq!(p.x, 1112.0);
@@ -769,10 +693,9 @@ mod tests {
             None,
             slid,
             12.0,
-            0.0,
         );
         assert_eq!(p.y, 600.0);
-        // Window resized shorter (span 120..280): re-clamped, never
+        // Window resized shorter (span 120..328): re-clamped, never
         // left floating outside.
         let p = rail_placement(
             &frame(100.0, 120.0, 1000.0, 400.0),
@@ -780,9 +703,8 @@ mod tests {
             None,
             slid,
             12.0,
-            0.0,
         );
-        assert_eq!(p.y, 280.0);
+        assert_eq!(p.y, 328.0);
         assert!(!p.slide_stale);
     }
 
@@ -797,7 +719,6 @@ mod tests {
                 offset: 500.0,
             }),
             12.0,
-            0.0,
         );
         assert!(p.docked);
         assert_eq!(p.x, 500.0);
@@ -813,7 +734,6 @@ mod tests {
                 offset: 5000.0,
             }),
             12.0,
-            0.0,
         );
         assert_eq!(p.x, 1920.0 - DOCKED_WIDTH);
     }
@@ -832,10 +752,9 @@ mod tests {
                 offset: 500.0,
             }),
             12.0,
-            0.0,
         );
         assert!(!p.docked);
-        assert_eq!((p.x, p.y), (1312.0, 330.0));
+        assert_eq!((p.x, p.y), (1312.0, 354.0));
         assert!(p.slide_stale);
         // The mirror: vertical slide while docked out.
         let p = rail_placement(
@@ -847,7 +766,6 @@ mod tests {
                 offset: 300.0,
             }),
             12.0,
-            0.0,
         );
         assert!(p.docked);
         assert_eq!((p.x, p.y), (1920.0 - DOCKED_WIDTH - 12.0, DOCK_TOP_GAP));

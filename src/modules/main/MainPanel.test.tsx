@@ -55,7 +55,7 @@ describe("MainPanel composition", () => {
     }
     expect(await screen.findByText("Since you last looked")).toBeDefined();
     expect(screen.queryByText(/is coming next/)).toBeNull();
-    expect(screen.queryByText("Ask me anything.")).toBeNull();
+    expect(screen.queryByText("Ask about your mail.")).toBeNull();
   });
 
   it("keeps the toolbar to the title and status pill — no settings gear", () => {
@@ -123,7 +123,7 @@ describe("MainPanel navigation", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(screen.getByText("Ask me anything.")).toBeDefined();
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
   });
 });
 

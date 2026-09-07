@@ -16,10 +16,10 @@ import {
 
 function GreetingBlock() {
   const greeting = useStore($greeting);
-  if (!greeting) return <span className="muted">Ask me anything.</span>;
+  if (!greeting) return <span className="muted">Ask about your mail.</span>;
   return (
     <div className="greeting">
-      <span className="muted">Ask me anything.</span>
+      <span className="muted">Ask about your mail.</span>
       <div className="examples">
         {greeting.examples.map((example) => (
           <button

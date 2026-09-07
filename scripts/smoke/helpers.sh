@@ -17,7 +17,7 @@ COUNTS_FILE="$WORK_DIR/s5-counts.txt"
 APP_BIN="src-tauri/target/debug/anymatter"
 APP_DATA_DIR="$HOME/Library/Application Support/dev.xav.anymatter"
 RAIL_W=48
-RAIL_H=240
+RAIL_H=192
 
 APP_PID=""
 VITE_PID=""
@@ -83,29 +83,6 @@ rail_position() {
     ax -e 'tell application "System Events" to tell process "anymatter"
 set p to position of window 1
 return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
-end tell'
-}
-
-window2_position() {
-    # Position of the app's SECOND window (the reply panel when both
-    # are up). AX window order is z-order, NOT creation order — after
-    # level changes the panel may be window 1; callers verify by count.
-    ax -e 'tell application "System Events" to tell process "anymatter"
-set p to position of window 2
-return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
-end tell'
-}
-
-# Which window index holds the 340-wide reply panel (AX order flips
-# with z/level changes): "1", "2", or empty (no panel up).
-panel_window_index() {
-    ax -e 'tell application "System Events" to tell process "anymatter"
-set out to ""
-repeat with i from 1 to (count of windows)
-    set s to size of window i
-    if (item 1 of s) is 340 then set out to (i as string)
-end repeat
-return out
 end tell'
 }
 
@@ -587,14 +564,14 @@ stop_sampler() {
 }
 
 heartbeat() {
-    # Inter-scenario liveness: click rail slot 4 (log-only action, never
-    # activates, never touches the target app) — the rail must still be
-    # visible afterwards.
+    # Inter-scenario liveness: click the rail's last slot (log-only
+    # action, never activates, never touches the target app) — the
+    # rail must still be visible afterwards.
     local pos
     pos="$(rail_position)"
     [[ -n "$pos" ]] || fail "heartbeat: rail not visible"
-    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 208 ))" \
-        || fail "heartbeat: slot-4 click failed (persistent AX -25204?)"
+    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 164 ))" \
+        || fail "heartbeat: slot-3 click failed (persistent AX -25204?)"
     assert_visible_within 5
 }
 

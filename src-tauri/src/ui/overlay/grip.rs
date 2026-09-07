@@ -159,7 +159,7 @@ pub(crate) fn drag_tick(app: &tauri::AppHandle, mx: f64, my: f64, button_down: b
         .outer_position()
         .map(|p| (p.x as f64 / scale, p.y as f64 / scale));
     if current.ok() != Some((tx, ty)) {
-        apply_drag_move(app, &win, &state, &drag, tx, ty);
+        apply_drag_move(&win, &state, &drag, tx, ty);
     }
     true
 }
@@ -173,12 +173,10 @@ fn drag_slide(drag: &RailDrag, tx: f64, ty: f64) -> Slide {
     }
 }
 
-/// Apply one armed-drag move: place the rail, persist the placement,
-/// then wake the reply panel (pair follow). A drag invalidated by a
-/// double-click reset mid-move skips the panel wake — the reset path
-/// owns what happens next.
+/// Apply one armed-drag move: place the rail and persist the
+/// placement. A drag invalidated by a double-click reset mid-move
+/// skips the persist — the reset path owns what happens next.
 fn apply_drag_move(
-    app: &tauri::AppHandle,
     win: &tauri::WebviewWindow,
     state: &OverlayState,
     drag: &RailDrag,
@@ -186,9 +184,7 @@ fn apply_drag_move(
     ty: f64,
 ) {
     let _ = win.set_position(tauri::LogicalPosition::new(tx, ty));
-    if persist_drag_move(state, drag, tx, ty) {
-        crate::ui::reply::on_rail_moved(app);
-    }
+    persist_drag_move(state, drag, tx, ty);
 }
 
 /// Fold an applied move into overlay state: refresh the stored rail

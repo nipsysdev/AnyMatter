@@ -95,12 +95,20 @@ Question: how many unread emails are from Alice this week?
 {{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"to\": null, \"mailbox\": \"any\", \"since_days\": 7, \"unread_only\": true, \"order\": null, \"conversation\": false}}
 
 Example:
+Question: what did Sarah send me about the contract?
+{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": \"Sarah\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+
+Example:
 Question: what did I send to Bob about the contract last month?
 {{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": null, \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
 Example:
 Question: what was my most recent conversation with Bob about?
 {{\"action\": \"search\", \"terms\": [], \"sender\": \"Bob\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": \"recent\", \"conversation\": true}}
+
+Example:
+Question: what's the weather tomorrow?
+{{\"action\": \"none\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
 Question: {question}
 Respond with only the JSON object, no other text."
@@ -248,10 +256,10 @@ fn clean_sender(sender: &str) -> Option<String> {
 }
 
 fn clamp_since_days(n: f64) -> u32 {
-    if n <= 0.0 || n.fract() != 0.0 {
+    if n <= 0.0 {
         1
     } else {
-        n.clamp(1.0, 365.0) as u32
+        n.round().clamp(1.0, 365.0) as u32
     }
 }
 
@@ -455,6 +463,14 @@ mod tests {
     }
 
     #[test]
+    fn fractional_since_days_rounds_instead_of_collapsing() {
+        let d = parse_router_output(r#"{"action":"counts","since_days":7.5}"#).unwrap();
+        assert_eq!(d.since_days, Some(8));
+        let d = parse_router_output(r#"{"action":"counts","since_days":0.4}"#).unwrap();
+        assert_eq!(d.since_days, Some(1));
+    }
+
+    #[test]
     fn truncated_json_is_none() {
         assert!(parse_router_output(r#"{"action":"sea"#).is_none());
         assert!(parse_router_output("{\"action\": \"search\", \"terms\": [\"a").is_none());
@@ -490,7 +506,7 @@ mod tests {
         ));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Respond with only the JSON object, no other text."));
-        assert_eq!(p.matches("Question:").count(), 4);
+        assert_eq!(p.matches("Question:").count(), 6);
     }
 
     #[test]

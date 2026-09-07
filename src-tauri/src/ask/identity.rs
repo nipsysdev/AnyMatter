@@ -74,7 +74,6 @@ pub(crate) enum Resolution {
     Ambiguous { addresses: Vec<String> },
 }
 
-#[allow(dead_code)] // wired into the ask flow with the executor layer
 impl Resolution {
     /// Every address the value resolved to (empty on pass-through).
     pub(crate) fn addresses(&self) -> &[String] {
@@ -86,7 +85,6 @@ impl Resolution {
     }
 }
 
-#[allow(dead_code)] // wired into the ask flow with the executor layer
 /// Articles and email nouns carry no identity semantics, but the
 /// router sometimes emits them anyway ("the zorbia address"). They
 /// are stripped from the EDGES of a scope value only — never between

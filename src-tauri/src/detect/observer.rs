@@ -471,11 +471,10 @@ fn handle_activation(app: &AppHandle, note: NonNull<NSNotification>) {
     let Some(run) = app_obj.downcast_ref::<NSRunningApplication>() else {
         return;
     };
-    // Level choreography for the over-mail reply panel (see the
-    // registered on_app_activation hook): self-activation drops it to
-    // normal (active app, IME-safe); any other app activating floats
-    // it back (visible above mail). Activation-only — the watchdog
-    // poll never runs this.
+    // Deactivation notice for the rail webview (see the registered
+    // on_app_activation hook): a non-key webview never receives blur,
+    // so it must be told when ANOTHER app takes over. Activation-only
+    // — the watchdog poll never runs this.
     let is_self = run.processIdentifier() as u32 == std::process::id();
     if let Some(on_app_activation) = ON_APP_ACTIVATION.get() {
         on_app_activation(app, is_self);

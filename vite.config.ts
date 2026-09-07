@@ -11,16 +11,14 @@ const rootDir = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig(() => ({
   plugins: [react()],
 
-  // Four entries: the main window (index.html), the Mail overlay
-  // (overlay.html), the reply panel (reply.html — the normal-level
-  // text surface), and the settings window (settings.html). Tauri
+  // Three entries: the main window (index.html), the Mail overlay
+  // (overlay.html), and the settings window (settings.html). Tauri
   // windows point at these by URL.
   build: {
     rollupOptions: {
       input: {
         main: resolve(rootDir, "index.html"),
         overlay: resolve(rootDir, "overlay.html"),
-        reply: resolve(rootDir, "reply.html"),
         settings: resolve(rootDir, "settings.html"),
       },
     },

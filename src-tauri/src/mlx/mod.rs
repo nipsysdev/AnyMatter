@@ -22,8 +22,8 @@
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
 
 pub mod chat;
-// One-shot completion: ask flows call complete; ingest extraction (and
-// the golden harness) call complete_with_messages.
+// One-shot completion: ask flows call complete; ingest extraction
+// calls complete_with_messages.
 pub(crate) mod complete;
 pub mod health;
 pub(crate) mod json;
@@ -42,7 +42,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-pub use self::chat::ChatEvent;
 use self::chat::{feed_sse_line, SseStep};
 use self::health::wait_healthy;
 use self::lifecycle::{kill_group, spawn_server, try_adopt, KILL_GRACE};
@@ -348,49 +347,10 @@ pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStatus {
     state.snapshot()
 }
 
-/// Streaming chat: POST /v1/chat/completions with stream=true, forward
-/// content deltas over the channel, return the assembled reply.
-#[tauri::command]
-pub async fn mlx_chat(
-    state: tauri::State<'_, MlxServer>,
-    prompt: String,
-    on_event: tauri::ipc::Channel<ChatEvent>,
-) -> Result<String, String> {
-    if !state.is_ready() {
-        return Err("MLX server is not ready".into());
-    }
-    let base = state
-        .base_url()
-        .ok_or_else(|| "MLX server has no base URL".to_string())?;
-    let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
-    let _user_ask = state.yield_guard();
-
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [ { "role": "user", "content": prompt } ],
-        "max_tokens": 512,
-        "stream": true,
-    });
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut sender = |text: &str| {
-            let _ = on_event.send(ChatEvent::Delta {
-                text: text.to_string(),
-            });
-        };
-        let full = stream_completion(&base, body, &mut sender)?;
-        let _ = on_event.send(ChatEvent::Done { text: full.clone() });
-        Ok(full)
-    })
-    .await
-    .map_err(|e| format!("stream task failed: {e}"))?
-}
-
-/// Blocking streaming chat completion shared by the chat command and
-/// the ask responder: POSTs stream=true, feeds SSE lines through the
-/// parser, and forwards each newly appended slice to `on_delta`.
-/// Returns the assembled full text. Callers run it inside
-/// spawn_blocking.
+/// Blocking streaming chat completion shared by the ask responder:
+/// POSTs stream=true, feeds SSE lines through the parser, and
+/// forwards each newly appended slice to `on_delta`. Returns the
+/// assembled full text. Callers run it inside spawn_blocking.
 pub(crate) fn stream_completion(
     base_url: &str,
     body: serde_json::Value,

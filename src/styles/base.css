@@ -1,7 +1,7 @@
 /* Shared base for every standard-chrome window (main, settings):
    document reset, system font, color scheme, and the generic view
-   container. The overlay and reply panes opt out — transparent
-   surfaces that paint their own context. */
+   container. The overlay pane opts out — a transparent surface that
+   paints its own context. */
 
 html,
 body,

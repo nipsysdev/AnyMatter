@@ -48,7 +48,7 @@ describe("ChatPanel not-ready states", () => {
 
     const input = screen.getByRole("textbox");
     expect((input as HTMLInputElement).value).toBe("");
-    expect(screen.getByText("Ask me anything.")).toBeDefined();
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
     expect(container.querySelector(".progress")).toBeNull();
   });
 
@@ -58,7 +58,7 @@ describe("ChatPanel not-ready states", () => {
 
     expect($sending.get()).toBe(false);
     expect($reply.get()).toBe("");
-    expect(screen.getByText("Ask me anything.")).toBeDefined();
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
     expect(screen.queryByText("…")).toBeNull();
     expect(screen.queryByText("Searching your mail…")).toBeNull();
   });
@@ -70,7 +70,7 @@ describe("ChatPanel not-ready states", () => {
     expect(screen.getByText("Loading model…")).toBeDefined();
     expect(container.querySelector(".spinner")).not.toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByText("Ask me anything.")).toBeNull();
+    expect(screen.queryByText("Ask about your mail.")).toBeNull();
   });
 
   it("shows the failure detail when the model failed", () => {
@@ -181,7 +181,7 @@ describe("ChatPanel send", () => {
     await waitFor(() =>
       expect(screen.getByText("store inactive")).toBeDefined(),
     );
-    expect(screen.queryByText("Ask me anything.")).toBeNull();
+    expect(screen.queryByText("Ask about your mail.")).toBeNull();
     expect(screen.queryByText("…")).toBeNull();
     expect($sending.get()).toBe(false);
 
@@ -305,7 +305,7 @@ describe("ChatPanel greeting", () => {
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
 
-    expect(await screen.findByText("Ask me anything.")).toBeDefined();
+    expect(await screen.findByText("Ask about your mail.")).toBeDefined();
     expect(screen.queryByRole("button", { name: /conversation with/ })).toBeNull();
   });
 
@@ -317,7 +317,7 @@ describe("ChatPanel greeting", () => {
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
 
-    expect(await screen.findByText("Ask me anything.")).toBeDefined();
+    expect(await screen.findByText("Ask about your mail.")).toBeDefined();
     // A failed greeting never surfaces as an ask error.
     expect($error.get()).toBeNull();
   });

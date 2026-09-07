@@ -45,8 +45,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// The contact the two pinned exchange questions are about, as a
 /// domain token. Provided by LIVECHECK_CONTACT (the code ships a
-/// synthetic placeholder — the real token is machine-local, like the
-/// golden labels).
+/// synthetic placeholder — the real token is machine-local).
 fn contact_token() -> String {
     std::env::var("LIVECHECK_CONTACT").unwrap_or_else(|_| "zorbia".to_string())
 }
@@ -340,6 +339,7 @@ fn run_question(
             &router_prompt(question),
             ROUTER_MAX_TOKENS,
             ROUTER_READ_TIMEOUT,
+            0.0,
         )
     };
     let mut responder = LiveResponder::new(base, model, legacy);
