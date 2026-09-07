@@ -271,6 +271,11 @@ ALTER TABLE facts ADD COLUMN message_id INTEGER;
 CREATE INDEX idx_messages_conversation ON messages(conversation_id);
 ",
     ),
+    M::up(
+        "
+CREATE INDEX idx_messages_date_received ON messages(date_received);
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -555,7 +560,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 8);
+        assert_eq!(user_version(&conn), 9);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -603,8 +608,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 8).unwrap();
-        assert_eq!(user_version(&conn), 8);
+        MIGRATIONS.to_version(&mut conn, 9).unwrap();
+        assert_eq!(user_version(&conn), 9);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -750,8 +755,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 8).unwrap();
-        assert_eq!(user_version(&conn), 8);
+        MIGRATIONS.to_version(&mut conn, 9).unwrap();
+        assert_eq!(user_version(&conn), 9);
 
         let (sender_name, to_names): (Option<String>, Option<String>) = conn
             .query_row(
@@ -787,13 +792,13 @@ mod tests {
             "INSERT INTO facts
                (kind, subject, predicate, value, status, source,
                 extraction_version, created_at_unix_ms)
-             VALUES ('topic', '1001', 'topic', 'legacy-topic', 'candidate', 'model', 1, 1)",
+              VALUES ('topic', '1001', 'topic', 'legacy-topic', 'candidate', 'model', 1, 1)",
             [],
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 8).unwrap();
-        assert_eq!(user_version(&conn), 8);
+        MIGRATIONS.to_version(&mut conn, 9).unwrap();
+        assert_eq!(user_version(&conn), 9);
 
         let stamped: Option<i64> = conn
             .query_row(
@@ -812,6 +817,51 @@ mod tests {
             )
             .unwrap();
         assert_eq!(index, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v9 adds the recency index behind the briefing reads: an
+    /// upgraded store keeps its rows and the index arrives.
+    #[test]
+    fn v8_upgrade_adds_date_received_index() {
+        let dir = scratch("v8-upgrade-date-index");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 8).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, date_received)
+             VALUES (10, 1, 1001, 'a@example.test', 1740000100)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 9).unwrap();
+        assert_eq!(user_version(&conn), 9);
+
+        let names: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA index_list(messages)").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert!(
+            names.contains(&"idx_messages_date_received".to_string()),
+            "{names:?}"
+        );
+        let sender: String = conn
+            .query_row(
+                "SELECT sender FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender, "a@example.test");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

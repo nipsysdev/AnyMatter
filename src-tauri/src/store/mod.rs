@@ -7,6 +7,7 @@
 //! never message-derived text.
 
 pub(crate) mod body_sync;
+pub(crate) mod briefing;
 pub(crate) mod facts;
 
 // The ledger's tables ship in the schema and its precedence guard is

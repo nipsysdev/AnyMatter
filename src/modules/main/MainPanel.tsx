@@ -4,18 +4,26 @@ import { useState } from "react";
 import ChatPanel from "../chat/ChatPanel";
 import StatusPill from "./StatusPill";
 import SearchView from "./SearchView";
+import BriefingView from "./BriefingView";
+import ConversationsView from "./ConversationsView";
 
-type ViewId = "briefing" | "senders" | "search" | "ask";
+type ViewId = "briefing" | "conversations" | "search" | "ask";
 
 const NAV_ITEMS: { id: ViewId; label: string }[] = [
   { id: "briefing", label: "Briefing" },
-  { id: "senders", label: "Senders" },
+  { id: "conversations", label: "Conversations" },
   { id: "search", label: "Search" },
   { id: "ask", label: "Ask" },
 ];
 
+const RESERVED_ITEMS: { label: string }[] = [
+  { label: "Needs reply" },
+  { label: "Action items" },
+  { label: "Summaries" },
+];
+
 function MainPanel() {
-  const [view, setView] = useState<ViewId>("ask");
+  const [view, setView] = useState<ViewId>("briefing");
 
   return (
     <div className="main">
@@ -37,10 +45,15 @@ function MainPanel() {
               {item.label}
             </button>
           ))}
+          {RESERVED_ITEMS.map((item) => (
+            <button key={item.label} className="reserved" disabled title="Coming later">
+              {item.label}
+            </button>
+          ))}
         </nav>
         <main className="content">
-          {view === "briefing" && <div className="placeholder">Briefing is coming next</div>}
-          {view === "senders" && <div className="placeholder">Senders is coming next</div>}
+          {view === "briefing" && <BriefingView />}
+          {view === "conversations" && <ConversationsView />}
           {view === "search" && <SearchView />}
           {view === "ask" && (
             <div className="view">

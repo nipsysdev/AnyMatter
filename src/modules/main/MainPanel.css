@@ -66,6 +66,16 @@
   font-weight: 600;
 }
 
+/* Future views: visible in the sidebar, non-interactive until built. */
+.sidebar button.reserved {
+  color: rgba(0, 0, 0, 0.3);
+  cursor: default;
+}
+
+.sidebar button.reserved:hover {
+  background: transparent;
+}
+
 .content {
   flex: 1 1 auto;
   min-width: 0;
@@ -129,6 +139,10 @@
   .sidebar button.active {
     background: rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.95);
+  }
+
+  .sidebar button.reserved {
+    color: rgba(255, 255, 255, 0.3);
   }
 
   .placeholder {

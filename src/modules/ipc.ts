@@ -25,6 +25,8 @@ export const COMMANDS = {
   storeStatus: "store_status",
   storeReset: "store_reset",
   storeSearch: "store_search",
+  briefing: "briefing",
+  conversations: "conversations",
   overlayToggle: "overlay_toggle",
 } as const;
 

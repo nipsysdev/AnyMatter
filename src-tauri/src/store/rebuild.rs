@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_open_is_v8_with_mirror_stamp_and_no_bookkeeping() {
+    fn fresh_open_is_v9_with_mirror_stamp_and_no_bookkeeping() {
         let dir = scratch("v7-fresh");
         let db = dir.join("anymatter.db");
         let raw = schema::open(&db).unwrap();
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            8
+            9
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         drop(raw);
@@ -329,7 +329,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 8);
+        assert_eq!(store.status().schema_version, 9);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -355,7 +355,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                8
+                9
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
