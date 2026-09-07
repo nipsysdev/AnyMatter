@@ -351,8 +351,7 @@ fn parse_and_canonicalize(
 
 /// Map a non-streaming completion outcome into the ladder's LLM-call
 /// result: a length-truncated reply is terminal (truncated text is
-/// never parser input), any other failure is retryable. Shared by the
-/// ingest worker and the golden harness so the two cannot drift.
+/// never parser input), any other failure is retryable.
 pub(crate) fn completion_to_llm_result(
     outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
 ) -> Result<String, LlmCallError> {

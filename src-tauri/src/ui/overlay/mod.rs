@@ -1,4 +1,4 @@
-//! Overlay window driver: a slim 48×240 rail floating beside the
+//! Overlay window driver: a slim 48×192 rail floating beside the
 //! detected mail client's window, presenting inbox intelligence
 //! without replacing the app underneath.
 //!
@@ -13,8 +13,7 @@
 //! AnyMatter never activates. A click takes window key status from the
 //! mail client — accepted trade for normal focus semantics in the
 //! webview. Text input stays out of this window entirely (high levels
-//! layer the system IME behind us); text surfaces live in the
-//! normal-level reply panel instead.
+//! layer the system IME behind us).
 //!
 //! Window ops run on the main thread only, in logical points.
 //! Accepted edge: hiding the main window via the tray toggle calls
@@ -26,7 +25,7 @@ mod placement;
 mod visibility;
 
 pub(crate) use grip::{drag_tick, rail_grip_drag, rail_grip_nudge};
-pub(crate) use placement::{display_bounds, handle_window_event};
+pub(crate) use placement::handle_window_event;
 pub(crate) use visibility::{overlay_visible, reconcile_visibility};
 
 // generate_handler resolves each command's generated helper macros
@@ -87,9 +86,8 @@ pub(crate) struct OverlayInner {
     pub(crate) enabled: bool,
     /// Last applied canJoinAllSpaces state (change-only dispatch).
     pub(crate) all_spaces: bool,
-    /// Docked-out mode: no side room (for the rail alone or the pair),
-    /// so the rail is a horizontal mini-rail under the menu bar.
-    /// Read by the reply panel for its level choreography.
+    /// Docked-out mode: no side room for the rail, so it becomes a
+    /// horizontal mini-rail under the menu bar.
     pub(crate) docked: bool,
     /// The rail's current on-screen rect (logical x,y,w,h) whenever it
     /// is placed — side OR docked. Feeds the press watcher's exclusion
@@ -139,11 +137,22 @@ pub(crate) fn rail_frame(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)>
         .and_then(|s| s.inner.lock().ok().and_then(|i| i.rail_frame))
 }
 
+/// Did-activate notice from the detector's activation observer: when
+/// ANOTHER app takes over, tell the rail webview to drop DOM focus —
+/// the non-key panel never receives blur events, so keyboard focus
+/// rings would otherwise stick.
+pub(crate) fn on_app_activation(app: &tauri::AppHandle, self_activated: bool) {
+    use tauri::Emitter;
+    if !self_activated {
+        let _ = app.emit_to("overlay", "overlay://app-deactivated", ());
+    }
+}
+
 // ---- tauri-facing drivers ----
 
 pub(crate) fn apply_overlay_treatment(window: &tauri::WebviewWindow) {
     // Assert the exact logical rail size at creation: tauri.conf.json
-    // carries the same logical 48×240, but an explicit set_size pins it
+    // carries the same logical 48×192, but an explicit set_size pins it
     // even if a config-derived size could ever land physical on a
     // scaled display.
     if let Err(e) = window.set_size(tauri::LogicalSize::new(RAIL_WIDTH, RAIL_HEIGHT)) {
@@ -214,45 +223,39 @@ fn set_all_spaces(app: &tauri::AppHandle, on: bool) {
     use objc2_app_kit::NSWindowCollectionBehavior;
     let join = NSWindowCollectionBehavior::CanJoinAllSpaces
         | NSWindowCollectionBehavior::FullScreenAuxiliary;
-    // The reply panel needs the same membership, or it can't appear
-    // over a fullscreen space either.
-    for label in ["overlay", "reply"] {
-        let Some(win) = app.get_webview_window(label) else {
-            continue;
-        };
-        let Ok(ptr) = win.ns_window() else {
-            continue;
-        };
-        let nswin: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-        let behavior = if on {
-            nswin.collectionBehavior() | join
-        } else {
-            objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
-                nswin.collectionBehavior().bits() & !join.bits(),
-            )
-        };
-        nswin.setCollectionBehavior(behavior);
-        if label == "overlay" {
-            // floating(3) doesn't clear the fullscreen space's
-            // auto-hiding menu bar; mainMenu+1 does. Floating is the
-            // rail's normal level — above ordinary app windows.
-            let level = if on {
-                objc2_app_kit::NSMainMenuWindowLevel + 1
-            } else {
-                objc2_app_kit::NSFloatingWindowLevel
-            };
-            nswin.setLevel(level);
-            if on {
-                // Space membership applies lazily; a re-order forces
-                // it. Non-activating, so no focus steal.
-                nswin.orderFrontRegardless();
-            }
-        }
-        eprintln!(
-            "[anymatter:overlay] all_spaces={on} window={label} behavior_bits={:#x}",
-            behavior.bits()
-        );
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let Ok(ptr) = win.ns_window() else {
+        return;
+    };
+    let nswin: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+    let behavior = if on {
+        nswin.collectionBehavior() | join
+    } else {
+        objc2_app_kit::NSWindowCollectionBehavior::from_bits_truncate(
+            nswin.collectionBehavior().bits() & !join.bits(),
+        )
+    };
+    nswin.setCollectionBehavior(behavior);
+    // floating(3) doesn't clear the fullscreen space's
+    // auto-hiding menu bar; mainMenu+1 does. Floating is the
+    // rail's normal level — above ordinary app windows.
+    let level = if on {
+        objc2_app_kit::NSMainMenuWindowLevel + 1
+    } else {
+        objc2_app_kit::NSFloatingWindowLevel
+    };
+    nswin.setLevel(level);
+    if on {
+        // Space membership applies lazily; a re-order forces
+        // it. Non-activating, so no focus steal.
+        nswin.orderFrontRegardless();
     }
+    eprintln!(
+        "[anymatter:overlay] all_spaces={on} window=overlay behavior_bits={:#x}",
+        behavior.bits()
+    );
 }
 
 /// Detect-feed input, called on the emitting (detect worker) thread

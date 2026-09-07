@@ -7,25 +7,18 @@ import "./OverlayRail.css";
 
 // The rail window is a non-activating NSPanel — clicking never
 // activates AnyMatter (a click does take window key status; accepted,
-// see ui/overlay.rs). Slots are TOOL TOGGLES: an active slot shows its
-// panel, which stays attached to the rail (Rust-driven follow/hide).
-// No text input in this window (IME layers behind high-level windows).
-
-// Per-slot config: `rust` slots' pressed state is Rust-owned (the
-// panel can open/close from events too); `local` slots are optimistic
-// placeholder toggles — the seam future panels plug into (generalize
-// reply://state → panel://state).
-const slots: Array<{ label: string; path: ReactNode; owner: "local" | "rust" }> = [
+// see ui/overlay.rs). Slots are optimistic placeholder toggles — the
+// seam future panels plug into. No text input in this window (IME
+// layers behind high-level windows).
+const slots: Array<{ label: string; path: ReactNode }> = [
   {
     label: "Summarize",
-    owner: "local",
     path: (
       <path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" />
     ),
   },
   {
     label: "Actions",
-    owner: "local",
     path: (
       <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <circle cx="12" cy="12" r="8.2" />
@@ -34,18 +27,7 @@ const slots: Array<{ label: string; path: ReactNode; owner: "local" | "rust" }> 
     ),
   },
   {
-    label: "Quick reply",
-    owner: "rust",
-    path: (
-      <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <path d="M9 7L4.6 11 9 15" />
-        <path d="M5 11h8.5a6 6 0 016 6v1" />
-      </g>
-    ),
-  },
-  {
     label: "Search mail",
-    owner: "local",
     path: (
       <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none">
         <circle cx="10.8" cy="10.8" r="6" />
@@ -80,10 +62,6 @@ function OverlayRail() {
         })
         .catch((e) => console.error(`[anymatter:overlay] listen ${name} failed`, e));
     };
-    addListener("reply://state", (e) => {
-      const { open, slot } = e.payload as { open: boolean; slot: number };
-      setActive((prev) => prev.map((on, i) => (i === slot - 1 ? open : on)));
-    });
     addListener("overlay://drag-end", () => setGripDragging(false));
     // Rust saw ANOTHER app activate: the non-key webview never
     // receives blur, so keyboard focus (and its ring) would stick on
@@ -111,10 +89,8 @@ function OverlayRail() {
     if (e.detail > 0) {
       e.currentTarget.blur();
     }
-    if (slots[slot - 1].owner === "local") {
-      setActive((prev) => prev.map((on, i) => (i === slot - 1 ? !on : on)));
-    }
-    // Rust owns the reply toggle (open/close) and the slot log.
+    setActive((prev) => prev.map((on, i) => (i === slot - 1 ? !on : on)));
+    // Rust logs the click (slot number only — PII rule).
     invoke("rail_icon_clicked", { slot }).catch((e) =>
       console.error("[anymatter:overlay] rail_icon_clicked failed", e),
     );

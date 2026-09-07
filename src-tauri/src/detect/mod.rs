@@ -42,10 +42,11 @@ mod window_observer;
 pub(crate) use window_observer::mouse_position;
 
 /// Hook signatures the detector polls the UI layer through (see
-/// `register_ui_hooks`): one tick of grip-drag servicing, and the
-/// rail's current on-screen rect.
+/// `register_ui_hooks`): one tick of grip-drag servicing, the rail's
+/// current on-screen rect, and a did-activate notice.
 type DragTickFn = fn(&AppHandle, f64, f64, bool) -> bool;
 type RailFrameFn = fn(&AppHandle) -> Option<(f64, f64, f64, f64)>;
+type OnAppActivationFn = fn(&AppHandle, bool);
 
 /// One-shot wiring from the composition root (lib.rs setup, before
 /// detection starts): the UI callbacks the detector polls or fires.
@@ -53,11 +54,10 @@ type RailFrameFn = fn(&AppHandle) -> Option<(f64, f64, f64, f64)>;
 /// direct ui import.
 pub(crate) fn register_ui_hooks(
     drag_tick: DragTickFn,
-    grab_click_focus: fn(&AppHandle, f64, f64),
     rail_frame: RailFrameFn,
-    on_app_activation: fn(&AppHandle, bool),
+    on_app_activation: OnAppActivationFn,
 ) {
-    window_observer::register_ui_hooks(drag_tick, grab_click_focus, rail_frame);
+    window_observer::register_ui_hooks(drag_tick, rail_frame);
     observer::register_ui_hooks(on_app_activation);
 }
 

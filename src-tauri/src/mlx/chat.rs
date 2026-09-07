@@ -1,18 +1,4 @@
-//! Chat streaming: SSE event types and SSE line parsing.
-
-#[derive(Clone, serde::Serialize)]
-// rename_all lowercases the TAG VALUES ("delta"/"done") — without it the
-// frontend's `event === "delta"` never matches (serde emits "Delta"/"Done").
-#[serde(
-    tag = "event",
-    content = "data",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum ChatEvent {
-    Delta { text: String },
-    Done { text: String },
-}
+//! Chat streaming: SSE line parsing.
 
 /// Outcome of feeding one SSE line into the accumulator.
 #[derive(Debug, PartialEq)]
@@ -21,10 +7,11 @@ pub(super) enum SseStep {
     Done,
 }
 
-/// Pure SSE line-parsing step extracted from `mlx_chat`'s read loop: feed one
-/// raw line (newline included, exactly as `read_line` yields it) and the
-/// assembled reply; appends any `choices[0].delta.content` text to `full`.
-/// Callers detect appended text by comparing `full`'s length across the call.
+/// Pure SSE line-parsing step extracted from the streaming read loop:
+/// feed one raw line (newline included, exactly as `read_line` yields
+/// it) and the assembled reply; appends any
+/// `choices[0].delta.content` text to `full`. Callers detect appended
+/// text by comparing `full`'s length across the call.
 pub(super) fn feed_sse_line(line: &str, full: &mut String) -> Result<SseStep, String> {
     let l = line.trim_end();
     if l.is_empty() || l.starts_with(':') {
@@ -36,8 +23,10 @@ pub(super) fn feed_sse_line(line: &str, full: &mut String) -> Result<SseStep, St
     if data.trim() == "[DONE]" {
         return Ok(SseStep::Done);
     }
-    let v: serde_json::Value =
-        serde_json::from_str(data).map_err(|e| format!("invalid SSE data ({e}): {data}"))?;
+    // Fixed string only: the raw line is model output, which under the
+    // ask flow can echo retrieved mail — error strings must never
+    // carry message-derived text.
+    let v: serde_json::Value = serde_json::from_str(data).map_err(|_| "invalid SSE data")?;
     if let Some(piece) = v["choices"][0]["delta"]["content"].as_str() {
         if !piece.is_empty() {
             full.push_str(piece);
@@ -120,13 +109,12 @@ mod tests {
     }
 
     #[test]
-    fn sse_invalid_json_is_error_with_raw_data() {
+    fn sse_invalid_json_is_fixed_error_without_raw_data() {
         let mut full = String::new();
         let err = feed_sse_line("data: {not json", &mut full).unwrap_err();
-        assert!(
-            err.contains("{not json"),
-            "error should include raw data: {err}"
-        );
+        // The raw line is model output and may echo retrieved mail —
+        // the error must be a fixed string, never the data.
+        assert_eq!(err, "invalid SSE data");
         assert!(full.is_empty());
     }
 

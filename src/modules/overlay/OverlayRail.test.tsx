@@ -5,12 +5,10 @@ import { emit } from "@tauri-apps/api/event";
 import OverlayRail from "./OverlayRail";
 import { mockCommands } from "../../testing/mock-commands";
 
-// Slots are TOOL TOGGLES with icon glyphs; the reply slot's pressed
-// state mirrors the PANEL (Rust-owned — driven by the reply://state
-// event, not local clicks). Tests run under mockIPC (shared helper).
-// Order matters: cleanup() unmounts while mocks are live, THEN
-// clearMocks() tears them down — reversed, an in-flight unlisten
-// crashes.
+// Slots are optimistic placeholder toggles with icon glyphs. Tests
+// run under mockIPC (shared helper). Order matters: cleanup()
+// unmounts while mocks are live, THEN clearMocks() tears them down —
+// reversed, an in-flight unlisten crashes.
 afterEach(() => {
   cleanup();
   clearMocks();
@@ -27,14 +25,14 @@ function setup() {
 }
 
 describe("OverlayRail", () => {
-  it("renders four tool buttons plus the grip", () => {
+  it("renders three tool buttons plus the grip", () => {
     setup();
     render(<OverlayRail />);
-    expect(screen.getAllByRole("button")).toHaveLength(5);
-    expect(screen.getAllByRole("button", { name: /Summarize|Actions|Quick reply|Search mail/ })).toHaveLength(4);
+    expect(screen.getAllByRole("button")).toHaveLength(4);
+    expect(screen.getAllByRole("button", { name: /Summarize|Actions|Search mail/ })).toHaveLength(3);
   });
 
-  it("numbers the slots 1 through 4 in order", () => {
+  it("numbers the slots 1 through 3 in order", () => {
     setup();
     render(<OverlayRail />);
     expect(
@@ -42,7 +40,7 @@ describe("OverlayRail", () => {
         .getAllByRole("button")
         .filter((b) => b.classList.contains("rail-slot"))
         .map((b) => b.getAttribute("data-slot")),
-    ).toEqual(["1", "2", "3", "4"]);
+    ).toEqual(["1", "2", "3"]);
   });
 
   it("starts with every tool off", () => {
@@ -54,7 +52,7 @@ describe("OverlayRail", () => {
     expect(pressed).toHaveLength(0);
   });
 
-  it("toggles a non-panel slot on and off on repeated clicks", () => {
+  it("toggles a slot on and off on repeated clicks", () => {
     setup();
     render(<OverlayRail />);
     const slot2 = screen
@@ -67,7 +65,7 @@ describe("OverlayRail", () => {
     expect(slot2.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("toggles non-panel slots independently", () => {
+  it("toggles slots independently", () => {
     setup();
     render(<OverlayRail />);
     const [slot1, slot2] = screen.getAllByRole("button");
@@ -85,50 +83,17 @@ describe("OverlayRail", () => {
     const buttons = screen.getAllByRole("button");
     fireEvent.click(buttons[1]);
     fireEvent.click(buttons[1]);
-    fireEvent.click(buttons[3]);
+    fireEvent.click(buttons[2]);
     // The mocked invoke runs its body synchronously on call, so the
     // recording is complete right after the clicks resolve.
     expect(calls.filter((c) => c === "rail_icon_clicked")).toHaveLength(3);
-    expect(clicked).toEqual([2, 2, 4]);
-  });
-
-  it("does not locally toggle the reply slot — Rust owns its state", () => {
-    const { clicked } = setup();
-    render(<OverlayRail />);
-    const slot3 = screen
-      .getAllByRole("button")
-      .find((b) => b.getAttribute("data-slot") === "3")!;
-    fireEvent.click(slot3);
-    fireEvent.click(slot3);
-    expect(clicked).toEqual([3, 3]);
-    expect(slot3.getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("springs the reply toggle from reply://state events", async () => {
-    // mockCommands runs with shouldMockEvents: true — the mocks'
-    // in-memory event bus registers listeners (synchronously inside
-    // listen()) and emit() dispatches to them (e.payload intact).
-    const { calls } = setup();
-    render(<OverlayRail />);
-    const slot3 = screen
-      .getAllByRole("button")
-      .find((b) => b.getAttribute("data-slot") === "3")!;
-    await act(async () => {
-      await emit("reply://state", { open: true, slot: 3 });
-    });
-    expect(slot3.getAttribute("aria-pressed")).toBe("true");
-    await act(async () => {
-      await emit("reply://state", { open: false, slot: 3 });
-    });
-    expect(slot3.getAttribute("aria-pressed")).toBe("false");
-    // Event traffic never reaches the command recorder.
-    expect(calls).toHaveLength(0);
+    expect(clicked).toEqual([2, 2, 3]);
   });
 
   it("renders an icon glyph per slot with tool names", () => {
     setup();
     render(<OverlayRail />);
-    for (const name of ["Summarize", "Actions", "Quick reply", "Search mail"]) {
+    for (const name of ["Summarize", "Actions", "Search mail"]) {
       expect(screen.getByRole("button", { name })).toBeDefined();
     }
     expect(screen.getAllByRole("button")[0].querySelector("svg")).not.toBeNull();

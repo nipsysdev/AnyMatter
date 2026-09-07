@@ -2,7 +2,8 @@
 name = "anymatter"
 version = "0.1.0"
 edition = "2021"
-description = "Local-first AI inbox intelligence companion for macOS"
+description = "Local-first email collaboration with AI knowledge-base extraction for macOS"
+license = "AGPL-3.0-only"
 default-run = "anymatter"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

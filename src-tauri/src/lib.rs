@@ -161,17 +161,13 @@ fn open_settings_window(app: &tauri::AppHandle) {
 
 /// Rail icon click: log the slot number only — never window/tab
 /// titles (PII). Clicks take window key status; the app never
-/// activates. Slot 3 opens the reply panel: a text surface must live
-/// in its own normal-level window, never the rail.
+/// activates.
 #[tauri::command]
 fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
     eprintln!(
         "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
         window.label()
     );
-    if slot == ui::reply::REPLY_SLOT {
-        ui::reply::open_from_rail(window.app_handle(), slot);
-    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -245,13 +241,6 @@ pub fn run() {
                 .build(app)?;
             std::mem::forget(tray);
 
-            if let Some(window) = app.get_webview_window("reply") {
-                ui::reply::apply_window_treatment(&window);
-            }
-
-            // Reply panel state (slot toggle ↔ rail attachment sync).
-            app.manage(ui::reply::ReplyState::new());
-
             // Mail-client detection: the explicit main-window button writes a
             // consent flag file; later launches auto-start quietly when it
             // exists — no prompt, no click.
@@ -262,9 +251,8 @@ pub fn run() {
             // observer and the watcher threads.
             detect::register_ui_hooks(
                 ui::overlay::drag_tick,
-                ui::reply::maybe_grab_click_focus,
                 ui::overlay::rail_frame,
-                ui::reply::on_app_activation,
+                ui::overlay::on_app_activation,
             );
             app.manage(detect::DetectServer::new(
                 data_dir.join("detection.enabled"),
@@ -323,7 +311,6 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             ui::main_window::handle_window_event(window, event);
-            ui::reply::handle_window_event(window, event);
             ui::overlay::handle_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
@@ -335,7 +322,6 @@ pub fn run() {
             ask::ask,
             ask::greeting::ask_greeting,
             mlx::mlx_status,
-            mlx::mlx_chat,
             detect::detect_status,
             detect::detect_start,
             detect::open_accessibility_settings,

@@ -5,7 +5,7 @@
 /// Rail window size in logical points — must mirror the `overlay`
 /// window entry in tauri.conf.json.
 pub(crate) const RAIL_WIDTH: f64 = 48.0;
-pub(crate) const RAIL_HEIGHT: f64 = 240.0;
+pub(crate) const RAIL_HEIGHT: f64 = 192.0;
 
 /// Slot track layout (mirrors OverlayRail.css .rail/.rail-slot):
 /// track starts below the edge-anchored brand cluster, 32pt slots,
@@ -14,21 +14,24 @@ pub(crate) const RAIL_HEIGHT: f64 = 240.0;
 /// contract test catches drift).
 pub(crate) const SLOT_SIZE: f64 = 32.0;
 pub(crate) const SLOT_GAP: f64 = 12.0;
+#[cfg(test)]
 pub(crate) const RAIL_TRACK_TOP: f64 = 60.0;
 
-/// Vertical centers of the four rail slots, window-local points.
-pub(crate) const SLOT_Y: [f64; 4] = [
+/// Vertical centers of the three rail slots, window-local points —
+/// the pinned cross-reference for the CSS layout and the smoke
+/// suite's slot click points.
+#[cfg(test)]
+pub(crate) const SLOT_Y: [f64; 3] = [
     RAIL_TRACK_TOP + SLOT_SIZE / 2.0,
     RAIL_TRACK_TOP + SLOT_SIZE / 2.0 + SLOT_SIZE + SLOT_GAP,
     RAIL_TRACK_TOP + SLOT_SIZE / 2.0 + 2.0 * (SLOT_SIZE + SLOT_GAP),
-    RAIL_TRACK_TOP + SLOT_SIZE / 2.0 + 3.0 * (SLOT_SIZE + SLOT_GAP),
 ];
 
-/// Docked-out (mini-rail) size: the four 32pt slots PLUS the drag grip
-/// laid out horizontally (5×32 + 4×12 gap + 2×10 pad), plus 20pt of
-/// brand↔slot clearance — the vertical rail's comfortable gap,
+/// Docked-out (mini-rail) size: the three 32pt slots PLUS the drag
+/// grip laid out horizontally (4×32 + 3×12 gap + 2×10 pad), plus 20pt
+/// of brand↔slot clearance — the vertical rail's comfortable gap,
 /// mirrored.
-pub(crate) const DOCKED_WIDTH: f64 = 5.0 * SLOT_SIZE + 4.0 * SLOT_GAP + 2.0 * 10.0 + 20.0;
+pub(crate) const DOCKED_WIDTH: f64 = 4.0 * SLOT_SIZE + 3.0 * SLOT_GAP + 2.0 * 10.0 + 20.0;
 pub(crate) const DOCKED_HEIGHT: f64 = 52.0;
 
 /// Gap between the mail window's edge and the rail, in points (equals
@@ -49,20 +52,8 @@ pub(crate) const DOCK_TOP_GAP: f64 = 40.0;
 /// with breathing room from the display edge.
 pub(crate) const DOCK_SIDE_GAP: f64 = 12.0;
 
-/// Reply panel size — must mirror the `reply` window entry in
-/// tauri.conf.json (resizable: false, so no runtime drift).
-pub(crate) const PANEL_W: f64 = 340.0;
-pub(crate) const PANEL_H: f64 = 180.0;
-
-/// Gap between the rail's edge and the panel.
-pub(crate) const GAP: f64 = 8.0;
-
-/// Extra strip the rail's side must fit while the panel is wanted.
-pub(crate) const PAIR_W: f64 = GAP + PANEL_W;
-
 /// Pure: is the point inside the rect (half-open)? None excludes
-/// nothing. Shared by the press watcher's rail exclusion and the reply
-/// panel's click-steal hit test.
+/// nothing. Used by the press watcher's rail exclusion.
 pub(crate) fn point_in_rect(px: f64, py: f64, rect: Option<(f64, f64, f64, f64)>) -> bool {
     rect.is_some_and(|(x, y, w, h)| px >= x && px < x + w && py >= y && py < y + h)
 }
@@ -118,22 +109,14 @@ pub(crate) fn containing_display(
 /// window, near edge `margin` away, RIGHT preferred, LEFT fallback —
 /// `None` when neither side fits. Vertically centered on the window,
 /// clamped to the display. Pure.
-///
-/// `pair_extra`: when the reply panel is open, rail+panel place as ONE
-/// unit — the side must fit rail+margin PLUS the panel strip, so they
-/// flip to the other side of the window TOGETHER (rail always adjacent
-/// to the window, panel beyond it) or dock out TOGETHER when neither
-/// side fits the pair. 0.0 when the panel is closed restores the
-/// rail-only rule.
 pub(crate) fn rail_anchor(
     frame: &detect::Frame,
     display: &DisplayBounds,
     rail_width: f64,
     rail_height: f64,
     margin: f64,
-    pair_extra: f64,
 ) -> Option<(f64, f64)> {
-    let need = rail_width + margin + pair_extra;
+    let need = rail_width + margin;
     let room_right = display.right() - (frame.x + frame.width);
     let room_left = frame.x - display.x;
     let x = if room_right >= need {
@@ -193,7 +176,7 @@ mod tests {
 
     #[test]
     fn slot_y_pins_the_frontend_contract() {
-        assert_eq!(SLOT_Y, [76.0, 120.0, 164.0, 208.0]);
+        assert_eq!(SLOT_Y, [76.0, 120.0, 164.0]);
         for w in SLOT_Y.windows(2) {
             assert_eq!(w[1] - w[0], SLOT_SIZE + SLOT_GAP);
         }
@@ -202,7 +185,7 @@ mod tests {
 
     #[test]
     fn docked_width_formula_pins_the_brand_clearance() {
-        assert_eq!(DOCKED_WIDTH, 248.0);
+        assert_eq!(DOCKED_WIDTH, 204.0);
     }
 
     /// The CSS↔Rust geometry contract: parse OverlayRail.css and
@@ -228,7 +211,7 @@ mod tests {
         // padding: 60px 8px 12px → [60, 8, 12]; slot size from .rail-slot.
         assert!(nums.len() >= 3, "unexpected padding tokens: {pad_line}");
         let gap: f64 = 12.0;
-        let centers: Vec<f64> = (0..4)
+        let centers: Vec<f64> = (0..3)
             .map(|i| nums[0] + SLOT_SIZE / 2.0 + i as f64 * (SLOT_SIZE + gap))
             .collect();
         assert_eq!(centers, SLOT_Y.to_vec(), "CSS padding drifted from SLOT_Y");

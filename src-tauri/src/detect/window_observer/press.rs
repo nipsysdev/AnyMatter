@@ -190,22 +190,15 @@ fn apply_press_action(app: &AppHandle, action: PressAction, held_since: &mut Ins
 // UI hooks injected once by the composition root before this
 // module's watcher thread starts — detect never imports ui. A missing
 // hook degrades exactly like the callee's own absent-state path: no
-// drag serviced (press arming unaffected), focus steal and rail
-// exclusion inert.
+// drag serviced, rail exclusion inert.
 static DRAG_TICK: OnceLock<DragTickFn> = OnceLock::new();
-static GRAB_CLICK_FOCUS: OnceLock<fn(&AppHandle, f64, f64)> = OnceLock::new();
 static RAIL_FRAME: OnceLock<RailFrameFn> = OnceLock::new();
 
 /// One-shot registration from the composition root (lib.rs setup).
 /// Benign by construction: called once before the watcher thread
 /// exists, and a second `set` is ignored (first registration wins).
-pub(in crate::detect) fn register_ui_hooks(
-    drag_tick: DragTickFn,
-    grab_click_focus: fn(&AppHandle, f64, f64),
-    rail_frame: RailFrameFn,
-) {
+pub(in crate::detect) fn register_ui_hooks(drag_tick: DragTickFn, rail_frame: RailFrameFn) {
     let _ = DRAG_TICK.set(drag_tick);
-    let _ = GRAB_CLICK_FOCUS.set(grab_click_focus);
     let _ = RAIL_FRAME.set(rail_frame);
 }
 
@@ -219,26 +212,6 @@ fn service_grip_drag(app: &AppHandle, mx: f64, my: f64, button_down: bool) -> bo
         .is_some_and(|tick| tick(app, mx, my, button_down))
 }
 
-/// Floating-panel click focus (rising edge): at floating level with
-/// the app inactive, AppKit delivers background clicks to the reply
-/// panel WITHOUT key/activation and the webview never sees the event —
-/// poll-detected here and stolen: activate + focus so the click lands
-/// where the user aimed.
-fn steal_reply_click_focus(
-    app: &AppHandle,
-    mx: f64,
-    my: f64,
-    button_down: bool,
-    prev_button_down: &mut bool,
-) {
-    if button_down && !*prev_button_down {
-        if let Some(grab_click_focus) = GRAB_CLICK_FOCUS.get() {
-            grab_click_focus(app, mx, my);
-        }
-    }
-    *prev_button_down = button_down;
-}
-
 /// Title-bar press watcher driver: hides the rail the instant a left
 /// press lands on the mail window's title bar (follow's first frame
 /// change would already be several frames late). Arming is
@@ -248,13 +221,11 @@ fn steal_reply_click_focus(
 /// hide-flash — accepted). Also force-heals dead follow episodes
 /// (`scavenge_orphan`) and caps held episodes at PRESS_MAX_HOLD. All
 /// press decisions live in `press_step`; the loop samples inputs,
-/// applies actions, and interleaves two per-tick side jobs — grip-drag
-/// servicing (`service_grip_drag`) and reply-panel click-focus steal
-/// (`steal_reply_click_focus`).
+/// applies actions, and services the grip drag between them
+/// (`service_grip_drag`).
 pub(super) fn press_watch(hub: Arc<Hub>, app: AppHandle, band: f64) {
     let mut held = false;
     let mut held_since = Instant::now();
-    let mut prev_button_down = false;
     loop {
         thread::sleep(PRESS_POLL);
         let follow = hub.follow_active.load(std::sync::atomic::Ordering::Acquire);
@@ -298,7 +269,6 @@ pub(super) fn press_watch(hub: Arc<Hub>, app: AppHandle, band: f64) {
             },
         );
         apply_press_action(&app, action, &mut held_since);
-        steal_reply_click_focus(&app, mx, my, button_down, &mut prev_button_down);
         held = held_next;
     }
 }

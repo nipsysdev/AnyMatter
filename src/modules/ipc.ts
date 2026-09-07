@@ -12,7 +12,6 @@ export const EVENTS = {
 export const COMMANDS = {
   quit: "quit",
   mlxStatus: "mlx_status",
-  mlxChat: "mlx_chat",
   ask: "ask",
   askGreeting: "ask_greeting",
   detectStatus: "detect_status",

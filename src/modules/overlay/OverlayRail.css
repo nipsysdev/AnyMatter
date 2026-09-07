@@ -22,7 +22,7 @@ body,
   flex-direction: column;
   align-items: center;
   /* Slot track contract (SLOT_Y in ui/geometry.rs + smoke offsets):
-     centers at 76/120/164/208 — the track packs DOWN from the top
+     centers at 76/120/164 — the track packs DOWN from the top
      padding (flex-start is load-bearing: centering would shift every
      slot center), 44pt pitch. Pinned by geometry.rs's CSS contract
      test. */
@@ -36,7 +36,7 @@ body,
 }
 
 /* Docked-out mode: the window resizes to a wide, short strip
-   (248×52 — 5×32 + 4×12 + 2×10 + 20pt brand clearance) and the
+   (204×52 — 4×32 + 3×12 + 2×10 + 20pt brand clearance) and the
    layout flips horizontal. Aspect ratio is the orientation signal —
    no IPC needed. Slots push right so the brand cluster owns the left
    end. */
@@ -51,8 +51,7 @@ body,
 /* Brand cluster: the drag button (logo + dots) at the window edge —
    top of the vertical rail / left of the docked bar. Out of flex flow
    on purpose — an in-flow extra would re-center the slots and break
-   the SLOT_Y geometry contract (see ui/reply.rs and the smoke
-   offsets). */
+   the SLOT_Y geometry contract (see the smoke offsets). */
 .rail-brand {
   position: absolute;
   /* Spans the rail's cross-axis so the grip's hit area fills it
