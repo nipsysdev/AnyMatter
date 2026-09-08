@@ -199,6 +199,43 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         !yaml.contains("{{k:"),
         "no unfilled slot tokens may survive the fill call"
     );
+    for email in &world.emails {
+        if let Some(note) = &email.notes {
+            assert!(
+                !note.starts_with('['),
+                "every email note is prose, not a code marker: {note:?}"
+            );
+        }
+    }
+    for person in &world.cast.people {
+        assert!(
+            !person.canonical.name.trim().is_empty(),
+            "canonical names fill alongside display aliases: {}",
+            person.id
+        );
+    }
+    let trap_hosts: Vec<Vec<String>> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.appears_in.clone())
+        .collect();
+    assert!(!trap_hosts.is_empty(), "traps exist");
+    if trap_hosts.len() > 1 && trap_hosts[0].len() == 1 {
+        let firsts: std::collections::HashSet<&String> = trap_hosts.iter().map(|h| &h[0]).collect();
+        assert_eq!(
+            firsts.len(),
+            trap_hosts.len().min(
+                world
+                    .emails
+                    .iter()
+                    .filter(|e| e.class == anymatter_eval::schema::EmailClass::Newsletter)
+                    .count()
+            ),
+            "traps spread across distinct newsletter hosts"
+        );
+    }
     for persona in &world.personas {
         for fact in &persona.facts {
             assert!(

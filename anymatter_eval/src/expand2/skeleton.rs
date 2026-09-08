@@ -84,7 +84,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             )
         };
         let mut aliases = vec![Alias {
-            form: name_token,
+            form: name_token.clone(),
             kind: AliasKind::DisplayName,
             emails: Vec::new(),
         }];
@@ -103,7 +103,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         world.cast.people.push(Person {
             id: id.clone(),
             canonical: Canonical {
-                name: String::new(),
+                // Same slot as the display alias: after the fill call
+                // both hold the identical name (traps included).
+                name: name_token.clone(),
                 organization: org_id,
                 role: Some(person.kind.clone()),
             },
@@ -672,6 +674,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         class: EmailClass,
         flags: Flags,
         purpose: &str,
+        slots: &mut Vec<(String, String, String)>,
         emails: &mut Vec<Email>,
         threads: &mut Vec<Thread>,
     ) {
@@ -694,7 +697,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             event_refs: Vec::new(),
             value_refs: Vec::new(),
             mentions: Vec::new(),
-            notes: Some(format!("[{purpose}]")),
+            notes: Some(slot(slots, "note", &purpose_context(purpose, &class))),
         });
         threads.push(Thread {
             id: thread_id,
@@ -786,7 +789,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-                notes: Some("[list_post]".to_string()),
+                notes: Some(slot(
+                    &mut slots,
+                    "note",
+                    "note for a post this studio member sent to a mailing list (the list address is the recipient)",
+                )),
             });
             threads.push(Thread {
                 id: thread_id,
@@ -865,6 +872,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             *class,
             flags.clone(),
             purpose,
+            &mut slots,
             &mut emails,
             &mut threads,
         );
@@ -941,6 +949,13 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         } else {
             EmailClass::Personal
         };
+        let note_context = if class == EmailClass::Calendar {
+            "note for a calendar invite this correspondent sends the studio owner".to_string()
+        } else if *tag == "oneoff" {
+            "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread".to_string()
+        } else {
+            "note for one of two standalone emails this correspondent sends the studio owner, months apart".to_string()
+        };
         emails.push(Email {
             id: id.clone(),
             thread: thread_id.clone(),
@@ -954,7 +969,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             event_refs: Vec::new(),
             value_refs: Vec::new(),
             mentions: Vec::new(),
-            notes: Some(format!("[{tag}]")),
+            notes: Some(slot(&mut slots, "note", &note_context)),
         });
         threads.push(Thread {
             id: thread_id,
@@ -995,7 +1010,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-                notes: Some("[followup]".to_string()),
+                notes: Some(slot(
+                    &mut slots,
+                    "note",
+                    "note for one email of a two-message follow-up exchange between this studio member and the owner",
+                )),
             });
             ids.push(id);
         }
@@ -1120,7 +1139,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-                notes: Some("[revive-pair]".to_string()),
+                notes: Some(slot(
+                    &mut slots,
+                    "note",
+                    "note for one email of a revived two-message exchange: a client relationship reactivated after months of silence",
+                )),
             });
             ids.push(id);
         }
@@ -1189,32 +1212,30 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     world.matters = matter_fill;
 
     // ---- traps: designate host emails (unclaimed newsletters) ----
+    // Hosts round-robin so traps spread across the noise mail instead
+    // of piling onto the same two newsletters; when free newsletters
+    // run out, the last hosts are shared.
     let matter_emails: HashSet<String> = world
         .matters
         .iter()
         .flat_map(|m| m.emails.iter().map(|me| me.email.clone()))
         .collect();
-    let newsletter_emails: Vec<String> = emails
+    let free_newsletters: Vec<String> = emails
         .iter()
         .filter(|e| e.class == EmailClass::Newsletter && !matter_emails.contains(&e.id))
-        .take(2)
         .map(|e| e.id.clone())
         .collect();
-    for person in world.cast.people.iter_mut().filter(|p| p.trap) {
-        person.appears_in = newsletter_emails.clone();
+    let mut host_of: HashMap<String, Vec<String>> = HashMap::new();
+    if !free_newsletters.is_empty() {
+        for (index, person) in world.cast.people.iter_mut().filter(|p| p.trap).enumerate() {
+            let host = free_newsletters[index.min(free_newsletters.len() - 1)].clone();
+            person.appears_in = vec![host.clone()];
+            host_of.entry(host).or_default().push(person.id.clone());
+        }
     }
-    for email in emails
-        .iter_mut()
-        .filter(|e| newsletter_emails.contains(&e.id))
-    {
-        if let Some(trap_id) = world
-            .cast
-            .people
-            .iter()
-            .find(|p| p.trap)
-            .map(|p| p.id.clone())
-        {
-            email.mentions.push(trap_id);
+    for email in emails.iter_mut() {
+        if let Some(trap_ids) = host_of.get(&email.id) {
+            email.mentions.extend(trap_ids.iter().cloned());
         }
     }
 
@@ -1756,7 +1777,7 @@ fn mint_correspondent(
     world.cast.people.push(Person {
         id: id.clone(),
         canonical: Canonical {
-            name: String::new(),
+            name: name_token.clone(),
             organization: None,
             role: Some("oneoff".to_string()),
         },
@@ -1781,6 +1802,32 @@ fn slot(slots: &mut Vec<(String, String, String)>, kind: &str, context: &str) ->
     let key = format!("{kind}-{}", slots.len());
     slots.push((key.clone(), kind.to_string(), context.to_string()));
     format!("{{{{k:{key}}}}}")
+}
+
+/// Human-readable fill context per service purpose tag: the note is the
+/// eval intent (a #84 spec card), so the model needs to know what kind
+/// of email it is describing.
+fn purpose_context(purpose: &str, class: &EmailClass) -> String {
+    let what = match purpose {
+        "esp" => "an e-statement receipt from the bank with a marketing footer",
+        "receipt" => "an automated purchase or payment receipt",
+        "notice" => "an account notification from an institution",
+        "digest" => "a periodic newsletter digest",
+        "dsn" => "a mailer-daemon delivery-failure bounce report",
+        "invoice" => "a subscription invoice from a SaaS provider",
+        "price" => "a pricing-change announcement",
+        "confirm" => "a no-reply signup or delivery confirmation",
+        "otp" => "a one-time passcode email",
+        "issue" => "a regular newsletter issue",
+        "invite" => "a calendar invite from an institution",
+        "menu" => "a weekly menu notification from the school canteen",
+        "ooo" => "an out-of-office autoreply sent by a person's mail client",
+        "trio_receipt" => "the transactional leg of the same-sender trio (receipt)",
+        "trio_notice" => "the notification leg of the same-sender trio (account notice)",
+        "trio_digest" => "the newsletter leg of the same-sender trio (digest)",
+        other => return format!("note for an automated email ({other})"),
+    };
+    format!("note for {what} (class {class:?}, sent to the studio owner)")
 }
 
 /// Minimum placeholder length per padded kind: the bare token would be
