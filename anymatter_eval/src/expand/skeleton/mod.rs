@@ -476,7 +476,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // francophone's roster name rides along via the persona hints.
     let french_target = mint_french_question(&world, &persona_hints, &mut slots);
     world.queries = templated_queries(&world, french_target);
-    world.coverage = crate::lint::coverage::derive_coverage(&world);
+    world.coverage = queries::derive_coverage(&world);
     Ok(Skeleton { world, slots })
 }
 

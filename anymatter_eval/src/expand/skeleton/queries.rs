@@ -255,3 +255,111 @@ pub(super) fn mint_french_question(
         _ => None,
     }
 }
+
+/// Derive the coverage grid from the world itself: each stress case
+/// resolves to the emails that actually carry it, or is omitted (the
+/// coverage-case lint then names the honest gap).
+pub(crate) fn derive_coverage(world: &World) -> Coverage {
+    let mut cases = Vec::new();
+    if let Some(esp) = world
+        .emails
+        .iter()
+        .find(|e| e.class == EmailClass::Transactional)
+    {
+        cases.push(StressCase::EspReceiptMarketingFooter {
+            email: esp.id.clone(),
+        });
+    }
+    let mut by_address: HashMap<&str, Vec<&Email>> = HashMap::new();
+    for email in &world.emails {
+        by_address
+            .entry(email.sender.address.as_str())
+            .or_default()
+            .push(email);
+    }
+    for emails in by_address.values() {
+        let has = |class: EmailClass| emails.iter().any(|e| e.class == class);
+        if has(EmailClass::Transactional)
+            && has(EmailClass::Notification)
+            && has(EmailClass::Newsletter)
+        {
+            let pick = |class: EmailClass| {
+                emails
+                    .iter()
+                    .find(|e| e.class == class)
+                    .map(|e| e.id.clone())
+                    .unwrap_or_default()
+            };
+            cases.push(StressCase::SameSenderDivergentVerbs {
+                emails: vec![
+                    pick(EmailClass::Transactional),
+                    pick(EmailClass::Notification),
+                    pick(EmailClass::Newsletter),
+                ],
+            });
+            break;
+        }
+    }
+    if let Some(ooo) = world
+        .emails
+        .iter()
+        .find(|e| e.class == EmailClass::Automated && e.sender.person.is_some())
+    {
+        cases.push(StressCase::HumanOooAutoreply {
+            email: ooo.id.clone(),
+        });
+    }
+    if let Some(post) = world
+        .emails
+        .iter()
+        .find(|e| e.flags.is_mailing_list && e.sender.person.is_some())
+    {
+        cases.push(StressCase::HumanMailingListPost {
+            email: post.id.clone(),
+        });
+    }
+    if let Some(dsn) = world
+        .emails
+        .iter()
+        .find(|e| e.class == EmailClass::Automated && e.sender.organization.is_some())
+    {
+        cases.push(StressCase::DsnBounceWrapper {
+            email: dsn.id.clone(),
+        });
+    }
+    let mut collision: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for person in &world.cast.people {
+        if let Some(group) = &person.collision_group {
+            groups
+                .entry(group.clone())
+                .or_default()
+                .push(person.id.clone());
+        }
+    }
+    for ids in groups.values() {
+        if ids.len() >= 2 {
+            collision = vec![ids[0].clone(), ids[1].clone()];
+            break;
+        }
+    }
+    if !collision.is_empty() {
+        cases.push(StressCase::SameNameCollision { people: collision });
+    }
+    if let Some(thread) = world.threads.iter().find(|t| {
+        !t.emails.is_empty()
+            && t.emails.iter().all(|id| {
+                world
+                    .emails
+                    .iter()
+                    .any(|e| &e.id == id && e.language == Language::Fr)
+            })
+    }) {
+        cases.push(StressCase::FrenchThread {
+            thread: thread.id.clone(),
+        });
+    }
+    Coverage {
+        stress_cases: cases,
+    }
+}
