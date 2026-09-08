@@ -1,5 +1,5 @@
 {
-  "scenario_title": "Northlight Studio Reference Scenario v1",
+  "scenario_title": "Northlight Studio",
   "studio_name": "Northlight Studio",
   "inbox_owner": "Sarah Chen",
   "people": [
@@ -23,14 +23,6 @@
       "name": "Bob Reyes",
       "kind": "studio",
       "at_org": "Northlight Studio",
-      "language": "en",
-      "trap": false,
-      "collision_with": "Bob Reyes"
-    },
-    {
-      "name": "Bob Reyes",
-      "kind": "vendor",
-      "at_org": "Meridian Bank",
       "language": "en",
       "trap": false,
       "collision_with": "Bob Reyes"
@@ -92,12 +84,20 @@
       "collision_with": null
     },
     {
-      "name": "Nadia Okonkwo",
+      "name": "Nadia Belzile",
       "kind": "client",
       "at_org": "Lumen Health",
       "language": "en",
       "trap": false,
       "collision_with": null
+    },
+    {
+      "name": "Bob Reyes",
+      "kind": "vendor",
+      "at_org": "Meridian Bank",
+      "language": "en",
+      "trap": false,
+      "collision_with": "Bob Reyes"
     },
     {
       "name": "Olivier Girard",
@@ -109,17 +109,9 @@
     },
     {
       "name": "Jean Perron",
-      "kind": "vendor",
-      "at_org": "Fieldnotes Weekly",
-      "language": "fr",
-      "trap": true,
-      "collision_with": null
-    },
-    {
-      "name": "Oncle Rémy",
       "kind": "oneoff",
-      "at_org": null,
-      "language": "fr",
+      "at_org": "Fieldnotes Weekly",
+      "language": "en",
       "trap": true,
       "collision_with": null
     },
@@ -132,55 +124,23 @@
       "collision_with": null
     },
     {
-      "name": "IT Helpdesk",
+      "name": "Oncle Rémy",
       "kind": "oneoff",
       "at_org": null,
-      "language": "en",
+      "language": "fr",
       "trap": true,
-      "collision_with": null
-    },
-    {
-      "name": "Ravi Menon",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
       "collision_with": null
     },
     {
       "name": "Claire Fontaine",
       "kind": "oneoff",
-      "at_org": "École du Vitrail",
-      "language": "fr",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Derek Woo",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Grace Lindqvist",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Hugo Belleau",
-      "kind": "oneoff",
       "at_org": null,
       "language": "fr",
       "trap": false,
       "collision_with": null
     },
     {
-      "name": "Ines Márquez",
+      "name": "Derek Mwangi",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -188,34 +148,10 @@
       "collision_with": null
     },
     {
-      "name": "Peter Novak",
+      "name": "Hélène Rousseau",
       "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Fatima Zahra El Amrani",
-      "kind": "oneoff",
-      "at_org": null,
+      "at_org": "École des Métiers Graphiques",
       "language": "fr",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Sam Whitfield",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Lena Ostrowski",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
       "trap": false,
       "collision_with": null
     }
@@ -223,7 +159,7 @@
   "organizations": [
     {
       "name": "Northlight Studio",
-      "domain": "northlight.studio",
+      "domain": "northlightstudio.ca",
       "kind": "client",
       "language": "en"
     },
@@ -265,13 +201,13 @@
     },
     {
       "name": "Northbeam",
-      "domain": "northbeam.app",
+      "domain": "northbeamhq.com",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Atelier Presse",
-      "domain": "atelierpresse.ca",
+      "domain": "atelierpresse.qc.ca",
       "kind": "vendor",
       "language": "fr"
     },
@@ -279,17 +215,17 @@
       "name": "Fieldnotes Weekly",
       "domain": "fieldnotes.news",
       "kind": "newsletter",
-      "language": "fr"
+      "language": "en"
     },
     {
       "name": "Design Community List",
-      "domain": "lists.designmtl.ca",
+      "domain": "mtldesign.example.org",
       "kind": "list",
       "language": "en"
     },
     {
-      "name": "École du Vitrail",
-      "domain": "ecoleduvitrail.qc.ca",
+      "name": "École des Métiers Graphiques",
+      "domain": "emg.qc.ca",
       "kind": "school",
       "language": "fr"
     }
@@ -302,8 +238,7 @@
         "Sarah Chen",
         "Devi Rao",
         "Bob Reyes",
-        "Amélie Lavoie",
-        "Marc Tremblay"
+        "Amélie Lavoie"
       ],
       "tags": [
         "collision"
@@ -313,9 +248,8 @@
       "name": "Fondation Rivière annual report",
       "client": "Fondation Rivière",
       "people": [
-        "Sarah Chen",
         "Amélie Lavoie",
-        "Chantal Dubois"
+        "Sarah Chen"
       ],
       "tags": [
         "french"
@@ -326,39 +260,32 @@
       "client": "Kestrel Robotics",
       "people": [
         "Sarah Chen",
-        "Yusuf Adeyemi",
-        "Priya Shah"
+        "Yusuf Adeyemi"
       ],
       "tags": [
-        "collision",
-        "revive"
+        "revive",
+        "collision"
       ]
     },
     {
       "name": "Lumen Health website",
       "client": "Lumen Health",
       "people": [
-        "Sarah Chen",
-        "Devi Rao",
-        "Nadia Okonkwo"
+        "Devi Rao"
       ],
-      "tags": [
-        "collision"
-      ]
+      "tags": []
     },
     {
       "name": "Studio ops",
       "client": "Northlight Studio",
       "people": [
-        "Sarah Chen",
         "Tomás Ferreira",
-        "Bob Reyes",
-        "Jonah Peters"
+        "Sarah Chen"
       ],
       "tags": []
     },
     {
-      "name": "Sarah conference talk",
+      "name": "Sarah's conference talk",
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen"
@@ -373,29 +300,29 @@
       "changes": null
     },
     {
-      "description": "Kestrel kickoff (matter goes dormant after two threads)",
+      "description": "Kestrel kickoff",
       "month": "2024-06",
       "changes": null
     },
     {
-      "description": "Halcyon rebrand kickoff",
+      "description": "Halcyon kickoff",
       "month": "2025-02",
       "changes": null
     },
     {
-      "description": "Meridian wire cutoff changes 2pm to noon",
+      "description": "Meridian wire cutoff changed 2pm to noon",
       "month": "2025-03",
       "changes": "wire_cutoff"
     },
     {
-      "description": "Halcyon deadline slips from March 20 to March 27",
+      "description": "Halcyon deadline slips 20th to 27th",
       "month": "2025-03",
       "changes": "deadline"
     },
     {
-      "description": "Fondation Rivière annual report cycle",
+      "description": "Fondation Rivière annual-report cycle",
       "month": "2025-04",
-      "changes": null
+      "changes": "page_count"
     },
     {
       "description": "Jonah Peters starts as intern",
@@ -403,19 +330,14 @@
       "changes": null
     },
     {
-      "description": "Kestrel brand refresh revival thread",
-      "month": "2026-01",
-      "changes": null
-    },
-    {
-      "description": "Conference invite for Sarah",
+      "description": "Conference invitation",
       "month": "2026-03",
       "changes": null
     },
     {
       "description": "Ledgerly plan price change",
       "month": "2026-06",
-      "changes": "ledgerly_price"
+      "changes": "plan_price"
     }
   ],
   "stress": [

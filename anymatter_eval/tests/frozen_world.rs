@@ -142,11 +142,47 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
         "axis 7: French share {share:.3} ({fr}/{}) below 8%",
         emails.len()
     );
-
-    // Axis 8: answer shapes on every query.
+    // Axis 8: answer shapes on every query, the richness set, and the
+    // French question filled to its pinned pattern.
     assert!(
         !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
         "axis 8: all queries carry answer shapes"
+    );
+    assert!(
+        world.queries.len() >= 10,
+        "axis 8: richness set of 10 queries, found {}",
+        world.queries.len()
+    );
+    assert!(
+        world
+            .queries
+            .iter()
+            .any(|q| q.question.to_lowercase().starts_with("qui est ")),
+        "axis 8: the French question survived the fill verbatim"
+    );
+
+    // Axis 10: alias taxonomy — nickname, typo, and formal forms are
+    // minted AND pinned (lint-clean proves the pins hold verbatim).
+    let kinds_pinned = |kind: anymatter_eval::schema::AliasKind| {
+        world
+            .cast
+            .people
+            .iter()
+            .flat_map(|p| p.aliases.iter())
+            .filter(|a| a.kind == kind && !a.emails.is_empty())
+            .count()
+    };
+    assert!(
+        kinds_pinned(anymatter_eval::schema::AliasKind::Nickname) >= 1,
+        "axis 10: owner nickname pinned"
+    );
+    assert!(
+        kinds_pinned(anymatter_eval::schema::AliasKind::Typo) >= 1,
+        "axis 10: client typo near-miss pinned"
+    );
+    assert!(
+        kinds_pinned(anymatter_eval::schema::AliasKind::Formal) >= 1,
+        "axis 10: professional formal-title pinned"
     );
 
     // Axis 9: alias pins for the owner's two forms and the client core.
