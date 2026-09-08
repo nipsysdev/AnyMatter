@@ -1,6 +1,6 @@
 use super::{Roster, Skeleton};
 use crate::schema::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 mod cast;
 mod enrichment;
@@ -11,9 +11,9 @@ mod stress_threads;
 
 use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
-    apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces, crosslink_matters,
-    emit_secondary_alias_forms, enrich_calendar_and_otp, mint_reason_cc_notifications,
-    mint_spam_trio, pin_core_aliases,
+    apply_event_horizons, apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces,
+    crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms, enrich_calendar_and_otp,
+    mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
@@ -432,33 +432,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // operational matter) ----
     crosslink_matters(&threads, &mut world.matters, &mut emails, &mut slots);
 
-    // ---- traps: designate host emails (unclaimed newsletters) ----
-    // Hosts round-robin so traps spread across the noise mail instead
-    // of piling onto the same two newsletters; when free newsletters
-    // run out, the last hosts are shared.
-    let matter_emails: HashSet<String> = world
-        .matters
-        .iter()
-        .flat_map(|m| m.emails.iter().map(|me| me.email.clone()))
-        .collect();
-    let free_newsletters: Vec<String> = emails
-        .iter()
-        .filter(|e| e.class == EmailClass::Newsletter && !matter_emails.contains(&e.id))
-        .map(|e| e.id.clone())
-        .collect();
-    let mut host_of: HashMap<String, Vec<String>> = HashMap::new();
-    if !free_newsletters.is_empty() {
-        for (index, person) in world.cast.people.iter_mut().filter(|p| p.trap).enumerate() {
-            let host = free_newsletters[index.min(free_newsletters.len() - 1)].clone();
-            person.appears_in = vec![host.clone()];
-            host_of.entry(host).or_default().push(person.id.clone());
-        }
-    }
-    for email in emails.iter_mut() {
-        if let Some(trap_ids) = host_of.get(&email.id) {
-            email.mentions.extend(trap_ids.iter().cloned());
-        }
-    }
+    designate_trap_hosts(&mut world, &mut emails);
 
     // ---- positive entity mentions: recall ground truth. Traps cover
     // the false-positive side; this pass mints the true-positive side
@@ -488,23 +462,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     enrich_calendar_and_otp(&mut emails, &mut slots);
     attach_receipts_and_bounces(&mut emails);
 
-    // ---- horizons: safe event refs (only past events, at most one) ----
-    for email in &mut emails {
-        if email.class != EmailClass::Personal || !email.event_refs.is_empty() {
-            continue;
-        }
-        if let Some(event) = world
-            .timeline
-            .events
-            .iter()
-            .filter(|ev| ev.date <= email.date.date_naive())
-            .max_by_key(|ev| ev.id.clone())
-        {
-            if hash_seed(&email.id).is_multiple_of(3) {
-                email.event_refs.push(event.id.clone());
-            }
-        }
-    }
+    apply_event_horizons(&world, &mut emails);
 
     // ---- style slots (exact allocation over personal mail) ----
     apply_style_slots(&mut world, &mut emails);

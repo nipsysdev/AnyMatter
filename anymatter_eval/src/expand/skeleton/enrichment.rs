@@ -878,3 +878,57 @@ pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
         }
     }
 }
+
+/// Traps: designate host emails (unclaimed newsletters). Hosts
+/// round-robin so traps spread across the noise mail instead of piling
+/// onto the same two newsletters; when free newsletters run out, the
+/// last hosts are shared.
+pub(super) fn designate_trap_hosts(world: &mut World, emails: &mut [Email]) {
+    // Hosts round-robin so traps spread across the noise mail instead
+    // of piling onto the same two newsletters; when free newsletters
+    // run out, the last hosts are shared.
+    let matter_emails: HashSet<String> = world
+        .matters
+        .iter()
+        .flat_map(|m| m.emails.iter().map(|me| me.email.clone()))
+        .collect();
+    let free_newsletters: Vec<String> = emails
+        .iter()
+        .filter(|e| e.class == EmailClass::Newsletter && !matter_emails.contains(&e.id))
+        .map(|e| e.id.clone())
+        .collect();
+    let mut host_of: HashMap<String, Vec<String>> = HashMap::new();
+    if !free_newsletters.is_empty() {
+        for (index, person) in world.cast.people.iter_mut().filter(|p| p.trap).enumerate() {
+            let host = free_newsletters[index.min(free_newsletters.len() - 1)].clone();
+            person.appears_in = vec![host.clone()];
+            host_of.entry(host).or_default().push(person.id.clone());
+        }
+    }
+    for email in emails.iter_mut() {
+        if let Some(trap_ids) = host_of.get(&email.id) {
+            email.mentions.extend(trap_ids.iter().cloned());
+        }
+    }
+}
+
+/// Horizons: safe event refs (only past events, at most one) on
+/// personal mail, chosen deterministically from the email id.
+pub(super) fn apply_event_horizons(world: &World, emails: &mut [Email]) {
+    for email in emails {
+        if email.class != EmailClass::Personal || !email.event_refs.is_empty() {
+            continue;
+        }
+        if let Some(event) = world
+            .timeline
+            .events
+            .iter()
+            .filter(|ev| ev.date <= email.date.date_naive())
+            .max_by_key(|ev| ev.id.clone())
+        {
+            if hash_seed(&email.id).is_multiple_of(3) {
+                email.event_refs.push(event.id.clone());
+            }
+        }
+    }
+}
