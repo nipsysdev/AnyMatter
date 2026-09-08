@@ -8,7 +8,7 @@ use anymatter_eval::lint;
 #[test]
 fn skeleton_is_lint_clean_without_any_model_call() {
     let roster = studio_roster();
-    let skeleton = synthesize(&roster, "studio-v2").expect("skeleton synthesizes");
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
     let findings = lint::run(&skeleton.world);
     let errors: Vec<String> = findings
         .iter()
@@ -52,7 +52,7 @@ fn skeleton_is_lint_clean_without_any_model_call() {
 #[test]
 fn collision_pair_shares_one_subject_token() {
     let roster = studio_roster();
-    let skeleton = synthesize(&roster, "studio-v2").expect("skeleton synthesizes");
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
     let collisions: Vec<_> = skeleton
         .world
         .threads
@@ -241,7 +241,7 @@ fn thin_roster_synthesizes_lint_clean() {
 #[test]
 fn org_addresses_stay_under_the_spread_cap() {
     let roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
-    let skeleton = synthesize(&roster, "studio-v2").unwrap();
+    let skeleton = synthesize(&roster, "studio-test").unwrap();
     let mut per_address: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for email in &skeleton.world.emails {
         let automated = matches!(
@@ -324,8 +324,8 @@ fn span_depends_on_month_extremes_not_list_order() {
     let roster = studio_roster();
     let mut reversed = roster.clone();
     reversed.events.reverse();
-    let natural = synthesize(&roster, "studio-v2").expect("natural order synthesizes");
-    let shuffled = synthesize(&reversed, "studio-v2").expect("reversed order synthesizes");
+    let natural = synthesize(&roster, "studio-test").expect("natural order synthesizes");
+    let shuffled = synthesize(&reversed, "studio-test").expect("reversed order synthesizes");
     let dates = |s: &anymatter_eval::expand::Skeleton| {
         let mut all: Vec<String> = s.world.emails.iter().map(|e| e.date.to_rfc3339()).collect();
         all.sort();
@@ -344,7 +344,7 @@ fn span_depends_on_month_extremes_not_list_order() {
 #[test]
 fn trap_query_is_marked_expected_refusal() {
     let roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
-    let skeleton = synthesize(&roster, "studio-v2").unwrap();
+    let skeleton = synthesize(&roster, "studio-test").unwrap();
     let refusal: Vec<&anymatter_eval::schema::Query> = skeleton
         .world
         .queries

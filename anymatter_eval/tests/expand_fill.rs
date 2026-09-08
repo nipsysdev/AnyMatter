@@ -258,7 +258,7 @@ fn chunked_fill_produces_lint_clean_world() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("fill");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the fake fill test.")
         .expect("expand run succeeds with canned model");
@@ -409,7 +409,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("repair");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the repair round test.")
         .expect("run succeeds via repair");
@@ -473,7 +473,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupaddr");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the duplicate address test.")
         .expect("run succeeds via banned repair");
@@ -532,7 +532,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("shortsample");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the short sample test.")
         .expect("run succeeds via deficiency repair");
@@ -591,7 +591,7 @@ fn duplicate_person_names_get_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupname");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the duplicate name test.")
         .expect("run succeeds via banned-name repair");
@@ -662,7 +662,7 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("duproster");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the duplicate roster test.")
         .expect("run succeeds via roster redraw");
@@ -716,7 +716,7 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("crosschunk");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the cross-chunk theft test.")
         .expect("run succeeds via cross-chunk ban");
@@ -763,7 +763,7 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("hopeless");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let result = expander.run("Outline for the exhaustion test.");
     assert!(result.is_err(), "the run fails cleanly");
     let fill_calls = client
@@ -805,7 +805,7 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("sweep");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the sweep test.")
         .expect("sweep recovers the scattered miss");
@@ -891,7 +891,7 @@ fn token_bearing_values_get_rewritten_by_the_repair_round() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("tokenfill");
-    let expander = Expander::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
         .run("Outline for the token fill test.")
         .expect("run succeeds via token repair");
