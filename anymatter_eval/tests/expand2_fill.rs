@@ -24,6 +24,10 @@ struct FakeFillClient {
     /// First response names two distinct people identically (the fourth
     /// observed live class); the repair must force a distinct name.
     duplicate_name_first: bool,
+    /// First roster response carries an unrepaired duplicate name (the
+    /// sixth live class, exposed once fills anchored to roster names):
+    /// the roster stage must reject and re-draw, not the fill.
+    duplicate_roster_first: bool,
 }
 
 impl FakeFillClient {
@@ -113,6 +117,21 @@ impl GlmClient for FakeFillClient {
             .borrow_mut()
             .push((system.to_string(), user.to_string()));
         if system.contains("NAMING roster") {
+            let roster_round = self
+                .calls
+                .borrow()
+                .iter()
+                .filter(|(s, _)| s.contains("NAMING roster"))
+                .count()
+                - 1;
+            if self.duplicate_roster_first && roster_round == 0 {
+                let mut roster: serde_json::Value =
+                    serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
+                // Rename a second oneoff to an existing unrelated
+                // person's name — a duplicate with no collision pair.
+                roster["people"][10]["name"] = "Dana Whitfield".into();
+                return Ok(roster.to_string());
+            }
             Ok(include_str!("fixtures/studio-roster.json").to_string())
         } else if system.contains("fill prose slots") {
             let drop = if fill_round == 0 {
@@ -165,6 +184,7 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         duplicate_address_first: false,
         short_sample_first: false,
         duplicate_name_first: false,
+        duplicate_roster_first: false,
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -309,6 +329,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         duplicate_address_first: false,
         short_sample_first: false,
         duplicate_name_first: false,
+        duplicate_roster_first: false,
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -366,6 +387,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         duplicate_address_first: true,
         short_sample_first: false,
         duplicate_name_first: false,
+        duplicate_roster_first: false,
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -418,6 +440,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         duplicate_address_first: false,
         short_sample_first: true,
         duplicate_name_first: false,
+        duplicate_roster_first: false,
     };
     let out = temp_out_dir("shortsample");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -463,6 +486,7 @@ fn duplicate_person_names_get_banned_and_repaired() {
         duplicate_address_first: false,
         short_sample_first: false,
         duplicate_name_first: true,
+        duplicate_roster_first: false,
     };
     let out = temp_out_dir("dupname");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -506,5 +530,53 @@ fn duplicate_person_names_get_banned_and_repaired() {
     assert!(
         bad.is_empty(),
         "names duplicate only inside a collision group: {bad:?}"
+    );
+}
+
+/// The sixth live class: the naming call itself emitted two unrelated
+/// people with the same name. Once fills anchor to roster names, that
+/// is unrepairable downstream — the roster stage must reject and re-draw.
+#[test]
+fn duplicate_roster_names_get_rejected_and_redrawn() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        duplicate_name_first: false,
+        duplicate_roster_first: true,
+    };
+    let out = temp_out_dir("duproster");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the duplicate roster test.")
+        .expect("run succeeds via roster redraw");
+
+    let roster_calls = client
+        .calls
+        .borrow()
+        .iter()
+        .filter(|(s, _)| s.contains("NAMING roster"))
+        .count();
+    assert_eq!(roster_calls, 2, "one rejected roster, one clean redraw");
+    let mut by_name: std::collections::HashMap<&str, Vec<Option<&str>>> =
+        std::collections::HashMap::new();
+    for person in &world.cast.people {
+        by_name
+            .entry(person.canonical.name.as_str())
+            .or_default()
+            .push(person.collision_group.as_deref());
+    }
+    let bad: Vec<&str> = by_name
+        .iter()
+        .filter(|(_, groups)| {
+            let legal = groups.iter().all(|g| g.is_some() && *g == groups[0]);
+            groups.len() > 1 && !legal
+        })
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "redrawn world duplicates names only inside a collision group: {bad:?}"
     );
 }

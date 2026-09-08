@@ -2,7 +2,7 @@ use crate::glm::{GlmClient, GlmError};
 use crate::lint;
 use crate::schema::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -219,7 +219,14 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
                 .complete_json(system, &user, 0.3, false)
                 .map_err(Expand2Error::Model)?;
             match serde_json::from_str::<Roster>(&raw) {
-                Ok(roster) => return Ok(validate_roster(roster)),
+                Ok(roster) => {
+                    let errors = validate_roster(&roster);
+                    if errors.is_empty() {
+                        return Ok(roster);
+                    }
+                    last = errors.join("; ");
+                    std::fs::write(self.out_dir.join("roster-failed.json"), &raw).ok();
+                }
                 Err(err) => {
                     last = err.to_string();
                     std::fs::write(self.out_dir.join("roster-failed.json"), &raw).ok();
@@ -228,7 +235,7 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
         }
         Err(Expand2Error::Stage {
             stage: "roster",
-            detail: format!("never parsed after retries: {last}"),
+            detail: format!("never valid after retries: {last}"),
         })
     }
 
@@ -357,11 +364,61 @@ Write like a human; French slots get French prose."#;
     }
 }
 
-/// Roster sanity: closed-set membership and basic shape. Failures here are
-/// model naming errors worth one clean retry, so they surface as errors
-/// with specifics rather than downstream weirdness.
-fn validate_roster(roster: Roster) -> Roster {
-    roster
+/// Roster sanity: the naming call owns uniqueness, so duplicate names
+/// fail HERE with a clean retry — anchored fills cannot repair them
+/// (the context demands the exact name while the census demands a
+/// distinct one). A duplicate name is legal only as a mutual collision
+/// pair; everything else (people, org names, domains) must be distinct.
+fn validate_roster(roster: &Roster) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut name_owners: HashMap<&str, Vec<&PersonHint>> = HashMap::new();
+    for person in &roster.people {
+        name_owners
+            .entry(person.name.as_str())
+            .or_default()
+            .push(person);
+    }
+    for (name, owners) in &name_owners {
+        // The skeleton treats a name as a collision pair when exactly
+        // two owners exist and either side declares the twin; only then
+        // is the duplicate legal.
+        if owners.len() == 2
+            && owners
+                .iter()
+                .any(|owner| owner.collision_with.as_deref() == Some(name))
+        {
+            continue;
+        }
+        if owners.len() > 1 {
+            errors.push(format!(
+                "name {name:?} appears {} times; duplicates are only legal as a collision pair",
+                owners.len()
+            ));
+        }
+    }
+    let mut org_names: HashSet<&str> = HashSet::new();
+    let mut domains: HashSet<&str> = HashSet::new();
+    for org in &roster.organizations {
+        if !org_names.insert(org.name.as_str()) {
+            errors.push(format!("duplicate organization name {:?}", org.name));
+        }
+        if !domains.insert(org.domain.as_str()) {
+            errors.push(format!("duplicate domain {:?}", org.domain));
+        }
+    }
+    if !roster.people.iter().any(|p| p.name == roster.inbox_owner) {
+        errors.push(format!(
+            "inbox owner {:?} is not among the people",
+            roster.inbox_owner
+        ));
+    }
+    if roster.target_emails < 40 || roster.target_emails > 500 {
+        errors.push(format!(
+            "target_emails {} outside 40-500",
+            roster.target_emails
+        ));
+    }
+    errors
 }
 
 /// A slot value is acceptable only if present and kind-valid; address
