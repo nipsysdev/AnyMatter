@@ -9,8 +9,6 @@ pub mod style;
 pub mod threads;
 pub mod timeline;
 
-use serde::Deserialize;
-
 pub use cast::{Alias, AliasKind, Canonical, Cast, Organization, Person};
 pub use coverage::{Coverage, StressCase};
 pub use emails::{
@@ -27,7 +25,7 @@ pub use timeline::{Event, Timeline};
 /// The complete ground truth of a fictional email universe. Everything
 /// downstream (email generation, RFC 5322 formatting, the eval manifest)
 /// derives from this structure alone.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World {
     pub meta: Meta,

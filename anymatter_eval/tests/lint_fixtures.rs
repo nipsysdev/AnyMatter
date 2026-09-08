@@ -37,6 +37,15 @@ fn unknown_fields_are_parse_errors() {
 }
 
 #[test]
+fn worlds_round_trip_between_yaml_and_json() {
+    let world = parse_world(MINIMAL).expect("minimal fixture must parse");
+    let json = serde_json::to_string(&world).expect("world must serialize");
+    let reparsed =
+        anymatter_eval::parse_world_json(&json).expect("serialized world must parse back as json");
+    assert!(lint::run(&reparsed).is_empty());
+}
+
+#[test]
 fn ids_must_carry_their_entity_prefix() {
     let findings = lint_mutated(
         "  scenario_id: minimal-fixture",

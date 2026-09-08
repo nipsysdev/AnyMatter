@@ -1,6 +1,4 @@
-use serde::Deserialize;
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Email {
     pub id: String,
@@ -26,7 +24,7 @@ pub struct Email {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmailClass {
     Personal,
@@ -37,7 +35,7 @@ pub enum EmailClass {
     Automated,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flags {
     #[serde(default)]
@@ -48,14 +46,14 @@ pub struct Flags {
     pub spam: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {
     En,
     Fr,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Participant {
     /// Exactly one of person/organization is set; the lint enforces it.
@@ -66,7 +64,7 @@ pub struct Participant {
     pub address: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StyleSlot {
     pub length_words: (u32, u32),
@@ -79,7 +77,7 @@ pub struct StyleSlot {
     pub phone_sent: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueRef {
     pub thread: String,
@@ -87,7 +85,7 @@ pub struct ValueRef {
     pub position: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueTable {
     pub thread: String,
@@ -97,7 +95,7 @@ pub struct ValueTable {
     pub positions: Vec<ValueAt>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueAt {
     pub position: usize,

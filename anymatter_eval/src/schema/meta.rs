@@ -1,7 +1,6 @@
-use serde::Deserialize;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Meta {
     pub scenario_id: String,
@@ -15,21 +14,21 @@ pub struct Meta {
     pub flags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Span {
     pub start: chrono::NaiveDate,
     pub end: chrono::NaiveDate,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Range {
     pub min: f64,
     pub max: f64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calibration {
     pub automated_share: Range,
@@ -41,7 +40,7 @@ pub struct Calibration {
     pub per_class_floor: PerClassFloor,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PerClassFloor {
     pub personal: usize,
@@ -54,7 +53,7 @@ pub struct PerClassFloor {
 
 /// Corpus-level style targets. Keyed maps are BTreeMap so the lint can
 /// iterate deterministically.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StyleTargets {
     pub casual: f64,

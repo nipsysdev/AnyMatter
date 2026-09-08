@@ -1,6 +1,4 @@
-use serde::Deserialize;
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Thread {
     pub id: String,
@@ -16,7 +14,7 @@ pub struct Thread {
     pub structure: Option<Vec<StructureEdge>>,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadKind {
     Singleton,
@@ -26,7 +24,7 @@ pub enum ThreadKind {
     SubjectCollision,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructureEdge {
     pub email: String,
