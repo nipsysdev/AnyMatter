@@ -28,10 +28,14 @@ Three subcommands:
    **Gate: human review.** The outline IS the reviewable world; fixing a
    contradiction here is a one-line edit, downstream it cascades.
 
-2. **One naming call** → `roster.json`. The model names entities only —
-   people (kinds, languages, traps, collision pairs), organizations
-   (domains, kinds), matters, events, the stress-case mix, and the target
-   email count. It never invents structure.
+ 2. **One naming call** → `roster.json`. The model names entities only —
+    people (kinds, languages, traps, collision pairs), organizations
+    (domains, kinds), matters, events, the stress-case mix, and the target
+    email count. It never invents structure. A drawn roster that fails
+    `validate_roster` is redrawn (bounded retries); each failed draw is
+    saved as `roster-failed.json` in the out dir — delete it after the
+    run unless it is a NEW failure class, in which case capture it as a
+    fixture first (see regression-corpus practice below).
 
 3. **Deterministic skeleton.** Code mints everything structural from the
    roster + a name-derived seed: ids, counts, classes, dates, thread
