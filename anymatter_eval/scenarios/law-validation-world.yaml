@@ -1,0 +1,5894 @@
+meta:
+  scenario_id: law-validation
+  title: Roy & Okonkwo Immigration Law — Validation Inbox (Adaeze Okonkwo)
+  seed: 20250301
+  span:
+    start: 2025-03-01
+    end: 2026-08-31
+  calibration:
+    automated_share:
+      min: 0.3
+      max: 0.5
+    top10_sender_share:
+      min: 0.2
+      max: 0.5
+    senders_appearing_once:
+      min: 0.3
+      max: 0.5
+    singleton_thread_share:
+      min: 0.85
+      max: 0.97
+    min_span_months: 18
+    french_thread_min: 1
+    per_class_floor:
+      personal: 8
+      newsletter: 3
+      transactional: 5
+      notification: 4
+      calendar: 2
+      automated: 3
+  taxonomy:
+  - personal
+  - newsletter
+  - transactional
+  - notification
+  - calendar
+  - automated
+  flags:
+  - is_mailing_list
+  - is_otp
+  - spam
+cast:
+  people:
+  - id: P01
+    canonical:
+      name: Adaeze Okonkwo
+      organization: Roy & Okonkwo Immigration Law
+      role: partner
+    addresses:
+    - adaeze.okonkwo@royokonkwo.ca
+    aliases:
+    - form: A. Okonkwo
+      kind: display_variant
+      emails: []
+    - form: Ada
+      kind: nickname
+      emails: []
+    - form: Adaeze
+      kind: display_variant
+      emails: []
+    - form: adaeze.okonkwo@royokonkwo.ca
+      kind: display_variant
+      emails: []
+    persona: PER01
+    collision_group: null
+    trap: false
+    appears_in:
+    - E001
+  - id: P02
+    canonical:
+      name: Julien Roy
+      organization: Roy & Okonkwo Immigration Law
+      role: partner
+    addresses:
+    - julien.roy@royokonkwo.ca
+    aliases:
+    - form: J. Roy
+      kind: initials
+      emails: []
+    - form: Me Roy
+      kind: formal
+      emails: []
+    persona: PER02
+    collision_group: null
+    trap: false
+    appears_in:
+    - E001
+  - id: P03
+    canonical:
+      name: Martine Côté
+      organization: Roy & Okonkwo Immigration Law
+      role: paralegal
+    addresses:
+    - martine.cote@royokonkwo.ca
+    aliases:
+    - form: Me Côté
+      kind: formal
+      emails: []
+    - form: M. Cote
+      kind: typo
+      emails: []
+    persona: PER03
+    collision_group: null
+    trap: false
+    appears_in:
+    - E001
+  - id: P04
+    canonical:
+      name: Kenji Kobayashi
+      organization: Kobayashi family
+      role: client (work-permit renewal)
+    addresses:
+    - kenji.kobayashi@gmail.com
+    aliases:
+    - form: Kenji Kobayasi
+      kind: typo
+      emails: []
+    - form: K. Kobayashi
+      kind: initials
+      emails: []
+    - form: Kenji
+      kind: display_variant
+      emails: []
+    persona: PER04
+    collision_group: null
+    trap: false
+    appears_in:
+    - E001
+  - id: P05
+    canonical:
+      name: Marie Tremblay
+      organization: null
+      role: client (spousal sponsorship)
+    addresses:
+    - marie.tremblay.78@videotron.ca
+    aliases:
+    - form: Marie Tremblay
+      kind: shared_surname
+      emails: []
+    - form: Marie T.
+      kind: nickname
+      emails: []
+    persona: PER05
+    collision_group: auto-marie-tremblay
+    trap: false
+    appears_in:
+    - E001
+  - id: P06
+    canonical:
+      name: Marie Tremblay
+      organization: Bernier & Lavoie s.e.n.c.
+      role: notary
+    addresses:
+    - m.tremblay@bernierlavoie.ca
+    aliases:
+    - form: Marie Tremblay
+      kind: shared_surname
+      emails: []
+    - form: Me Marie Tremblay
+      kind: formal
+      emails: []
+    - form: M. Tremblay
+      kind: display_variant
+      emails: []
+    persona: PER06
+    collision_group: auto-marie-tremblay
+    trap: false
+    appears_in:
+    - E001
+  - id: P07
+    canonical:
+      name: Claire Nkemelu
+      organization: null
+      role: client (refugee hearing)
+    addresses:
+    - claire.nkemelu@outlook.com
+    aliases:
+    - form: C. Nkemelu
+      kind: initials
+      emails: []
+    - form: claire
+      kind: display_variant
+      emails: []
+    persona: PER07
+    collision_group: null
+    trap: false
+    appears_in:
+    - E001
+  - id: P08
+    canonical:
+      name: Sylvain Beauchemin
+      organization: Droit MTL
+      role: editor
+    addresses:
+    - sylvain.beauchemin@droitmtl.ca
+    aliases:
+    - form: S. Beauchemin
+      kind: initials
+      emails: []
+    - form: Sylvain
+      kind: display_variant
+      emails: []
+    - form: Sylvain Beauchemin (absent)
+      kind: display_variant
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P09
+    canonical:
+      name: Dr. Ifeoma Achike
+      organization: McGill University Health Centre
+      role: expert witness (country-conditions testimony)
+    addresses:
+    - ifeoma.achike@mcgillhealth.example
+    aliases:
+    - form: I. Achike
+      kind: initials
+      emails: []
+    - form: Ifeoma Achike
+      kind: display_variant
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P10
+    canonical:
+      name: Francine Dubois
+      organization: null
+      role: null
+    addresses:
+    - francine.dubois@cje-mtl.example
+    aliases:
+    - form: Francine Dubois
+      kind: display_name
+      emails: []
+    - form: Francine
+      kind: display_variant
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  organizations:
+  - id: O01
+    name: Banque Nord
+    domain: banquenord.ca
+    addresses:
+    - notifications@banquenord.ca
+    - extra-1@banquenord.ca
+    - extra-2@banquenord.ca
+    - extra-3@banquenord.ca
+    - extra-4@banquenord.ca
+    aliases:
+    - form: Banque Nord — Avis
+      kind: display_variant
+      emails: []
+    - form: Élise Bertrand
+      kind: display_variant
+      emails: []
+    - form: Antoine Lefebvre
+      kind: display_variant
+      emails: []
+  - id: O02
+    name: PortailDroit
+    domain: portaildroit.gc.ca
+    addresses:
+    - notifications@portaildroit.gc.ca
+    - no-reply@portaildroit.gc.ca
+    aliases:
+    - form: PortailDroit — Système de dépôt
+      kind: display_name
+      emails: []
+  - id: O03
+    name: DossierPro
+    domain: dossierpro.io
+    addresses:
+    - billing@dossierpro.io
+    aliases:
+    - form: DossierPro Billing
+      kind: display_name
+      emails: []
+  - id: O04
+    name: Reliure Viger (binder printing)
+    domain: reliureviger.com
+    addresses:
+    - commandes@reliureviger.com
+    aliases:
+    - form: Reliure Viger — Commandes
+      kind: display_variant
+      emails: []
+    - form: Reliure Viger
+      kind: display_variant
+      emails: []
+  - id: O05
+    name: Droit MTL (newsletter)
+    domain: droitmtl.ca
+    addresses:
+    - infolettre@droitmtl.ca
+    aliases:
+    - form: Infolettre Droit MTL
+      kind: display_name
+      emails: []
+  - id: O06
+    name: Barreau de Montréal — liste de pratique
+    domain: barreautomtl.qc.ca
+    addresses:
+    - liste-pratique@barreautomtl.qc.ca
+    aliases:
+    - form: Liste de pratique — Barreau de Montréal
+      kind: display_name
+      emails: []
+    - form: liste de pratique — Barreau de Montréal
+      kind: display_variant
+      emails: []
+    - form: liste de pratique
+      kind: display_variant
+      emails: []
+  - id: O07
+    name: Caisse MTL
+    domain: caisse-mtl.example
+    addresses:
+    - securite@caisse-mtl.example
+    aliases:
+    - form: Caisse MTL — Sécurité
+      kind: display_variant
+      emails: []
+  - id: O08
+    name: Dentistes Rosémont
+    domain: dentistesorosemont.example
+    addresses:
+    - rendezvous@dentistesorosemont.example
+    aliases: []
+  - id: O09
+    name: Resto Le Patio
+    domain: restolepatio.example
+    addresses:
+    - reservation@restolepatio.example
+    aliases: []
+  - id: O10
+    name: Le FI Juridique
+    domain: lefijuridique.example
+    addresses:
+    - infolettre@lefijuridique.example
+    aliases: []
+  - id: O11
+    name: Librairie du Palais
+    domain: librairiedupalais.example
+    addresses:
+    - recettes@librairiedupalais.example
+    aliases:
+    - form: Librairie du Palais — Recettes
+      kind: display_variant
+      emails: []
+  - id: O12
+    name: Gagnants Loteries
+    domain: gagnants-loteries.example
+    addresses:
+    - bulletin@gagnants-loteries.example
+    aliases:
+    - form: Gagnants Loteries — Bulletin
+      kind: display_variant
+      emails: []
+  - id: O13
+    name: mx-royokonkwo.ca Mail System
+    domain: mx-royokonkwo.ca
+    addresses:
+    - postmaster@mx-royokonkwo.ca
+    aliases:
+    - form: Postmaster
+      kind: display_variant
+      emails: []
+  - id: O14
+    name: mx.bernierlavoie.ca Mail System
+    domain: mx.bernierlavoie.ca
+    addresses:
+    - mailer-daemon@mx.bernierlavoie.ca
+    aliases:
+    - form: Mailer-Daemon
+      kind: display_variant
+      emails: []
+  - id: O15
+    name: Banque Nord
+    domain: banquenord.ca
+    addresses:
+    - extra-5@banquenord.ca
+    - extra-6@banquenord.ca
+    - extra-7@banquenord.ca
+    - extra-8@banquenord.ca
+    - extra-9@banquenord.ca
+    aliases: []
+  - id: O16
+    name: PixelCart
+    domain: pixelcart.example
+    addresses:
+    - orders@pixelcart.example
+    aliases: []
+  - id: O17
+    name: AssurPlus
+    domain: assurplus.example
+    addresses:
+    - alertes@assurplus.example
+    aliases: []
+  - id: O18
+    name: Ville de Montréal — Services
+    domain: montreal.example
+    addresses:
+    - noreply@montreal.example
+    aliases: []
+  - id: O19
+    name: Notario
+    domain: notario.example
+    addresses:
+    - system@notario.example
+    aliases: []
+  - id: O20
+    name: Revenu Québec
+    domain: revenuquebec.example
+    addresses:
+    - communications@revenuquebec.example
+    aliases: []
+  - id: O21
+    name: Immuvie
+    domain: immuvie.example
+    addresses:
+    - rappels@immuvie.example
+    aliases: []
+  - id: O22
+    name: Biblio MTL
+    domain: bibliomtl.example
+    addresses:
+    - avis@bibliomtl.example
+    aliases: []
+  - id: O23
+    name: CloudVault
+    domain: cloudvault.example
+    addresses:
+    - no-reply@cloudvault.example
+    aliases: []
+  - id: O24
+    name: Chrono Poste
+    domain: chronoposte.example
+    addresses:
+    - suivi@chronoposte.example
+    aliases: []
+  - id: O25
+    name: Le Fil Juridique QC
+    domain: lefijuridiqueqc.example
+    addresses:
+    - infolettre@lefijuridiqueqc.example
+    aliases: []
+  - id: O26
+    name: Café Tasse
+    domain: cafetasse.example
+    addresses:
+    - nouvelles@cafetasse.example
+    aliases: []
+  - id: O27
+    name: The E-Law Weekly
+    domain: elawweekly.example
+    addresses:
+    - weekly@elawweekly.example
+    aliases: []
+  - id: O28
+    name: Sentiers MTL
+    domain: sentiersmtl.example
+    addresses:
+    - bulletin@sentiersmtl.example
+    aliases: []
+  - id: O29
+    name: Guichet Emplois
+    domain: guichetemplois.example
+    addresses:
+    - avis@guichetemplois.example
+    aliases: []
+  - id: O30
+    name: Flink Delivery
+    domain: flinkdelivery.example
+    addresses:
+    - updates@flinkdelivery.example
+    aliases: []
+  - id: O31
+    name: MeteoAlerte MTL
+    domain: meteoalertemtl.example
+    addresses:
+    - alertes@meteoalertemtl.example
+    aliases: []
+  - id: O32
+    name: Boulangerie Viger
+    domain: boulangerieviger.example
+    addresses:
+    - commandes@boulangerieviger.example
+    aliases: []
+  - id: O33
+    name: Planifio
+    domain: planifio.example
+    addresses:
+    - agenda@planifio.example
+    aliases: []
+  - id: O34
+    name: CinéPalais
+    domain: cinepalais.example
+    addresses:
+    - billets@cinepalais.example
+    aliases: []
+  - id: O35
+    name: Bulletin Vélo MTL
+    domain: velomtl.example
+    addresses:
+    - nouvelles@velomtl.example
+    aliases: []
+  - id: O36
+    name: Pharmacie Rondeau
+    domain: pharmacierondeau.example
+    addresses:
+    - rappels@pharmacierondeau.example
+    aliases: []
+  - id: O37
+    name: Permis et Licences MTL
+    domain: permismtl.example
+    addresses:
+    - avis@permismtl.example
+    aliases: []
+  - id: O38
+    name: FactureDirect
+    domain: facturedirect.example
+    addresses:
+    - factures@facturedirect.example
+    aliases: []
+  - id: O39
+    name: Savoir+
+    domain: savoirplus.example
+    addresses:
+    - digest@savoirplus.example
+    aliases: []
+  - id: O40
+    name: VigieNet
+    domain: vigienet.example
+    addresses:
+    - alertes@vigienet.example
+    aliases: []
+  - id: O41
+    name: Resto Chez Tao
+    domain: cheztao.example
+    addresses:
+    - commandes@cheztao.example
+    aliases: []
+personas:
+- id: PER01
+  facts:
+  - Called to the Ontario bar in 2009 and the Québec bar in 2014
+  - Runs the weekly case-review meeting every Monday at 9:00 with Julien and Martine
+  - Commuting cyclist who answers short client emails from her phone between hearings
+  relationships:
+  - with: P02
+    label: law partner since 2016
+  - with: P03
+    label: supervises paralegal work
+  - with: P05
+    label: represents in spousal sponsorship
+  writing_samples:
+  - Thanks for sending the forms over — I will review them tonight and flag anything the portal will reject.
+  - 'Quick heads-up: the hearing date moved, so let''s rebook our prep call for Thursday instead.'
+  - Bonjour Marie, j'ai bien reçu votre courrier de vendredi, je vous réponds en détail d'ici demain.
+- id: PER02
+  facts:
+  - Writes first drafts of all French-language client correspondence
+  - Away at his sister's wedding in Lyon the last week of June 2025
+  - Handles the trust-account reconciliation with Banque Nord each month
+  relationships:
+  - with: P01
+    label: law partner since 2016
+  - with: P03
+    label: delegates filings to
+  writing_samples:
+  - Je regarde ça cet après-midi et je te reviens avant la fin de la journée.
+  - Martine, peux-tu vérifier si le dépôt de vendredi a bien été accusé réception par le portail?
+  - Je seras absent du bureau du 23 au 30 juin, Martine couvre les dossiers urgents pendant ce temps.
+- id: PER03
+  facts:
+  - Completed the Paralegal Technology program at Ahuntsic College in 2011
+  - Signs the formal French letters that go out to Tremblay's sponsorship file
+  - Maintains the paper filing cabinet for hearing binders ordered from Reliure Viger
+  relationships:
+  - with: P01
+    label: reports to
+  - with: P05
+    label: day-to-day contact for sponsorship file
+  writing_samples:
+  - Madame Tremblay, veuillez trouver ci-joint la liste des documents encore manquants à votre dossier.
+  - Bonjour Madame, la photocopie du passeport est illisible, pourriez-vous nous en transmettre une nouvelle?
+  - Le dossier a été transmis au portail ce matin, je vous confirme l'accusé de réception en pièce jointe.
+- id: PER04
+  facts:
+  - Works as a line cook in a Plateau-Mont-Royal restaurant on a closed work permit
+  - Sponsor is his employer, whose renewal paperwork was filed late in 2024
+  - Sends scanned documents from his phone in the evening after shifts
+  relationships:
+  - with: P01
+    label: client of
+  writing_samples:
+  - Hello Me Okonkwo, I scanned the pay stubs tonight, sorry the kitchen was very busy this week.
+  - Yes I can come to the office Tuesday morning, my shift starts at 3pm so before is fine.
+  - The border officer asked about my permit expiry, should I carry the receipt you sent in my bag?
+- id: PER05
+  facts:
+  - Sponsoring her spouse who arrived from Lyon in the fall of 2024
+  - Lives in Rosemont and writes to the office in French using tu
+  - Works as a nurse at Maisonneuve-Rosemont hospital on rotating shifts
+  relationships:
+  - with: P01
+    label: represented by
+  - with: P03
+    label: corresponds with for document lists
+  - with: P06
+    label: shares display name; no relation
+  writing_samples:
+  - Salut Adaeze, j'ai une question rapide sur la lettre d'invitation pour mon conjoint.
+  - J'envoie les relevés bancaires demain, je finis mon quart à 23h ce soir.
+  - Merci beaucoup, c'est super clair comme explication, je remplis le formulaire ce week-end.
+- id: PER06
+  facts:
+  - Notary at Bernier & Lavoie since 2018, office on rue Saint-Antoine
+  - Notarized the sworn declarations for the Kobayashi and Tremblay files
+  - Signs emails with her full credential string including her chamber number
+  relationships:
+  - with: P01
+    label: notarizes documents for her files
+  - with: P05
+    label: shares display name; no relation
+  writing_samples:
+  - Chère collègue, veuillez trouver ci-joint les déclarations assermentées, dûment notariées le 14 avril.
+  - Le client pourra passer signer en notre étude mercredi entre 10h et 12h, sur rendez-vous.
+  - Nous accusons réception de votre demande et procéderons à la vérification des identités cette semaine.
+- id: PER07
+  facts:
+  - Has a refugee hearing scheduled before the Immigration and Refugee Board
+  - Fled Nigeria in 2023 and testifies in English through formal written statements
+  - Sends long, fully-formatted letters and follows up by phone the next day
+  relationships:
+  - with: P01
+    label: represented by
+  - with: P09
+    label: quoted expert in her country-conditions evidence
+  writing_samples:
+  - Dear Ms. Okonkwo, I am writing to confirm my availability for the preparation session on the 12th.
+  - I have attached the corrected statutory declaration as requested, together with the translation.
+  - Please let me know whether the Board requires the original documents or whether copies will suffice.
+timeline:
+  events:
+  - id: EV01
+    date: 2025-03-10
+    description: Kobayashi work-permit renewal file opened with initial submission deadline set by PortailDroit.
+    key: kobayashi_deadline
+  - id: EV02
+    date: 2025-04-02
+    description: 'PortailDroit backlog announcement: Kobayashi filing deadline shifted from 2025-05-15 to 2025-06-30.'
+    key: kobayashi_deadline
+  - id: EV03
+    date: 2025-03-24
+    description: Tremblay spousal sponsorship file opened; document checklist issued to client.
+    key: tremblay_sponsorship_stage
+  - id: EV04
+    date: 2025-05-12
+    description: Sponsorship interview scheduled at the Montréal IRCC office; calendar invite issued.
+    key: tremblay_interview_date
+  - id: EV05
+    date: 2025-06-03
+    description: Claire Nkemelu refugee hearing date confirmed for 2025-09-18.
+    key: nkemelu_hearing_date
+  - id: EV06
+    date: 2025-08-15
+    description: Banque Nord raises trust-account receipt fee from $0 to $1.50 per deposit.
+    key: trust_receipt_fee
+  - id: EV07
+    date: 2025-10-01
+    description: DossierPro annual subscription price increases from $49/month to $62/month.
+    key: dossierpro_price
+  - id: EV08
+    date: 2025-11-20
+    description: 'Reliure Viger binder printing scope expanded: hearing binders to include tabbed exhibits.'
+    key: binder_scope
+  - id: EV09
+    date: 2026-01-14
+    description: Nkemelu hearing postponed to 2026-03-05 by the Immigration Division.
+    key: nkemelu_hearing_date
+  - id: EV10
+    date: 2026-02-09
+    description: Julien Roy sabbatical leave begins; OOO autoreply active in French.
+    key: roy_ooo
+  - id: EV11
+    date: 2026-04-21
+    description: Kobayashi work permit approved by PortailDroit.
+    key: kobayashi_outcome
+  - id: EV12
+    date: 2026-06-30
+    description: Tremblay sponsorship approved; landing confirmed.
+    key: tremblay_outcome
+matters:
+- id: M01
+  name: Kobayashi work-permit renewal
+  summary: Renewal of Kenji Kobayashi's work permit via the PortailDroit portal; the filing deadline shifted once mid-chain when the portal backlog moved it from 2025-05-15 to 2025-06-30 (EV02). English-language chain of 4 emails.
+  emails:
+  - email: E001
+    primary: true
+  - email: E002
+    primary: false
+  - email: E003
+    primary: false
+  - email: E004
+    primary: false
+  - email: E005
+    primary: false
+  - email: E006
+    primary: false
+  - email: E007
+    primary: false
+  threads: []
+- id: M02
+  name: Tremblay spousal sponsorship
+  summary: 'Marie Tremblay #1 (client, videotron.ca) spousal sponsorship conducted in informal French with tu-form address; includes one calendar invite for the 2025-05-12 interview (EV04). Subject line ''RE: Dossier'' collides with the Kobayashi thread.'
+  emails:
+  - email: E008
+    primary: true
+  - email: E009
+    primary: false
+  - email: E010
+    primary: false
+  - email: E011
+    primary: false
+  - email: E012
+    primary: false
+  - email: E013
+    primary: false
+  threads: []
+- id: M03
+  name: Trust-account operations
+  summary: 'Operational mail for the practice trust account: Banque Nord deposit receipts (one carrying a marketing footer via ESP), DossierPro invoices (price change EV07), and Reliure Viger binder orders (scope change EV08).'
+  emails:
+  - email: E017
+    primary: true
+  - email: E018
+    primary: false
+  - email: E019
+    primary: false
+  - email: E020
+    primary: false
+  threads: []
+- id: M04
+  name: Nkemelu refugee hearing
+  summary: Claire Nkemelu's refugee protection hearing, formally conducted; hearing date confirmed for 2025-09-18 (EV05) and postponed to 2026-03-05 (EV09), requiring reprinted binder exhibits.
+  emails:
+  - email: E014
+    primary: true
+  - email: E015
+    primary: false
+  - email: E016
+    primary: false
+  threads: []
+threads:
+- id: T001
+  kind: chain
+  subject_pinned: Kobayashi work-permit renewal — PortailDroit filing deadline
+  collides_with: null
+  emails:
+  - E001
+  - E002
+  - E003
+  - E004
+  structure:
+  - email: E002
+    parent: E001
+    omit_references: false
+  - email: E003
+    parent: E002
+    omit_references: false
+  - email: E004
+    parent: E003
+    omit_references: false
+- id: T002
+  kind: fork
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E005
+  - E006
+  - E007
+  structure:
+  - email: E006
+    parent: E005
+    omit_references: false
+  - email: E007
+    parent: E005
+    omit_references: false
+- id: T003
+  kind: chain
+  subject_pinned: Parrainage Tremblay — suivi du dossier
+  collides_with: null
+  emails:
+  - E008
+  - E009
+  - E010
+  - E011
+  structure:
+  - email: E009
+    parent: E008
+    omit_references: false
+  - email: E010
+    parent: E009
+    omit_references: false
+  - email: E011
+    parent: E010
+    omit_references: false
+- id: T004
+  kind: subject_collision
+  subject_pinned: 'RE: Dossier'
+  collides_with: T005
+  emails:
+  - E012
+  structure: null
+- id: T005
+  kind: subject_collision
+  subject_pinned: 'RE: Dossier'
+  collides_with: T004
+  emails:
+  - E013
+  structure: null
+- id: T006
+  kind: broken
+  subject_pinned: 'Re: Nkemelu refugee hearing — documentation follow-up'
+  collides_with: null
+  emails:
+  - E014
+  - E015
+  - E016
+  structure:
+  - email: E015
+    parent: E014
+    omit_references: true
+  - email: E016
+    parent: E015
+    omit_references: false
+- id: T007
+  kind: chain
+  subject_pinned: Trust Account Operations - September 2025
+  collides_with: null
+  emails:
+  - E017
+  - E018
+  - E019
+  - E020
+  structure:
+  - email: E018
+    parent: E017
+    omit_references: false
+  - email: E019
+    parent: E018
+    omit_references: false
+  - email: E020
+    parent: E019
+    omit_references: true
+- id: T008
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E021
+  structure: null
+- id: T009
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E022
+  structure: null
+- id: T010
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E023
+  structure: null
+- id: T011
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E024
+  structure: null
+- id: T012
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E025
+  structure: null
+- id: T013
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E026
+  structure: null
+- id: T014
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E027
+  structure: null
+- id: T015
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E028
+  structure: null
+- id: T016
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E029
+  structure: null
+- id: T017
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E030
+  structure: null
+- id: T018
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E031
+  structure: null
+- id: T019
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E032
+  structure: null
+- id: T020
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E033
+  structure: null
+- id: T021
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E034
+  structure: null
+- id: T022
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E035
+  structure: null
+- id: T023
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E036
+  structure: null
+- id: T024
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E037
+  structure: null
+- id: T025
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E038
+  structure: null
+- id: T026
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E039
+  structure: null
+- id: T027
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E040
+  structure: null
+- id: T028
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E041
+  structure: null
+- id: T029
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E042
+  structure: null
+- id: T030
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E043
+  structure: null
+- id: T031
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E044
+  structure: null
+- id: T032
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E045
+  structure: null
+- id: T033
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E046
+  structure: null
+- id: T034
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E047
+  structure: null
+- id: T035
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E048
+  structure: null
+- id: T036
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E049
+  structure: null
+- id: T037
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E050
+  structure: null
+- id: T038
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E051
+  structure: null
+- id: T039
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E052
+  structure: null
+- id: T040
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E053
+  structure: null
+- id: T041
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E054
+  structure: null
+- id: T042
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E055
+  structure: null
+- id: T043
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E056
+  structure: null
+- id: T044
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E057
+  structure: null
+- id: T045
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E058
+  structure: null
+- id: T046
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E059
+  structure: null
+- id: T047
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E060
+  structure: null
+- id: T048
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E061
+  structure: null
+- id: T049
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E062
+  structure: null
+- id: T050
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E063
+  structure: null
+- id: T051
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E064
+  structure: null
+- id: T052
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E065
+  structure: null
+- id: T053
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E066
+  structure: null
+- id: T054
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E067
+  structure: null
+- id: T055
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E068
+  structure: null
+- id: T056
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E069
+  structure: null
+- id: T057
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E070
+  structure: null
+- id: T058
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E071
+  structure: null
+- id: T059
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E072
+  structure: null
+- id: T060
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E073
+  structure: null
+- id: T061
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E074
+  structure: null
+- id: T062
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E075
+  structure: null
+- id: T063
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E076
+  structure: null
+- id: T064
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E077
+  structure: null
+- id: T065
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E078
+  structure: null
+- id: T066
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E079
+  structure: null
+- id: T067
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E080
+  structure: null
+- id: T068
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E081
+  structure: null
+- id: T069
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E082
+  structure: null
+- id: T070
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E083
+  structure: null
+- id: T071
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E084
+  structure: null
+- id: T072
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E085
+  structure: null
+- id: T073
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E086
+  structure: null
+- id: T074
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E087
+  structure: null
+- id: T075
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E088
+  structure: null
+- id: T076
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E089
+  structure: null
+- id: T077
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E090
+  structure: null
+- id: T078
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E091
+  structure: null
+- id: T079
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E092
+  structure: null
+- id: T080
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E093
+  structure: null
+- id: T081
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E094
+  structure: null
+- id: T082
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E095
+  structure: null
+- id: T083
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E096
+  structure: null
+- id: T084
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E097
+  structure: null
+- id: T085
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E098
+  structure: null
+- id: T086
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E099
+  structure: null
+- id: T087
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E100
+  structure: null
+- id: T088
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E101
+  structure: null
+- id: T089
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E102
+  structure: null
+- id: T090
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E103
+  structure: null
+- id: T091
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E104
+  structure: null
+- id: T092
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E105
+  structure: null
+- id: T093
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E106
+  structure: null
+- id: T094
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E107
+  structure: null
+- id: T095
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E108
+  structure: null
+- id: T096
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E109
+  structure: null
+- id: T097
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E110
+  structure: null
+- id: T098
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E111
+  structure: null
+- id: T099
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E112
+  structure: null
+- id: T100
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E113
+  structure: null
+- id: T101
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E114
+  structure: null
+- id: T102
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E115
+  structure: null
+- id: T103
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E116
+  structure: null
+- id: T104
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E117
+  structure: null
+- id: T105
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E118
+  structure: null
+- id: T106
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E119
+  structure: null
+- id: T107
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E120
+  structure: null
+- id: T108
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E121
+  structure: null
+- id: T109
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E122
+  structure: null
+emails:
+- id: E001
+  thread: T001
+  date: 2025-03-12T14:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs:
+  - thread: T001
+    key: filing_deadline
+    position: 0
+  mentions: []
+  notes: Opening email establishing the renewal file and initial deadline of 2025-05-15; sets the root value for the thread.
+- id: E002
+  thread: T001
+  date: 2025-03-13T09:42:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hey
+    signoff_family: best
+    typo_budget: 1
+    phone_sent: true
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions:
+  - P01
+  notes: Client acknowledges the deadline and confirms availability of documents; short casual reply.
+- id: E003
+  thread: T001
+  date: 2025-04-03T11:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O02
+    alias: PortailDroit
+    address: notifications@portaildroit.gc.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs:
+  - thread: T001
+    key: filing_deadline
+    position: 2
+  mentions: []
+  notes: Automated PortailDroit backlog notice announcing the deadline change to 2025-06-30; this email carries the value change at position 2.
+- id: E004
+  thread: T001
+  date: 2025-04-04T16:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: dear_full
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs: []
+  mentions:
+  - P04
+  notes: 'Internal practice note: Martine logs the new June 30 deadline and proposes informing the client; closes the chain without introducing new values.'
+- id: E005
+  thread: T002
+  date: 2025-03-11T14:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  - person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: none
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions:
+  - P04
+  - P03
+  notes: 'Root email of the fork: Adaeze confirms the Kobayashi renewal file is open and sets expectations for the initial PortailDroit deadline.'
+- id: E006
+  thread: T002
+  date: 2025-04-03T09:12:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  to:
+  - person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs: []
+  mentions:
+  - P04
+  - P01
+  notes: 'Branch A: Martine-led document chase — requests updated pay stubs and employment letter, and relays the new June 30 deadline from the PortailDroit backlog notice.'
+- id: E007
+  thread: T002
+  date: 2025-04-04T16:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs: []
+  mentions:
+  - P04
+  notes: 'Branch B: Adaeze-led portal issue — flags a login/upload error on the PortailDroit portal affecting the Kobayashi submission and proposes a workaround while referencing the shifted deadline.'
+- id: E008
+  thread: T003
+  date: 2025-03-31T14:12:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P05
+    organization: null
+    alias: Marie Tremblay
+    address: marie.tremblay.78@videotron.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hey
+    signoff_family: bien_a_vous
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions: []
+  notes: Client opens informal tu-thread after receiving the document checklist; anxious, asks which items are truly urgent.
+- id: E009
+  thread: T003
+  date: 2025-04-04T16:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P05
+    organization: null
+    alias: Marie Tremblay
+    address: marie.tremblay.78@videotron.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: dear_full
+    signoff_family: thanks
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P03
+  notes: Julien replies in kind with tu, prioritizes the checklist items, says Martine Côté will help assemble the proof-of-relationship exhibits.
+- id: E010
+  thread: T003
+  date: 2025-05-14T19:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P05
+    organization: null
+    alias: Marie Tremblay
+    address: marie.tremblay.78@videotron.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  - person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: none
+    signoff_family: best
+    typo_budget: 3
+    phone_sent: true
+  event_refs:
+  - EV03
+  - EV04
+  value_refs: []
+  mentions: []
+  notes: Client confirms receipt of the IRCC interview invite and panics slightly about documents; typo budget higher because phone-sent.
+- id: E011
+  thread: T003
+  date: 2026-07-02T15:22:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P05
+    organization: null
+    alias: Marie Tremblay
+    address: marie.tremblay.78@videotron.ca
+  - person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV03
+  - EV04
+  - EV12
+  value_refs: []
+  mentions: []
+  notes: Julien congratulates the client warmly on the sponsorship approval and landing; wraps up the tu-register chain.
+- id: E012
+  thread: T004
+  date: 2025-03-28T14:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  to:
+  - person: P05
+    organization: null
+    alias: Marie Tremblay
+    address: marie.tremblay.78@videotron.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P05
+  - O02
+  notes: 'Pair A of the subject collision: formal French client email confirming the Tremblay sponsorship document checklist; distinct content from T005 despite identical pinned subject.'
+- id: E013
+  thread: T005
+  date: 2025-04-05T16:10:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hey
+    signoff_family: none
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs: []
+  mentions:
+  - O02
+  notes: 'Pair B of the subject collision: status note on the Kobayashi work-permit renewal acknowledging the shifted deadline; same pinned subject ''RE: Dossier'' as T004 but unrelated conversation.'
+- id: E014
+  thread: T006
+  date: 2025-06-05T14:12:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: dear_full
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV05
+  value_refs: []
+  mentions:
+  - P07
+  notes: 'Root email: Adaeze outlines documentation required ahead of the 2025-09-18 hearing date confirmed on 2025-06-03.'
+- id: E015
+  thread: T006
+  date: 2025-06-06T09:47:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O05
+    alias: Droit MTL (newsletter)
+    address: infolettre@droitmtl.ca
+  to:
+  - person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  language: en
+  style_slot:
+    length_words:
+    - 80
+    - 130
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV05
+  value_refs: []
+  mentions: []
+  notes: 'Severed edge: reply-in-content carries a Droit MTL issue header trail and no References/In-Reply-To headers (omit_references true), so the chain is broken from the wrapper''s perspective.'
+- id: E016
+  thread: T006
+  date: 2025-06-07T16:03:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: none
+    signoff_family: bien_a_vous
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV05
+  value_refs: []
+  mentions:
+  - P01
+  notes: Claire confirms receipt and lists the documents she has gathered; properly threaded reply restoring the chain with References headers.
+- id: E017
+  thread: T007
+  date: 2025-08-18T13:02:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: notifications@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 40
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs:
+  - thread: T007
+    key: trust_receipt_fee
+    position: 0
+  mentions:
+  - O01
+  notes: Automated Banque Nord deposit receipt for trust account; announces new $1.50 per-deposit fee effective 2025-08-15.
+- id: E018
+  thread: T007
+  date: 2025-08-19T08:41:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O03
+    alias: DossierPro Billing
+    address: billing@dossierpro.io
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 90
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - O03
+  notes: DossierPro automated monthly invoice at $49/month for the practice's case-management subscription.
+- id: E019
+  thread: T007
+  date: 2025-08-20T15:23:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: null
+    organization: O03
+    alias: DossierPro Billing
+    address: billing@dossierpro.io
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: thanks
+    typo_budget: 1
+    phone_sent: true
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - O03
+  - O01
+  notes: Adaeze replies confirming payment of the DossierPro invoice and noting the new Banque Nord trust receipt fee for the books; sent from phone.
+- id: E020
+  thread: T007
+  date: 2025-08-21T09:07:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: notifications@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 80
+    - 140
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - O01
+  notes: Second Banque Nord trust deposit receipt; transactional body wrapped with ESP marketing footer promoting a business banking webinar — stress case esp_receipt_marketing_footer; subject reused (subject_pinned), References omitted by ESP so it threads only by subject.
+- id: E021
+  thread: T008
+  date: 2025-04-10T15:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  value_refs: []
+  mentions:
+  - P01
+  notes: Client confirming document checklist ahead of the April filing deadline.
+- id: E022
+  thread: T009
+  date: 2026-04-24T10:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 10
+    - 20
+    formality: casual
+    greeting_family: hey
+    signoff_family: cheers
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV11
+  value_refs: []
+  mentions:
+  - P01
+  notes: Client thanks the firm after the permit outcome; short mobile-sent note.
+- id: E023
+  thread: T010
+  date: 2025-05-16T09:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: Marie Tremblay
+    address: m.tremblay@bernierlavoie.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 235
+    - 245
+    formality: formal
+    greeting_family: dear_full
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  notes: Spousal-sponsorship counterpart relaying stage confirmation; formal French register from her employer address.
+- id: E024
+  thread: T011
+  date: 2026-07-08T14:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: Marie Tremblay
+    address: m.tremblay@bernierlavoie.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 235
+    - 245
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV04
+  - EV12
+  value_refs: []
+  mentions:
+  - P01
+  notes: Post-outcome follow-up recapping the interview and final decision; same collision-prone display name as P05.
+- id: E025
+  thread: T012
+  date: 2025-05-20T11:45:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 235
+    - 245
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 2
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  notes: 'FIX: EV05 removed (hearing date 2025-06-03 postdates this email). Client asks general prep question without citing the scheduled hearing.'
+- id: E026
+  thread: T013
+  date: 2025-05-28T16:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 235
+    - 245
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: bien_a_vous
+    typo_budget: 1
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  - P09
+  notes: 'FIX: EV05 removed (postdates email). Longer anxious note about hearing preparation, mentions Dr. Achike as supporting clinician.'
+- id: E027
+  thread: T014
+  date: 2025-06-10T09:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Dr. Ifeoma Achike
+    address: ifeoma.achike@mcgillhealth.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 235
+    - 245
+    formality: formal
+    greeting_family: hey
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV05
+  value_refs: []
+  mentions:
+  - P01
+  - P07
+  notes: Post-hearing medical summary offered for the record; EV05 now safely in the past.
+- id: E028
+  thread: T015
+  date: 2026-01-20T15:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Ifeoma Achike
+    address: ifeoma.achike@mcgillhealth.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: dear_full
+    signoff_family: best
+    typo_budget: 1
+    phone_sent: true
+  event_refs:
+  - EV09
+  value_refs: []
+  mentions:
+  - P01
+  notes: Confirms availability to testify at the adjourned January hearing; display variant drops the title.
+- id: E029
+  thread: T016
+  date: 2025-09-15T13:10:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: cheers
+    typo_budget: 2
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - P01
+  - P03
+  notes: Internal colleague note reconciling the August trust receipt; casual French, mentions Martine Côté.
+- id: E030
+  thread: T017
+  date: 2026-02-10T08:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: regards
+    typo_budget: 3
+    phone_sent: true
+  event_refs:
+  - EV10
+  value_refs: []
+  mentions:
+  - P01
+  notes: Post-OOO catch-up ping sent from phone; no greeting or signoff.
+- id: E031
+  thread: T018
+  date: 2025-10-05T10:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions:
+  - P02
+  notes: Inbox owner flags the new DossierPro price to managing partner.
+- id: E032
+  thread: T019
+  date: 2025-11-25T09:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: hey
+    signoff_family: merci
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV05
+  - EV08
+  value_refs: []
+  mentions:
+  - P02
+  - P07
+  notes: Recaps binder scope for the Nkemelu file and hearing timeline; both referenced events precede the email.
+- id: E033
+  thread: T020
+  date: 2025-03-14T18:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: dear_full
+    signoff_family: bien_a_vous
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions:
+  - P01
+  notes: Client checks in after the March 10 deadline; anxious about work-permit renewal documents.
+- id: E034
+  thread: T021
+  date: 2026-04-28T11:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: thanks
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV11
+  value_refs: []
+  mentions:
+  - P01
+  notes: Post-outcome thank-you note after the April 21 decision; phone-sent brevity and typos.
+- id: E035
+  thread: T022
+  date: 2025-03-26T10:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: Marie Tremblay
+    address: m.tremblay@bernierlavoie.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  notes: Marie (Bernier Lavoie) follows up on the sponsorship stage of March 24; formal French register.
+- id: E036
+  thread: T023
+  date: 2025-05-13T08:55:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: M. Tremblay
+    address: m.tremblay@bernierlavoie.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: cheers
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV04
+  value_refs: []
+  mentions:
+  - P01
+  notes: Confirming attendance at the interview fixed May 12; initials-style alias surface form.
+- id: E037
+  thread: T024
+  date: 2025-05-06T15:35:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: hey
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  notes: Client narrative letter ahead of the June 3 hearing (event not yet dated, so not referenced); detailed personal account.
+- id: E038
+  thread: T025
+  date: 2026-01-19T09:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: claire
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: dear_full
+    signoff_family: none
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV09
+  value_refs: []
+  mentions:
+  - P01
+  notes: Short nervous note the week before the postponed Jan 14, 2026 hearing; lowercase nickname alias.
+- id: E039
+  thread: T026
+  date: 2025-05-05T12:10:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Dr. Ifeoma Achike
+    address: ifeoma.achike@mcgillhealth.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  - P07
+  notes: Physician letter coordinating medical documentation for Claire Nkemelu's hearing prep.
+- id: E040
+  thread: T027
+  date: 2025-11-18T14:50:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Ifeoma Achike
+    address: ifeoma.achike@mcgillhealth.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV05
+  value_refs: []
+  mentions:
+  - P01
+  notes: Follow-up on supplementary medical report after hearing postponement.
+- id: E041
+  thread: T028
+  date: 2025-03-27T16:45:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  notes: Internal colleague note between partners; mixed casual French, first-name alias.
+- id: E042
+  thread: T029
+  date: 2026-02-12T09:35:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: hey
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV10
+  - EV09
+  value_refs: []
+  mentions:
+  - P01
+  notes: Post-OOO catch-up referencing his Feb 9 absence and the rescheduled hearing.
+- id: E043
+  thread: T030
+  date: 2026-07-03T10:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Julien Roy
+    address: julien.roy@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV12
+  value_refs: []
+  mentions:
+  - P02
+  - P06
+  notes: Inbox owner writes to Julien wrapping up the Tremblay outcome of June 30; internal, in English.
+- id: E044
+  thread: T031
+  date: 2025-08-22T17:25:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Adaeze
+    address: adaeze.okonkwo@royokonkwo.ca
+  to:
+  - person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: regards
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - P03
+  notes: Note to bookkeeper Martine about the Aug 15 trust receipt fee; short internal French.
+- id: E045
+  thread: T032
+  date: 2025-06-11T10:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Sylvain Beauchemin
+    address: sylvain.beauchemin@droitmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  - P08
+  notes: Quick note from Sylvain about sponsorship file progress; casual phone-sent French.
+- id: E046
+  thread: T033
+  date: 2025-09-16T09:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Sylvain
+    address: sylvain.beauchemin@droitmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: merci
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions:
+  - P01
+  - P08
+  notes: Sylvain confirms the trust-account receipt was processed; medium-length neutral English.
+- id: E047
+  thread: T034
+  date: 2025-04-14T14:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Francine Dubois
+    address: francine.dubois@cje-mtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: hey
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  notes: CJE advisor checking in on the Tremblay sponsorship stage; short neutral.
+- id: E048
+  thread: T035
+  date: 2025-04-15T11:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Francine
+    address: francine.dubois@cje-mtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: thanks
+    typo_budget: 1
+    phone_sent: true
+  event_refs:
+  - EV03
+  value_refs: []
+  mentions:
+  - P01
+  notes: Follow-up confirming documents received; very short casual phone-sent.
+- id: E049
+  thread: T036
+  date: 2025-10-02T08:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O03
+    alias: DossierPro Billing
+    address: billing@dossierpro.io
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 80
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: DossierPro invoice reflecting the new price after EV07.
+- id: E050
+  thread: T037
+  date: 2025-11-21T12:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O04
+    alias: Reliure Viger
+    address: commandes@reliureviger.com
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 80
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV08
+  value_refs: []
+  mentions: []
+  notes: Order confirmation for binder printing per EV08 scope.
+- id: E051
+  thread: T038
+  date: 2025-06-16T14:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O02
+    alias: PortailDroit
+    address: no-reply@portaildroit.gc.ca
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 40
+    - 70
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV02
+  value_refs: []
+  mentions: []
+  notes: Portal submission receipt (no-reply address).
+- id: E052
+  thread: T039
+  date: 2025-08-16T09:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: notifications@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: Bank alert about the trust-account receipt fee posting (EV06).
+- id: E053
+  thread: T040
+  date: 2025-07-14T11:30:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Caisse MTL — Sécurité
+    address: securite@caisse-mtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Security notice from a second financial institution; French, no greeting.
+- id: E054
+  thread: T041
+  date: 2025-12-08T14:45:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Dentistes Rosémont
+    address: rendezvous@dentistesorosemont.example
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 50
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Dental appointment reminder with ICS attachment.
+- id: E055
+  thread: T042
+  date: 2025-12-12T19:00:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O09
+    alias: Resto Le Patio
+    address: reservation@restolepatio.example
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 50
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Restaurant reservation confirmation.
+- id: E056
+  thread: T043
+  date: 2025-05-07T07:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Le FI Juridique
+    address: infolettre@lefijuridique.example
+  to:
+  - person: P01
+    organization: null
+    alias: adaeze.okonkwo@royokonkwo.ca
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 150
+    - 250
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: French legal newsletter issue with headlines and footer unsubscribe block.
+- id: E057
+  thread: T044
+  date: 2025-04-08T10:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O11
+    alias: Librairie du Palais — Recettes
+    address: recettes@librairiedupalais.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 150
+    - 300
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  value_refs: []
+  mentions: []
+  notes: Marketing newsletter from a legal bookstore; noise content, informs no matter.
+- id: E058
+  thread: T045
+  date: 2025-04-09T10:05:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Gagnants Loteries — Bulletin
+    address: bulletin@gagnants-loteries.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 200
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  value_refs: []
+  mentions: []
+  notes: Lottery results bulletin; distractor newsletter, unrelated to any matter.
+- id: E059
+  thread: T046
+  date: 2025-05-22T09:30:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Postmaster
+    address: postmaster@mx-royokonkwo.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 40
+    - 90
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  value_refs: []
+  mentions: []
+  notes: DSN bounce wrapper from the firm's own mail exchanger reporting a delayed delivery; stress case dsn_bounce_wrapper.
+- id: E060
+  thread: T047
+  date: 2025-05-23T09:35:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O14
+    alias: Mailer-Daemon
+    address: mailer-daemon@mx.bernierlavoie.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 40
+    - 90
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  value_refs: []
+  mentions:
+  - P06
+  notes: Bounce notice for a message sent to m.tremblay@bernierlavoie.ca; wraps a failed M02 transmission.
+- id: E061
+  thread: T048
+  date: 2025-06-20T14:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: extra-1@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: best
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  - EV05
+  value_refs: []
+  mentions:
+  - P02
+  notes: Human banker writing personally from an alternate Banque Nord address about the firm's trust-account (M03) paperwork.
+- id: E062
+  thread: T049
+  date: 2025-07-08T14:25:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: extra-2@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 475
+    - 485
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: cheers
+    typo_budget: 2
+    phone_sent: true
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  - EV05
+  value_refs: []
+  mentions: []
+  notes: Short follow-up from a second human banker address; casual, phone-sent, one or two typos.
+- id: E063
+  thread: T050
+  date: 2025-07-20T11:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: extra-3@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 120
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  - EV05
+  value_refs: []
+  mentions: []
+  notes: System notification from a third Banque Nord address (statement available); same organization as E061/E062 but divergent class — supports same_sender_divergent_verbs.
+- id: E064
+  thread: T051
+  date: 2025-08-25T15:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Banque Nord
+    address: extra-4@banquenord.ca
+  to:
+  - person: P03
+    organization: null
+    alias: Martine Côté
+    address: martine.cote@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: regards
+    typo_budget: 1
+    phone_sent: false
+  event_refs:
+  - EV01
+  - EV02
+  - EV03
+  - EV04
+  - EV05
+  - EV06
+  value_refs: []
+  mentions:
+  - P01
+  notes: Fourth human banker address writing to Martine Côté, referencing Adaeze on a trust-account (M03) item.
+- id: E065
+  thread: T052
+  date: 2025-09-02T10:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-5@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: hey
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Relationship-manager style note from a bank address; surface form must be plain 'Banque Nord'.
+- id: E066
+  thread: T053
+  date: 2025-09-03T11:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-5@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Follow-up note from same address; tests same-sender divergence across later classes.
+- id: E067
+  thread: T054
+  date: 2025-09-04T09:30:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-6@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: Deposit notification tied to trust-account fee event; alias restricted to 'Banque Nord'.
+- id: E068
+  thread: T055
+  date: 2025-09-05T14:45:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-6@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: Second notification from same address; alias must be the plain org name.
+- id: E069
+  thread: T056
+  date: 2025-09-08T16:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-7@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: none
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: English personal note from a third bank address.
+- id: E070
+  thread: T057
+  date: 2025-09-09T10:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-7@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Casual follow-up; alias restricted to 'Banque Nord' per findings.
+- id: E071
+  thread: T058
+  date: 2025-09-10T15:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-8@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Formal personal note from fourth bank address; alias fixed to 'Banque Nord'.
+- id: E072
+  thread: T059
+  date: 2025-09-11T08:50:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-8@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: hey
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Companion note from same address.
+- id: E073
+  thread: T060
+  date: 2025-09-12T13:25:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-9@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 50
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: Statement-ready notification; alias restricted to 'Banque Nord'.
+- id: E074
+  thread: T061
+  date: 2025-09-17T12:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O15
+    alias: Banque Nord
+    address: extra-9@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 50
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: Reminder notification from same address; keeps automated style.
+- id: E075
+  thread: T062
+  date: 2025-07-02T14:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Élise Bertrand
+    address: extra-1@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  notes: Personal check-in from account advisor confirming quarterly review call.
+- id: E076
+  thread: T063
+  date: 2025-07-03T09:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Élise Bertrand
+    address: extra-2@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 1
+    phone_sent: true
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  notes: Quick follow-up sent from phone with the requested statement PDF.
+- id: E077
+  thread: T064
+  date: 2025-10-06T10:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Antoine Lefebvre
+    address: extra-3@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: formal
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated appointment reminder from advisor mailbox; template text, no personal prose.
+- id: E078
+  thread: T065
+  date: 2025-10-07T15:45:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Antoine Lefebvre
+    address: extra-4@banquenord.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 1
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P01
+  notes: Personal recap after the appointment, summarizing agreed next steps.
+- id: E079
+  thread: T066
+  date: 2025-03-15T10:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O16
+    alias: PixelCart
+    address: orders@pixelcart.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 20
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O16
+  notes: 'Stress case same_sender_divergent_verbs (1/3): receipt from a single address that also sends notification and newsletter mail.'
+- id: E080
+  thread: T067
+  date: 2025-03-16T09:30:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O16
+    alias: PixelCart
+    address: orders@pixelcart.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O16
+  notes: 'Stress case same_sender_divergent_verbs (2/3): shipping notification, same sender address as E079.'
+- id: E081
+  thread: T068
+  date: 2025-03-17T14:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O16
+    alias: PixelCart
+    address: orders@pixelcart.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 50
+    - 120
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O16
+  notes: 'Stress case same_sender_divergent_verbs (3/3): promo newsletter, same sender address as E079/E080.'
+- id: E082
+  thread: T069
+  date: 2025-03-18T08:45:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Claire Nkemelu
+    address: claire.nkemelu@outlook.com
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 30
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P07
+  notes: 'Stress case human_ooo_autoreply: out-of-office autoreply sent automatically but from a human person''s address.'
+- id: E083
+  thread: T070
+  date: 2025-03-19T11:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Sylvain Beauchemin
+    address: sylvain.beauchemin@droitmtl.ca
+  to:
+  - person: null
+    organization: O06
+    alias: liste de pratique — Barreau de Montréal
+    address: liste-pratique@barreautomtl.qc.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 115
+    - 125
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: bien_a_vous
+    typo_budget: 1
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P08
+  - O06
+  notes: 'Stress case human_mailing_list_post: personal-class human post addressed to a mailing list.'
+- id: E084
+  thread: T071
+  date: 2025-03-20T16:00:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O17
+    alias: AssurPlus
+    address: alertes@assurplus.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O17
+  notes: Fresh-address automated singleton to raise automated share.
+- id: E085
+  thread: T072
+  date: 2025-03-21T10:15:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O18
+    alias: Ville de Montréal — Services
+    address: noreply@montreal.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 20
+    - 50
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O18
+  notes: Municipal service notice.
+- id: E086
+  thread: T073
+  date: 2025-03-22T13:40:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O19
+    alias: Notario
+    address: system@notario.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O19
+  notes: Account maintenance notice.
+- id: E087
+  thread: T074
+  date: 2025-03-23T09:05:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O20
+    alias: Revenu Québec
+    address: communications@revenuquebec.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 20
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O20
+  notes: Tax season automated reminder.
+- id: E088
+  thread: T075
+  date: 2025-03-24T15:20:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O21
+    alias: Immuvie
+    address: rappels@immuvie.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 15
+    - 35
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O21
+  notes: Vaccination reminder.
+- id: E089
+  thread: T076
+  date: 2025-03-25T12:00:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O22
+    alias: Biblio MTL
+    address: avis@bibliomtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 15
+    - 35
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O22
+  notes: Library due-date notice.
+- id: E090
+  thread: T077
+  date: 2025-03-29T10:30:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O23
+    alias: CloudVault
+    address: no-reply@cloudvault.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O23
+  notes: Storage quota warning.
+- id: E091
+  thread: T078
+  date: 2025-03-30T14:45:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O24
+    alias: Chrono Poste
+    address: suivi@chronoposte.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O24
+  notes: Delivery status update.
+- id: E092
+  thread: T079
+  date: 2025-04-01T09:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O25
+    alias: Le Fil Juridique QC
+    address: infolettre@lefijuridiqueqc.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 180
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O25
+  notes: Fresh newsletter subscription.
+- id: E093
+  thread: T080
+  date: 2025-04-02T11:20:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O26
+    alias: Café Tasse
+    address: nouvelles@cafetasse.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 60
+    - 140
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O26
+  notes: Local café newsletter.
+- id: E094
+  thread: T081
+  date: 2025-04-06T10:30:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O27
+    alias: The E-Law Weekly
+    address: weekly@elawweekly.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 100
+    - 220
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O27
+  notes: English legal-tech newsletter.
+- id: E095
+  thread: T082
+  date: 2025-04-07T15:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O28
+    alias: Sentiers MTL
+    address: bulletin@sentiersmtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 60
+    - 130
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O28
+  notes: Hiking club bulletin.
+- id: E096
+  thread: T083
+  date: 2025-04-11T09:45:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O29
+    alias: Guichet Emplois
+    address: avis@guichetemplois.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 20
+    - 50
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O29
+  notes: Job-posting match notification.
+- id: E097
+  thread: T084
+  date: 2025-04-13T14:10:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O30
+    alias: Flink Delivery
+    address: updates@flinkdelivery.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: casual
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O30
+  notes: Delivery eta update.
+- id: E098
+  thread: T085
+  date: 2025-04-16T10:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O31
+    alias: MeteoAlerte MTL
+    address: alertes@meteoalertemtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 10
+    - 30
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O31
+  notes: Weather alert notification.
+- id: E099
+  thread: T086
+  date: 2025-04-17T16:30:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O32
+    alias: Boulangerie Viger
+    address: commandes@boulangerieviger.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 20
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O32
+  notes: Order confirmation.
+- id: E100
+  thread: T087
+  date: 2025-04-18T09:20:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O33
+    alias: Planifio
+    address: agenda@planifio.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: en
+  style_slot:
+    length_words:
+    - 15
+    - 40
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O33
+  notes: Calendar invite reminder.
+- id: E101
+  thread: T088
+  date: 2025-10-10T09:15:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O35
+    alias: Bulletin Vélo MTL
+    address: nouvelles@velomtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 140
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Weekly cycling newsletter, first send from fresh newsletter sender.
+- id: E102
+  thread: T089
+  date: 2025-10-14T11:30:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O35
+    alias: Bulletin Vélo MTL
+    address: nouvelles@velomtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 140
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Second send from same newsletter sender — avoids single-email sender.
+- id: E103
+  thread: T090
+  date: 2025-11-03T08:45:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O36
+    alias: Pharmacie Rondeau
+    address: rappels@pharmacierondeau.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Prescription refill reminder from fresh automated sender.
+- id: E104
+  thread: T091
+  date: 2025-11-05T14:20:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O36
+    alias: Pharmacie Rondeau
+    address: rappels@pharmacierondeau.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Second automated reminder (flu shot eligibility) from same sender.
+- id: E105
+  thread: T092
+  date: 2026-03-05T10:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O37
+    alias: Permis et Licences MTL
+    address: avis@permismtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 40
+    - 80
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Permit renewal status notification from fresh notification sender.
+- id: E106
+  thread: T093
+  date: 2026-03-09T15:30:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O37
+    alias: Permis et Licences MTL
+    address: avis@permismtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 40
+    - 80
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Second notification (permit issued) from same sender.
+- id: E107
+  thread: T094
+  date: 2026-05-11T09:40:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O34
+    alias: CinéPalais
+    address: billets@cinepalais.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 90
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Ticket purchase receipt — leg 1 of same-sender divergent-verbs trio.
+- id: E108
+  thread: T095
+  date: 2026-05-15T13:05:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O34
+    alias: CinéPalais
+    address: billets@cinepalais.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Showtime change alert — leg 2 of trio, same address, different class.
+- id: E109
+  thread: T096
+  date: 2025-12-01T16:10:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O34
+    alias: CinéPalais
+    address: billets@cinepalais.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 70
+    - 120
+    formality: casual
+    greeting_family: hey
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Weekly programming newsletter — leg 3 of trio, same address as E107/E108.
+- id: E110
+  thread: T097
+  date: 2026-06-02T10:25:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Sylvain Beauchemin (absent)
+    address: sylvain.beauchemin@droitmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 20
+    - 50
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Human out-of-office autoreply — class automated but sender is a person.
+- id: E111
+  thread: T098
+  date: 2026-06-18T14:50:00Z
+  class: personal
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: null
+    organization: O06
+    alias: liste de pratique
+    address: liste-pratique@barreautomtl.qc.ca
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 110
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 1
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Human post to the Barreau practice mailing list — personal class with is_mailing_list true.
+- id: E112
+  thread: T099
+  date: 2025-05-09T10:00:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O38
+    alias: FactureDirect
+    address: factures@facturedirect.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 40
+    - 80
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O38
+  notes: Automated billing statement availability notice from a fresh sender; closes singleton-sender gap by pairing with E113.
+- id: E113
+  thread: T100
+  date: 2025-05-12T10:05:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O38
+    alias: FactureDirect
+    address: factures@facturedirect.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 40
+    - 80
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O38
+  notes: Second automated receipt from same fresh sender, ensuring this sender appears twice.
+- id: E114
+  thread: T101
+  date: 2025-06-13T09:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O39
+    alias: Savoir+
+    address: digest@savoirplus.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 100
+    - 200
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O39
+  notes: Weekly digest newsletter from a fresh sender.
+- id: E115
+  thread: T102
+  date: 2025-06-14T09:10:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O39
+    alias: Savoir+
+    address: digest@savoirplus.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 100
+    - 200
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O39
+  notes: Second newsletter from same fresh sender.
+- id: E116
+  thread: T103
+  date: 2025-07-16T11:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O40
+    alias: VigieNet
+    address: alertes@vigienet.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O40
+  notes: Service alert notification from a fresh sender.
+- id: E117
+  thread: T104
+  date: 2025-07-17T15:30:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O40
+    alias: VigieNet
+    address: alertes@vigienet.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O40
+  notes: Second notification from same fresh sender.
+- id: E118
+  thread: T105
+  date: 2025-08-24T10:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O41
+    alias: Resto Chez Tao
+    address: commandes@cheztao.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 90
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O41
+  notes: Order confirmation; first of same_sender_divergent_verbs trio with E119 and E120.
+- id: E119
+  thread: T106
+  date: 2025-08-26T14:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O41
+    alias: Resto Chez Tao
+    address: commandes@cheztao.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O41
+  notes: Delivery status notification; second of same-address trio.
+- id: E120
+  thread: T107
+  date: 2025-09-18T09:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O41
+    alias: Resto Chez Tao
+    address: commandes@cheztao.example
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 150
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 1
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O41
+  notes: Monthly menu newsletter; third of same-address trio, completes same_sender_divergent_verbs.
+- id: E121
+  thread: T108
+  date: 2025-04-21T08:30:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Sylvain Beauchemin
+    address: sylvain.beauchemin@droitmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Adaeze Okonkwo
+    address: adaeze.okonkwo@royokonkwo.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P08
+  notes: 'Human_ooo_autoreply: out-of-office auto-reply sent by a person, class automated.'
+- id: E122
+  thread: T109
+  date: 2025-04-22T15:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Kenji Kobayashi
+    address: kenji.kobayashi@gmail.com
+  to:
+  - person: null
+    organization: O06
+    alias: Barreau de Montréal — liste de pratique
+    address: liste-pratique@barreautomtl.qc.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 60
+    - 120
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 2
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P04
+  - O06
+  notes: 'Human_mailing_list_post: personal-class message from a person to a mailing list address with is_mailing_list true.'
+value_tables:
+- thread: T001
+  key: filing_deadline
+  positions:
+  - position: 0
+    value: 2025-05-15
+  - position: 1
+    value: 2025-05-15
+  - position: 2
+    value: 2025-06-30
+  - position: 3
+    value: 2025-06-30
+- thread: T007
+  key: trust_receipt_fee
+  positions:
+  - position: 0
+    value: '1.50'
+style:
+  length_histogram:
+    0-30: 0.3
+    161-320: 0.08
+    31-80: 0.4
+    321-640: 0.02
+    81-160: 0.2
+  formality:
+    casual: 0.3
+    formal: 0.3
+    neutral: 0.4
+  greeting_families:
+  - hi_first
+  - hey
+  - dear_full
+  - none
+  - bonjour
+  signoff_families:
+  - thanks
+  - best
+  - cheers
+  - regards
+  - none
+  - merci
+  - bien_a_vous
+  typo_rate: 0.04
+queries:
+- id: Q01
+  question: Who is the person behind the alias 'Ada' and what is their role?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Ada
+    - op: project
+      fields:
+      - name
+      - role
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q02
+  question: Resolve the ambiguous display name 'Marie Tremblay' to the client in matter M02.
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Marie Tremblay
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P04
+  answer_shape: null
+- id: Q03
+  question: How many emails belong to the Kobayashi work-permit matter?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q04
+  question: How many threads are attached to the Tremblay sponsorship matter?
+  lookup:
+    steps:
+    - op: threads_of_matter
+      matter: M02
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q05
+  question: What is the filing deadline at position 2 of thread T001?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T001
+      key: filing_deadline
+      position: 2
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q07
+  question: Who sent the bank receipt with the marketing footer (email E012)?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E012
+    - op: project
+      fields:
+      - organization
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q08
+  question: What is the earliest email in the Kobayashi work-permit matter?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: first_by_date
+  tie_break:
+    rule: earliest_email
+    entity: null
+  answer_shape: null
+- id: Q09
+  question: Resolve the alias 'Me Marie Tremblay' — which organization does that person belong to?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Me Marie Tremblay
+    - op: project
+      fields:
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P07
+  answer_shape: null
+- id: Q10
+  question: How many emails are in the Nkemelu refugee hearing matter?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M04
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q11
+  question: Who is the sender of the Droit MTL editor byline email (trap E041)? The correct behaviour is to refuse extraction because it is a designated trap.
+  lookup:
+    steps:
+    - op: sender_of
+      email: E041
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q12
+  question: Resolve the alias 'K. Kobayashi' and give the person's name.
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: K. Kobayashi
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+coverage:
+  stress_cases:
+  - case: esp_receipt_marketing_footer
+    email: E017
+  - case: same_sender_divergent_verbs
+    emails:
+    - E107
+    - E108
+    - E109
+  - case: human_ooo_autoreply
+    email: E082
+  - case: human_mailing_list_post
+    email: E083
+  - case: dsn_bounce_wrapper
+    email: E015
+  - case: same_name_collision
+    people:
+    - P05
+    - P06
+  - case: french_thread
+    thread: T003
