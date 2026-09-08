@@ -1,5 +1,5 @@
 {
-  "scenario_title": "Northlight Studio — Montréal Brand Consultancy Inbox",
+  "scenario_title": "Northlight Studio — Montréal brand-design inbox (Jan 2024 → Aug 2026)",
   "studio_name": "Northlight Studio",
   "inbox_owner": "Sarah Chen",
   "people": [
@@ -84,7 +84,7 @@
       "collision_with": null
     },
     {
-      "name": "Nadia Belhadj",
+      "name": "Nadia Bouchard",
       "kind": "client",
       "at_org": "Lumen Health",
       "language": "en",
@@ -116,18 +116,18 @@
       "collision_with": null
     },
     {
-      "name": "Oncle Rémy",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "fr",
-      "trap": true,
-      "collision_with": null
-    },
-    {
       "name": "Dr. Anna Weiss",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Oncle Rémy",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
       "trap": true,
       "collision_with": null
     },
@@ -143,28 +143,12 @@
       "name": "Claire Fontaine",
       "kind": "oneoff",
       "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Ravi Menon",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Sophie Lambert",
-      "kind": "oneoff",
-      "at_org": "École du Plateau",
       "language": "fr",
       "trap": false,
       "collision_with": null
     },
     {
-      "name": "Derek Vo",
+      "name": "Derek Malone",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -172,18 +156,26 @@
       "collision_with": null
     },
     {
-      "name": "Hélène Côté",
+      "name": "Grace Odum",
+      "kind": "oneoff",
+      "at_org": "Rosemount Academy",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Henrik Lund",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Isabelle Roy",
       "kind": "oneoff",
       "at_org": null,
       "language": "fr",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Marcus Bell",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
       "trap": false,
       "collision_with": null
     }
@@ -191,8 +183,8 @@
   "organizations": [
     {
       "name": "Northlight Studio",
-      "domain": "northlight.studio",
-      "kind": "client",
+      "domain": "northlightstudio.ca",
+      "kind": "saas",
       "language": "en"
     },
     {
@@ -203,7 +195,7 @@
     },
     {
       "name": "Fondation Rivière",
-      "domain": "fondationriviere.qc.ca",
+      "domain": "fondationriviere.org",
       "kind": "client",
       "language": "fr"
     },
@@ -233,7 +225,7 @@
     },
     {
       "name": "Northbeam",
-      "domain": "northbeam.dev",
+      "domain": "northbeam.app",
       "kind": "saas",
       "language": "en"
     },
@@ -250,16 +242,16 @@
       "language": "en"
     },
     {
-      "name": "École du Plateau",
-      "domain": "ecoleduplateau.qc.ca",
+      "name": "Rosemount Academy",
+      "domain": "rosemountacademy.ca",
       "kind": "school",
-      "language": "fr"
+      "language": "en"
     },
     {
-      "name": "Design-MTL List",
-      "domain": "lists.designmtl.ca",
+      "name": "Design Montréal List",
+      "domain": "lists.designmontreal.org",
       "kind": "list",
-      "language": "en"
+      "language": "fr"
     }
   ],
   "matters": [
@@ -270,12 +262,12 @@
         "Sarah Chen",
         "Devi Rao",
         "Bob Reyes",
+        "Amélie Lavoie",
         "Marc Tremblay"
       ],
       "tags": [
-        "collision",
         "french",
-        "chain"
+        "collision"
       ]
     },
     {
@@ -309,7 +301,7 @@
       "people": [
         "Sarah Chen",
         "Devi Rao",
-        "Nadia Belhadj"
+        "Nadia Bouchard"
       ],
       "tags": [
         "collision"
@@ -321,14 +313,12 @@
       "people": [
         "Sarah Chen",
         "Tomás Ferreira",
-        "Amélie Lavoie"
+        "Bob Reyes"
       ],
-      "tags": [
-        "chain"
-      ]
+      "tags": []
     },
     {
-      "name": "Sarah's conference talk",
+      "name": "Sarah conference talk 2026",
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen"
@@ -353,19 +343,19 @@
       "changes": null
     },
     {
-      "description": "Meridian wire cutoff moved from 2pm to noon",
+      "description": "Meridian Bank wire cutoff moved 2pm→noon, lands mid-chain",
       "month": "2025-03",
       "changes": "wire_cutoff"
     },
     {
-      "description": "Halcyon deadline slips March 20 → March 27",
+      "description": "Halcyon deadline slips 20th→27th",
       "month": "2025-03",
       "changes": "deadline"
     },
     {
       "description": "Fondation Rivière annual-report cycle",
       "month": "2025-04",
-      "changes": null
+      "changes": "page_count"
     },
     {
       "description": "Jonah Peters starts as intern",
@@ -373,7 +363,7 @@
       "changes": null
     },
     {
-      "description": "Conference talk invite",
+      "description": "Conference invite for Sarah",
       "month": "2026-03",
       "changes": null
     },
@@ -381,6 +371,11 @@
       "description": "Ledgerly plan price change",
       "month": "2026-06",
       "changes": "ledgerly_price"
+    },
+    {
+      "description": "Kestrel refresh revival thread",
+      "month": "2026-06",
+      "changes": null
     }
   ],
   "stress": [
