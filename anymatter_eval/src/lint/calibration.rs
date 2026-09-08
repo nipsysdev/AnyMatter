@@ -326,7 +326,7 @@ fn length_distribution(ctx: &Ctx) -> Vec<Finding> {
     let mut bucket_counts: HashMap<&str, usize> = HashMap::new();
     for email in &corpus {
         let (lo, hi) = email.style_slot.length_words;
-        let midpoint = (lo + hi) / 2;
+        let midpoint = (u64::from(lo) + u64::from(hi)) / 2;
         for bucket in ctx.world.style.length_histogram.keys() {
             let Some((blo, bhi)) = bucket.split_once('-') else {
                 continue;
@@ -334,7 +334,7 @@ fn length_distribution(ctx: &Ctx) -> Vec<Finding> {
             let (Ok(blo), Ok(bhi)) = (blo.parse::<u32>(), bhi.parse::<u32>()) else {
                 continue;
             };
-            if midpoint >= blo && midpoint <= bhi {
+            if midpoint >= u64::from(blo) && midpoint <= u64::from(bhi) {
                 *bucket_counts.entry(bucket.as_str()).or_default() += 1;
             }
         }

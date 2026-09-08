@@ -13,6 +13,10 @@ pub struct Census {
     pub once_senders: u64,
     pub singleton_threads: u64,
     pub total_threads: u64,
+    /// Plan lines whose class is outside the taxonomy ("spam" is a flag,
+    /// not a class). They are excluded from the projection and surfaced
+    /// by `verdicts` as the failing `plan-invalid` verdict.
+    pub skipped_lines: Vec<String>,
 }
 
 impl Census {
@@ -26,9 +30,12 @@ impl Census {
             *class_counts.entry(email.class).or_default() += 1;
         }
         let mut planned: u64 = 0;
+        let mut skipped_lines = Vec::new();
         for line in plan {
-            let class = parse_class(&line.class)
-                .unwrap_or_else(|| panic!("plan line has unknown class '{}'", line.class));
+            let Some(class) = parse_class(&line.class) else {
+                skipped_lines.push(format!("{}\t{}\t{}", line.address, line.class, line.count));
+                continue;
+            };
             *sender_volumes.entry(line.address.clone()).or_default() += line.count;
             *class_counts.entry(class).or_default() += line.count;
             planned += line.count;
@@ -48,6 +55,7 @@ impl Census {
             once_senders,
             singleton_threads: existing_singletons + planned,
             total_threads: world.threads.len() as u64 + planned,
+            skipped_lines,
         }
     }
 
@@ -120,6 +128,16 @@ pub struct Verdict {
 pub fn verdicts(world: &World, census: &Census) -> Vec<Verdict> {
     let cal = &world.meta.calibration;
     let mut verdicts = Vec::new();
+    if !census.skipped_lines.is_empty() {
+        verdicts.push(Verdict {
+            name: "plan-invalid".into(),
+            detail: format!(
+                "skipped plan lines with unknown classes: {}",
+                census.skipped_lines.join("; ")
+            ),
+            pass: false,
+        });
+    }
     let share = |value: f64, range: &crate::schema::Range| value >= range.min && value <= range.max;
     verdicts.push(Verdict {
         name: "automated_share".into(),

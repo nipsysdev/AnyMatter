@@ -18,25 +18,25 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         // The refusal marker must match reality: a query marked
         // expected_refusal must tempt the scorer toward a trap, and an
         // unmarked query must never resolve to one (extracting a trap
-        // is a scored false positive). Warnings, not errors: the
-        // reference world predates the marker; promoting these to
-        // errors happens when its trap query is marked.
-        let resolves_trap = query
-            .lookup
-            .steps
-            .iter()
-            .filter_map(|step| match step {
-                LookupStep::ResolveAlias { form } => Some(resolve_alias(ctx, form)),
-                _ => None,
-            })
-            .flatten()
-            .any(|entity| {
+        // is a scored false positive). A lookup reaches a trap either by
+        // resolving its alias or by sender_of on an email it sends.
+        let resolves_trap = query.lookup.steps.iter().any(|step| match step {
+            LookupStep::ResolveAlias { form } => resolve_alias(ctx, form).iter().any(|entity| {
                 ctx.people
                     .get(entity.as_str())
                     .is_some_and(|person| person.trap)
-            });
+            }),
+            LookupStep::SenderOf { email } => ctx
+                .emails
+                .get(email.as_str())
+                .and_then(|email| email.sender.person.as_deref())
+                .is_some_and(|person_id| {
+                    ctx.people.get(person_id).is_some_and(|person| person.trap)
+                }),
+            _ => false,
+        });
         if query.expected_refusal && !resolves_trap {
-            findings.push(warn(
+            findings.push(error(
                 "query-refusal",
                 query.id.as_str(),
                 format!(
@@ -46,7 +46,7 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
             ));
         }
         if !query.expected_refusal && resolves_trap {
-            findings.push(warn(
+            findings.push(error(
                 "query-refusal",
                 query.id.as_str(),
                 format!(

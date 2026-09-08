@@ -378,3 +378,73 @@ fn marked_refusal_query_on_a_non_trap_warns() {
     let findings = lint::run(&world);
     assert_check(&findings, "query-refusal");
 }
+
+#[test]
+fn chain_with_an_extra_edge_reports_instead_of_panicking() {
+    // Duplicating the last structure edge used to index thread.emails
+    // out of bounds in the chain kind check.
+    let findings = lint_mutated(
+        "      - {email: E002, parent: E001, omit_references: false}",
+        "      - {email: E002, parent: E001, omit_references: false}\n      - {email: E002, parent: E001, omit_references: false}",
+    );
+    assert_check(&findings, "thread-structure-coverage");
+}
+
+#[test]
+fn giant_length_word_ranges_lint_without_overflow() {
+    // YAML-supplied extremes overflow (lo + hi) as u32 in debug builds;
+    // the min <= max guard must still fire instead.
+    let findings = lint_mutated(
+        "style_slot: {length_words: [25, 35], formality: casual, greeting_family: hey, signoff_family: none, typo_budget: 0, phone_sent: true}",
+        "style_slot: {length_words: [4294967295, 4000000000], formality: casual, greeting_family: hey, signoff_family: none, typo_budget: 0, phone_sent: true}",
+    );
+    assert_check(&findings, "style-family");
+}
+
+#[test]
+fn esp_receipt_case_with_unknown_email_is_reported() {
+    let findings = lint_mutated(
+        "{case: esp_receipt_marketing_footer, email: E011}",
+        "{case: esp_receipt_marketing_footer, email: E999}",
+    );
+    assert_check(&findings, "coverage-ref");
+}
+
+#[test]
+fn human_ooo_case_with_unknown_email_is_reported() {
+    let findings = lint_mutated(
+        "{case: human_ooo_autoreply, email: E015}",
+        "{case: human_ooo_autoreply, email: E999}",
+    );
+    assert_check(&findings, "coverage-ref");
+}
+
+#[test]
+fn french_thread_case_with_unknown_thread_is_reported() {
+    let findings = lint_mutated(
+        "{case: french_thread, thread: T006}",
+        "{case: french_thread, thread: T999}",
+    );
+    assert_check(&findings, "coverage-ref");
+}
+
+#[test]
+fn sender_of_reaching_a_trap_sender_warns() {
+    // Make E012's sender the trap person and point the fixture query at
+    // it via sender_of: reaching a trap through sender_of must warn just
+    // like resolving its alias.
+    let mutated = MINIMAL
+        .replacen(
+            "sender: {person: null, organization: O03, alias: \"Fieldnotes Weekly\", address: \"hello@fieldnotes.example\"}",
+            "sender: {person: P06, organization: null, alias: \"Jean Perron\", address: \"jean@fieldnotes.example\"}",
+            1,
+        )
+        .replacen(
+            "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+            "- {op: sender_of, email: E012}\n        - {op: project, fields: [name, organization]}",
+            1,
+        );
+    let world = parse_world(&mutated).expect("sender + query mutations must parse");
+    let findings = lint::run(&world);
+    assert_check(&findings, "query-refusal");
+}

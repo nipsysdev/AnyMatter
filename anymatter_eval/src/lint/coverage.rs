@@ -55,21 +55,61 @@ fn case_name(case: &StressCase) -> &'static str {
     }
 }
 
+/// Resolve a stress case's email reference or record a coverage-ref
+/// finding: silently skipping would let a case pointing at a nonexistent
+/// email pass as covered.
+fn require_email<'a>(
+    ctx: &'a Ctx<'a>,
+    case: &'static str,
+    email_id: &str,
+    findings: &mut Vec<Finding>,
+) -> Option<&'a crate::schema::Email> {
+    let Some(email) = ctx.emails.get(email_id).copied() else {
+        findings.push(error(
+            "coverage-ref",
+            format!("{case}/{email_id}"),
+            format!("{case} references unknown email {email_id}"),
+        ));
+        return None;
+    };
+    Some(email)
+}
+
+fn require_thread<'a>(
+    ctx: &'a Ctx<'a>,
+    case: &'static str,
+    thread_id: &str,
+    findings: &mut Vec<Finding>,
+) -> Option<&'a crate::schema::Thread> {
+    let Some(thread) = ctx.threads.get(thread_id).copied() else {
+        findings.push(error(
+            "coverage-ref",
+            format!("{case}/{thread_id}"),
+            format!("{case} references unknown thread {thread_id}"),
+        ));
+        return None;
+    };
+    Some(thread)
+}
+
 fn semantics(ctx: &Ctx, case: &StressCase) -> Vec<Finding> {
     let mut findings = Vec::new();
     match case {
         StressCase::EspReceiptMarketingFooter { email: email_id } => {
-            if let Some(email) = ctx.emails.get(email_id.as_str()) {
-                if email.class != EmailClass::Transactional {
-                    findings.push(error(
-                        "coverage-semantics",
-                        format!("esp_receipt_marketing_footer/{email_id}"),
-                        format!(
-                            "the ESP receipt {email_id} must be class transactional, found {:?}",
-                            email.class
-                        ),
-                    ));
-                }
+            let Some(email) =
+                require_email(ctx, "esp_receipt_marketing_footer", email_id, &mut findings)
+            else {
+                return findings;
+            };
+            if email.class != EmailClass::Transactional {
+                findings.push(error(
+                    "coverage-semantics",
+                    format!("esp_receipt_marketing_footer/{email_id}"),
+                    format!(
+                        "the ESP receipt {email_id} must be class transactional, found {:?}",
+                        email.class
+                    ),
+                ));
             }
         }
         StressCase::SameSenderDivergentVerbs { emails } => {
@@ -127,45 +167,52 @@ fn semantics(ctx: &Ctx, case: &StressCase) -> Vec<Finding> {
             }
         }
         StressCase::HumanOooAutoreply { email: email_id } => {
-            if let Some(email) = ctx.emails.get(email_id.as_str()) {
-                if email.class != EmailClass::Automated || email.sender.person.is_none() {
-                    findings.push(error(
-                        "coverage-semantics",
-                        format!("human_ooo_autoreply/{email_id}"),
-                        format!(
-                            "the OOO mail {email_id} must be class automated with a person sender (found {:?}, person={:?})",
-                            email.class, email.sender.person
-                        ),
-                    ));
-                }
+            let Some(email) = require_email(ctx, "human_ooo_autoreply", email_id, &mut findings)
+            else {
+                return findings;
+            };
+            if email.class != EmailClass::Automated || email.sender.person.is_none() {
+                findings.push(error(
+                    "coverage-semantics",
+                    format!("human_ooo_autoreply/{email_id}"),
+                    format!(
+                        "the OOO mail {email_id} must be class automated with a person sender (found {:?}, person={:?})",
+                        email.class, email.sender.person
+                    ),
+                ));
             }
         }
         StressCase::HumanMailingListPost { email: email_id } => {
-            if let Some(email) = ctx.emails.get(email_id.as_str()) {
-                if !email.flags.is_mailing_list || email.sender.person.is_none() {
-                    findings.push(error(
-                        "coverage-semantics",
-                        format!("human_mailing_list_post/{email_id}"),
-                        format!(
-                            "the list post {email_id} must carry is_mailing_list with a person sender (person={:?})",
-                            email.sender.person
-                        ),
-                    ));
-                }
+            let Some(email) =
+                require_email(ctx, "human_mailing_list_post", email_id, &mut findings)
+            else {
+                return findings;
+            };
+            if !email.flags.is_mailing_list || email.sender.person.is_none() {
+                findings.push(error(
+                    "coverage-semantics",
+                    format!("human_mailing_list_post/{email_id}"),
+                    format!(
+                        "the list post {email_id} must carry is_mailing_list with a person sender (person={:?})",
+                        email.sender.person
+                    ),
+                ));
             }
         }
         StressCase::DsnBounceWrapper { email: email_id } => {
-            if let Some(email) = ctx.emails.get(email_id.as_str()) {
-                if email.class != EmailClass::Automated {
-                    findings.push(error(
-                        "coverage-semantics",
-                        format!("dsn_bounce_wrapper/{email_id}"),
-                        format!(
-                            "the DSN wrapper {email_id} must be class automated, found {:?}",
-                            email.class
-                        ),
-                    ));
-                }
+            let Some(email) = require_email(ctx, "dsn_bounce_wrapper", email_id, &mut findings)
+            else {
+                return findings;
+            };
+            if email.class != EmailClass::Automated {
+                findings.push(error(
+                    "coverage-semantics",
+                    format!("dsn_bounce_wrapper/{email_id}"),
+                    format!(
+                        "the DSN wrapper {email_id} must be class automated, found {:?}",
+                        email.class
+                    ),
+                ));
             }
         }
         StressCase::SameNameCollision { people } => {
@@ -206,20 +253,22 @@ fn semantics(ctx: &Ctx, case: &StressCase) -> Vec<Finding> {
                 }
             }
         }
-        StressCase::FrenchThread { thread } => {
-            if let Some(thread) = ctx.threads.get(thread.as_str()) {
-                let all_french = thread.emails.iter().all(|id| {
-                    ctx.emails
-                        .get(id.as_str())
-                        .is_some_and(|e| e.language == Language::Fr)
-                });
-                if !all_french {
-                    findings.push(error(
-                        "coverage-semantics",
-                        format!("french_thread/{}", thread.id),
-                        format!("french_thread {} must be entirely French", thread.id),
-                    ));
-                }
+        StressCase::FrenchThread { thread: thread_id } => {
+            let Some(thread) = require_thread(ctx, "french_thread", thread_id, &mut findings)
+            else {
+                return findings;
+            };
+            let all_french = thread.emails.iter().all(|id| {
+                ctx.emails
+                    .get(id.as_str())
+                    .is_some_and(|e| e.language == Language::Fr)
+            });
+            if !all_french {
+                findings.push(error(
+                    "coverage-semantics",
+                    format!("french_thread/{}", thread.id),
+                    format!("french_thread {} must be entirely French", thread.id),
+                ));
             }
         }
     }

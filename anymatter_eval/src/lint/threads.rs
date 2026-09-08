@@ -221,16 +221,25 @@ fn thread_kind(thread: &crate::schema::Thread, structure: &[StructureEdge]) -> V
             }
         }
         ThreadKind::Chain => {
-            for (i, edge) in structure.iter().enumerate() {
-                if edge.email != thread.emails[i + 1] || edge.parent != thread.emails[i] {
+            for edge in structure {
+                // Edges for foreign or root emails already carry a
+                // thread-structure-coverage finding; the kind check only
+                // judges parents it can safely locate.
+                let Some(pos) = thread
+                    .emails
+                    .iter()
+                    .position(|email_id| email_id == &edge.email)
+                    .filter(|pos| *pos > 0)
+                else {
+                    continue;
+                };
+                let expected_parent = &thread.emails[pos - 1];
+                if edge.parent != *expected_parent {
                     findings.push(kind_error(
                         thread,
                         &format!(
-                            "chain email {} must have parent {}, found {} -> {}",
-                            thread.emails[i + 1],
-                            thread.emails[i],
-                            edge.email,
-                            edge.parent
+                            "chain email {} must have parent {}, found {}",
+                            edge.email, expected_parent, edge.parent
                         ),
                     ));
                 }
