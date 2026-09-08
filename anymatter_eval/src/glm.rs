@@ -130,13 +130,16 @@ impl GlmClient for ZaiClient {
             match self.call_once(system, user, temperature, thinking) {
                 Ok(text) => return Ok(text),
                 Err(err) => {
-                    // Deterministic failures never benefit from retries.
+                    // Deterministic failures never benefit from retries;
+                    // every transient gateway status gets the ladder.
                     let retryable = !matches!(err, GlmError::Truncated | GlmError::NoApiKey)
                         && matches!(
                             &err,
                             GlmError::Http { status: 429, .. }
                                 | GlmError::Http { status: 500, .. }
+                                | GlmError::Http { status: 502, .. }
                                 | GlmError::Http { status: 503, .. }
+                                | GlmError::Http { status: 504, .. }
                                 | GlmError::Transport(_)
                         )
                         && attempt < MAX_ATTEMPTS;
