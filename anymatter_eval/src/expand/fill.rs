@@ -204,32 +204,53 @@ fn value_valid(key: &str, value: &str) -> bool {
     deficiency(key, value).is_empty()
 }
 
+/// The single kind-matching predicate behind both the repair round and
+/// the final gate, so the two can never drift on what a bad value is.
+/// Defect order is observable: a token beats everything (it must be
+/// rewritten before splice could clobber it), kind-specific bars come
+/// next, emptiness last.
+enum FillDefect {
+    Token,
+    SampleShort(usize),
+    SubjectLong(usize),
+    BadLocalPart,
+    Empty,
+}
+
+fn value_defect(kind: &str, value: &str) -> Option<FillDefect> {
+    if value.contains("{{k:") {
+        return Some(FillDefect::Token);
+    }
+    let chars = value.chars().count();
+    match kind {
+        "sample" if chars < SAMPLE_MIN_CHARS => Some(FillDefect::SampleShort(chars)),
+        "subject" if chars > SUBJECT_MAX_CHARS => Some(FillDefect::SubjectLong(chars)),
+        "address" if !valid_local_part(value) => Some(FillDefect::BadLocalPart),
+        _ if value.trim().is_empty() => Some(FillDefect::Empty),
+        _ => None,
+    }
+}
+
 /// What a repair round tells the model about a rejected value; empty
 /// when the value is acceptable.
 fn deficiency(key: &str, value: &str) -> String {
-    // A value carrying a "{{k:...}}" token would be re-replaced when a
-    // later slot splices, so the repair round must rewrite it as plain
-    // text before anything reaches splice.
-    if value.contains("{{k:") {
-        return "previous answer contained a fill token; write plain text without {{k:...}} markers"
-            .to_string();
-    }
     let kind = key.split('-').next().unwrap_or_default();
-    match kind {
-        "sample" if value.chars().count() < SAMPLE_MIN_CHARS => {
-            format!("previous answer was {}/120 characters, write 2-3 full sentences (at least 120 characters)", value.chars().count())
+    match value_defect(kind, value) {
+        Some(FillDefect::Token) => {
+            "previous answer contained a fill token; write plain text without {{k:...}} markers"
+                .to_string()
         }
-        "subject" if value.chars().count() > SUBJECT_MAX_CHARS => {
-            format!(
-                "previous answer was {} characters, keep it under 60",
-                value.chars().count()
-            )
+        Some(FillDefect::SampleShort(chars)) => format!(
+            "previous answer was {chars}/120 characters, write 2-3 full sentences (at least 120 characters)"
+        ),
+        Some(FillDefect::SubjectLong(chars)) => {
+            format!("previous answer was {chars} characters, keep it under 60")
         }
-        "address" if !valid_local_part(value) => {
-            format!("previous answer {value:?} was not a valid local part (lowercase letters, dots, digits, under 32 chars, no consecutive dots)")
-        }
-        _ if value.trim().is_empty() => "previous answer was empty".to_string(),
-        _ => String::new(),
+        Some(FillDefect::BadLocalPart) => format!(
+            "previous answer {value:?} was not a valid local part (lowercase letters, dots, digits, under 32 chars, no consecutive dots)"
+        ),
+        Some(FillDefect::Empty) => "previous answer was empty".to_string(),
+        None => String::new(),
     }
 }
 
@@ -298,24 +319,28 @@ pub fn validate_fill(
             errors.push(format!("missing value for {key}"));
             continue;
         };
-        // Splice is a blind token replacement over the whole document:
-        // a value carrying its own "{{k:...}}" token would be clobbered
-        // by a later slot's replacement, so it never reaches splice.
-        if value.contains("{{k:") {
-            errors.push(format!("{key}: value contains a fill token: {value}"));
-            continue;
-        }
-        match kind.as_str() {
-            "sample" if value.chars().count() < SAMPLE_MIN_CHARS => {
+        // Per-value gate messages mirror the same predicate the repair
+        // round used; a token-bearing value skips the set-level checks
+        // below because it never reaches splice.
+        match value_defect(kind, value) {
+            Some(FillDefect::Token) => {
+                errors.push(format!("{key}: value contains a fill token: {value}"));
+                continue;
+            }
+            Some(FillDefect::SampleShort(_)) => {
                 errors.push(format!("{key}: sample under 120 chars"))
             }
-            "subject" if value.chars().count() > SUBJECT_MAX_CHARS => {
+            Some(FillDefect::SubjectLong(_)) => {
                 errors.push(format!("{key}: subject over 60 chars"))
             }
+            Some(FillDefect::BadLocalPart) => {
+                errors.push(format!("{key}: invalid local part: {value}"))
+            }
+            Some(FillDefect::Empty) => errors.push(format!("{key}: empty")),
+            None => {}
+        }
+        match kind.as_str() {
             "address" => {
-                if !valid_local_part(value) {
-                    errors.push(format!("{key}: invalid local part: {value}"));
-                }
                 if let Some(first) = seen_addresses.insert(value.as_str(), key) {
                     errors.push(format!("{key}: local part already used by {first}"));
                 }
@@ -325,7 +350,6 @@ pub fn validate_fill(
                     errors.push(format!("{key}: name {value:?} already given to {first}"));
                 }
             }
-            _ if value.trim().is_empty() => errors.push(format!("{key}: empty")),
             _ => {}
         }
     }
