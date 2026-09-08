@@ -227,7 +227,8 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
             return Ok(0);
         }
         let system = r#"You fill prose slots for a fictional email universe. You receive a JSON array of {"key", "kind", "context"} slots; return {"values": {key: string}} — every key filled, strings only. Kinds and their contracts:
-- person_name / org_name / matter_name: a natural name.
+- person_name / org_name: a natural name (distinct people get distinct names).
+- address: an email local part derived from that person's name (lowercase letters, dots and digits only, no spaces, under 32 chars, unique per person).
 - title: a short scenario title.
 - subject: an email subject line, under 60 chars, no "RE:" prefix.
 - value_date: an ISO date (YYYY-MM-DD) consistent with the context.
@@ -236,46 +237,37 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
 - summary: 1-2 sentences describing the matter.
 - note: one sentence describing the email's purpose and eval intent.
 Write like a human; French slots get French prose."#;
-        let filled = std::sync::Arc::new(std::sync::Mutex::new(HashMap::<String, String>::new()));
-        for chunk in slots.chunks(40) {
-            let payload = serde_json::to_string(chunk).unwrap_or_default();
-            let mut last = String::new();
-            let mut ok = false;
-            for _ in 0..=MAX_FILL_RETRIES {
-                let raw = self
-                    .client
-                    .complete_json(system, &payload, FILL_TEMPERATURE, false)
-                    .map_err(Expand2Error::Model)?;
-                match serde_json::from_str::<FillWire>(&raw) {
-                    Ok(wire) => {
-                        let errors = validate_fill(chunk, &wire.values);
-                        if errors.is_empty() {
-                            filled.lock().unwrap().extend(wire.values);
-                            ok = true;
-                            break;
-                        }
-                        last = errors.join("; ");
+        let payload = serde_json::to_string(&slots).unwrap_or_default();
+        let mut last = String::new();
+        let mut values = HashMap::new();
+        for _ in 0..=MAX_FILL_RETRIES {
+            let raw = self
+                .client
+                .complete_json(system, &payload, FILL_TEMPERATURE, false)
+                .map_err(Expand2Error::Model)?;
+            match serde_json::from_str::<FillWire>(&raw) {
+                Ok(wire) => {
+                    let errors = validate_fill(&slots, &wire.values);
+                    if errors.is_empty() {
+                        values = wire.values;
+                        break;
                     }
-                    Err(err) => last = err.to_string(),
+                    last = errors.join("; ");
                 }
-            }
-            if !ok {
-                return Err(Expand2Error::Stage {
-                    stage: "fill",
-                    detail: format!("chunk failed: {last}"),
-                });
+                Err(err) => last = err.to_string(),
             }
         }
-        let values = std::sync::Arc::try_unwrap(filled)
-            .map_err(|_| Expand2Error::Stage {
+        if values.is_empty() {
+            return Err(Expand2Error::Stage {
                 stage: "fill",
-                detail: "internal".into(),
-            })
-            .ok()
-            .and_then(|m| m.into_inner().ok())
-            .unwrap_or_default();
+                detail: format!("fill failed: {last}"),
+            });
+        }
         let count = values.len();
-        splice(skeleton, &values);
+        splice(skeleton, &values).map_err(|detail| Expand2Error::Stage {
+            stage: "splice",
+            detail,
+        })?;
         Ok(count)
     }
 }
@@ -292,6 +284,7 @@ fn validate_fill(
     values: &HashMap<String, String>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
+    let mut seen_addresses: HashMap<&str, &str> = HashMap::new();
     for (key, kind, _) in slots {
         let Some(value) = values.get(key) else {
             errors.push(format!("missing value for {key}"));
@@ -307,6 +300,19 @@ fn validate_fill(
             "subject" if value.chars().count() > 60 => {
                 errors.push(format!("{key}: subject over 60 chars"))
             }
+            "address" => {
+                let valid = !value.is_empty()
+                    && value.chars().count() <= 32
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.');
+                if !valid {
+                    errors.push(format!("{key}: invalid local part: {value}"));
+                }
+                if let Some(first) = seen_addresses.insert(value.as_str(), key) {
+                    errors.push(format!("{key}: local part already used by {first}"));
+                }
+            }
             _ if value.trim().is_empty() => errors.push(format!("{key}: empty")),
             _ => {}
         }
@@ -317,8 +323,12 @@ fn validate_fill(
 /// Placeholders are unique tokens embedded at synthesis time; filling is
 /// token replacement over the rendered YAML, so every field type is
 /// handled uniformly and collision partners sharing a token share a value.
-fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) {
-    let mut yaml = serde_yaml_ng::to_string(&skeleton.world).unwrap_or_default();
+/// Apostrophes double (single-quoted YAML scalar escaping) so prose can
+/// never break the reparse; a broken reparse fails loudly rather than
+/// shipping a tokenized world.
+fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) -> Result<(), String> {
+    let mut yaml = serde_yaml_ng::to_string(&skeleton.world)
+        .map_err(|err| format!("skeleton serialize failed: {err}"))?;
     for (key, _, _) in &skeleton.slots {
         let token = format!("{{{{k:{key}}}}}");
         let value = values
@@ -326,10 +336,15 @@ fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) {
             .cloned()
             .unwrap_or_default()
             .replace(['\n', '\r'], " ")
-            .replace('"', "'");
+            .replace('"', "'")
+            .replace('\'', "''");
         yaml = yaml.replace(&token, &value);
     }
-    if let Ok(world) = serde_yaml_ng::from_str::<World>(&yaml) {
-        skeleton.world = world;
+    match serde_yaml_ng::from_str::<World>(&yaml) {
+        Ok(world) => {
+            skeleton.world = world;
+            Ok(())
+        }
+        Err(err) => Err(format!("filled world no longer parses: {err}")),
     }
 }
