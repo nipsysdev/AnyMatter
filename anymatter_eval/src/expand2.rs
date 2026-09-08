@@ -210,7 +210,7 @@ impl<'a> Expander2<'a> {
 
 {"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names], "tags": subset of ["french","revive","collision"]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","dsn","trio","esp_receipt","revive"], "target_emails": int}
 
-Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
+Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person has a DISTINCT name; every organization gets a DISTINCT domain and a distinct name (the studio and its clients never share a domain). Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
         let user = format!("Outline:\n{outline}");
         let mut last = String::new();
         for _ in 0..3 {
@@ -347,6 +347,48 @@ Write like a human; French slots get French prose."#;
                 chunk.len(),
                 started.elapsed().as_secs_f64()
             );
+        }
+        // Final sweep: a rare live class leaves scattered slots absent
+        // after every chunk reported success; a tiny full-set pass
+        // recovers them instead of wasting the whole run's spend.
+        let mut sweep: Vec<(String, String, String)> = slots
+            .iter()
+            .filter(|(key, _, _)| !values.get(key).is_some_and(|value| value_valid(key, value)))
+            .cloned()
+            .collect();
+        let mut last = String::new();
+        for _ in 0..=MAX_FILL_RETRIES {
+            if sweep.is_empty() {
+                break;
+            }
+            let raw = self
+                .client
+                .complete_json(
+                    system,
+                    &payload_of(&sweep, &banned, &deficient),
+                    FILL_TEMPERATURE,
+                    false,
+                )
+                .map_err(Expand2Error::Model)?;
+            match serde_json::from_str::<FillWire>(&raw) {
+                Ok(wire) => {
+                    values.extend(wire.values);
+                    enforce_unique_local_parts(&slots, &sweep, &mut values, &mut banned);
+                    sweep.retain(|(key, _, _)| {
+                        !values.get(key).is_some_and(|value| value_valid(key, value))
+                    });
+                }
+                Err(err) => last = err.to_string(),
+            }
+        }
+        if !sweep.is_empty() {
+            return Err(Expand2Error::Stage {
+                stage: "fill",
+                detail: format!(
+                    "slots never filled after final sweep ({first}: {last})",
+                    first = sweep[0].0
+                ),
+            });
         }
         let errors = validate_fill(&slots, &values);
         if !errors.is_empty() {

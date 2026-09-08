@@ -35,8 +35,13 @@ struct FakeFillClient {
     /// Every fill response drops its whole payload: the repair ladder
     /// must exhaust and fail the run after a bounded number of calls.
     always_drop: bool,
+    /// The final partial chunk omits one MIDDLE key once (the scattered
+    /// class the final sweep exists to recover).
+    drop_middle_last_chunk: bool,
     /// Person-name values handed out so far, for cross-chunk theft.
     seen_names: RefCell<Vec<String>>,
+    /// One-shot latch for drop_middle_last_chunk.
+    middle_dropped: RefCell<Option<bool>>,
 }
 
 impl FakeFillClient {
@@ -48,6 +53,7 @@ impl FakeFillClient {
         short_sample: bool,
         duplicate_name: bool,
         steal_name: bool,
+        drop_middle: bool,
         seen_names: &RefCell<Vec<String>>,
     ) -> String {
         let slots: Vec<(String, String, String)> =
@@ -55,7 +61,13 @@ impl FakeFillClient {
         let mut values: HashMap<String, String> = HashMap::new();
         let mut address_index = 0usize;
         let mut name_index = 0usize;
-        for (key, kind, _) in slots.iter().take(slots.len().saturating_sub(drop_tail)) {
+        let skip_middle = drop_middle && slots.len() > 3;
+        for (index, (key, kind, _)) in slots
+            .iter()
+            .enumerate()
+            .take(slots.len().saturating_sub(drop_tail))
+            .filter(|(index, _)| !(skip_middle && *index == slots.len() / 2))
+        {
             // Key-derived numbering stays unique across repair rounds,
             // where a per-payload counter would restart and collide.
             let num = key.rsplit('-').next().unwrap_or("0");
@@ -164,6 +176,10 @@ impl GlmClient for FakeFillClient {
             // name an earlier chunk returned (tracked in seen_names).
             let payload_slots: Vec<(String, String, String)> =
                 serde_json::from_str(user).unwrap_or_default();
+            let drop_middle = self.drop_middle_last_chunk
+                && payload_slots.len() < 50
+                && payload_slots.len() > 3
+                && !self.middle_dropped.borrow().is_some_and(|dropped| dropped);
             let steal_name = self.cross_chunk_name_dup
                 && fill_round > 0
                 && payload_slots.len() == 50
@@ -182,6 +198,9 @@ impl GlmClient for FakeFillClient {
                 && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
                     s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
                 });
+            if drop_middle {
+                *self.middle_dropped.borrow_mut() = Some(true);
+            }
             Ok(Self::fill_payload(
                 user,
                 drop,
@@ -189,6 +208,7 @@ impl GlmClient for FakeFillClient {
                 short_sample,
                 self.duplicate_name_first,
                 steal_name,
+                drop_middle,
                 &self.seen_names,
             ))
         } else {
@@ -219,7 +239,9 @@ fn chunked_fill_produces_lint_clean_world() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -367,7 +389,9 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -428,7 +452,9 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -484,7 +510,9 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("shortsample");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -540,7 +568,9 @@ fn duplicate_person_names_get_banned_and_repaired() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupname");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -608,7 +638,9 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
         duplicate_roster_first: true,
         cross_chunk_name_dup: false,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("duproster");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -659,7 +691,9 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: true,
         always_drop: false,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("crosschunk");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -703,7 +737,9 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
         always_drop: true,
+        drop_middle_last_chunk: false,
         seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("hopeless");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -724,5 +760,51 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
     assert!(
         !out.join("world.yaml").exists(),
         "no partial world is written on fill failure"
+    );
+}
+
+/// The scattered-miss class: the final chunk returns every key except
+/// one in the middle. The chunk loop sees its payload complete, so only
+/// the full-set sweep can notice and recover — the run must not die
+/// after the whole spend.
+#[test]
+fn scattered_missing_keys_recovered_by_final_sweep() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        duplicate_name_first: false,
+        duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        drop_middle_last_chunk: true,
+        seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
+    };
+    let out = temp_out_dir("sweep");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the sweep test.")
+        .expect("sweep recovers the scattered miss");
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"));
+    assert!(lint::run(&world)
+        .iter()
+        .all(|f| f.severity != lint::Severity::Error));
+    // The sweep call carries exactly the one omitted slot.
+    let sweep_calls: Vec<Vec<(String, String, String)>> = client
+        .calls
+        .borrow()
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .filter_map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            (slots.len() == 1).then_some(slots)
+        })
+        .collect();
+    assert!(
+        !sweep_calls.is_empty(),
+        "a one-slot sweep call ran after the chunks"
     );
 }

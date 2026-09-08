@@ -2402,12 +2402,14 @@ fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
         .style
         .greeting_families
         .iter()
+        .filter(|g| **g != "bonjour")
         .map(|g| (g.clone(), 1.0))
         .collect();
     let signoffs: Vec<(String, f64)> = world
         .style
         .signoff_families
         .iter()
+        .filter(|s| **s != "merci" && **s != "bien_a_vous")
         .map(|s| (s.clone(), 1.0))
         .collect();
     let personal: Vec<usize> = emails
