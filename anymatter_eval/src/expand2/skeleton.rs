@@ -1812,8 +1812,8 @@ fn slot(slots: &mut Vec<(String, String, String)>, kind: &str, context: &str) ->
 }
 
 /// Human-readable fill context per service purpose tag: the note is the
-/// eval intent (a #84 spec card), so the model needs to know what kind
-/// of email it is describing.
+/// eval intent for the future email-content generator, so the model
+/// needs to know what kind of email it is describing.
 fn purpose_context(purpose: &str, class: &EmailClass) -> String {
     let what = match purpose {
         "esp" => "an e-statement receipt from the bank with a marketing footer",

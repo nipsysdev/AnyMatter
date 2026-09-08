@@ -19,7 +19,7 @@ pub enum GlmError {
     Transport(String),
     #[error("http {status}: {body}")]
     Http { status: u16, body: String },
-    #[error("no API key: set ZAI_API_KEY (or Z_AI_API_KEY / GLM_API_KEY)")]
+    #[error("no API key: set AM_EVAL_GLM_KEY (or ZAI_API_KEY / Z_AI_API_KEY / GLM_API_KEY)")]
     NoApiKey,
 }
 
