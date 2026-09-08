@@ -1,9 +1,11 @@
-use super::{PersonHint, Roster, Skeleton};
+use super::{Roster, Skeleton};
 use crate::schema::*;
 use std::collections::{HashMap, HashSet};
 
+mod cast;
 mod filler;
 
+use cast::{initials_token, mint_correspondent, org_addresses, person_address, pid};
 pub(crate) use filler::padded_min;
 use filler::{
     assign_chains, extend_note, padded_token, slot, solve_filler, CensusBase, CALENDAR_CADENCE,
@@ -1804,26 +1806,6 @@ fn top_up_class_floors(
     }
 }
 
-/// Collision pairs share a display name by design, so person ids are
-/// keyed by (name, kind). Senders resolve through the kind they act as;
-/// the roster-order fallback covers hints with a looser kind.
-fn pid(
-    person_ids: &HashMap<(String, String), String>,
-    roster: &Roster,
-    name: &str,
-    kind: &str,
-) -> Option<String> {
-    if let Some(id) = person_ids.get(&(name.to_string(), kind.to_string())) {
-        return Some(id.clone());
-    }
-    let fallback_kind = roster
-        .people
-        .iter()
-        .find(|p| p.name == name)
-        .map(|p| p.kind.clone())?;
-    person_ids.get(&(name.to_string(), fallback_kind)).cloned()
-}
-
 /// Direct search for filler counts satisfying every calibration range.
 /// The space is tiny (total x chains x dual split), so exhaustive search
 /// beats analytic solving and stays exact for any roster shape.
@@ -1894,48 +1876,6 @@ fn top_up_automated(
             issued += 1;
         }
     }
-}
-
-/// Synthesizes a one-off correspondent: canonical name and address are
-/// fill slots (the model owns both), everything structural is minted.
-fn mint_correspondent(
-    world: &mut World,
-    slots: &mut Vec<(String, String, String)>,
-    domain: &str,
-) -> String {
-    let label = world.cast.people.len() + 1;
-    let id = format!("P{label:02}");
-    let name_token = slot(
-        slots,
-        "person_name",
-        &format!("one-off correspondent {label} (a plausible name for the scenario's city)"),
-    );
-    let address_token = slot(
-        slots,
-        "address",
-        &format!(
-            "email local part for one-off correspondent {label}, derived from their name (lowercase, dots allowed)"
-        ),
-    );
-    world.cast.people.push(Person {
-        id: id.clone(),
-        canonical: Canonical {
-            name: name_token.clone(),
-            organization: None,
-            role: Some("oneoff".to_string()),
-        },
-        addresses: vec![format!("{address_token}@{domain}")],
-        aliases: vec![Alias {
-            form: name_token,
-            kind: AliasKind::DisplayName,
-            emails: Vec::new(),
-        }],
-        persona: None,
-        collision_group: None,
-        trap: false,
-        appears_in: Vec::new(),
-    });
-    id
 }
 
 /// Human-readable fill context per service purpose tag: the note is the
@@ -2784,7 +2724,7 @@ fn hash_seed(text: &str) -> u64 {
     })
 }
 
-fn slug(text: &str) -> String {
+pub(super) fn slug(text: &str) -> String {
     // Diacritics fold to ASCII before separation ("Amélie" -> amelie, not
     // am-lie) and any punctuation run separates words ("Dr. Anna" ->
     // dr-anna), so downstream address derivation cannot mint double dots.
@@ -2814,53 +2754,6 @@ fn slug(text: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-")
-}
-
-fn initials_token(person: &PersonHint) -> String {
-    let parts: Vec<&str> = person.name.split_whitespace().collect();
-    let initials: Vec<String> = parts
-        .iter()
-        .filter_map(|p| p.chars().next())
-        .map(|c| format!("{c}."))
-        .collect();
-    initials.join(" ")
-}
-
-fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
-    let local = match kind {
-        "bank" => vec!["notifications", "mailer-daemon"],
-        "saas" => vec!["invoices", "notifications", "no-reply"],
-        "newsletter" => vec!["hello"],
-        "list" => vec!["list"],
-        "school" => vec!["communications", "cantine"],
-        _ => vec!["info"],
-    };
-    local.iter().map(|l| format!("{l}@{domain}")).collect()
-}
-
-fn person_address(
-    person: &PersonHint,
-    org_id: Option<&str>,
-    world: &World,
-    roster: &Roster,
-) -> String {
-    let slug_name = slug(&person.name).replace('-', ".");
-    if let Some(org_id) = org_id {
-        if let Some(org) = world.cast.organizations.iter().find(|o| o.id == org_id) {
-            return format!("{slug_name}@{}", org.domain);
-        }
-    }
-    // One-off correspondents write from personal mailboxes, not the
-    // studio domain, so they cannot be mistaken for staff.
-    if person.kind == "oneoff" {
-        return format!("{slug_name}@freemail.example");
-    }
-    let fallback_domain = roster
-        .organizations
-        .first()
-        .map(|o| o.domain.clone())
-        .unwrap_or_else(|| "personal.example".to_string());
-    format!("{slug_name}@{fallback_domain}")
 }
 
 /// The common skeleton email: minted identity plus the default surface
