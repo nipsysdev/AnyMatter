@@ -507,3 +507,273 @@ fn answer_shape_keys_must_match_the_final_step() {
     );
     assert_check(&findings, "query-shape");
 }
+
+#[test]
+fn ids_beyond_their_own_namespace_prefix_are_errors() {
+    let findings = lint_mutated("  - id: Q02", "  - id: X02");
+    assert_check(&findings, "id-prefix");
+}
+
+#[test]
+fn alias_forms_may_not_be_empty() {
+    let findings = lint_mutated(
+        "- {form: \"Scar\", kind: nickname, emails: []}",
+        "- {form: \"\", kind: nickname, emails: []}",
+    );
+    assert_check(&findings, "alias-empty");
+}
+
+#[test]
+fn alias_forms_may_not_repeat_within_one_entity() {
+    // Duplicated on P04: the bob-reyes collision group already legalizes
+    // the shared form, so only the duplicate is reported.
+    let findings = lint_mutated(
+        "- {form: \"Bob Reyes\", kind: display_name, emails: []}\n      persona: PER04",
+        "- {form: \"Bob Reyes\", kind: display_name, emails: []}\n        - {form: \"Bob Reyes\", kind: display_name, emails: []}\n      persona: PER04",
+    );
+    assert_check(&findings, "alias-duplicate");
+}
+
+#[test]
+fn participants_must_reference_declared_people() {
+    let findings = lint_mutated(
+        "      - {person: P02, organization: null, alias: \"Marc Tremblay\", address: \"marc@halcyon.example\"}",
+        "      - {person: P99, organization: null, alias: \"Marc Tremblay\", address: \"marc@halcyon.example\"}",
+    );
+    assert_check(&findings, "participant-ref");
+}
+
+#[test]
+fn thread_email_lists_must_match_declared_threads() {
+    // E005 keeps its structure edge in T002 and has no value_refs, so
+    // the re-declaration trips nothing but membership.
+    let findings = lint_mutated(
+        "  - id: E005\n    thread: T002",
+        "  - id: E005\n    thread: T001",
+    );
+    assert_check(&findings, "thread-membership");
+}
+
+#[test]
+fn structure_parents_must_precede_their_children() {
+    // A self-parent edge: the parent's date can never be before the
+    // child's own date.
+    let findings = lint_mutated(
+        "      - {email: E007, parent: E006, omit_references: true}",
+        "      - {email: E007, parent: E007, omit_references: true}",
+    );
+    assert_check(&findings, "thread-cycle");
+}
+
+#[test]
+fn event_refs_must_reference_declared_events() {
+    let findings = lint_mutated("    event_refs: [EV01]", "    event_refs: [EV99]");
+    assert_check(&findings, "horizon-ref");
+}
+
+#[test]
+fn value_tables_may_not_be_declared_twice() {
+    let findings = lint_mutated(
+        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}",
+        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}\n  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}",
+    );
+    assert_check(&findings, "value-table-duplicate");
+}
+
+#[test]
+fn value_tables_must_reference_declared_threads() {
+    // Re-pointing the table (not the ref) keeps the change-announced
+    // warn quiet; E002's dangling ref reports the same check id.
+    let findings = lint_mutated(
+        "thread: T001\n    key: deadline",
+        "thread: T999\n    key: deadline",
+    );
+    assert_check(&findings, "value-table-ref");
+}
+
+#[test]
+fn value_changes_without_an_announcing_ref_warn() {
+    // Pointing E002's value_ref at position 0 leaves the table's
+    // position-1 change unannounced.
+    let findings = lint_mutated(
+        "      - {thread: T001, key: deadline, position: 1}",
+        "      - {thread: T001, key: deadline, position: 0}",
+    );
+    assert_check(&findings, "value-table-change-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.check == "value-table-change-ref" && f.severity == lint::Severity::Warn));
+}
+
+#[test]
+fn matters_need_at_least_one_email() {
+    let findings = lint_mutated(
+        "emails:\n      - {email: E008, primary: false}\n\nthreads:",
+        "emails: []\n\nthreads:",
+    );
+    assert_check(&findings, "matter-empty");
+}
+
+#[test]
+fn matter_thread_links_must_reference_declared_threads() {
+    let findings = lint_mutated("    threads: [T001, T004]", "    threads: [T001, T999]");
+    assert_check(&findings, "matter-ref");
+}
+
+#[test]
+fn traps_need_designated_appears_in_emails() {
+    let findings = lint_mutated("appears_in: [E012]", "appears_in: []");
+    assert_check(&findings, "trap-empty");
+}
+
+#[test]
+fn trap_designations_must_reference_real_emails() {
+    // E012 stays listed so the trap's involvement there stays legal;
+    // only the unknown E999 is reported.
+    let findings = lint_mutated("appears_in: [E012]", "appears_in: [E012, E999]");
+    assert_check(&findings, "trap-ref");
+}
+
+#[test]
+fn queries_need_lookup_steps() {
+    let findings = lint_mutated(
+        "steps:\n        - {op: resolve_alias, form: \"Bob Reyes\"}\n        - {op: project, fields: [name, organization]}",
+        "steps: []",
+    );
+    assert_check(&findings, "query-empty");
+}
+
+#[test]
+fn worlds_without_emails_are_reported() {
+    let mut world = parse_world(MINIMAL).expect("minimal fixture must parse");
+    world.emails.clear();
+    let findings = lint::run(&world);
+    assert_check(&findings, "calibration-empty");
+}
+
+#[test]
+fn automated_share_must_stay_in_range() {
+    // 8 of 20 emails are automated-class (share 0.40); min 0.5 excludes it.
+    let findings = lint_mutated(
+        "automated_share: {min: 0.2, max: 0.6}",
+        "automated_share: {min: 0.5, max: 0.6}",
+    );
+    assert_check(&findings, "calibration-automated-share");
+}
+
+#[test]
+fn top10_sender_share_must_stay_in_range() {
+    // 9 distinct senders carry all 20 emails (share 1.0); max 0.9 excludes it.
+    let findings = lint_mutated(
+        "top10_sender_share: {min: 0.5, max: 1.0}",
+        "top10_sender_share: {min: 0.5, max: 0.9}",
+    );
+    assert_check(&findings, "calibration-top10-sender-share");
+}
+
+#[test]
+fn senders_appearing_once_share_must_stay_in_range() {
+    // 4 of 9 distinct senders appear exactly once (share 0.444); min 0.5
+    // excludes it.
+    let findings = lint_mutated(
+        "senders_appearing_once: {min: 0.2, max: 0.7}",
+        "senders_appearing_once: {min: 0.5, max: 0.7}",
+    );
+    assert_check(&findings, "calibration-senders-once");
+}
+
+#[test]
+fn singleton_thread_share_must_stay_in_range() {
+    // 13 of 16 threads hold one email (share 0.8125); min 0.9 excludes it.
+    let findings = lint_mutated(
+        "singleton_thread_share: {min: 0.7, max: 1.0}",
+        "singleton_thread_share: {min: 0.9, max: 1.0}",
+    );
+    assert_check(&findings, "calibration-singleton-share");
+}
+
+#[test]
+fn spans_shorter_than_the_minimum_months_are_reported() {
+    // 2025-03-01..2025-04-15 is ~1.5 months; min 2 excludes it.
+    let findings = lint_mutated("    min_span_months: 1", "    min_span_months: 2");
+    assert_check(&findings, "calibration-span");
+}
+
+#[test]
+fn fewer_french_threads_than_the_minimum_is_reported() {
+    // Only T006 is fully French; min 2 excludes it.
+    let findings = lint_mutated("french_thread_min: 1", "french_thread_min: 2");
+    assert_check(&findings, "calibration-french");
+}
+
+#[test]
+fn class_counts_below_their_floors_are_reported() {
+    // The fixture holds exactly 2 newsletter emails; floor 3 excludes it.
+    let findings = lint_mutated("newsletter: 2", "newsletter: 3");
+    assert_check(&findings, "calibration-class-floor");
+}
+
+#[test]
+fn length_buckets_must_be_numeric_lo_hi_ranges() {
+    let findings = lint_mutated("\"150-300\": 0.05", "\"150-3x\": 0.05");
+    assert_check(&findings, "style-bucket");
+}
+
+#[test]
+fn sampled_lengths_must_track_the_targets() {
+    // 11 personal emails: 7 midpoints land in 40-80 (0.636 vs 0.80) and
+    // 3 in 20-40 (0.273 vs 0.0) — both off by more than the ±0.15 band.
+    // The histogram still sums to 1.0 so style-sum stays quiet.
+    let findings = lint_mutated(
+        "\"20-40\": 0.25, \"40-80\": 0.55",
+        "\"20-40\": 0.0, \"40-80\": 0.80",
+    );
+    assert_check(&findings, "style-length");
+}
+
+#[test]
+fn taxonomy_must_match_the_fixed_class_list() {
+    let findings = lint_mutated(
+        "  taxonomy: [personal, newsletter, transactional, notification, calendar, automated]",
+        "  taxonomy: [personal, newsletter, transactional, notification, calendar]",
+    );
+    assert_check(&findings, "meta-taxonomy");
+}
+
+#[test]
+fn persona_links_must_reference_declared_personas() {
+    let findings = lint_mutated("      persona: PER01", "      persona: PER99");
+    assert_check(&findings, "persona-ref");
+}
+
+#[test]
+fn personas_need_facts() {
+    let findings = lint_mutated(
+        "    facts:\n      - \"Joined Northlight in 2023\"\n      - \"Off grid Friday afternoons\"",
+        "    facts: []",
+    );
+    assert_check(&findings, "persona-facts");
+}
+
+#[test]
+fn persona_relationships_must_reference_declared_people() {
+    let findings = lint_mutated(
+        "      - {with: P03, label: \"mentors\"}",
+        "      - {with: P99, label: \"mentors\"}",
+    );
+    assert_check(&findings, "persona-relationship");
+}
+
+#[test]
+fn personal_mail_participants_without_a_persona_warn() {
+    // P04 sends and receives personal mail; dropping the persona link
+    // must warn (traps are exempt, P04 is not one).
+    let findings = lint_mutated(
+        "      persona: PER04\n      collision_group: bob-reyes",
+        "      collision_group: bob-reyes",
+    );
+    assert_check(&findings, "persona-coverage");
+    assert!(findings
+        .iter()
+        .any(|f| f.check == "persona-coverage" && f.severity == lint::Severity::Warn));
+}
