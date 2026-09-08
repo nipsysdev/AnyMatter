@@ -35,7 +35,7 @@ pub enum EmailClass {
     Automated,
 }
 
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Flags {
     #[serde(default)]

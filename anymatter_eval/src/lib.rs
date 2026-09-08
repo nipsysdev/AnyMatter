@@ -1,5 +1,6 @@
 pub mod census;
 pub mod expand;
+pub mod expand2;
 pub mod glm;
 pub mod lint;
 pub mod schema;

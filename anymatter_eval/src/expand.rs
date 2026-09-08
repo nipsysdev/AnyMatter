@@ -2290,3 +2290,21 @@ fn exact_allocation<T: Clone>(items: &[(T, f64)], count: usize) -> Vec<T> {
     out.truncate(count);
     out
 }
+
+/// Public shim for the v2 skeleton synthesizer.
+pub fn balance_plan_pub(
+    world: &World,
+    lines: Vec<crate::census::PlanLine>,
+) -> Vec<crate::census::PlanLine> {
+    balance_plan(world, lines)
+}
+
+/// Public shim for the v2 skeleton synthesizer.
+pub fn derive_coverage_pub(world: &World) -> Coverage {
+    derive_coverage(world)
+}
+
+/// Public shim for the v2 style allocator.
+pub fn exact_allocation_pub<T: Clone>(items: &[(T, f64)], count: usize) -> Vec<T> {
+    exact_allocation(items, count)
+}

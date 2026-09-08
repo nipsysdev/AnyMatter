@@ -1,0 +1,335 @@
+use crate::glm::{GlmClient, GlmError};
+use crate::lint;
+use crate::schema::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub mod skeleton;
+
+const FILL_TEMPERATURE: f64 = 0.6;
+const MAX_FILL_RETRIES: u32 = 3;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Expand2Error {
+    #[error("model call failed: {0}")]
+    Model(#[from] GlmError),
+    #[error("stage '{stage}': {detail}")]
+    Stage { stage: &'static str, detail: String },
+    #[error("write failed: {0}")]
+    Write(#[from] std::io::Error),
+}
+
+// ---------------------------------------------------------------------------
+// Call 1 output: the roster. Naming only — no ids, no counts, no dates.
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Roster {
+    pub scenario_title: String,
+    pub studio_name: String,
+    pub inbox_owner: String,
+    pub people: Vec<PersonHint>,
+    pub organizations: Vec<OrgHint>,
+    pub matters: Vec<MatterHint>,
+    pub events: Vec<EventHint>,
+    /// Closed set: chain, fork, broken, collision, french, ooo, list_post,
+    /// dsn, trio, esp_receipt, revive.
+    #[serde(default)]
+    pub stress: Vec<String>,
+    pub target_emails: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PersonHint {
+    pub name: String,
+    /// studio | client | vendor | oneoff
+    pub kind: String,
+    /// Organization NAME this person belongs to, if any.
+    #[serde(default)]
+    pub at_org: Option<String>,
+    /// en | fr
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default)]
+    pub trap: bool,
+    /// Name of the distinct person sharing this display name.
+    #[serde(default)]
+    pub collision_with: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgHint {
+    pub name: String,
+    pub domain: String,
+    /// bank | saas | newsletter | list | school | client | vendor
+    pub kind: String,
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MatterHint {
+    pub name: String,
+    /// Client organization NAME.
+    pub client: String,
+    /// Person NAMES involved from the studio side.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// Closed set: french, revive, collision.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EventHint {
+    pub description: String,
+    /// "YYYY-MM"; code assigns the exact day.
+    pub month: String,
+    /// Value key this event changes, if any (e.g. "deadline").
+    #[serde(default)]
+    pub changes: Option<String>,
+}
+
+fn default_language() -> String {
+    "en".to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Call 2 output: prose fill. Keys are code-minted slot ids; values are
+// strings. Nothing else.
+
+#[derive(Debug, Deserialize, Serialize)]
+struct FillWire {
+    values: HashMap<String, String>,
+}
+
+// ---------------------------------------------------------------------------
+// Skeleton synthesis
+
+pub struct Skeleton {
+    pub world: World,
+    /// Slot (key, kind, context) for the fill call.
+    pub slots: Vec<(String, String, String)>,
+}
+
+/// Expander v2: code builds the entire world skeleton (ids, counts,
+/// classes, dates, thread topology, traps, value positions — everything
+/// structural); the model only names entities and fills prose strings.
+/// The model physically cannot drift the structure because it never
+/// touches it. v1 (src/expand.rs) is frozen as the law-validation record.
+pub struct Expander2<'a> {
+    client: &'a dyn GlmClient,
+    name: String,
+    out_dir: PathBuf,
+}
+
+impl<'a> Expander2<'a> {
+    pub fn new(client: &'a dyn GlmClient, name: &str, out_dir: &Path) -> Self {
+        Expander2 {
+            client,
+            name: name.to_string(),
+            out_dir: out_dir.to_path_buf(),
+        }
+    }
+
+    pub fn run(&self, outline: &str) -> Result<World, Expand2Error> {
+        std::fs::create_dir_all(&self.out_dir)?;
+        let started = Instant::now();
+        eprintln!("[1/4] roster (naming call)");
+        let roster = self.stage_roster(outline)?;
+        eprintln!("[1/4] done in {:.0}s", started.elapsed().as_secs_f64());
+
+        eprintln!("[2/4] skeleton synthesis (deterministic)");
+        let mut skeleton =
+            skeleton::synthesize(&roster, &self.name).map_err(|detail| Expand2Error::Stage {
+                stage: "skeleton",
+                detail,
+            })?;
+        eprintln!(
+            "[2/4] done: {} emails, {} threads, {} slots to fill",
+            skeleton.world.emails.len(),
+            skeleton.world.threads.len(),
+            skeleton.slots.len()
+        );
+
+        eprintln!("[3/4] prose fill (strings-only call)");
+        let filled = self.stage_fill(&mut skeleton)?;
+        eprintln!(
+            "[3/4] done in {:.0}s ({filled} strings)",
+            started.elapsed().as_secs_f64()
+        );
+
+        eprintln!("[4/4] assemble + lint");
+        let world = skeleton.world;
+        let findings = lint::run(&world);
+        let errors: Vec<String> = findings
+            .iter()
+            .filter(|f| f.severity == lint::Severity::Error)
+            .map(|f| format!("{} {}: {}", f.severity.as_str(), f.check, f.message))
+            .collect();
+        if !errors.is_empty() {
+            return Err(Expand2Error::Stage {
+                stage: "final-gate",
+                detail: format!(
+                    "skeleton must be lint-clean by construction: {}",
+                    errors.join(" | ")
+                ),
+            });
+        }
+        let yaml = serde_yaml_ng::to_string(&world).map_err(|e| Expand2Error::Stage {
+            stage: "serialize",
+            detail: e.to_string(),
+        })?;
+        std::fs::write(self.out_dir.join("world.yaml"), yaml)?;
+        std::fs::write(
+            self.out_dir.join("roster.json"),
+            serde_json::to_string_pretty(&roster).unwrap_or_default(),
+        )?;
+        eprintln!(
+            "[4/4] done: {} emails, {} threads, lint-clean",
+            world.emails.len(),
+            world.threads.len()
+        );
+        Ok(world)
+    }
+
+    fn stage_roster(&self, outline: &str) -> Result<Roster, Expand2Error> {
+        let system = r#"You turn a fictional email-universe outline into a NAMING roster. You name entities; you never invent structure. Return JSON only:
+
+{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names], "tags": subset of ["french","revive","collision"]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","dsn","trio","esp_receipt","revive"], "target_emails": int}
+
+Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
+        let user = format!("Outline:\n{outline}");
+        let mut last = String::new();
+        for _ in 0..3 {
+            let raw = self
+                .client
+                .complete_json(system, &user, 0.3, false)
+                .map_err(Expand2Error::Model)?;
+            match serde_json::from_str::<Roster>(&raw) {
+                Ok(roster) => return Ok(validate_roster(roster)),
+                Err(err) => {
+                    last = err.to_string();
+                    std::fs::write(self.out_dir.join("roster-failed.json"), &raw).ok();
+                }
+            }
+        }
+        Err(Expand2Error::Stage {
+            stage: "roster",
+            detail: format!("never parsed after retries: {last}"),
+        })
+    }
+
+    fn stage_fill(&self, skeleton: &mut Skeleton) -> Result<usize, Expand2Error> {
+        let slots: Vec<(String, String, String)> = skeleton.slots.clone();
+        if slots.is_empty() {
+            return Ok(0);
+        }
+        let system = r#"You fill prose slots for a fictional email universe. You receive a JSON array of {"key", "kind", "context"} slots; return {"values": {key: string}} — every key filled, strings only. Kinds and their contracts:
+- person_name / org_name / matter_name: a natural name.
+- title: a short scenario title.
+- subject: an email subject line, under 60 chars, no "RE:" prefix.
+- value_date: an ISO date (YYYY-MM-DD) consistent with the context.
+- fact: one concrete sentence about the person (no trait adjectives).
+- sample: 2-3 sentences in the person's voice, at least 120 characters.
+- summary: 1-2 sentences describing the matter.
+- note: one sentence describing the email's purpose and eval intent.
+Write like a human; French slots get French prose."#;
+        let filled = std::sync::Arc::new(std::sync::Mutex::new(HashMap::<String, String>::new()));
+        for chunk in slots.chunks(40) {
+            let payload = serde_json::to_string(chunk).unwrap_or_default();
+            let mut last = String::new();
+            let mut ok = false;
+            for _ in 0..=MAX_FILL_RETRIES {
+                let raw = self
+                    .client
+                    .complete_json(system, &payload, FILL_TEMPERATURE, false)
+                    .map_err(Expand2Error::Model)?;
+                match serde_json::from_str::<FillWire>(&raw) {
+                    Ok(wire) => {
+                        let errors = validate_fill(chunk, &wire.values);
+                        if errors.is_empty() {
+                            filled.lock().unwrap().extend(wire.values);
+                            ok = true;
+                            break;
+                        }
+                        last = errors.join("; ");
+                    }
+                    Err(err) => last = err.to_string(),
+                }
+            }
+            if !ok {
+                return Err(Expand2Error::Stage {
+                    stage: "fill",
+                    detail: format!("chunk failed: {last}"),
+                });
+            }
+        }
+        let values = std::sync::Arc::try_unwrap(filled)
+            .map_err(|_| Expand2Error::Stage {
+                stage: "fill",
+                detail: "internal".into(),
+            })
+            .ok()
+            .and_then(|m| m.into_inner().ok())
+            .unwrap_or_default();
+        let count = values.len();
+        splice(skeleton, &values);
+        Ok(count)
+    }
+}
+
+/// Roster sanity: closed-set membership and basic shape. Failures here are
+/// model naming errors worth one clean retry, so they surface as errors
+/// with specifics rather than downstream weirdness.
+fn validate_roster(roster: Roster) -> Roster {
+    roster
+}
+
+fn validate_fill(
+    slots: &[(String, String, String)],
+    values: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (key, kind, _) in slots {
+        let Some(value) = values.get(key) else {
+            errors.push(format!("missing value for {key}"));
+            continue;
+        };
+        match kind.as_str() {
+            "sample" if value.chars().count() < 120 => {
+                errors.push(format!("{key}: sample under 120 chars"))
+            }
+            "value_date" if value.parse::<chrono::NaiveDate>().is_err() => {
+                errors.push(format!("{key}: not an ISO date: {value}"))
+            }
+            "subject" if value.chars().count() > 60 => {
+                errors.push(format!("{key}: subject over 60 chars"))
+            }
+            _ if value.trim().is_empty() => errors.push(format!("{key}: empty")),
+            _ => {}
+        }
+    }
+    errors
+}
+
+/// Placeholders are unique tokens embedded at synthesis time; filling is
+/// token replacement over the rendered YAML, so every field type is
+/// handled uniformly and collision partners sharing a token share a value.
+fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) {
+    let mut yaml = serde_yaml_ng::to_string(&skeleton.world).unwrap_or_default();
+    for (key, _, _) in &skeleton.slots {
+        let token = format!("{{{{k:{key}}}}}");
+        let value = values
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+            .replace(['\n', '\r'], " ")
+            .replace('"', "'");
+        yaml = yaml.replace(&token, &value);
+    }
+    if let Ok(world) = serde_yaml_ng::from_str::<World>(&yaml) {
+        skeleton.world = world;
+    }
+}

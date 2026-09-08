@@ -1,6 +1,6 @@
 use anymatter_eval::glm::ZaiClient;
 use anymatter_eval::lint::{self, Severity};
-use anymatter_eval::{census, expand, parse_world};
+use anymatter_eval::{census, expand, expand2, parse_world};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -17,6 +17,10 @@ fn main() -> ExitCode {
         Some("expand") => {
             args.remove(0);
             expand_command(&args)
+        }
+        Some("expand2") => {
+            args.remove(0);
+            expand2_command(&args)
         }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
@@ -175,5 +179,54 @@ fn lint_command(args: &[String]) -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn expand2_command(args: &[String]) -> ExitCode {
+    let mut name: Option<String> = None;
+    let mut out_dir: Option<String> = None;
+    let mut outline_path: Option<String> = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--name" => name = args.next().cloned(),
+            "--out" => out_dir = args.next().cloned(),
+            path if !path.starts_with("--") => outline_path = Some(path.to_string()),
+            _ => {}
+        }
+    }
+    let (Some(outline_path), Some(name)) = (outline_path, name) else {
+        eprintln!("usage: anymatter_eval expand2 <outline.md> --name <scenario-id> [--out <dir>]");
+        return ExitCode::from(2);
+    };
+    let outline = match std::fs::read_to_string(&outline_path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("error: cannot read {outline_path}: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    let out_dir = out_dir.unwrap_or_else(|| format!("scenarios/{name}"));
+    let client = match ZaiClient::from_env() {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    println!("expanding (v2: skeleton by code) {outline_path} -> {out_dir}/world.yaml");
+    match expand2::Expander2::new(&client, &name, std::path::Path::new(&out_dir)).run(&outline) {
+        Ok(world) => {
+            println!(
+                "world complete: {} emails, {} threads, lint-clean",
+                world.emails.len(),
+                world.threads.len()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
     }
 }
