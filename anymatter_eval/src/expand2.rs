@@ -306,7 +306,7 @@ Write like a human; French slots get French prose."#;
                 match serde_json::from_str::<FillWire>(&raw) {
                     Ok(wire) => {
                         values.extend(wire.values);
-                        enforce_unique_local_parts(chunk, &mut values, &mut banned);
+                        enforce_unique_local_parts(&slots, chunk, &mut values, &mut banned);
                         remaining.retain(|(key, _, _)| match values.get(key) {
                             Some(value) if value_valid(key, value) => {
                                 deficient.remove(key);
@@ -418,6 +418,19 @@ fn validate_roster(roster: &Roster) -> Vec<String> {
             roster.target_emails
         ));
     }
+    // Stress cases need cast features the skeleton cannot invent: a
+    // name-collision pair and a mailing-list org come from the roster
+    // or the case silently vanishes.
+    if roster.stress.iter().any(|s| s == "collision")
+        && !roster.people.iter().any(|p| p.collision_with.is_some())
+    {
+        errors.push("stress 'collision' needs a collision_with pair in people".to_string());
+    }
+    if roster.stress.iter().any(|s| s == "list_post")
+        && !roster.organizations.iter().any(|o| o.kind == "list")
+    {
+        errors.push("stress 'list_post' needs a list-kind organization".to_string());
+    }
     errors
 }
 
@@ -445,7 +458,7 @@ fn deficiency(key: &str, value: &str) -> String {
             )
         }
         "address" if !valid_local_part(value) => {
-            format!("previous answer {value:?} was not a valid local part (lowercase letters, dots, digits, under 32 chars)")
+            format!("previous answer {value:?} was not a valid local part (lowercase letters, dots, digits, under 32 chars, no consecutive dots)")
         }
         _ if value.trim().is_empty() => "previous answer was empty".to_string(),
         _ => String::new(),
@@ -455,6 +468,9 @@ fn deficiency(key: &str, value: &str) -> String {
 fn valid_local_part(value: &str) -> bool {
     !value.is_empty()
         && value.chars().count() <= 32
+        && !value.contains("..")
+        && !value.starts_with('.')
+        && !value.ends_with('.')
         && value
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
@@ -462,33 +478,43 @@ fn valid_local_part(value: &str) -> bool {
 
 /// Drops later slots whose value duplicates an earlier same-kind slot,
 /// recording a banned note so the repair round can avoid it — the model
-/// happily reuses local parts and even whole names across entities.
+/// happily reuses local parts and even whole names across entities. The
+/// seen-set spans ALL slots (a later chunk can steal an earlier chunk's
+/// name), but only current-chunk keys are dropped: past chunks are done
+/// and cannot be re-requested.
 fn enforce_unique_local_parts(
+    all_slots: &[(String, String, String)],
     chunk: &[(String, String, String)],
     values: &mut HashMap<String, String>,
     banned: &mut HashMap<String, String>,
 ) {
     let unique_kinds = ["address", "person_name", "org_name"];
-    let mut seen: std::collections::HashSet<(&str, String)> = std::collections::HashSet::new();
-    for (key, kind, _) in chunk {
+    let chunk_keys: HashSet<&str> = chunk.iter().map(|(key, _, _)| key.as_str()).collect();
+    let mut seen: HashSet<(&str, String)> = HashSet::new();
+    for (key, kind, _) in all_slots {
         if !unique_kinds.contains(&kind.as_str()) {
             continue;
         }
-        if let Some(value) = values.get(key).cloned() {
-            if !seen.insert((kind.as_str(), value.clone())) {
-                let note = match kind.as_str() {
-                    "person_name" => {
-                        format!("another person is already named {value}; choose a different name")
-                    }
-                    "org_name" => format!(
-                        "another organization is already named {value}; choose a different name"
-                    ),
-                    _ => format!("must not be {value}"),
-                };
-                banned.insert(key.clone(), note);
-                values.remove(key);
-            }
+        let Some(value) = values.get(key).cloned() else {
+            continue;
+        };
+        if seen.insert((kind.as_str(), value.clone())) {
+            continue;
         }
+        if !chunk_keys.contains(key.as_str()) {
+            continue;
+        }
+        let note = match kind.as_str() {
+            "person_name" => {
+                format!("another person is already named {value}; choose a different name")
+            }
+            "org_name" => {
+                format!("another organization is already named {value}; choose a different name")
+            }
+            _ => format!("must not be {value}"),
+        };
+        banned.insert(key.clone(), note);
+        values.remove(key);
     }
 }
 

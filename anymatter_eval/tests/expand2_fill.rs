@@ -28,15 +28,27 @@ struct FakeFillClient {
     /// sixth live class, exposed once fills anchored to roster names):
     /// the roster stage must reject and re-draw, not the fill.
     duplicate_roster_first: bool,
+    /// A later chunk returns a person name already used by an EARLIER
+    /// chunk: only the cross-chunk view can catch it, and the repair
+    /// must ban it after the first chunk is already paid for.
+    cross_chunk_name_dup: bool,
+    /// Every fill response drops its whole payload: the repair ladder
+    /// must exhaust and fail the run after a bounded number of calls.
+    always_drop: bool,
+    /// Person-name values handed out so far, for cross-chunk theft.
+    seen_names: RefCell<Vec<String>>,
 }
 
 impl FakeFillClient {
+    #[allow(clippy::too_many_arguments)]
     fn fill_payload(
         user: &str,
         drop_tail: usize,
         duplicate_address: bool,
         short_sample: bool,
         duplicate_name: bool,
+        steal_name: bool,
+        seen_names: &RefCell<Vec<String>>,
     ) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
@@ -50,7 +62,11 @@ impl FakeFillClient {
             let value = match kind.as_str() {
                 "person_name" => {
                     name_index += 1;
-                    if duplicate_name && name_index == 2 {
+                    if steal_name && name_index == 1 {
+                        // Steal the first name an earlier chunk returned
+                        // — invisible to per-chunk checks.
+                        seen_names.borrow()[0].clone()
+                    } else if duplicate_name && name_index == 2 {
                         // Reuse the first person's name — the duplicate
                         // the repair round must reject.
                         values
@@ -93,6 +109,9 @@ impl FakeFillClient {
                 }
                 other => panic!("unknown slot kind {other}"),
             };
+            if kind == "person_name" {
+                seen_names.borrow_mut().push(value.clone());
+            }
             values.insert(key.clone(), value);
         }
         serde_json::to_string(&serde_json::json!({ "values": values })).unwrap()
@@ -134,11 +153,22 @@ impl GlmClient for FakeFillClient {
             }
             Ok(include_str!("fixtures/studio-roster.json").to_string())
         } else if system.contains("fill prose slots") {
-            let drop = if fill_round == 0 {
+            let drop = if self.always_drop {
+                usize::MAX / 2
+            } else if fill_round == 0 {
                 self.drop_tail_first
             } else {
                 0
             };
+            // Cross-chunk theft: a full (non-repair) chunk reuses a
+            // name an earlier chunk returned (tracked in seen_names).
+            let payload_slots: Vec<(String, String, String)> =
+                serde_json::from_str(user).unwrap_or_default();
+            let steal_name = self.cross_chunk_name_dup
+                && fill_round > 0
+                && payload_slots.len() == 50
+                && payload_slots.iter().any(|(_, k, _)| k == "person_name")
+                && !self.seen_names.borrow().is_empty();
             // Duplicate on the first payload carrying at least two
             // address slots — correspondent addresses live in the later
             // chunks of the slot list.
@@ -158,6 +188,8 @@ impl GlmClient for FakeFillClient {
                 duplicate,
                 short_sample,
                 self.duplicate_name_first,
+                steal_name,
+                &self.seen_names,
             ))
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
@@ -177,7 +209,7 @@ fn temp_out_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn fill_call_produces_lint_clean_world_in_two_calls() {
+fn chunked_fill_produces_lint_clean_world() {
     let client = FakeFillClient {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 0,
@@ -185,6 +217,9 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         short_sample_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -330,6 +365,9 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         short_sample_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -388,6 +426,9 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         short_sample_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -441,6 +482,9 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         short_sample_first: true,
         duplicate_name_first: false,
         duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("shortsample");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -449,6 +493,13 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         .expect("run succeeds via deficiency repair");
 
     let calls = client.calls.borrow();
+    for (i, (s, payload)) in calls.iter().enumerate() {
+        if s.contains("fill prose slots") {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            let addr = slots.iter().filter(|(_, k, _)| k == "address").count();
+            eprintln!("[dbg] call {i}: {} slots, {addr} addresses", slots.len());
+        }
+    }
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -487,6 +538,9 @@ fn duplicate_person_names_get_banned_and_repaired() {
         short_sample_first: false,
         duplicate_name_first: true,
         duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("dupname");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -495,6 +549,13 @@ fn duplicate_person_names_get_banned_and_repaired() {
         .expect("run succeeds via banned-name repair");
 
     let calls = client.calls.borrow();
+    for (i, (s, payload)) in calls.iter().enumerate() {
+        if s.contains("fill prose slots") {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            let addr = slots.iter().filter(|(_, k, _)| k == "address").count();
+            eprintln!("[dbg] call {i}: {} slots, {addr} addresses", slots.len());
+        }
+    }
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -545,6 +606,9 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
         short_sample_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: true,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
     };
     let out = temp_out_dir("duproster");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -578,5 +642,87 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
     assert!(
         bad.is_empty(),
         "redrawn world duplicates names only inside a collision group: {bad:?}"
+    );
+}
+
+/// A local part stolen from an EARLIER chunk: per-chunk dedup cannot
+/// see it, the full-set view must, and the repair must re-request with
+/// the ban — all after the first chunk is already paid for.
+#[test]
+fn cross_chunk_name_theft_is_banned_and_repaired() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        duplicate_name_first: false,
+        duplicate_roster_first: false,
+        cross_chunk_name_dup: true,
+        always_drop: false,
+        seen_names: RefCell::new(Vec::new()),
+    };
+    let out = temp_out_dir("crosschunk");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the cross-chunk theft test.")
+        .expect("run succeeds via cross-chunk ban");
+
+    // A repair round is any payload carrying a ban note; original slot
+    // contexts never contain these phrases.
+    let calls = client.calls.borrow();
+    let banned: Vec<String> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .filter_map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            slots
+                .iter()
+                .find(|(_, kind, ctx)| *kind == "person_name" && ctx.contains("already named"))
+                .map(|(_, _, ctx)| ctx.clone())
+        })
+        .collect();
+    assert!(
+        !banned.is_empty(),
+        "the stolen name is banned in a repair context"
+    );
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"));
+    assert!(lint::run(&world)
+        .iter()
+        .all(|f| f.severity != lint::Severity::Error));
+}
+
+#[test]
+fn hopeless_chunk_exhausts_repairs_and_fails() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        duplicate_name_first: false,
+        duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: true,
+        seen_names: RefCell::new(Vec::new()),
+    };
+    let out = temp_out_dir("hopeless");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let result = expander.run("Outline for the exhaustion test.");
+    assert!(result.is_err(), "the run fails cleanly");
+    let fill_calls = client
+        .calls
+        .borrow()
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .count();
+    // One roster call + MAX_FILL_RETRIES+1 attempts on the first chunk,
+    // then it stops: never more, regardless of chunk count.
+    assert!(
+        fill_calls <= 4,
+        "repair ladder is bounded: {fill_calls} calls"
+    );
+    assert!(
+        !out.join("world.yaml").exists(),
+        "no partial world is written on fill failure"
     );
 }

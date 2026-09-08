@@ -185,4 +185,109 @@ fn live_roster_trap_hosts_never_inform_matters() {
             );
         }
     }
+    // Three traps on this roster: hosts must be distinct newsletters,
+    // not all piled onto the same one.
+    let hosts: Vec<String> = skeleton
+        .world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .flat_map(|p| p.appears_in.clone())
+        .collect();
+    let unique: std::collections::HashSet<&String> = hosts.iter().collect();
+    assert_eq!(
+        hosts.len(),
+        unique.len(),
+        "trap hosts are distinct: {hosts:?}"
+    );
+}
+
+/// A legal minimum roster (12 people, 5 orgs, target 40, solo studio)
+/// must synthesize lint-clean — the census solver and every stress
+/// block have to survive staff-less and thin shapes without panicking.
+#[test]
+fn thin_roster_synthesizes_lint_clean() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-thin.json")).unwrap();
+    let skeleton = synthesize(&roster, "thin-studio").expect("thin roster synthesizes");
+    let findings = lint::run(&skeleton.world);
+    let errors: Vec<String> = findings
+        .iter()
+        .filter(|f| f.severity == lint::Severity::Error)
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(errors.is_empty(), "thin roster is lint-clean: {errors:?}");
+    assert!(
+        skeleton.world.emails.len() >= 40,
+        "thin roster still meets its own target"
+    );
+    // Solo studios fall back to the primary client for staff roles; the
+    // fork must remain a real exchange with mirrored participants.
+    for email in &skeleton.world.emails {
+        if let (Some(sender), Some(to)) = (&email.sender.person, email.to[0].person.as_ref()) {
+            assert_ne!(
+                sender, to,
+                "no self-addressed email: {} sends to itself",
+                email.id
+            );
+        }
+    }
+}
+
+/// Org service mail spreads across addresses: no single org address
+/// carries more than the cap, keeping top-sender concentration flat by
+/// construction.
+#[test]
+fn org_addresses_stay_under_the_spread_cap() {
+    let roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
+    let skeleton = synthesize(&roster, "studio-v2").unwrap();
+    let mut per_address: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for email in &skeleton.world.emails {
+        let automated = matches!(
+            email.class,
+            anymatter_eval::schema::EmailClass::Newsletter
+                | anymatter_eval::schema::EmailClass::Transactional
+                | anymatter_eval::schema::EmailClass::Notification
+                | anymatter_eval::schema::EmailClass::Automated
+        );
+        if automated {
+            *per_address
+                .entry(email.sender.address.as_str())
+                .or_default() += 1;
+        }
+    }
+    let worst = per_address.values().copied().max().unwrap_or(0);
+    assert!(
+        worst <= 4,
+        "org address carries {worst} service emails (cap 4): {per_address:?}"
+    );
+}
+
+/// The solver's infeasible fallback must never panic and still produce
+/// a world with internally consistent counts (target at the cap).
+#[test]
+fn oversized_target_falls_back_without_panicking() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-thin.json")).unwrap();
+    let mut roster = roster;
+    roster.target_emails = 500;
+    let skeleton = synthesize(&roster, "oversized").expect("oversized target synthesizes");
+    let materialized = skeleton.world.emails.len();
+    let filler = 20 + 2 * 10; // fallback once + 20 duals
+    assert!(
+        materialized >= 40,
+        "fallback still builds a corpus: {materialized}"
+    );
+    assert_eq!(
+        materialized,
+        skeleton
+            .world
+            .threads
+            .iter()
+            .map(|t| t.emails.len())
+            .sum::<usize>(),
+        "fallback counts add up"
+    );
+    let _ = filler;
 }

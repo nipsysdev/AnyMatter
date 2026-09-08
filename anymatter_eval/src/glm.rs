@@ -19,6 +19,8 @@ pub enum GlmError {
     Transport(String),
     #[error("http {status}: {body}")]
     Http { status: u16, body: String },
+    #[error("truncated: response hit max_tokens")]
+    Truncated,
     #[error("no API key: set AM_EVAL_GLM_KEY (or ZAI_API_KEY / Z_AI_API_KEY / GLM_API_KEY)")]
     NoApiKey,
 }
@@ -102,9 +104,7 @@ impl ZaiClient {
             started.elapsed().as_secs_f64()
         );
         if finish == "length" {
-            return Err(GlmError::Transport(
-                "response truncated at max_tokens".into(),
-            ));
+            return Err(GlmError::Truncated);
         }
         Ok(choice["message"]["content"]
             .as_str()
@@ -130,14 +130,16 @@ impl GlmClient for ZaiClient {
             match self.call_once(system, user, temperature, thinking) {
                 Ok(text) => return Ok(text),
                 Err(err) => {
-                    let retryable = matches!(
-                        &err,
-                        GlmError::Http { status: 429, .. }
-                            | GlmError::Http { status: 500, .. }
-                            | GlmError::Http { status: 503, .. }
-                            | GlmError::Transport(_)
-                    ) && attempt < MAX_ATTEMPTS
-                        && err.to_string() != "transport: response truncated at max_tokens";
+                    // Deterministic failures never benefit from retries.
+                    let retryable = !matches!(err, GlmError::Truncated | GlmError::NoApiKey)
+                        && matches!(
+                            &err,
+                            GlmError::Http { status: 429, .. }
+                                | GlmError::Http { status: 500, .. }
+                                | GlmError::Http { status: 503, .. }
+                                | GlmError::Transport(_)
+                        )
+                        && attempt < MAX_ATTEMPTS;
                     if !retryable {
                         return Err(err);
                     }

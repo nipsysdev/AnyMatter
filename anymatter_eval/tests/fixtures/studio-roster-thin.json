@@ -1,0 +1,184 @@
+{
+  "scenario_title": "Thin Studio",
+  "studio_name": "Thin Studio",
+  "inbox_owner": "Ariane Bell",
+  "people": [
+    {
+      "name": "Ariane Bell",
+      "kind": "studio",
+      "at_org": "Thin Studio",
+      "language": "en"
+    },
+    {
+      "name": "Noel Fiset",
+      "kind": "studio",
+      "at_org": "Thin Studio",
+      "language": "fr"
+    },
+    {
+      "name": "Paula Reed",
+      "kind": "client",
+      "at_org": "Cobalt Cafe",
+      "language": "en"
+    },
+    {
+      "name": "Iris Vandal",
+      "kind": "client",
+      "at_org": "Vandal Press",
+      "language": "fr"
+    },
+    {
+      "name": "Hugo Film",
+      "kind": "vendor",
+      "at_org": "Cobalt Bank",
+      "language": "en"
+    },
+    {
+      "name": "Theo Martel",
+      "kind": "oneoff",
+      "language": "en",
+      "trap": true
+    },
+    {
+      "name": "June Park",
+      "kind": "oneoff",
+      "language": "en"
+    },
+    {
+      "name": "Omar Nasr",
+      "kind": "oneoff",
+      "language": "fr"
+    },
+    {
+      "name": "Lila Frost",
+      "kind": "oneoff",
+      "language": "en"
+    },
+    {
+      "name": "Ravi Sol",
+      "kind": "oneoff",
+      "language": "en"
+    },
+    {
+      "name": "Nell Toner",
+      "kind": "oneoff",
+      "language": "fr"
+    },
+    {
+      "name": "Sacha Wilde",
+      "kind": "oneoff",
+      "language": "en"
+    },
+    {
+      "name": "Kip Sonde",
+      "kind": "vendor",
+      "at_org": "Cobalt Bank",
+      "language": "en",
+      "collision_with": "Kip Sonde"
+    },
+    {
+      "name": "Kip Sonde",
+      "kind": "vendor",
+      "at_org": "Vandal Press",
+      "language": "en",
+      "collision_with": "Kip Sonde"
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Thin Studio",
+      "domain": "thin.example",
+      "kind": "client"
+    },
+    {
+      "name": "Cobalt Bank",
+      "domain": "cobalt.example",
+      "kind": "bank"
+    },
+    {
+      "name": "Vandal Press",
+      "domain": "vandal.example",
+      "kind": "newsletter"
+    },
+    {
+      "name": "Cobalt Cafe",
+      "domain": "cobaltcafe.example",
+      "kind": "client"
+    },
+    {
+      "name": "SaaS Tools",
+      "domain": "saastools.example",
+      "kind": "saas"
+    },
+    {
+      "name": "List Serv",
+      "domain": "listserv.example",
+      "kind": "list",
+      "language": "en"
+    }
+  ],
+  "matters": [
+    {
+      "name": "Cafe menu redesign",
+      "client": "Cobalt Cafe",
+      "people": [
+        "Ariane Bell"
+      ],
+      "tags": []
+    },
+    {
+      "name": "Press layout",
+      "client": "Vandal Press",
+      "people": [
+        "Noel Fiset"
+      ],
+      "tags": [
+        "french"
+      ]
+    },
+    {
+      "name": "Bank cards",
+      "client": "Cobalt Bank",
+      "people": [
+        "Ariane Bell"
+      ],
+      "tags": []
+    }
+  ],
+  "events": [
+    {
+      "description": "Cafe kickoff",
+      "month": "2025-01",
+      "changes": "deadline"
+    },
+    {
+      "description": "Press cycle starts",
+      "month": "2025-03",
+      "changes": null
+    },
+    {
+      "description": "Bank fee change",
+      "month": "2025-06",
+      "changes": null
+    },
+    {
+      "description": "SaaS price rise",
+      "month": "2026-02",
+      "changes": "price"
+    }
+  ],
+  "stress": [
+    "chain",
+    "fork",
+    "broken",
+    "collision",
+    "french",
+    "ooo",
+    "list_post",
+    "dsn",
+    "trio",
+    "esp_receipt",
+    "revive"
+  ],
+  "target_emails": 40
+}
