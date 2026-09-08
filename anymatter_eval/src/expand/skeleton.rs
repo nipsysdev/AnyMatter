@@ -259,6 +259,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 cc: Vec::new(),
                 reply_to: None,
                 attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(&mut slots, "note", "email in the deadline chain")),
             });
             ids.push(id);
@@ -327,6 +329,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 cc: Vec::new(),
                 reply_to: None,
                 attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(&mut slots, "note", "email in the review fork")),
             });
             ids.push(id);
@@ -386,6 +390,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 cc: Vec::new(),
                 reply_to: None,
                 attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(&mut slots, "note", "email in the broken thread")),
             });
             ids.push(id);
@@ -446,6 +452,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                     cc: Vec::new(),
                     reply_to: None,
                     attachments: Vec::new(),
+                    method: None,
+                    otp: None,
                     notes: Some(slot(&mut slots, "note", "subject-collision singleton")),
                 });
                 threads.push(Thread {
@@ -467,22 +475,34 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             });
     }
 
-    if roster.stress.iter().any(|s| s == "french") {
-        // The calibration's french_thread_min (mirroring the reference
-        // world's 2) needs more than one thread; senders rotate over the
-        // francophone cast, falling back to the primary client.
-        let mut fr_senders: Vec<String> = roster
-            .people
-            .iter()
-            .filter(|p| p.language == "fr" && !p.trap && p.kind != "oneoff")
-            .filter_map(|p| pid(&person_ids, roster, &p.name, &p.kind))
-            .collect();
-        if fr_senders.is_empty() {
-            fr_senders.push(primary_client_id.clone());
+    // French presence is a calibration axis in its own right, not just a
+    // stress case: the corpus needs a meaningful French share (target
+    // ~9%, the reference world sits near 21%). Fully-French 2-email
+    // chains over the francophone cast serve both the french_thread
+    // floor and the share; the filler solver counts them.
+    let fr_senders: Vec<String> = roster
+        .people
+        .iter()
+        .filter(|p| p.language == "fr" && !p.trap && p.kind != "oneoff")
+        .filter_map(|p| pid(&person_ids, roster, &p.name, &p.kind))
+        .collect();
+    let has_french_stress = roster.stress.iter().any(|s| s == "french");
+    if has_french_stress || !fr_senders.is_empty() {
+        let mut senders = fr_senders.clone();
+        if senders.is_empty() {
+            senders.push(primary_client_id.clone());
         }
-        let wanted = world.meta.calibration.french_thread_min.max(1) as usize;
-        for thread in 0..wanted {
-            let fr_id = fr_senders[thread % fr_senders.len()].clone();
+        let floor_threads = world.meta.calibration.french_thread_min.max(1) as usize;
+        let fr_needed = ((roster.target_emails.max(40) as f64) * 0.09).ceil() as usize;
+        let share_threads = fr_needed.div_ceil(2);
+        let wanted = if has_french_stress {
+            floor_threads.max(share_threads)
+        } else {
+            share_threads
+        };
+        // Two chains per francophone at most so sender volume stays flat.
+        for thread in 0..wanted.min(senders.len() * 2) {
+            let fr_id = senders[thread % senders.len()].clone();
             let thread_id = format!("T{:03}", threads.len() + 1);
             let mut ids = Vec::new();
             for i in 0..2 {
@@ -511,6 +531,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                     cc: Vec::new(),
                     reply_to: None,
                     attachments: Vec::new(),
+                    method: None,
+                    otp: None,
                     notes: Some(slot(
                         &mut slots,
                         "note",
@@ -733,6 +755,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             cc: Vec::new(),
             reply_to: None,
             attachments: Vec::new(),
+            method: None,
+            otp: None,
             notes: Some(slot(slots, "note", &purpose_context(purpose, &class))),
         });
         threads.push(Thread {
@@ -828,6 +852,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             cc: Vec::new(),
             reply_to: None,
             attachments: Vec::new(),
+            method: None,
+            otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -844,6 +870,31 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             });
         }
     }
+
+    // ---- spam trio: classification ground truth. Spam is a flag; the
+    // classes stay the real shapes each spam mimics. Senders are cast
+    // persons on lookalike domains so the phishing tells (reply-to
+    // divergence, suspicious archive) are manifest material ----
+    mint_spam_trio(
+        &mut world,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &owner_id,
+        &mut slots,
+    );
+
+    // ---- GitHub-style per-event notifications: sender is the org, the
+    // cc address carries the subscription reason in its local part ----
+    mint_reason_cc_notifications(
+        &mut world,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &owner_id,
+        &mut slots,
+        &roster.organizations,
+    );
 
     // Coverage requires one address speaking in three classes (the
     // same-sender divergent-verbs stress case): a dedicated bulletin@
@@ -946,6 +997,14 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         }
     }
     let filler_domain = "freemail.example".to_string();
+    // Roster one-offs keep their language: French one-offs write French
+    // singletons (the language tags feed the share, not just matters).
+    let fr_oneoff: HashSet<String> = roster
+        .people
+        .iter()
+        .filter(|p| p.kind == "oneoff" && !p.trap && p.language == "fr")
+        .filter_map(|p| pid(&person_ids, roster, &p.name, "oneoff"))
+        .collect();
     let chain_pool: Vec<(String, String)> = std::iter::once(owner_id.clone())
         .chain(staff.iter().map(|s| s.0.clone()))
         .map(|id| {
@@ -1045,13 +1104,18 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         } else {
             EmailClass::Personal
         };
-        let note_context = if class == EmailClass::Calendar {
+        let is_fr = fr_oneoff.contains(sender_id);
+        let language = if is_fr { Language::Fr } else { Language::En };
+        let mut note_context = if class == EmailClass::Calendar {
             "note for a calendar invite this correspondent sends the studio owner".to_string()
         } else if *tag == "oneoff" {
             "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread".to_string()
         } else {
             "note for one of two standalone emails this correspondent sends the studio owner, months apart".to_string()
         };
+        if is_fr {
+            note_context.push_str(" (write the note in French)");
+        }
         emails.push(Email {
             id: id.clone(),
             thread: thread_id.clone(),
@@ -1060,7 +1124,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             flags: Flags::default(),
             sender: participant(&world, sender_id, "canonical"),
             to: vec![participant(&world, &owner_id, "canonical")],
-            language: Language::En,
+            language,
             style_slot: default_slot(),
             event_refs: Vec::new(),
             value_refs: Vec::new(),
@@ -1068,6 +1132,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             cc: Vec::new(),
             reply_to: None,
             attachments: Vec::new(),
+            method: None,
+            otp: None,
             notes: Some(slot(&mut slots, "note", &note_context)),
         });
         threads.push(Thread {
@@ -1112,6 +1178,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             cc: Vec::new(),
             reply_to: None,
             attachments: Vec::new(),
+            method: None,
+            otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1250,6 +1318,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             cc: Vec::new(),
             reply_to: None,
             attachments: Vec::new(),
+            method: None,
+            otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1328,6 +1398,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     }
     world.matters = matter_fill;
 
+    // ---- matter crosslinks: at least two emails inform two matters
+    // (many-to-many ground truth, mirroring the reference world's
+    // spine+ops pair) ----
+    crosslink_matters(&threads, &mut world.matters, &mut emails, &mut slots);
+
     // ---- traps: designate host emails (unclaimed newsletters) ----
     // Hosts round-robin so traps spread across the noise mail instead
     // of piling onto the same two newsletters; when free newsletters
@@ -1355,6 +1430,22 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             email.mentions.extend(trap_ids.iter().cloned());
         }
     }
+
+    // ---- positive entity mentions: recall ground truth. Traps cover
+    // the false-positive side; this pass mints the true-positive side
+    // (client orgs, colleagues, vendors discussed in human mail) with
+    // per-category fill notes ----
+    assign_positive_mentions(roster, &person_ids, &org_ids, &mut emails, &mut slots);
+
+    // ---- alias pins for the owner and the client core: the pinned
+    // surface forms (canonical + initials) mark exactly which emails
+    // must carry them verbatim ----
+    pin_core_aliases(&mut world, &mut emails, &mut slots, &owner_id);
+
+    // ---- structured calendar/otp ground truth + content-bearing
+    // attachments, minted over the final email set ----
+    enrich_calendar_and_otp(&mut emails, &mut slots);
+    attach_receipts_and_bounces(&mut emails);
 
     // ---- horizons: safe event refs (only past events, at most one) ----
     for email in &mut emails {
@@ -2049,6 +2140,720 @@ pub(crate) fn padded_min(kind: &str) -> usize {
     }
 }
 
+/// Spam trio: invoice-zip phish (reply-to divergence + suspicious
+/// archive), gift-card promo (reply-to divergence), domain-renewal
+/// pressure. Spam is a flag; each class stays the real shape the spam
+/// mimics. Senders are cast persons on lookalike domains so the tells
+/// are manifest material, and the notes spell them out for the content
+/// generator.
+fn mint_spam_trio(
+    world: &mut World,
+    emails: &mut Vec<Email>,
+    threads: &mut Vec<Thread>,
+    mint: &mut DateMint,
+    owner_id: &str,
+    slots: &mut Vec<(String, String, String)>,
+) {
+    let shapes: [(&str, [&str; 2], EmailClass, &str); 3] = [
+        (
+            "IT Service Desk",
+            [
+                "invoice.desk@freemail.example",
+                "billing.questions@freemail.example",
+            ],
+            EmailClass::Transactional,
+            "PHISHING: fake invoice urging payment before a deadline; the attachment is a zip archive named like an invoice; the reply-to address diverges from the sender address — that divergence is the tell; mirrored spam flag",
+        ),
+        (
+            "Rewards Desk",
+            [
+                "promotions@winbig.example",
+                "claims@winbig.example",
+            ],
+            EmailClass::Newsletter,
+            "SPAM: gift-card promotion with urgency framing and a prize claim; the reply-to address diverges from the sender; newsletter-shaped, spam flag",
+        ),
+        (
+            "Domain Registry Services",
+            [
+                "domains@registrar-press.example",
+                "renewals@registrar-press.example",
+            ],
+            EmailClass::Notification,
+            "SPAM: domain-renewal pressure notice with a 48-hour deadline for a domain the studio does not own; spoofed registrar branding, spam flag",
+        ),
+    ];
+    for (index, (display, addresses, class, note)) in shapes.iter().enumerate() {
+        let id = format!("P{:02}", world.cast.people.len() + 1);
+        world.cast.people.push(Person {
+            id: id.clone(),
+            canonical: Canonical {
+                name: display.to_string(),
+                organization: None,
+                role: Some("oneoff".to_string()),
+            },
+            addresses: addresses.iter().map(|a| a.to_string()).collect(),
+            aliases: vec![Alias {
+                form: display.to_string(),
+                kind: AliasKind::DisplayName,
+                emails: Vec::new(),
+            }],
+            persona: None,
+            collision_group: None,
+            trap: false,
+            appears_in: Vec::new(),
+        });
+        let thread_id = format!("T{:03}", threads.len() + 1);
+        let email_id = format!("E{:03}", emails.len() + 1);
+        let attachments = if index == 0 {
+            vec![Attachment {
+                filename: format!("invoice_{:05}.zip", 48291 + index),
+                mime: "application/zip".to_string(),
+                size_kb: 118,
+                suspicious: true,
+            }]
+        } else {
+            Vec::new()
+        };
+        let reply_to = if index < 2 {
+            Some(Participant {
+                person: Some(id.clone()),
+                organization: None,
+                alias: display.to_string(),
+                address: addresses[1].to_string(),
+            })
+        } else {
+            None
+        };
+        emails.push(Email {
+            id: email_id.clone(),
+            thread: thread_id.clone(),
+            date: chrono::DateTime::from_naive_utc_and_offset(
+                mint.next_service(addresses[0]),
+                chrono::Utc,
+            ),
+            class: *class,
+            flags: Flags {
+                spam: true,
+                ..Flags::default()
+            },
+            sender: Participant {
+                person: Some(id),
+                organization: None,
+                alias: display.to_string(),
+                address: addresses[0].to_string(),
+            },
+            to: vec![participant(world, owner_id, "canonical")],
+            language: Language::En,
+            style_slot: default_slot(),
+            event_refs: Vec::new(),
+            value_refs: Vec::new(),
+            mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to,
+            attachments,
+            method: None,
+            otp: None,
+            notes: Some(slot(slots, "note", &format!("note for {note}"))),
+        });
+        threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![email_id],
+            structure: None,
+        });
+    }
+}
+
+/// GitHub-style per-event notifications: the org sends from its
+/// notifications@ address and the cc address carries the subscription
+/// reason in its local part (mention@, review@, ...). Senders spread
+/// across the saas orgs under the per-address cap.
+fn mint_reason_cc_notifications(
+    world: &mut World,
+    emails: &mut Vec<Email>,
+    threads: &mut Vec<Thread>,
+    mint: &mut DateMint,
+    owner_id: &str,
+    slots: &mut Vec<(String, String, String)>,
+    roster_orgs: &[super::OrgHint],
+) {
+    const REASONS: [&str; 5] = ["mention", "review", "assign", "ci_activity", "push"];
+    let saas_domains: Vec<String> = roster_orgs
+        .iter()
+        .filter(|o| o.kind == "saas")
+        .map(|o| o.domain.clone())
+        .collect();
+    let automated = |email: &Email| {
+        matches!(
+            email.class,
+            EmailClass::Newsletter
+                | EmailClass::Transactional
+                | EmailClass::Notification
+                | EmailClass::Automated
+        )
+    };
+    for reason in REASONS {
+        let mut best: Option<(String, String, usize)> = None;
+        for org in world.cast.organizations.iter() {
+            if !saas_domains.contains(&org.domain) {
+                continue;
+            }
+            let notifications = org
+                .addresses
+                .iter()
+                .find(|a| a.starts_with("notifications@"))
+                .or_else(|| org.addresses.first())
+                .cloned()
+                .unwrap_or_default();
+            if notifications.is_empty() {
+                continue;
+            }
+            let load = emails
+                .iter()
+                .filter(|e| e.sender.address == notifications && automated(e))
+                .count();
+            if load >= ORG_ADDRESS_CAP {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(_, _, seen)| load < *seen) {
+                best = Some((org.id.clone(), notifications, load));
+            }
+        }
+        let Some((org_id, notifications, _)) = best else {
+            continue;
+        };
+        let domain = world
+            .cast
+            .organizations
+            .iter()
+            .find(|o| o.id == org_id)
+            .map(|o| o.domain.clone())
+            .unwrap_or_default();
+        let reason_address = format!("{reason}@noreply.{domain}");
+        if let Some(org) = world.cast.organizations.iter_mut().find(|o| o.id == org_id) {
+            if !org.addresses.contains(&reason_address) {
+                org.addresses.push(reason_address.clone());
+            }
+        }
+        let thread_id = format!("T{:03}", threads.len() + 1);
+        let email_id = format!("E{:03}", emails.len() + 1);
+        emails.push(Email {
+            id: email_id.clone(),
+            thread: thread_id.clone(),
+            date: chrono::DateTime::from_naive_utc_and_offset(
+                mint.next_service(&notifications),
+                chrono::Utc,
+            ),
+            class: EmailClass::Notification,
+            flags: Flags::default(),
+            sender: org_participant(world, &org_id, &notifications),
+            to: vec![participant(world, owner_id, "canonical")],
+            language: Language::En,
+            style_slot: default_slot(),
+            event_refs: Vec::new(),
+            value_refs: Vec::new(),
+            mentions: Vec::new(),
+            cc: vec![org_participant(world, &org_id, &reason_address)],
+            reply_to: None,
+            attachments: Vec::new(),
+            method: None,
+            otp: None,
+            notes: Some(slot(
+                slots,
+                "note",
+                &format!(
+                    "note for a per-event notification from the project tool: a {reason}-reason notification; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner)"
+                ),
+            )),
+        });
+        threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![email_id],
+            structure: None,
+        });
+    }
+}
+
+/// Appends eval guidance to an email's fill-note slot without touching
+/// the minted token itself.
+fn extend_note_context(
+    slots: &mut [(String, String, String)],
+    notes: &Option<String>,
+    extra: &str,
+) {
+    let Some(token) = notes.as_deref() else {
+        return;
+    };
+    let Some(key) = token
+        .strip_prefix("{{k:")
+        .and_then(|rest| rest.strip_suffix("}}"))
+    else {
+        return;
+    };
+    if let Some((_, _, context)) = slots.iter_mut().find(|(k, _, _)| k == key) {
+        context.push_str("; ");
+        context.push_str(extra);
+    }
+}
+
+/// Crosslinks: the spine matter's opening thread and the last matter's
+/// opening thread each donate one email to the other matter, so at
+/// least two emails inform two matters (many-to-many ground truth).
+fn crosslink_matters(
+    threads: &[Thread],
+    matters: &mut [Matter],
+    emails: &mut [Email],
+    slots: &mut [(String, String, String)],
+) {
+    if matters.len() < 2 {
+        return;
+    }
+    let first_thread = |matter: &Matter| -> Option<&Thread> {
+        matter
+            .threads
+            .iter()
+            .find_map(|tid| threads.iter().find(|t| &t.id == tid))
+            .filter(|t| !t.emails.is_empty())
+    };
+    let Some(spine) = first_thread(&matters[0]) else {
+        return;
+    };
+    let Some(ops) = first_thread(&matters[matters.len() - 1]) else {
+        return;
+    };
+    let pivot_a = spine.emails.last().unwrap().clone();
+    let pivot_b = ops.emails.first().unwrap().clone();
+    if pivot_a == pivot_b {
+        return;
+    }
+    let ops_name = matters[matters.len() - 1].name.clone();
+    let spine_name = matters[0].name.clone();
+    matters[matters.len() - 1].emails.push(MatterEmail {
+        email: pivot_a.clone(),
+        primary: false,
+    });
+    matters[0].emails.push(MatterEmail {
+        email: pivot_b.clone(),
+        primary: false,
+    });
+    for (email_id, other) in [(pivot_a, ops_name), (pivot_b, spine_name)] {
+        if let Some(email) = emails.iter_mut().find(|e| e.id == email_id) {
+            let notes = email.notes.clone();
+            extend_note_context(
+                slots,
+                &notes,
+                &format!("this email informs two matters: it also moves {other} forward"),
+            );
+        }
+    }
+}
+
+const POSITIVE_MENTION_FLOOR: usize = 25;
+
+#[derive(Clone)]
+struct MentionCandidate {
+    id: String,
+    note: String,
+}
+
+fn person_mention_cands(
+    roster: &Roster,
+    person_ids: &HashMap<(String, String), String>,
+    kind: &str,
+    note: fn(&str) -> String,
+) -> Vec<MentionCandidate> {
+    roster
+        .people
+        .iter()
+        .filter(|p| p.kind == kind && !p.trap)
+        .filter_map(|p| {
+            pid(person_ids, roster, &p.name, kind).map(|id| MentionCandidate {
+                id,
+                note: note(&p.name),
+            })
+        })
+        .collect()
+}
+
+/// True-positive entity mentions: client contacts, client and vendor
+/// organizations, colleagues, and vendors discussed in human mail.
+/// Categories interleave so consecutive mentions differ in kind; each
+/// category carries its own fill-note phrasing.
+fn assign_positive_mentions(
+    roster: &Roster,
+    person_ids: &HashMap<(String, String), String>,
+    org_ids: &HashMap<String, String>,
+    emails: &mut [Email],
+    slots: &mut [(String, String, String)],
+) {
+    let owner = &roster.inbox_owner;
+    let client_persons = person_mention_cands(roster, person_ids, "client", |name| {
+        format!("names {name} (a client contact) in passing")
+    });
+    // Colleagues exclude the inbox owner (their own mail always
+    // involves them).
+    let colleague_ids: HashSet<String> = roster
+        .people
+        .iter()
+        .filter(|p| p.kind == "studio" && p.name != *owner && !p.trap)
+        .filter_map(|p| pid(person_ids, roster, &p.name, "studio"))
+        .collect();
+    let colleagues: Vec<MentionCandidate> =
+        person_mention_cands(roster, person_ids, "studio", |name| {
+            format!("mentions {name} (a studio colleague) by name")
+        })
+        .into_iter()
+        .filter(|candidate| colleague_ids.contains(&candidate.id))
+        .collect();
+    let vendor_persons = person_mention_cands(roster, person_ids, "vendor", |name| {
+        format!("references {name} (a vendor contact)")
+    });
+    let org_cands = |kind: &str, note: fn(&str) -> String| -> Vec<MentionCandidate> {
+        roster
+            .organizations
+            .iter()
+            .filter(|o| o.kind == kind)
+            .filter_map(|o| {
+                org_ids.get(&o.name).map(|id| MentionCandidate {
+                    id: id.clone(),
+                    note: note(&o.name),
+                })
+            })
+            .collect()
+    };
+    let client_orgs = org_cands("client", |name| {
+        format!("discusses {name} (a client organization)")
+    });
+    let vendor_orgs = org_cands("vendor", |name| format!("brings up {name} (a vendor)"));
+    // Colleagues exclude the inbox owner (their own mail always
+    // involves them).
+    let colleague_ids: HashSet<String> = roster
+        .people
+        .iter()
+        .filter(|p| p.kind == "studio" && p.name != *owner && !p.trap)
+        .filter_map(|p| pid(person_ids, roster, &p.name, "studio"))
+        .collect();
+    let colleagues: Vec<MentionCandidate> = colleagues
+        .into_iter()
+        .filter(|c| colleague_ids.contains(&c.id))
+        .collect();
+    let buckets = [
+        client_persons,
+        client_orgs,
+        colleagues,
+        vendor_persons,
+        vendor_orgs,
+    ];
+    let total: usize = buckets.iter().map(Vec::len).sum();
+    if total == 0 {
+        return;
+    }
+    let mut candidates = Vec::with_capacity(total);
+    let max_len = buckets.iter().map(Vec::len).max().unwrap_or(0);
+    for index in 0..max_len {
+        for bucket in &buckets {
+            if let Some(candidate) = bucket.get(index) {
+                candidates.push(candidate.clone());
+            }
+        }
+    }
+    let involved = |email: &Email, id: &str| {
+        let person_hit = email.sender.person.as_deref() == Some(id)
+            || email.to.iter().any(|p| p.person.as_deref() == Some(id))
+            || email.cc.iter().any(|p| p.person.as_deref() == Some(id));
+        let org_hit = email.sender.organization.as_deref() == Some(id)
+            || email
+                .to
+                .iter()
+                .any(|p| p.organization.as_deref() == Some(id))
+            || email
+                .cc
+                .iter()
+                .any(|p| p.organization.as_deref() == Some(id));
+        person_hit || org_hit
+    };
+    let eligible: Vec<usize> = emails
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(e.class, EmailClass::Personal | EmailClass::Calendar)
+                && e.sender.person.is_some()
+                && e.mentions.is_empty()
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let mut assigned = 0usize;
+    let mut cursor = 0usize;
+    for (position, &index) in eligible.iter().enumerate() {
+        if position % 3 == 2 && assigned >= POSITIVE_MENTION_FLOOR {
+            continue;
+        }
+        let pick = (0..candidates.len())
+            .map(|offset| (cursor + offset) % candidates.len())
+            .find(|&ci| !involved(&emails[index], &candidates[ci].id));
+        let Some(pick) = pick else { continue };
+        cursor = (pick + 1) % candidates.len();
+        let candidate = candidates[pick].clone();
+        let email = &mut emails[index];
+        if !email.mentions.contains(&candidate.id) {
+            email.mentions.push(candidate.id.clone());
+            let notes = email.notes.clone();
+            extend_note_context(slots, &notes, &format!("the prose also {}", candidate.note));
+            assigned += 1;
+        }
+    }
+}
+
+struct AliasPin {
+    person: String,
+    kind: AliasKind,
+    form: String,
+    index: usize,
+}
+
+/// Pins the owner's canonical and initials forms plus the client core's
+/// canonical forms to specific emails. An initials pin rewrites the
+/// participant's surface alias on that email so the pin holds verbatim.
+fn pin_core_aliases(
+    world: &mut World,
+    emails: &mut [Email],
+    slots: &mut [(String, String, String)],
+    owner_id: &str,
+) {
+    let participation = |person_id: &str| -> Vec<usize> {
+        emails
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                e.sender.person.as_deref() == Some(person_id)
+                    || e.to.iter().any(|p| p.person.as_deref() == Some(person_id))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let initials_of = |people: &[Person], id: &str| -> Option<String> {
+        people
+            .iter()
+            .find(|p| p.id == id)?
+            .aliases
+            .iter()
+            .find(|a| a.kind == AliasKind::Initials)
+            .map(|a| a.form.clone())
+    };
+    let mut pins: Vec<AliasPin> = Vec::new();
+    let owner_mails = participation(owner_id);
+    if let Some(&first) = owner_mails.first() {
+        pins.push(AliasPin {
+            person: owner_id.to_string(),
+            kind: AliasKind::DisplayName,
+            form: world
+                .cast
+                .people
+                .iter()
+                .find(|p| p.id == owner_id)
+                .and_then(|p| p.aliases.first())
+                .map(|a| a.form.clone())
+                .unwrap_or_default(),
+            index: first,
+        });
+        let initials_email = owner_mails
+            .iter()
+            .copied()
+            .find(|&i| i != first && emails[i].sender.person.as_deref() == Some(owner_id))
+            .or_else(|| owner_mails.iter().copied().find(|&i| i != first));
+        if let (Some(index), Some(form)) =
+            (initials_email, initials_of(&world.cast.people, owner_id))
+        {
+            pins.push(AliasPin {
+                person: owner_id.to_string(),
+                kind: AliasKind::Initials,
+                form,
+                index,
+            });
+        }
+    }
+    let clients: Vec<String> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| !p.trap && p.canonical.role.as_deref() == Some("client"))
+        .map(|p| p.id.clone())
+        .collect();
+    for client in clients.iter().take(3) {
+        let mails = participation(client);
+        let Some(&first) = mails.first() else {
+            continue;
+        };
+        pins.push(AliasPin {
+            person: client.clone(),
+            kind: AliasKind::DisplayName,
+            form: world
+                .cast
+                .people
+                .iter()
+                .find(|p| &p.id == client)
+                .and_then(|p| p.aliases.first())
+                .map(|a| a.form.clone())
+                .unwrap_or_default(),
+            index: first,
+        });
+        if let (Some(&second), Some(form)) = (mails.get(1), initials_of(&world.cast.people, client))
+        {
+            pins.push(AliasPin {
+                person: client.clone(),
+                kind: AliasKind::Initials,
+                form,
+                index: second,
+            });
+        }
+    }
+    for pin in pins {
+        let email_id = emails[pin.index].id.clone();
+        if pin.kind == AliasKind::Initials {
+            let rewritten = {
+                let email = &mut emails[pin.index];
+                let target = if email.sender.person.as_deref() == Some(&pin.person) {
+                    Some(&mut email.sender)
+                } else {
+                    email
+                        .to
+                        .iter_mut()
+                        .find(|p| p.person.as_deref() == Some(&pin.person))
+                };
+                match target {
+                    Some(participant) if participant.alias != pin.form => {
+                        participant.alias = pin.form.clone();
+                        true
+                    }
+                    Some(_) => true,
+                    None => false,
+                }
+            };
+            if !rewritten {
+                continue;
+            }
+            let notes = emails[pin.index].notes.clone();
+            extend_note_context(
+                slots,
+                &notes,
+                "this email addresses the participant by their initials alias form",
+            );
+        }
+        if let Some(person) = world.cast.people.iter_mut().find(|p| p.id == pin.person) {
+            if let Some(alias) = person.aliases.iter_mut().find(|a| a.kind == pin.kind) {
+                if !alias.emails.contains(&email_id) {
+                    alias.emails.push(email_id);
+                }
+            }
+        }
+    }
+}
+
+/// Calendar mail gets its iCalendar method (every 5th is a
+/// cancellation, forced to at least one) and OTP mail gets its code
+/// shape; both append the render contract to the fill note.
+fn enrich_calendar_and_otp(emails: &mut [Email], slots: &mut [(String, String, String)]) {
+    let mut calendar_seen = 0usize;
+    let mut otp_seen = 0usize;
+    for email in emails.iter_mut() {
+        if email.class == EmailClass::Calendar {
+            calendar_seen += 1;
+            let method = if calendar_seen % 5 == 3 {
+                CalendarMethod::Cancel
+            } else {
+                CalendarMethod::Request
+            };
+            if method == CalendarMethod::Cancel {
+                let notes = email.notes.clone();
+                extend_note_context(
+                    slots,
+                    &notes,
+                    "this invitation was later cancelled (calendar METHOD: CANCEL)",
+                );
+            }
+            email.method = Some(method);
+        }
+        if email.flags.is_otp {
+            otp_seen += 1;
+            let shape = if otp_seen.is_multiple_of(2) {
+                OtpShape {
+                    format: OtpFormat::Alnum8,
+                    placement: OtpPlacement::Body,
+                }
+            } else {
+                OtpShape {
+                    format: OtpFormat::Digits6,
+                    placement: OtpPlacement::Subject,
+                }
+            };
+            let notes = email.notes.clone();
+            let guidance = match (&shape.format, &shape.placement) {
+                (OtpFormat::Digits6, OtpPlacement::Subject) => {
+                    "the passcode is a 6-digit numeric code that ALSO appears in the subject line"
+                }
+                (OtpFormat::Digits6, OtpPlacement::Body) => {
+                    "the passcode is a 6-digit numeric code shown only in the body"
+                }
+                (OtpFormat::Alnum8, OtpPlacement::Subject) => {
+                    "the passcode is an 8-character alphanumeric code that ALSO appears in the subject line"
+                }
+                (OtpFormat::Alnum8, OtpPlacement::Body) => {
+                    "the passcode is an 8-character alphanumeric code shown only in the body"
+                }
+            };
+            extend_note_context(slots, &notes, guidance);
+            email.otp = Some(shape);
+        }
+    }
+    if calendar_seen > 0
+        && !emails
+            .iter()
+            .any(|e| e.method == Some(CalendarMethod::Cancel))
+    {
+        if let Some(email) = emails
+            .iter_mut()
+            .rev()
+            .find(|e| e.class == EmailClass::Calendar)
+        {
+            email.method = Some(CalendarMethod::Cancel);
+        }
+    }
+}
+
+/// Content-bearing attachments over the final set: transactional
+/// receipts carry a PDF, DSN bounces wrap the returned original.
+fn attach_receipts_and_bounces(emails: &mut [Email]) {
+    for email in emails.iter_mut() {
+        let seed = hash_seed(&email.id);
+        match email.class {
+            EmailClass::Transactional if seed.is_multiple_of(2) => {
+                let month = email.date.format("%Y-%m");
+                email.attachments.push(Attachment {
+                    filename: format!("receipt-{month}.pdf"),
+                    mime: "application/pdf".to_string(),
+                    size_kb: 40 + (seed % 180) as u32,
+                    suspicious: false,
+                });
+            }
+            EmailClass::Automated if email.sender.address.starts_with("mailer-daemon") => {
+                email.attachments.push(Attachment {
+                    filename: "undelivered-message.eml".to_string(),
+                    mime: "message/rfc822".to_string(),
+                    size_kb: 3 + (seed % 6) as u32,
+                    suspicious: false,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
 fn padded_token(slots: &mut Vec<(String, String, String)>, kind: &str, context: &str) -> String {
     let key = format!("{kind}-{}", slots.len());
     slots.push((key.clone(), kind.to_string(), context.to_string()));
@@ -2344,7 +3149,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 rule: TieBreakRule::None,
                 entity: None,
             },
-            None,
+            Some(shape(&[("name", "string")])),
             false,
         );
     }
@@ -2382,7 +3187,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 rule: TieBreakRule::Explicit,
                 entity: Some(collision[1].id.clone()),
             },
-            None,
+            Some(shape(&[("name", "string"), ("organization", "string")])),
             false,
         );
     }
@@ -2399,7 +3204,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 rule: TieBreakRule::None,
                 entity: None,
             },
-            None,
+            Some(shape(&[("count", "integer")])),
             false,
         );
     }
@@ -2416,7 +3221,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 rule: TieBreakRule::None,
                 entity: None,
             },
-            None,
+            Some(shape(&[("value", "string")])),
             false,
         );
     }
@@ -2440,11 +3245,19 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 rule: TieBreakRule::None,
                 entity: None,
             },
-            None,
+            Some(shape(&[("name", "string")])),
             true,
         );
     }
     queries
+}
+
+/// Answer-shape map for a templated query: field name -> primitive type.
+fn shape(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, kind)| (key.to_string(), kind.to_string()))
+        .collect()
 }
 
 fn apply_style_slots(world: &mut World, emails: &mut [Email]) {

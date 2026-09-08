@@ -30,9 +30,46 @@ pub struct Email {
     /// (e.g. the invoice zip). Empty means no attachments.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// iCalendar METHOD (RFC 5545) carried by calendar-class mail:
+    /// `request` for invites, `cancel` for cancellations. Ground truth
+    /// for the invite/cancel classification pair.
+    #[serde(default)]
+    pub method: Option<CalendarMethod>,
+    /// Structured OTP code shape — the material #84 must render (code
+    /// format and where it appears); requires flags.is_otp.
+    #[serde(default)]
+    pub otp: Option<OtpShape>,
     /// Free-form authoring note; never manifest material.
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarMethod {
+    Request,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtpShape {
+    pub format: OtpFormat,
+    pub placement: OtpPlacement,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OtpFormat {
+    Digits6,
+    Alnum8,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OtpPlacement {
+    Subject,
+    Body,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]

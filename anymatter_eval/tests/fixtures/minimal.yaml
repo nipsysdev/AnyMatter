@@ -465,6 +465,7 @@ emails:
     event_refs: []
     value_refs: []
     mentions: []
+    method: request
     notes: "Calendar invite wrapper (text/calendar downstream)."
   - id: E015
     thread: T011
@@ -507,6 +508,7 @@ emails:
     event_refs: []
     value_refs: []
     mentions: []
+    otp: {format: digits6, placement: subject}
     notes: "OTP login code."
   - id: E018
     thread: T014

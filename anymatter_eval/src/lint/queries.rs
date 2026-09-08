@@ -186,37 +186,36 @@ fn answer_shape(query: &crate::schema::Query) -> Vec<Finding> {
     let Some(shape) = &query.answer_shape else {
         return findings;
     };
-    let fields: Vec<ProjectField> = query
-        .lookup
-        .steps
-        .iter()
-        .rev()
-        .find_map(|step| match step {
-            LookupStep::Project { fields } => Some(fields.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
-    if fields.is_empty() {
+    // The shape describes what the FINAL step yields: projected fields,
+    // or the scalar a terminal step produces (count, value-at, an email
+    // id from first-by-date).
+    let allowed: Vec<String> = match query.lookup.steps.last() {
+        Some(LookupStep::Project { fields }) => fields.iter().map(field_name).collect(),
+        Some(LookupStep::Count) => vec!["count".to_string()],
+        Some(LookupStep::ValueAt { .. }) => vec!["value".to_string()],
+        Some(LookupStep::FirstByDate) => vec!["email".to_string()],
+        _ => Vec::new(),
+    };
+    if allowed.is_empty() {
         findings.push(warn(
             "query-shape",
             query.id.as_str(),
             format!(
-                "{} declares answer_shape but its lookup never projects fields",
+                "{} declares answer_shape but its lookup's final step yields no fields",
                 query.id
             ),
         ));
         return findings;
     }
     for key in shape.keys() {
-        let known = fields.iter().any(|f| field_name(f) == *key);
-        if !known {
+        if !allowed.contains(key) {
             findings.push(error(
                 "query-shape",
                 format!("{}/{key}", query.id),
                 format!(
-                    "{} answer_shape key '{key}' is not among the projected fields {}",
+                    "{} answer_shape key '{key}' is not among the answer fields {}",
                     query.id,
-                    fields.iter().map(field_name).collect::<Vec<_>>().join(", ")
+                    allowed.join(", ")
                 ),
             ));
         }

@@ -9,6 +9,30 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
     findings.extend(alias_pins(ctx));
     findings.extend(addresses(ctx));
     findings.extend(participants(ctx));
+    findings.extend(mention_refs(ctx));
+    findings
+}
+
+/// Mentions are entity-resolution ground truth: every id must resolve to
+/// a declared person or organization.
+fn mention_refs(ctx: &Ctx) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for email in &ctx.world.emails {
+        for mention in &email.mentions {
+            if !ctx.people.contains_key(mention.as_str())
+                && !ctx.orgs.contains_key(mention.as_str())
+            {
+                findings.push(error(
+                    "mention-ref",
+                    format!("{}/{}", email.id, mention),
+                    format!(
+                        "{} mentions {} which is neither a person nor an organization",
+                        email.id, mention
+                    ),
+                ));
+            }
+        }
+    }
     findings
 }
 

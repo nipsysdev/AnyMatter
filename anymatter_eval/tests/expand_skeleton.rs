@@ -1,6 +1,7 @@
 use anymatter_eval::expand::skeleton::synthesize;
 use anymatter_eval::expand::{validate_roster, Roster};
 use anymatter_eval::lint;
+use anymatter_eval::schema::{AliasKind, CalendarMethod, EmailClass, Language, OtpFormat};
 
 /// The contract test: the deterministic skeleton — no model calls —
 /// must already be a lint-clean world. Placeholders satisfy every
@@ -74,6 +75,173 @@ fn collision_pair_shares_one_subject_token() {
 fn studio_roster() -> Roster {
     serde_json::from_str(include_str!("fixtures/studio-roster.json"))
         .expect("roster fixture parses")
+}
+
+/// Determinism contract: same roster + name must mint the byte-identical
+/// world skeleton and slot list — every structural decision routes
+/// through the name-derived seed, never ambient state.
+#[test]
+fn same_roster_and_name_mint_an_identical_skeleton() {
+    let roster = studio_roster();
+    let first = synthesize(&roster, "studio-test").expect("first synthesis");
+    let second = synthesize(&roster, "studio-test").expect("second synthesis");
+    let first_yaml = serde_yaml_ng::to_string(&first.world).expect("serialize");
+    let second_yaml = serde_yaml_ng::to_string(&second.world).expect("serialize");
+    assert_eq!(
+        first_yaml, second_yaml,
+        "same roster + name must give identical structure"
+    );
+    assert_eq!(first.slots, second.slots, "slot list is deterministic too");
+}
+
+/// The enrichment axes from the eval-design review must hold by
+/// construction: positive mentions, matter crosslinks, spam tells,
+/// cc reason addresses, content-bearing attachments, calendar methods,
+/// otp shapes, French share, answer shapes, alias pins.
+#[test]
+fn skeleton_closes_every_enrichment_axis() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let emails = &world.emails;
+
+    // Axis 1: positive entity mentions — recall side, not just traps.
+    let trap_ids: std::collections::HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.as_str())
+        .collect();
+    let positive = emails
+        .iter()
+        .filter(|e| e.mentions.iter().any(|m| !trap_ids.contains(m.as_str())))
+        .count();
+    assert!(
+        positive >= 25,
+        "at least 25 emails carry non-trap mentions, found {positive}"
+    );
+
+    // Axis 2: at least two emails inform two matters.
+    let mut matter_count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for matter in &world.matters {
+        for link in &matter.emails {
+            *matter_count.entry(link.email.as_str()).or_default() += 1;
+        }
+    }
+    let crosslinked = matter_count.values().filter(|count| **count >= 2).count();
+    assert!(
+        crosslinked >= 2,
+        "at least 2 emails inform two matters, found {crosslinked}"
+    );
+
+    // Axis 3: the spam trio with flags, reply-to divergence, and the
+    // suspicious invoice zip.
+    let spam = emails.iter().filter(|e| e.flags.spam).count();
+    assert!(spam >= 3, "at least 3 spam-flagged emails, found {spam}");
+    assert!(
+        emails.iter().any(|e| e.flags.spam
+            && e.reply_to
+                .as_ref()
+                .is_some_and(|r| r.address != e.sender.address)
+            && e.attachments.iter().any(|a| a.suspicious)),
+        "the invoice-zip phish carries reply-to divergence and a suspicious archive"
+    );
+
+    // Axis 4: cc reason addresses and content-bearing attachments.
+    let cc = emails.iter().filter(|e| !e.cc.is_empty()).count();
+    assert!(cc >= 5, "at least 5 emails carry cc, found {cc}");
+    assert!(
+        emails.iter().any(|e| e.class == EmailClass::Transactional
+            && e.attachments.iter().any(|a| a.mime == "application/pdf")),
+        "transactional receipts carry PDF attachments"
+    );
+    assert!(
+        emails.iter().any(|e| e.class == EmailClass::Automated
+            && e.attachments.iter().any(|a| a.mime == "message/rfc822")),
+        "DSN bounces wrap the returned original"
+    );
+
+    // Axis 5: calendar methods on every invite, at least one cancel.
+    let calendars = emails
+        .iter()
+        .filter(|e| e.class == EmailClass::Calendar)
+        .count();
+    assert!(calendars >= 5, "calendar floor holds, found {calendars}");
+    assert!(
+        emails
+            .iter()
+            .filter(|e| e.class == EmailClass::Calendar)
+            .all(|e| e.method.is_some()),
+        "every calendar email declares its method"
+    );
+    assert!(
+        emails
+            .iter()
+            .any(|e| e.method == Some(CalendarMethod::Cancel)),
+        "at least one cancelled invitation"
+    );
+
+    // Axis 6: otp shapes on every flagged email, both formats present.
+    let otp_emails: Vec<_> = emails.iter().filter(|e| e.flags.is_otp).collect();
+    assert!(
+        !otp_emails.is_empty() && otp_emails.iter().all(|e| e.otp.is_some()),
+        "every is_otp email declares its code shape"
+    );
+    assert!(
+        otp_emails
+            .iter()
+            .any(|e| e.otp.as_ref().unwrap().format == OtpFormat::Digits6)
+            && otp_emails
+                .iter()
+                .any(|e| e.otp.as_ref().unwrap().format == OtpFormat::Alnum8),
+        "both OTP code formats appear"
+    );
+
+    // Axis 7: French share.
+    let fr = emails.iter().filter(|e| e.language == Language::Fr).count();
+    let share = fr as f64 / emails.len() as f64;
+    assert!(
+        share >= 0.08,
+        "French share {share:.3} ({fr}/{}) must reach 8%",
+        emails.len()
+    );
+
+    // Axis 8: every templated query declares its answer shape.
+    assert!(
+        !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
+        "all templated queries carry answer_shape maps"
+    );
+
+    // Axis 9: alias pins for the owner's canonical + initials forms and
+    // at least two clients.
+    let owner = world
+        .cast
+        .people
+        .iter()
+        .find(|p| p.canonical.role.as_deref() == Some("studio"))
+        .expect("owner in cast");
+    let pinned = |kind: AliasKind| {
+        owner
+            .aliases
+            .iter()
+            .any(|a| a.kind == kind && !a.emails.is_empty())
+    };
+    assert!(
+        pinned(AliasKind::DisplayName) && pinned(AliasKind::Initials),
+        "owner's canonical and initials forms are pinned"
+    );
+    let client_pins = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| !p.trap && p.canonical.role.as_deref() == Some("client"))
+        .filter(|p| p.aliases.iter().any(|a| !a.emails.is_empty()))
+        .count();
+    assert!(
+        client_pins >= 2,
+        "at least two clients have pinned surface forms, found {client_pins}"
+    );
 }
 
 /// Live-run shapes the cozy fixture lacks: a trap marked as a client (and

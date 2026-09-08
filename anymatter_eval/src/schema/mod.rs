@@ -12,7 +12,8 @@ pub mod timeline;
 pub use cast::{Alias, AliasKind, Canonical, Cast, Organization, Person};
 pub use coverage::{Coverage, StressCase};
 pub use emails::{
-    Email, EmailClass, Flags, Language, Participant, StyleSlot, ValueAt, ValueRef, ValueTable,
+    Attachment, CalendarMethod, Email, EmailClass, Flags, Language, OtpFormat, OtpPlacement,
+    OtpShape, Participant, StyleSlot, ValueAt, ValueRef, ValueTable,
 };
 pub use matters::{Matter, MatterEmail};
 pub use meta::{Calibration, Meta, PerClassFloor, Range, Span};

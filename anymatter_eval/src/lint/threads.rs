@@ -12,6 +12,67 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
     }
     for email in &ctx.world.emails {
         findings.extend(email_attachments(email));
+        findings.extend(email_method(email));
+        findings.extend(email_otp(email));
+    }
+    findings
+}
+
+/// Calendar mail must declare its iCalendar METHOD and nothing else may
+/// carry one. Missing-method stays a warning: the reference world
+/// predates the field and stays lint-clean by design.
+fn email_method(email: &crate::schema::Email) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match (&email.method, email.class) {
+        (Some(_), class) if class != crate::schema::EmailClass::Calendar => {
+            findings.push(error(
+                "calendar-method",
+                email.id.as_str(),
+                format!(
+                    "{} is class {:?} but carries a calendar method; only calendar mail may",
+                    email.id, email.class
+                ),
+            ));
+        }
+        (None, crate::schema::EmailClass::Calendar) => {
+            findings.push(super::warn(
+                "calendar-method",
+                email.id.as_str(),
+                format!(
+                    "calendar email {} declares no method (request/cancel)",
+                    email.id
+                ),
+            ));
+        }
+        _ => {}
+    }
+    findings
+}
+
+/// An OTP shape is the render contract for the code; it belongs only on
+/// mail flagged is_otp. Flag-without-shape warns (the reference world
+/// predates the field), shape-without-flag is a hard error.
+fn email_otp(email: &crate::schema::Email) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match (&email.otp, email.flags.is_otp) {
+        (Some(_), false) => {
+            findings.push(error(
+                "otp-flag",
+                email.id.as_str(),
+                format!(
+                    "{} declares an otp shape but is not flagged is_otp",
+                    email.id
+                ),
+            ));
+        }
+        (None, true) => {
+            findings.push(super::warn(
+                "otp-flag",
+                email.id.as_str(),
+                format!("{} is flagged is_otp but declares no otp shape", email.id),
+            ));
+        }
+        _ => {}
     }
     findings
 }

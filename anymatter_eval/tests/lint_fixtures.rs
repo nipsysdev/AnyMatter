@@ -448,3 +448,62 @@ fn sender_of_reaching_a_trap_sender_warns() {
     let findings = lint::run(&world);
     assert_check(&findings, "query-refusal");
 }
+
+#[test]
+fn calendar_method_on_non_calendar_mail_is_error() {
+    let findings = lint_mutated(
+        "    mentions: [O05]\n    notes: \"Kickoff follow-up; uses the initials alias form.\"",
+        "    mentions: [O05]\n    method: request\n    notes: \"Kickoff follow-up; uses the initials alias form.\"",
+    );
+    assert_check(&findings, "calendar-method");
+}
+
+#[test]
+fn calendar_email_without_method_warns() {
+    let findings = lint_mutated(
+        "    method: request\n    notes: \"Calendar invite wrapper (text/calendar downstream).\"",
+        "    notes: \"Calendar invite wrapper (text/calendar downstream).\"",
+    );
+    assert_check(&findings, "calendar-method");
+    assert!(findings
+        .iter()
+        .any(|f| f.check == "calendar-method" && f.severity == lint::Severity::Warn));
+}
+
+#[test]
+fn otp_shape_without_the_flag_is_error() {
+    let findings = lint_mutated(
+        "    mentions: [O05]\n    notes: \"Kickoff follow-up; uses the initials alias form.\"",
+        "    mentions: [O05]\n    otp: {format: digits6, placement: subject}\n    notes: \"Kickoff follow-up; uses the initials alias form.\"",
+    );
+    assert_check(&findings, "otp-flag");
+}
+
+#[test]
+fn otp_flag_without_a_shape_warns() {
+    let findings = lint_mutated(
+        "    otp: {format: digits6, placement: subject}\n    notes: \"OTP login code.\"",
+        "    notes: \"OTP login code.\"",
+    );
+    assert_check(&findings, "otp-flag");
+    assert!(findings
+        .iter()
+        .any(|f| f.check == "otp-flag" && f.severity == lint::Severity::Warn));
+}
+
+#[test]
+fn mentions_must_reference_declared_entities() {
+    let findings = lint_mutated("    mentions: [O05]", "    mentions: [P999]");
+    assert_check(&findings, "mention-ref");
+}
+
+#[test]
+fn answer_shape_keys_must_match_the_final_step() {
+    // count is only legal when the final step IS Count; on a project
+    // step it must fail.
+    let findings = lint_mutated(
+        "tie_break: {rule: explicit, entity: P05}\n    answer_shape: {name: string, organization: string}",
+        "tie_break: {rule: explicit, entity: P05}\n    answer_shape: {count: integer}",
+    );
+    assert_check(&findings, "query-shape");
+}
