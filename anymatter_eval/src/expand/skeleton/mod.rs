@@ -17,7 +17,7 @@ use enrichment::{
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
-use queries::templated_queries;
+use queries::{mint_french_question, templated_queries};
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
     build_org_purposes, mint_list_post, register_extra_addresses, spread_purposes,
@@ -474,38 +474,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // tables are attached. The French question's text is a fill slot
     // minted here (the model writes the question); the target
     // francophone's roster name rides along via the persona hints.
-    let french_speaker = world
-        .emails
-        .iter()
-        .find(|e| e.language == Language::Fr)
-        .and_then(|e| e.sender.person.clone())
-        .and_then(|id| {
-            world
-                .cast
-                .people
-                .iter()
-                .find(|p| p.id == id && p.collision_group.is_none() && !p.trap)
-                .cloned()
-        })
-        .map(|person| {
-            (
-                display_name(&person),
-                persona_hints.get(&person.id).cloned().unwrap_or_default(),
-            )
-        });
-    let french_target = match french_speaker {
-        Some((form, name)) if !name.is_empty() => Some((
-            form,
-            slot(
-                &mut slots,
-                "question",
-                &format!(
-                    "a question in French asking who {name} is, in the exact pattern \"Qui est {name} ? Donnez son nom et son organisation.\""
-                ),
-            ),
-        )),
-        _ => None,
-    };
+    let french_target = mint_french_question(&world, &persona_hints, &mut slots);
     world.queries = templated_queries(&world, french_target);
     world.coverage = crate::lint::coverage::derive_coverage(&world);
     Ok(Skeleton { world, slots })

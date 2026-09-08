@@ -1,5 +1,7 @@
 use super::display_name;
+use super::filler::slot;
 use crate::schema::*;
+use std::collections::HashMap;
 
 pub(super) fn templated_queries(
     world: &World,
@@ -210,4 +212,46 @@ fn shape(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
         .iter()
         .map(|(key, kind)| (key.to_string(), kind.to_string()))
         .collect()
+}
+
+/// The French question's text is a fill slot minted here (the model
+/// writes the question); the target francophone's roster name rides
+/// along via the persona hints.
+pub(super) fn mint_french_question(
+    world: &World,
+    persona_hints: &HashMap<String, String>,
+    slots: &mut Vec<(String, String, String)>,
+) -> Option<(String, String)> {
+    let french_speaker = world
+        .emails
+        .iter()
+        .find(|e| e.language == Language::Fr)
+        .and_then(|e| e.sender.person.clone())
+        .and_then(|id| {
+            world
+                .cast
+                .people
+                .iter()
+                .find(|p| p.id == id && p.collision_group.is_none() && !p.trap)
+                .cloned()
+        })
+        .map(|person| {
+            (
+                display_name(&person),
+                persona_hints.get(&person.id).cloned().unwrap_or_default(),
+            )
+        });
+    match french_speaker {
+        Some((form, name)) if !name.is_empty() => Some((
+            form,
+            slot(
+                slots,
+                "question",
+                &format!(
+                    "a question in French asking who {name} is, in the exact pattern \"Qui est {name} ? Donnez son nom et son organisation.\""
+                ),
+            ),
+        )),
+        _ => None,
+    }
 }
