@@ -148,7 +148,7 @@ fn personas(ctx: &Ctx) -> Vec<Finding> {
 /// in passing and a persona would be dead weight.
 fn persona_coverage(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let with_personal: Vec<&str> = ctx
+    let mut with_personal: Vec<&str> = ctx
         .world
         .emails
         .iter()
@@ -159,6 +159,8 @@ fn persona_coverage(ctx: &Ctx) -> Vec<Finding> {
             sender.into_iter().chain(recipients)
         })
         .collect();
+    with_personal.sort_unstable();
+    with_personal.dedup();
     for person_id in with_personal {
         let Some(person) = ctx.people.get(person_id) else {
             continue;
