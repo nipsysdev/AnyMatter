@@ -25,7 +25,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             name: slot(
                 &mut slots,
                 "org_name",
-                &format!("organization of kind {}", org.kind),
+                &format!(
+                    "organization of kind {} — use the exact name \"{}\"",
+                    org.kind, org.name
+                ),
             ),
             domain: org.domain.clone(),
             addresses,
@@ -59,6 +62,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 .iter()
                 .any(|other| other.name == person.name && other.collision_with.is_some());
         let in_collision = person.collision_with.is_some() || inferred_collision;
+        // The roster call read the outline and named these people; the
+        // fill call never sees the roster, so the slot context carries
+        // the name to use exactly — keeping identities, addresses, and
+        // outline flavor coherent.
         let name_token = if in_collision {
             shared_name_tokens
                 .entry(slug(&person.name))
@@ -67,8 +74,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                         &mut slots,
                         "person_name",
                         &format!(
-                            "display name shared by the collision pair (kind {}, language {})",
-                            person.kind, person.language
+                            "display name shared by the collision pair — use the exact name \"{}\"",
+                            person.name
                         ),
                     )
                 })
@@ -78,8 +85,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 &mut slots,
                 "person_name",
                 &format!(
-                    "person of kind {} (language {})",
-                    person.kind, person.language
+                    "person of kind {} (language {}) — use the exact name \"{}\"",
+                    person.kind, person.language, person.name
                 ),
             )
         };
