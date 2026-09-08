@@ -62,7 +62,7 @@ impl FakeFillClient {
         let mut address_index = 0usize;
         let mut name_index = 0usize;
         let skip_middle = drop_middle && slots.len() > 3;
-        for (index, (key, kind, _)) in slots
+        for (_, (key, kind, _)) in slots
             .iter()
             .enumerate()
             .take(slots.len().saturating_sub(drop_tail))
