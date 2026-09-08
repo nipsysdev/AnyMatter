@@ -1244,14 +1244,15 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     }
 
     // ---- queries (code-templated) ----
-    world.queries = templated_queries(&world);
-
     // ---- style slots (exact allocation over personal mail) ----
     apply_style_slots(&mut world, &mut emails);
 
     world.threads = threads;
     world.emails = emails;
     world.value_tables = value_tables;
+    // Queries template off value tables, so they mint only after the
+    // tables are attached.
+    world.queries = templated_queries(&world);
     world.coverage = crate::expand::derive_coverage_pub(&world);
     Ok(Skeleton { world, slots })
 }

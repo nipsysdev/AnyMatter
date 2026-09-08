@@ -15,13 +15,17 @@ struct FakeFillClient {
     /// repair round must re-request (the observed live failure class:
     /// long single responses lose their tail).
     drop_tail_first: usize,
+    /// First response reuses one local part for two address slots (the
+    /// second observed live class); the repair must ban and replace it.
+    duplicate_address_first: bool,
 }
 
 impl FakeFillClient {
-    fn fill_payload(user: &str, drop_tail: usize) -> String {
+    fn fill_payload(user: &str, drop_tail: usize, duplicate_address: bool) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
-        let mut values = HashMap::new();
+        let mut values: HashMap<String, String> = HashMap::new();
+        let mut address_index = 0usize;
         for (key, kind, _) in slots.iter().take(slots.len().saturating_sub(drop_tail)) {
             // Key-derived numbering stays unique across repair rounds,
             // where a per-payload counter would restart and collide.
@@ -29,7 +33,20 @@ impl FakeFillClient {
             let value = match kind.as_str() {
                 "person_name" => format!("Person {num}"),
                 "org_name" => format!("Studio Org {num}"),
-                "address" => format!("person{num}"),
+                "address" => {
+                    address_index += 1;
+                    if duplicate_address && address_index == 2 {
+                        // Reuse the first address slot's local part — the
+                        // collision the repair round must detect and ban.
+                        values
+                            .values()
+                            .find(|v| v.starts_with("person") && !v.contains(' '))
+                            .cloned()
+                            .unwrap_or_else(|| format!("person{num}"))
+                    } else {
+                        format!("person{num}")
+                    }
+                }
                 "title" => "Fake Studio Scenario".to_string(),
                 "subject" => "Quarterly design review".to_string(),
                 "value_date" => "2025-06-15".to_string(),
@@ -76,7 +93,15 @@ impl GlmClient for FakeFillClient {
             } else {
                 0
             };
-            Ok(Self::fill_payload(user, drop))
+            // Duplicate on the first payload carrying at least two
+            // address slots — correspondent addresses live in the later
+            // chunks of the slot list.
+            let duplicate = self.duplicate_address_first
+                && user.matches("\"address\"").count() >= 2
+                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
+                    s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
+                });
+            Ok(Self::fill_payload(user, drop, duplicate))
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
                 "unexpected stage".into(),
@@ -99,6 +124,7 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
     let client = FakeFillClient {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 0,
+        duplicate_address_first: false,
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -189,6 +215,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
     let client = FakeFillClient {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 17,
+        duplicate_address_first: false,
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -218,6 +245,57 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
     assert!(
         payload_sizes.iter().all(|size| *size <= 50),
         "no payload exceeds the chunk cap: {payload_sizes:?}"
+    );
+
+    let findings = lint::run(&world);
+    let errors: Vec<String> = findings
+        .iter()
+        .filter(|f| f.severity == lint::Severity::Error)
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "repaired world is lint-clean: {errors:?}"
+    );
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"), "every slot filled after repair");
+}
+
+/// The second observed live class: the model reused one local part for
+/// two correspondents. The repair loop must drop the losing duplicate,
+/// ban its value in the re-request context, and finish with unique
+/// addresses.
+#[test]
+fn duplicate_local_parts_get_banned_and_repaired() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: true,
+    };
+    let out = temp_out_dir("dupaddr");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the duplicate address test.")
+        .expect("run succeeds via banned repair");
+
+    let calls = client.calls.borrow();
+    let fill_calls: Vec<&(String, String)> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .collect();
+    let repairs: Vec<Vec<(String, String, String)>> = fill_calls
+        .iter()
+        .filter_map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            (slots.len() < 50).then_some(slots)
+        })
+        .collect();
+    assert!(
+        repairs.iter().any(|slots| slots.len() < 50
+            && slots
+                .iter()
+                .any(|(_, kind, ctx)| kind == "address" && ctx.contains("must not be"))),
+        "a repair round carries the banned local part in its context"
     );
 
     let findings = lint::run(&world);

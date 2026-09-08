@@ -248,10 +248,26 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
 - summary: 1-2 sentences describing the matter.
 - note: one sentence describing the email's purpose and eval intent.
 Write like a human; French slots get French prose."#;
-        let payload_of =
-            |slots: &[(String, String, String)]| serde_json::to_string(slots).unwrap_or_default();
         let chunk_total = slots.len().div_ceil(FILL_CHUNK);
         let mut values = HashMap::new();
+        // Local parts the model already spent on an earlier address slot;
+        // a re-request for a banned slot carries them in its context.
+        let mut banned: HashMap<String, String> = HashMap::new();
+        let payload_of = |remaining: &[(String, String, String)],
+                          banned: &HashMap<String, String>| {
+            let augmented: Vec<(String, String, String)> = remaining
+                .iter()
+                .map(|(key, kind, context)| match banned.get(key) {
+                    Some(used) => (
+                        key.clone(),
+                        kind.clone(),
+                        format!("{context}; must not be {used}"),
+                    ),
+                    None => (key.clone(), kind.clone(), context.clone()),
+                })
+                .collect();
+            serde_json::to_string(&augmented).unwrap_or_default()
+        };
         let started = Instant::now();
         for (chunk_index, chunk) in slots.chunks(FILL_CHUNK).enumerate() {
             // Each round re-requests only the slots still missing or
@@ -262,11 +278,17 @@ Write like a human; French slots get French prose."#;
             for _ in 0..=MAX_FILL_RETRIES {
                 let raw = self
                     .client
-                    .complete_json(system, &payload_of(&remaining), FILL_TEMPERATURE, false)
+                    .complete_json(
+                        system,
+                        &payload_of(&remaining, &banned),
+                        FILL_TEMPERATURE,
+                        false,
+                    )
                     .map_err(Expand2Error::Model)?;
                 match serde_json::from_str::<FillWire>(&raw) {
                     Ok(wire) => {
                         values.extend(wire.values);
+                        enforce_unique_local_parts(chunk, &mut values, &mut banned);
                         remaining.retain(|(key, _, _)| {
                             !values.get(key).is_some_and(|value| value_valid(key, value))
                         });
@@ -339,6 +361,28 @@ fn value_valid(key: &str, value: &str) -> bool {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
         }
         _ => !value.trim().is_empty(),
+    }
+}
+
+/// Drops later address slots whose local part duplicates an earlier
+/// one, recording the banned value so the repair round can avoid it —
+/// the model happily reuses a local part across correspondents.
+fn enforce_unique_local_parts(
+    chunk: &[(String, String, String)],
+    values: &mut HashMap<String, String>,
+    banned: &mut HashMap<String, String>,
+) {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (key, kind, _) in chunk {
+        if kind != "address" {
+            continue;
+        }
+        if let Some(value) = values.get(key).cloned() {
+            if !seen.insert(value.clone()) {
+                banned.insert(key.clone(), value);
+                values.remove(key);
+            }
+        }
     }
 }
 
