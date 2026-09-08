@@ -1342,6 +1342,145 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         });
     }
 
+    // ---- exact French-share completion ----
+    // The solver's landing point drifts from the roster target, so the
+    // pre-minted French estimate can land just under the share floor.
+    // Close it against the FINAL total: one 2-email chain at a time to
+    // the lowest-volume francophone, capped per sender so volume stays
+    // spread.
+    if !fr_senders.is_empty() {
+        let mut fr_extra_chains: HashMap<String, usize> = HashMap::new();
+        loop {
+            let fr = emails.iter().filter(|e| e.language == Language::Fr).count();
+            if fr as f64 / emails.len() as f64 >= 0.085 {
+                break;
+            }
+            // Calibration wins over the share: when one more personal
+            // chain would sink the automated share under its floor
+            // (thin corpora sit right at the edge), stop — the share
+            // stays best-effort rather than breaking the census.
+            let automated = emails
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.class,
+                        EmailClass::Newsletter
+                            | EmailClass::Transactional
+                            | EmailClass::Notification
+                            | EmailClass::Automated
+                    )
+                })
+                .count();
+            if automated as f64 / ((emails.len() + 2) as f64) < cal.automated_share.min {
+                break;
+            }
+            let address_of = |id: &str| -> Option<String> {
+                world
+                    .cast
+                    .people
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.addresses[0].clone())
+            };
+            let volume_of = |id: &str| -> usize {
+                address_of(id)
+                    .map(|address| {
+                        emails
+                            .iter()
+                            .filter(|e| e.sender.address == address)
+                            .count()
+                    })
+                    .unwrap_or(usize::MAX)
+            };
+            // A chain only mints when the census stays inside its
+            // ranges after it: simulate the two emails landing on the
+            // candidate's address and check the top-10 concentration
+            // the same way the calibration lint measures it.
+            let mut address_volumes: HashMap<String, usize> = HashMap::new();
+            for email in &emails {
+                *address_volumes
+                    .entry(email.sender.address.clone())
+                    .or_default() += 1;
+            }
+            let mut candidates: Vec<String> = fr_senders
+                .iter()
+                .filter(|id| fr_extra_chains.get(*id).copied().unwrap_or(0) < 3)
+                .filter(|id| volume_of(id) < 6)
+                .cloned()
+                .collect();
+            candidates.sort_by_key(|id| volume_of(id));
+            let mut chosen: Option<String> = None;
+            for candidate in &candidates {
+                let Some(address) = address_of(candidate) else {
+                    continue;
+                };
+                let mut simulated = address_volumes.clone();
+                *simulated.entry(address).or_default() += 2;
+                let mut volumes: Vec<usize> = simulated.values().copied().collect();
+                volumes.sort_unstable_by(|a, b| b.cmp(a));
+                let top10: usize = volumes.iter().take(10).sum();
+                if top10 as f64 / ((emails.len() + 2) as f64) <= cal.top10_sender_share.max {
+                    chosen = Some(candidate.clone());
+                    break;
+                }
+            }
+            let Some(fr_id) = chosen else {
+                break;
+            };
+            *fr_extra_chains.entry(fr_id.clone()).or_default() += 1;
+            let thread_id = format!("T{:03}", threads.len() + 1);
+            let mut ids = Vec::new();
+            for i in 0..2 {
+                let id = format!("E{:03}", emails.len() + 1);
+                let (sender, to) = if i == 0 {
+                    (fr_id.clone(), owner_id.clone())
+                } else {
+                    (owner_id.clone(), fr_id.clone())
+                };
+                emails.push(Email {
+                    id: id.clone(),
+                    thread: thread_id.clone(),
+                    date: chrono::DateTime::from_naive_utc_and_offset(
+                        mint.next_in_matter(2, fr_extra_chains.len() * 2 + i),
+                        chrono::Utc,
+                    ),
+                    class: EmailClass::Personal,
+                    flags: Flags::default(),
+                    sender: participant(&world, &sender, "canonical"),
+                    to: vec![participant(&world, &to, "canonical")],
+                    language: Language::Fr,
+                    style_slot: default_slot(),
+                    event_refs: Vec::new(),
+                    value_refs: Vec::new(),
+                    mentions: Vec::new(),
+                    cc: Vec::new(),
+                    reply_to: None,
+                    attachments: Vec::new(),
+                    method: None,
+                    otp: None,
+                    notes: Some(slot(
+                        &mut slots,
+                        "note",
+                        "email in a French-language thread (write the note in French)",
+                    )),
+                });
+                ids.push(id);
+            }
+            threads.push(Thread {
+                id: thread_id.clone(),
+                kind: ThreadKind::Chain,
+                subject_pinned: None,
+                collides_with: None,
+                emails: ids.clone(),
+                structure: Some(vec![StructureEdge {
+                    email: ids[1].clone(),
+                    parent: ids[0].clone(),
+                    omit_references: false,
+                }]),
+            });
+        }
+    }
+
     // ---- personas for personal-mail writers ----
     let mut persona_index = 0usize;
     for person in &mut world.cast.people {
