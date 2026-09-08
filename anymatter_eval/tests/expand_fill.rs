@@ -10,6 +10,7 @@ use std::path::PathBuf;
 /// the expander requests bounded batches). The call-count assertions
 /// pin the chunking contract: one roster call plus fill calls of at
 /// most the chunk cap, covering every slot exactly once.
+#[derive(Default)]
 struct FakeFillClient {
     calls: RefCell<Vec<(String, String)>>,
     /// Number of trailing keys the first fill response drops, and the
@@ -43,10 +44,32 @@ struct FakeFillClient {
     /// The final partial chunk omits one MIDDLE key once (the scattered
     /// class the final sweep exists to recover).
     drop_middle_last_chunk: bool,
+    /// The nickname slot (owned by the inbox owner) is answered with
+    /// ANOTHER person's filled display name. The value is kind-valid
+    /// (nickname checks are emptiness-only), so every fill-stage gate
+    /// passes and only the final lint gate can catch the alias theft.
+    nickname_steals_name: bool,
+    /// The naming call returns the duplicate-name roster on EVERY round:
+    /// the roster stage must exhaust its bounded redraws and fail.
+    duplicate_roster_always: bool,
+    /// Note/fact/title values carry quotes, colons, an apostrophe, and
+    /// an embedded newline: splice must escape them into valid YAML and
+    /// the world must round-trip through parse_world.
+    punctuated_values: bool,
+    /// The second fill response additionally clobbers one slot from the
+    /// already-completed first chunk with an invalid value, and every
+    /// later request for that key is dropped: only the final sweep can
+    /// notice, and it must exhaust its bounded rounds and fail.
+    sweep_starvation: bool,
     /// Person-name values handed out so far, for cross-chunk theft.
     seen_names: RefCell<Vec<String>>,
     /// One-shot latch for drop_middle_last_chunk.
     middle_dropped: RefCell<Option<bool>>,
+    /// First slot of a kind carrying a validity bar (subject, sample,
+    /// fact) — the earliest chunk's candidate for a late clobber.
+    first_breakable_key: RefCell<Option<(String, String)>>,
+    /// The key whose value the sweep must never recover, once clobbered.
+    cursed_key: RefCell<Option<String>>,
 }
 
 impl FakeFillClient {
@@ -60,6 +83,8 @@ impl FakeFillClient {
         duplicate_name: bool,
         steal_name: bool,
         drop_middle: bool,
+        steal_for_nickname: bool,
+        punctuated: bool,
         seen_names: &RefCell<Vec<String>>,
     ) -> String {
         let slots: Vec<(String, String, String)> =
@@ -111,11 +136,22 @@ impl FakeFillClient {
                         format!("person{num}")
                     }
                 }
+                "title" if punctuated => "Sarah's Studio Fix: Autumn".to_string(),
                 "title" => "Fake Studio Scenario".to_string(),
                 "subject" => "Quarterly design review".to_string(),
+                "fact" if punctuated => {
+                    "First line of the fact.\nSecond line after the newline.".to_string()
+                }
                 "fact" => "Fact about this person for the eval.".to_string(),
                 "summary" => "A matter summary sentence.".to_string(),
+                "note" if punctuated => "Sarah's \"quick\" fix: done".to_string(),
                 "note" => "Purpose note for this email.".to_string(),
+                "nickname" if steal_for_nickname && seen_names.borrow().len() >= 2 => {
+                    // The inbox owner (the nickname's target) is the
+                    // first roster person, so the second handed-out
+                    // display name belongs to somebody else entirely.
+                    seen_names.borrow()[1].clone()
+                }
                 "nickname" => format!("Nick {num}"),
                 "typo" => format!("Persno {num}"),
                 "formal" => format!("Me Person {num}"),
@@ -166,7 +202,7 @@ impl GlmClient for FakeFillClient {
                 .filter(|(s, _)| s.contains("NAMING roster"))
                 .count()
                 - 1;
-            if self.duplicate_roster_first && roster_round == 0 {
+            if self.duplicate_roster_always || (self.duplicate_roster_first && roster_round == 0) {
                 let mut roster: serde_json::Value =
                     serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
                 // Rename a second oneoff to an existing unrelated
@@ -217,7 +253,7 @@ impl GlmClient for FakeFillClient {
             if drop_middle {
                 *self.middle_dropped.borrow_mut() = Some(true);
             }
-            Ok(Self::fill_payload(
+            let mut response: serde_json::Value = serde_json::from_str(&Self::fill_payload(
                 user,
                 drop,
                 duplicate,
@@ -226,8 +262,49 @@ impl GlmClient for FakeFillClient {
                 self.duplicate_name_first,
                 steal_name,
                 drop_middle,
+                self.nickname_steals_name,
+                self.punctuated_values,
                 &self.seen_names,
             ))
+            .expect("fill payload is valid JSON");
+            if self.sweep_starvation {
+                // Record the earliest slot whose kind has a validity
+                // bar the clobber can break; chunk one's subject slot
+                // is the first such slot in the payload sequence.
+                let mut first_breakable = self.first_breakable_key.borrow_mut();
+                if first_breakable.is_none() {
+                    if let Some((key, kind, _)) = payload_slots.iter().find(|(_, kind, _)| {
+                        kind == "subject" || kind == "sample" || kind == "fact"
+                    }) {
+                        *first_breakable = Some((key.clone(), kind.clone()));
+                    }
+                }
+                std::mem::drop(first_breakable);
+                let mut cursed = self.cursed_key.borrow_mut();
+                if cursed.is_none() && fill_round == 1 {
+                    // The second fill call implies chunk one already
+                    // reported success, so its slot is "done" — yet the
+                    // response now smuggles in an invalid overwrite for
+                    // it that no per-chunk check can see.
+                    if let Some((key, kind)) = self.first_breakable_key.borrow().clone() {
+                        let broken = match kind.as_str() {
+                            "subject" => "x".repeat(70),
+                            "sample" => "Too short.".to_string(),
+                            _ => String::new(),
+                        };
+                        response["values"][key.as_str()] = broken.into();
+                        *cursed = Some(key);
+                    }
+                } else if let Some(key) = cursed.as_ref() {
+                    // Starvation: any later re-request for the cursed
+                    // key (the sweep) is answered without it.
+                    response["values"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(key.as_str());
+                }
+            }
+            Ok(response.to_string())
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
                 "unexpected stage".into(),
@@ -247,20 +324,7 @@ fn temp_out_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn chunked_fill_produces_lint_clean_world() {
-    let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
-    };
+    let client = FakeFillClient::default();
     let out = temp_out_dir("fill");
     let expander = Expander::new(&client, "studio-test", &out);
     let world = expander
@@ -403,18 +467,8 @@ fn chunked_fill_produces_lint_clean_world() {
 #[test]
 fn dropped_tail_keys_get_a_targeted_repair_round() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
         drop_tail_first: 17,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("repair");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -467,18 +521,8 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
 #[test]
 fn duplicate_local_parts_get_banned_and_repaired() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
         duplicate_address_first: true,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -526,18 +570,8 @@ fn duplicate_local_parts_get_banned_and_repaired() {
 #[test]
 fn short_samples_get_the_deficiency_in_the_repair_context() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
         short_sample_first: true,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("shortsample");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -578,18 +612,8 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
 #[test]
 fn duplicate_person_names_get_banned_and_repaired() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
         duplicate_name_first: true,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("dupname");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -642,18 +666,8 @@ fn duplicate_person_names_get_banned_and_repaired() {
 #[test]
 fn duplicate_roster_names_get_rejected_and_redrawn() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
         duplicate_roster_first: true,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("duproster");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -696,18 +710,8 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
 #[test]
 fn cross_chunk_name_theft_is_banned_and_repaired() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
         cross_chunk_name_dup: true,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("crosschunk");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -743,18 +747,8 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
 #[test]
 fn hopeless_chunk_exhausts_repairs_and_fails() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
         always_drop: true,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("hopeless");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -785,18 +779,8 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
 #[test]
 fn scattered_missing_keys_recovered_by_final_sweep() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
-        token_value_first: false,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
         drop_middle_last_chunk: true,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("sweep");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -871,18 +855,8 @@ fn fill_values_containing_a_token_are_rejected_by_key() {
 #[test]
 fn token_bearing_values_get_rewritten_by_the_repair_round() {
     let client = FakeFillClient {
-        calls: RefCell::new(Vec::new()),
-        drop_tail_first: 0,
-        duplicate_address_first: false,
-        short_sample_first: false,
         token_value_first: true,
-        duplicate_name_first: false,
-        duplicate_roster_first: false,
-        cross_chunk_name_dup: false,
-        always_drop: false,
-        drop_middle_last_chunk: false,
-        seen_names: RefCell::new(Vec::new()),
-        middle_dropped: RefCell::new(None),
+        ..FakeFillClient::default()
     };
     let out = temp_out_dir("tokenfill");
     let expander = Expander::new(&client, "studio-test", &out);
@@ -910,4 +884,248 @@ fn token_bearing_values_get_rewritten_by_the_repair_round() {
     assert!(lint::run(&world)
         .iter()
         .all(|f| f.severity != lint::Severity::Error));
+}
+
+/// The fill stage's kind-scoped gates cannot see cross-entity rules:
+/// a nickname slot answered with ANOTHER person's filled display name
+/// is non-empty, token-free, and nicknames carry no uniqueness check,
+/// so every fill gate passes, splice completes, and only the final
+/// lint gate (alias-collision: one surface form on two people outside
+/// a shared collision group) can kill the run — after the spend.
+#[test]
+fn nickname_alias_theft_slips_the_fill_and_fails_the_final_gate() {
+    let client = FakeFillClient {
+        nickname_steals_name: true,
+        ..FakeFillClient::default()
+    };
+    let out = temp_out_dir("finalgate");
+    let expander = Expander::new(&client, "studio-test", &out);
+    let message = expander
+        .run("Outline for the final-gate test.")
+        .expect_err("alias theft must fail the run")
+        .to_string();
+    assert!(
+        message.contains("final-gate"),
+        "error names the final gate: {message}"
+    );
+    assert!(
+        message.contains("alias-collision"),
+        "the alias-collision lint caught the theft: {message}"
+    );
+
+    let failed =
+        std::fs::read_to_string(out.join("world-failed.yaml")).expect("failed world is saved");
+    assert!(
+        !failed.contains("{{k:"),
+        "the failed world is fully spliced, proving the run died after filling"
+    );
+    let world = anymatter_eval::parse_world(&failed).expect("world-failed.yaml parses as a world");
+
+    // Mechanism: the stolen display name is the second person name the
+    // fake handed out (the first belongs to the nickname's owner, the
+    // inbox owner), and it now sits on two people with no shared group.
+    let stolen = client.seen_names.borrow()[1].clone();
+    let mut groups_by_form: HashMap<String, Vec<Option<String>>> = HashMap::new();
+    for person in &world.cast.people {
+        for alias in &person.aliases {
+            groups_by_form
+                .entry(alias.form.clone())
+                .or_default()
+                .push(person.collision_group.clone());
+        }
+    }
+    let holders = groups_by_form
+        .get(&stolen)
+        .unwrap_or_else(|| panic!("stolen form {stolen:?} exists in the failed world"));
+    assert!(
+        holders.len() >= 2,
+        "the stolen form sits on multiple people: {stolen:?}"
+    );
+    assert!(
+        holders.iter().any(|group| group.is_none()),
+        "at least one holder is outside any collision group: {holders:?}"
+    );
+
+    assert!(
+        !out.join("world.yaml").exists(),
+        "no clean world is written when the gate fails"
+    );
+    assert!(
+        out.join("roster.json").exists(),
+        "the roster is preserved alongside the failed world for a fixture"
+    );
+}
+
+/// The roster stage owns name uniqueness: when the naming call returns
+/// the duplicate-name roster on EVERY round, the bounded redraw ladder
+/// must exhaust, fail with the roster stage named, and leave the exact
+/// raw payload on disk for a fixture.
+#[test]
+fn hopeless_roster_exhausts_its_redraws_and_fails() {
+    let client = FakeFillClient {
+        duplicate_roster_always: true,
+        ..FakeFillClient::default()
+    };
+    let out = temp_out_dir("rosterbound");
+    let expander = Expander::new(&client, "studio-test", &out);
+    let message = expander
+        .run("Outline for the roster exhaustion test.")
+        .expect_err("permanently invalid rosters must fail the run")
+        .to_string();
+    assert!(
+        message.contains("stage 'roster'"),
+        "error names the roster stage: {message}"
+    );
+    assert!(
+        message.contains("never valid after retries"),
+        "error explains the exhaustion: {message}"
+    );
+
+    let raw = std::fs::read_to_string(out.join("roster-failed.json"))
+        .expect("the raw bad payload is kept on disk");
+    let payload: serde_json::Value =
+        serde_json::from_str(&raw).expect("saved payload is the raw model JSON, not a report");
+    let danas = payload["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|person| person["name"] == "Dana Whitfield")
+        .count();
+    assert_eq!(
+        danas, 2,
+        "the saved payload is the exact duplicate-name roster the model returned"
+    );
+
+    let roster_calls = client
+        .calls
+        .borrow()
+        .iter()
+        .filter(|(system, _)| system.contains("NAMING roster"))
+        .count();
+    assert_eq!(roster_calls, 3, "roster redraws stop at the retry bound");
+    assert!(
+        !out.join("roster.json").exists(),
+        "no accepted roster is saved on exhaustion"
+    );
+    assert!(!out.join("world.yaml").exists(), "no world is written");
+}
+
+/// Splice is token replacement over rendered YAML, so prose carrying
+/// quotes, colons, and embedded newlines is the hazard. The splice
+/// contract (read from splice()): newlines become one space, double
+/// quotes become single quotes, apostrophes double inside the
+/// single-quoted scalar and collapse on reparse. The run must succeed
+/// and every literal must survive the round-trip in that exact shape.
+#[test]
+fn punctuated_values_survive_the_splice_round_trip() {
+    let client = FakeFillClient {
+        punctuated_values: true,
+        ..FakeFillClient::default()
+    };
+    let out = temp_out_dir("splice");
+    let expander = Expander::new(&client, "studio-test", &out);
+    let world = expander
+        .run("Outline for the splice escaping test.")
+        .expect("punctuation must not break the splice");
+
+    assert_eq!(
+        world.meta.title, "Sarah's Studio Fix: Autumn",
+        "apostrophe and colon round-trip in the title"
+    );
+    let note = world
+        .emails
+        .iter()
+        .find_map(|email| email.notes.as_deref())
+        .expect("notes exist");
+    assert_eq!(
+        note, "Sarah's 'quick' fix: done",
+        "double quotes fold to single quotes, the apostrophe and colon survive"
+    );
+    for email in &world.emails {
+        if let Some(note) = &email.notes {
+            assert!(
+                !note.contains('"'),
+                "no raw double quote survives the splice: {note:?}"
+            );
+            assert!(
+                !note.contains('\n'),
+                "newlines are flattened before the YAML write: {note:?}"
+            );
+        }
+    }
+    let fact = world
+        .personas
+        .iter()
+        .flat_map(|persona| persona.facts.iter())
+        .find(|fact| fact.contains("First line"))
+        .expect("the punctuated fact exists");
+    assert_eq!(
+        fact, "First line of the fact. Second line after the newline.",
+        "an embedded newline splices as exactly one space"
+    );
+
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    anymatter_eval::parse_world(&yaml).expect("world.yaml reparses after the escape folding");
+}
+
+/// The final sweep's exhaustion path: a slot from an already-completed
+/// chunk is clobbered with an invalid value by a LATER chunk's response
+/// (invisible to every per-chunk check — exactly the scattered class
+/// the sweep exists for), and every sweep re-request for it is dropped.
+/// The sweep must exhaust its bounded rounds, name the slot, and fail
+/// the run without writing a world.
+#[test]
+fn starved_final_sweep_exhausts_and_fails() {
+    let client = FakeFillClient {
+        sweep_starvation: true,
+        ..FakeFillClient::default()
+    };
+    let out = temp_out_dir("sweepstarve");
+    let expander = Expander::new(&client, "studio-test", &out);
+    let message = expander
+        .run("Outline for the sweep exhaustion test.")
+        .expect_err("a never-recovered slot must fail the run")
+        .to_string();
+    assert!(
+        message.contains("stage 'fill'"),
+        "error names the fill stage: {message}"
+    );
+    assert!(
+        message.contains("final sweep"),
+        "error explains the sweep exhaustion: {message}"
+    );
+    let cursed = client
+        .cursed_key
+        .borrow()
+        .clone()
+        .expect("a completed-chunk slot was clobbered");
+    assert!(
+        message.contains(&cursed),
+        "error names the never-filled slot: {message}"
+    );
+
+    let sweep_calls = client
+        .calls
+        .borrow()
+        .iter()
+        .filter(|(system, _)| system.contains("fill prose slots"))
+        .filter(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            slots.len() == 1 && slots[0].0 == cursed
+        })
+        .count();
+    // The cursed slot's original chunk call also carried it; only the
+    // single-slot re-requests are the sweep's bounded rounds.
+    assert_eq!(
+        sweep_calls, 4,
+        "the sweep retries MAX_FILL_RETRIES+1 times, then stops"
+    );
+    assert!(
+        !out.join("world.yaml").exists(),
+        "no world is written on sweep exhaustion"
+    );
+    assert!(
+        out.join("roster.json").exists(),
+        "the roster stage had succeeded before the fill failed"
+    );
 }
