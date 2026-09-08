@@ -4,7 +4,9 @@ The world file is authored through gated stages. The gates exist because a
 contradiction costs one edit at the outline and forty emails at the corpus.
 The `expand` command (skeleton-by-code, below) is the only expansion
 path; the staged-batch flow it superseded is retired (its post-mortem
-lives in docs/research/expander-synthesis.md).
+lives in docs/research/expander-synthesis.md). The worked example on
+disk is `scenarios/northlight-machine/` — its outline.md, roster.json,
+and world.yaml show every stage's output.
 
 ## Tools
 

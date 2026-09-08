@@ -2,7 +2,7 @@ use super::{PersonHint, Roster, Skeleton};
 use crate::schema::*;
 use std::collections::{HashMap, HashSet};
 
-const REFERENCE_FLOORS: (usize, usize, usize, usize, usize, usize) = (30, 10, 12, 10, 5, 9);
+const CALIBRATION_FLOORS: (usize, usize, usize, usize, usize, usize) = (30, 10, 12, 10, 5, 9);
 
 /// Deterministic skeleton synthesis: everything structural is minted here
 /// from the roster + a seed derived from the scenario name. Placeholders
@@ -477,9 +477,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
 
     // French presence is a calibration axis in its own right, not just a
     // stress case: the corpus needs a meaningful French share (target
-    // ~9%, the reference world sits near 21%). Fully-French 2-email
-    // chains over the francophone cast serve both the french_thread
-    // floor and the share; the filler solver counts them.
+    // ~9%; a French-rich universe such as Montréal reaches ~20%).
+    // Fully-French 2-email chains over the francophone cast serve both
+    // the french_thread floor and the share; the filler solver counts
+    // them.
     let fr_senders: Vec<String> = roster
         .people
         .iter()
@@ -1538,8 +1539,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     world.matters = matter_fill;
 
     // ---- matter crosslinks: at least two emails inform two matters
-    // (many-to-many ground truth, mirroring the reference world's
-    // spine+ops pair) ----
+    // (many-to-many ground truth between the spine matter and the
+    // operational matter) ----
     crosslink_matters(&threads, &mut world.matters, &mut emails, &mut slots);
 
     // ---- traps: designate host emails (unclaimed newsletters) ----
@@ -1678,7 +1679,7 @@ fn empty_world(
     span_start: &chrono::NaiveDate,
     span_end: &chrono::NaiveDate,
 ) -> World {
-    let (p, n, t, c, a, m) = REFERENCE_FLOORS;
+    let (p, n, t, c, a, m) = CALIBRATION_FLOORS;
     World {
         meta: Meta {
             scenario_id: slug(name),
@@ -3351,8 +3352,8 @@ fn org_or_person_sender(world: &World, address: &str) -> Participant {
     }
 }
 
-/// The reference pair's calibration is the floor this generator holds
-/// itself to: a 24-month span and at least two French threads.
+/// The standing calibration floor: a 24-month span and at least two
+/// French threads.
 const MIN_SPAN_MONTHS: u32 = 24;
 
 fn span_from_events(roster: &Roster) -> (chrono::NaiveDate, chrono::NaiveDate) {

@@ -1,7 +1,7 @@
 # Minimal world fixture: exercises every schema feature (collision pair,
 # fork, broken thread, subject-collision pair, trap, French thread, value
 # table, ambiguous query with tie-break). Calibration ranges are widened
-# for a 20-email fixture; the reference scenario uses realistic targets.
+# for a 20-email fixture; full scenarios use realistic targets.
 
 meta:
   scenario_id: minimal-fixture

@@ -19,8 +19,8 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
 }
 
 /// Calendar mail must declare its iCalendar METHOD and nothing else may
-/// carry one. Missing-method stays a warning: the reference world
-/// predates the field and stays lint-clean by design.
+/// carry one. Missing-method stays a warning: worlds authored before
+/// the field existed stay lint-clean by design.
 fn email_method(email: &crate::schema::Email) -> Vec<Finding> {
     let mut findings = Vec::new();
     match (&email.method, email.class) {
@@ -50,8 +50,8 @@ fn email_method(email: &crate::schema::Email) -> Vec<Finding> {
 }
 
 /// An OTP shape is the render contract for the code; it belongs only on
-/// mail flagged is_otp. Flag-without-shape warns (the reference world
-/// predates the field), shape-without-flag is a hard error.
+/// mail flagged is_otp. Flag-without-shape warns (worlds authored
+/// before the field existed), shape-without-flag is a hard error.
 fn email_otp(email: &crate::schema::Email) -> Vec<Finding> {
     let mut findings = Vec::new();
     match (&email.otp, email.flags.is_otp) {
