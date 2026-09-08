@@ -78,6 +78,7 @@ impl Census {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct PlanLine {
     pub address: String,
     pub class: String,

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
     pub id: String,
@@ -14,7 +14,7 @@ pub struct Query {
     pub answer_shape: Option<BTreeMap<String, String>>,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lookup {
     pub steps: Vec<LookupStep>,
@@ -23,7 +23,7 @@ pub struct Lookup {
 /// Closed lookup DSL executed against the manifest at scoring time.
 /// Internally tagged by `op`; the set is intentionally small so the
 /// scorer can execute every step deterministically.
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LookupStep {
     ResolveAlias {
@@ -58,7 +58,7 @@ pub enum ProjectField {
     Role,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TieBreak {
     pub rule: TieBreakRule,
@@ -66,7 +66,7 @@ pub struct TieBreak {
     pub entity: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TieBreakRule {
     None,

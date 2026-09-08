@@ -25,7 +25,7 @@ pub use timeline::{Event, Timeline};
 /// The complete ground truth of a fictional email universe. Everything
 /// downstream (email generation, RFC 5322 formatting, the eval manifest)
 /// derives from this structure alone.
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct World {
     pub meta: Meta,

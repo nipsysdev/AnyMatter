@@ -1,4 +1,4 @@
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Coverage {
     /// The required stress cases; every case id must appear exactly once
@@ -8,7 +8,7 @@ pub struct Coverage {
 
 /// Internally tagged by `case` so each entry reads as
 /// `{case: same_name_collision, people: [P04, P05]}`.
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "case", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StressCase {
     /// Transactional receipt sent via an ESP with a marketing footer:

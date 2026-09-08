@@ -1,4 +1,4 @@
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Email {
     pub id: String,
@@ -35,7 +35,7 @@ pub enum EmailClass {
     Automated,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flags {
     #[serde(default)]
@@ -53,7 +53,7 @@ pub enum Language {
     Fr,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Participant {
     /// Exactly one of person/organization is set; the lint enforces it.
@@ -64,7 +64,7 @@ pub struct Participant {
     pub address: String,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StyleSlot {
     pub length_words: (u32, u32),
@@ -77,7 +77,7 @@ pub struct StyleSlot {
     pub phone_sent: bool,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueRef {
     pub thread: String,
@@ -85,7 +85,7 @@ pub struct ValueRef {
     pub position: usize,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueTable {
     pub thread: String,
@@ -95,7 +95,7 @@ pub struct ValueTable {
     pub positions: Vec<ValueAt>,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueAt {
     pub position: usize,

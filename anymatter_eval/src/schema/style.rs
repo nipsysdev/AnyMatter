@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 /// Corpus-level style targets; per-email slots are sampled against these
 /// and the lint checks the sampled aggregate stays near the targets.
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
     /// Bucket keys are "lo-hi" inclusive word ranges, e.g. "40-80".
