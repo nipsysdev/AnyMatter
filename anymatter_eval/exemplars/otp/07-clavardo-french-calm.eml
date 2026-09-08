@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: French OTP with calm footer and Quebecois «courriel», accented subject RFC 2047 encoded, space before colon per French convention
+From: Clavardo <no-reply@clavardo.example>
+To: camille@atelier-nord.example
+Date: Mon, 24 Aug 2026 09:30:27 -0400
+Subject: =?UTF-8?Q?Votre_code_de_v=C3=A9rification?=
+Message-ID: <cv-20260824-52ac8e@clavardo.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Voici votre code de vérification Clavardo :
+
+738205
+
+Ce code expire dans 10 minutes.
+
+Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer ce courriel en toute sécurité.

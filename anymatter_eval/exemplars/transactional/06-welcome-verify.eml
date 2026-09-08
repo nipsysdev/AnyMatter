@@ -1,0 +1,48 @@
+X-AnyMatter-Exemplar-Type: transactional
+X-AnyMatter-Exemplar-Source: https://github.com/ActiveCampaign/postmark-templates (templates/plain/welcome/content.txt)
+X-AnyMatter-Exemplar-License: MIT - https://github.com/ActiveCampaign/postmark-templates/blob/master/LICENSE
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: Welcome + verify-email hybrid (confirm-address CTA with 48h expiry before account activation); built on Postmark welcome template's greeting/next-step structure, verification CTA and expiry rewritten, values fictional.
+From: Fieldnotes <hello@fieldnotes.example>
+To: Marcus Feld <marcus@example.com>
+Date: Mon, 5 Jan 2026 14:09:58 +0000
+Subject: Welcome to Fieldnotes - confirm your email address
+Message-ID: <welcome-verify-7d1e55@fieldnotes.example>
+Content-Type: text/plain; charset=UTF-8
+
+Welcome aboard — one quick step left.
+
+Fieldnotes ( https://fieldnotes.example )
+
+******************
+Welcome, Marcus!
+******************
+
+Thanks for trying Fieldnotes. We're thrilled to have you on board. Before your account can send you notifications, we need to confirm your email address:
+
+Confirm your email address ( https://app.fieldnotes.example/verify?token=k4Rt7Wq2N9zX5bH8 )
+
+This confirmation link expires in 48 hours. If it expires, you can request a fresh one from your account settings ( https://app.fieldnotes.example/settings ).
+
+For reference, here's your login information:
+
+Login Page: https://app.fieldnotes.example/login
+
+Username: marcus@example.com
+
+You've started a 14-day trial. You can upgrade to a paying account or cancel any time.
+
+Trial Start Date: January 5, 2026
+
+Trial End Date: January 19, 2026
+
+If you have any questions, feel free to email our customer success team ( support@fieldnotes.example ). (We're lightning quick at replying.)
+
+Thanks,
+Nadia and the Fieldnotes team
+
+Fieldnotes Software Ltd.
+
+402 Harbor Lane, Suite 5
+
+Portland, OR 97209

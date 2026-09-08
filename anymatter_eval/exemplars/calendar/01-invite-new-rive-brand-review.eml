@@ -1,0 +1,50 @@
+X-AnyMatter-Exemplar-Type: calendar
+X-AnyMatter-Exemplar-Source: https://github.com/libical/libical (test-data/incoming.ics, block #I1 METHOD:REQUEST new request)
+X-AnyMatter-Exemplar-License: MPL-2.0 or LGPL-2.1 (dual) - https://github.com/libical/libical/blob/master/LICENSE.txt
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: New Google-style invitation (full When/Where/Who block + RSVP links); VEVENT core from libical incoming.ics #I1 with addresses/names/times/summary swapped to fictional Northlight Studio values. CRLF line endings throughout, including the text/calendar part.
+From: Nadia Lefevre via Google Calendar <calendar-notification@calendar.example.com>
+To: Tomas Rivera <tomas@northlight.example>
+Date: Tue, 3 Mar 2026 09:02:11 +0000
+Subject: Invitation: Rive brand review @ northlight.example
+Message-ID: <invite-rive-brand-review-001@calendar.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nl_invite_01"
+
+--=_nl_invite_01
+Content-Type: text/plain; charset=UTF-8
+
+When: Tuesday, March 10, 2026, 2:00pm to 3:00pm (CET, UTC+1)
+Where: https://meet.northlight.example/rive-review
+Who: Nadia Lefevre, Tomas Rivera, Priya Nair, Marcus Feld (4)
+Calendar: Tomás Rivera
+Organizer: Nadia Lefevre
+Description: Full pass over the Rive identity directions before the client presentation. Bring the type specimens.
+
+Going? Yes ( https://calendar.example.com/event?action=RESPONSE&eid=rive10a&rst=ACCEPTED ) - No ( https://calendar.example.com/event?action=RESPONSE&eid=rive10a&rst=DECLINED ) - Maybe ( https://calendar.example.com/event?action=RESPONSE&eid=rive10a&rst=TENTATIVE )
+--=_nl_invite_01
+Content-Type: text/calendar; charset=UTF-8; method=REQUEST
+
+BEGIN:VCALENDAR
+PRODID:-//Northlight Studio//Calendar 1.0//EN
+METHOD:REQUEST
+VERSION:2.0
+BEGIN:VEVENT
+ORGANIZER:Mailto:nadia@northlight.example
+ATTENDEE;ROLE=CHAIR;PARTSTAT=ACCEPTED;CN=Nadia Lefevre:Mailto:nadia@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Tomas Rivera:Mailto:tomas@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Priya Nair:Mailto:priya@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Marcus Feld:Mailto:marcus@northlight.example
+DTSTAMP:20260303T090211Z
+DTSTART:20260310T130000Z
+DTEND:20260310T140000Z
+SUMMARY:Rive brand review
+UID:20260310-rive-brand-review@northlight.example
+SEQUENCE:0
+STATUS:CONFIRMED
+DESCRIPTION:Full pass over the Rive identity directions before the client p
+ resentation. Bring the type specimens.
+LOCATION:https://meet.northlight.example/rive-review
+END:VEVENT
+END:VCALENDAR
+--=_nl_invite_01--

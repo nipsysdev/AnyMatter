@@ -1,0 +1,50 @@
+X-AnyMatter-Exemplar-Type: calendar
+X-AnyMatter-Exemplar-Source: https://github.com/libical/libical (test-data/incoming.ics, block #I2 METHOD:REQUEST reschedule)
+X-AnyMatter-Exemplar-License: MPL-2.0 or LGPL-2.1 (dual) - https://github.com/libical/libical/blob/master/LICENSE.txt
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: Updated invitation (new time called out in text, SEQUENCE:1 + new DTSTART in ICS); reschedule block from libical incoming.ics #I2 with fictional values. CRLF throughout including text/calendar.
+From: Nadia Lefevre via Google Calendar <calendar-notification@calendar.example.com>
+To: Priya Nair <priya@northlight.example>
+Date: Wed, 11 Mar 2026 08:15:44 +0000
+Subject: Updated invitation: Sprint planning @ northlight.example
+Message-ID: <invite-sprint-planning-002@calendar.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nl_invite_02"
+
+--=_nl_invite_02
+Content-Type: text/plain; charset=UTF-8
+
+Updated time: this meeting now starts at 11:30am (previously 10:00am).
+
+When: Thursday, March 12, 2026, 11:30am to 12:00pm (CET, UTC+1)
+Where: https://meet.northlight.example/sprint-14
+Who: Nadia Lefevre, Priya Nair, Jules Aron (3)
+Calendar: Priya Nair
+Organizer: Nadia Lefevre
+Description: Sprint 14 planning - carryover, new tickets, capacity check.
+
+Going? Yes ( https://calendar.example.com/event?action=RESPONSE&eid=sprint14&rst=ACCEPTED ) - No ( https://calendar.example.com/event?action=RESPONSE&eid=sprint14&rst=DECLINED ) - Maybe ( https://calendar.example.com/event?action=RESPONSE&eid=sprint14&rst=TENTATIVE )
+--=_nl_invite_02
+Content-Type: text/calendar; charset=UTF-8; method=REQUEST
+
+BEGIN:VCALENDAR
+PRODID:-//Northlight Studio//Calendar 1.0//EN
+METHOD:REQUEST
+VERSION:2.0
+BEGIN:VEVENT
+ORGANIZER:Mailto:nadia@northlight.example
+ATTENDEE;ROLE=CHAIR;PARTSTAT=ACCEPTED;CN=Nadia Lefevre:Mailto:nadia@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Priya Nair:Mailto:priya@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Jules Aron:Mailto:jules@northlight.example
+DTSTAMP:20260311T081544Z
+DTSTART:20260312T103000Z
+DTEND:20260312T110000Z
+SUMMARY:Sprint planning
+UID:20260305-sprint-planning@northlight.example
+SEQUENCE:1
+STATUS:CONFIRMED
+DESCRIPTION:Sprint 14 planning - carryover\, new tickets\, capacity check.
+LOCATION:https://meet.northlight.example/sprint-14
+END:VEVENT
+END:VCALENDAR
+--=_nl_invite_02--

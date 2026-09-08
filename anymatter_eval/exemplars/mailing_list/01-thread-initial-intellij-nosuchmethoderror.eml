@@ -1,0 +1,57 @@
+X-AnyMatter-Exemplar-Type: mailing_list
+X-AnyMatter-Exemplar-Source: https://lists.apache.org/api/mbox.lua?list=dev@parquet.apache.org&date=2025-06
+X-AnyMatter-Exemplar-License: public ASF mail archive (posts are public correspondence; archive site Apache-2.0) - https://mail-archives.apache.org/
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: list-thread opener - shaded-dependency NoSuchMethodError with pasted stack trace and lowercase signoff; project/list software fictionalized onto wren.example (Mailman tag + footer), posters renamed
+From: Petra Lindqvist <petra.lindqvist@halvard.example>
+To: wren-dev@wren.example
+Reply-To: wren-dev@wren.example
+Date: Wed, 4 Jun 2025 19:40:16 +0100
+Subject: [wren-dev] NoSuchMethodError running tests through IntelliJ
+Message-ID: <c7f3a91x2m4kvq8sl0nt7ljdwm3rz1bq@mail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Precedence: list
+List-Id: Wren format development <wren-dev.wren.example>
+List-Post: <mailto:wren-dev@wren.example>
+List-Help: <mailto:wren-dev-request@wren.example?subject=help>
+List-Unsubscribe: <mailto:wren-dev-request@wren.example?subject=unsubscribe>,
+	<https://lists.wren.example/mailman/options/wren-dev>
+List-Archive: <https://lists.wren.example/pipermail/wren-dev/>
+X-Beenthere: wren-dev@wren.example
+X-Mailman-Version: 2.1.39
+
+I'm trying to run a test through IntelliJ to identify why buffers aren't
+being released. But when I do this,
+
+java.lang.NoSuchMethodError: 'shaded.wren.org.apache.thrift.TFieldIdEnum
+org.wren.format.LogicalType.getSetField()'
+
+at
+org.wren.format.converter.MetadataConverter.getLogicalTypeAnnotation(MetadataConverter.java:1291)
+at
+org.wren.format.converter.MetadataConverter.buildChildren(MetadataConverter.java:2012)
+at
+org.wren.format.converter.MetadataConverter.fromWrenSchema(MetadataConverter.java:1960)
+at
+org.wren.format.converter.MetadataConverter.fromWrenMetadata(MetadataConverter.java:1790)
+at
+org.wren.format.converter.MetadataConverter.readWrenMetadata(MetadataConverter.java:1749)
+at
+org.wren.hadoop.WrenFileReader.readFooter(WrenFileReader.java:634)
+at
+org.wren.hadoop.WrenFileReader.<init>(WrenFileReader.java:939)
+at
+org.wren.hadoop.WrenFileReader.<init>(WrenFileReader.java:930)
+
+I've tried handing off the build to maven, but the same problem surfaces
+
+Is there a secret to this? it's clearly shaded dependency related, which is
+always a source of trouble. But it is a missing method, not missing class..
+
+petra
+
+_______________________________________________
+wren-dev mailing list -- wren-dev@wren.example
+To unsubscribe send an email to wren-dev-leave@wren.example
+List archives: https://lists.wren.example/pipermail/wren-dev/
