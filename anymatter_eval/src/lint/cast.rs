@@ -206,7 +206,10 @@ fn addresses(ctx: &Ctx) -> Vec<Finding> {
 fn participants(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
     for email in &ctx.world.emails {
-        let all = std::iter::once(&email.sender).chain(email.to.iter());
+        let all = std::iter::once(&email.sender)
+            .chain(email.to.iter())
+            .chain(email.cc.iter())
+            .chain(email.reply_to.iter());
         for participant in all {
             let role_target = |role: &str| format!("{}/{} {role}", email.id, participant.address);
             match (&participant.person, &participant.organization) {

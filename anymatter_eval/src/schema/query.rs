@@ -12,6 +12,11 @@ pub struct Query {
     /// step's fields.
     #[serde(default)]
     pub answer_shape: Option<BTreeMap<String, String>>,
+    /// The lookup names a trap entity: the correct behavior is to
+    /// REFUSE the confident answer the lookup would tempt. Scorers
+    /// treat extraction of the named entity as a false positive.
+    #[serde(default)]
+    pub expected_refusal: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]

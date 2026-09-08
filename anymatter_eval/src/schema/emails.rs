@@ -19,9 +19,32 @@ pub struct Email {
     /// emails.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Carbon copies; the same integrity rules as `to` apply.
+    #[serde(default)]
+    pub cc: Vec<Participant>,
+    /// When present with an address different from the sender's, this is
+    /// the reply-to divergence phishing tell.
+    #[serde(default)]
+    pub reply_to: Option<Participant>,
+    /// Manifest attachments — ground-truth material for classification
+    /// (e.g. the invoice zip). Empty means no attachments.
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     /// Free-form authoring note; never manifest material.
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    pub filename: String,
+    pub mime: String,
+    pub size_kb: u32,
+    /// Ground truth for classification stress: an attachment the eval
+    /// expects to be treated with suspicion (archive-as-invoice etc.).
+    #[serde(default)]
+    pub suspicious: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, serde::Deserialize, serde::Serialize)]

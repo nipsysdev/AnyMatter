@@ -15,6 +15,46 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
             ));
             continue;
         }
+        // The refusal marker must match reality: a query marked
+        // expected_refusal must tempt the scorer toward a trap, and an
+        // unmarked query must never resolve to one (extracting a trap
+        // is a scored false positive). Warnings, not errors: the
+        // reference world predates the marker; promoting these to
+        // errors happens when its trap query is marked.
+        let resolves_trap = query
+            .lookup
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                LookupStep::ResolveAlias { form } => Some(resolve_alias(ctx, form)),
+                _ => None,
+            })
+            .flatten()
+            .any(|entity| {
+                ctx.people
+                    .get(entity.as_str())
+                    .is_some_and(|person| person.trap)
+            });
+        if query.expected_refusal && !resolves_trap {
+            findings.push(warn(
+                "query-refusal",
+                query.id.as_str(),
+                format!(
+                    "{} is marked expected_refusal but resolves no trap entity",
+                    query.id
+                ),
+            ));
+        }
+        if !query.expected_refusal && resolves_trap {
+            findings.push(warn(
+                "query-refusal",
+                query.id.as_str(),
+                format!(
+                    "{} resolves a trap entity without expected_refusal: extracting it is a scored false positive",
+                    query.id
+                ),
+            ));
+        }
         let mut ambiguous: Option<String> = None;
         for step in &query.lookup.steps {
             match step {

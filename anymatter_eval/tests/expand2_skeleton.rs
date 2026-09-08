@@ -291,3 +291,29 @@ fn oversized_target_falls_back_without_panicking() {
     );
     let _ = filler;
 }
+
+/// The trap query carries the refusal marker: the lookup names the trap,
+/// and the marker tells the scorer that extracting it is the false
+/// positive — refusal is the gold answer.
+#[test]
+fn trap_query_is_marked_expected_refusal() {
+    let roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
+    let skeleton = synthesize(&roster, "studio-v2").unwrap();
+    let refusal: Vec<&anymatter_eval::schema::Query> = skeleton
+        .world
+        .queries
+        .iter()
+        .filter(|q| q.expected_refusal)
+        .collect();
+    assert_eq!(refusal.len(), 1, "exactly the trap query is marked");
+    let names: Vec<String> = refusal[0]
+        .lookup
+        .steps
+        .iter()
+        .filter_map(|s| match s {
+            anymatter_eval::schema::LookupStep::ResolveAlias { form } => Some(form.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(!names.is_empty(), "the refusal query resolves an alias");
+}

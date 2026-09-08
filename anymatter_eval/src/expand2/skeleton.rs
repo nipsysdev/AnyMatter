@@ -250,6 +250,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: value_ref,
                 mentions: Vec::new(),
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
                 notes: Some(slot(&mut slots, "note", "email in the deadline chain")),
             });
             ids.push(id);
@@ -315,6 +318,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
                 notes: Some(slot(&mut slots, "note", "email in the review fork")),
             });
             ids.push(id);
@@ -371,6 +377,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
                 notes: Some(slot(&mut slots, "note", "email in the broken thread")),
             });
             ids.push(id);
@@ -428,6 +437,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                     event_refs: Vec::new(),
                     value_refs: Vec::new(),
                     mentions: Vec::new(),
+                    cc: Vec::new(),
+                    reply_to: None,
+                    attachments: Vec::new(),
                     notes: Some(slot(&mut slots, "note", "subject-collision singleton")),
                 });
                 threads.push(Thread {
@@ -490,6 +502,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                     event_refs: Vec::new(),
                     value_refs: Vec::new(),
                     mentions: Vec::new(),
+                    cc: Vec::new(),
+                    reply_to: None,
+                    attachments: Vec::new(),
                     notes: Some(slot(
                         &mut slots,
                         "note",
@@ -709,6 +724,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             event_refs: Vec::new(),
             value_refs: Vec::new(),
             mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
             notes: Some(slot(slots, "note", &purpose_context(purpose, &class))),
         });
         threads.push(Thread {
@@ -801,6 +819,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1038,6 +1059,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             event_refs: Vec::new(),
             value_refs: Vec::new(),
             mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
             notes: Some(slot(&mut slots, "note", &note_context)),
         });
         threads.push(Thread {
@@ -1079,6 +1103,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1214,6 +1241,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -2252,7 +2282,8 @@ fn templated_queries(world: &World) -> Vec<Query> {
     let mut push = |question: String,
                     steps: Vec<LookupStep>,
                     tie: TieBreak,
-                    shape: Option<std::collections::BTreeMap<String, String>>| {
+                    shape: Option<std::collections::BTreeMap<String, String>>,
+                    expected_refusal: bool| {
         query_index += 1;
         queries.push(Query {
             id: format!("Q{query_index:02}"),
@@ -2260,6 +2291,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
             lookup: Lookup { steps },
             tie_break: tie,
             answer_shape: shape,
+            expected_refusal,
         });
     };
     let owner = world.cast.people.first().cloned();
@@ -2285,6 +2317,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: None,
             },
             None,
+            false,
         );
     }
     let collision: Vec<&Person> = world
@@ -2322,6 +2355,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: Some(collision[1].id.clone()),
             },
             None,
+            false,
         );
     }
     if let Some(matter) = world.matters.first() {
@@ -2338,6 +2372,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: None,
             },
             None,
+            false,
         );
     }
     if let Some(table) = world.value_tables.first() {
@@ -2354,6 +2389,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: None,
             },
             None,
+            false,
         );
     }
     let trap = world.cast.people.iter().find(|p| p.trap);
@@ -2377,6 +2413,7 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: None,
             },
             None,
+            true,
         );
     }
     queries

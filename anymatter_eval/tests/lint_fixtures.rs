@@ -314,3 +314,67 @@ fn span_must_cover_every_email() {
     );
     assert_check(&findings, "meta-span");
 }
+
+#[test]
+fn cc_and_reply_to_participants_follow_the_same_cardinality_rules() {
+    // Inject a broken cc participant (both person AND organization set)
+    // right after E001's unique sender line, keeping the email's
+    // four-space field indentation.
+    let sender = "sender: {person: P01, organization: null, alias: \"S. Chen\", address: \"sarah@northlight.studio\"}";
+    let mutated = MINIMAL.replacen(
+        sender,
+        &format!(
+            "{sender}\n    cc:\n      - {{person: P01, organization: O01, alias: broken, address: a@b.example}}"
+        ),
+        1,
+    );
+    let world = parse_world(&mutated).expect("cc parses");
+    let findings = lint::run(&world);
+    assert_check(&findings, "participant-cardinality");
+}
+
+#[test]
+fn attachments_must_carry_plausible_shape() {
+    // E001's unique note text anchors the insert; the attachment is
+    // empty-named and zero-sized, both implausible.
+    let note = "notes: \"Kickoff follow-up; uses the initials alias form.\"";
+    let mutated = MINIMAL.replacen(
+        note,
+        "attachments:\n      - {filename: '', mime: application/zip, size_kb: 0, suspicious: true}\n    notes: \"Kickoff follow-up; uses the initials alias form.\"",
+        1,
+    );
+    let world = parse_world(&mutated).expect("attachment parses");
+    let findings = lint::run(&world);
+    assert_check(&findings, "attachment-shape");
+}
+
+#[test]
+fn unmarked_trap_resolving_query_warns() {
+    // Re-point the fixture query's alias at the trap's display name;
+    // without expected_refusal this must warn (extracting the trap is a
+    // scored false positive).
+    let mutated = MINIMAL.replacen(
+        "{op: resolve_alias, form: \"S. Chen\"}",
+        "{op: resolve_alias, form: \"Jean Perron\"}",
+        1,
+    );
+    assert!(parse_world(&mutated).is_ok(), "query alias swap must parse");
+    let world = parse_world(&mutated).unwrap();
+    let findings = lint::run(&world);
+    assert_check(&findings, "query-refusal");
+}
+
+#[test]
+fn marked_refusal_query_on_a_non_trap_warns() {
+    // Marking a query expected_refusal whose alias is NOT a trap is the
+    // other half of the contract.
+    let mutated = MINIMAL.replacen(
+        "tie_break: {rule: none, entity: null}",
+        "expected_refusal: true\n    tie_break: {rule: none, entity: null}",
+        1,
+    );
+    assert!(parse_world(&mutated).is_ok(), "marker must parse");
+    let world = parse_world(&mutated).unwrap();
+    let findings = lint::run(&world);
+    assert_check(&findings, "query-refusal");
+}

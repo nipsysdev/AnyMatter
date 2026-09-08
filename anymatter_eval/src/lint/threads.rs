@@ -10,6 +10,35 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         findings.extend(thread_structure(ctx, thread));
         findings.extend(thread_collision(ctx, thread));
     }
+    for email in &ctx.world.emails {
+        findings.extend(email_attachments(email));
+    }
+    findings
+}
+
+/// Attachments are manifest material: a present entry must carry a real
+/// filename and a plausible size.
+fn email_attachments(email: &crate::schema::Email) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (index, attachment) in email.attachments.iter().enumerate() {
+        if attachment.filename.trim().is_empty() {
+            findings.push(error(
+                "attachment-shape",
+                format!("{}/{}", email.id, index),
+                format!("{} attachment {} has an empty filename", email.id, index),
+            ));
+        }
+        if attachment.size_kb == 0 || attachment.size_kb > 100_000 {
+            findings.push(error(
+                "attachment-shape",
+                format!("{}/{}", email.id, index),
+                format!(
+                    "{} attachment {} has an implausible size {}kb",
+                    email.id, index, attachment.size_kb
+                ),
+            ));
+        }
+    }
     findings
 }
 
