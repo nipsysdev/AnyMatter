@@ -1,5 +1,5 @@
 {
-  "scenario_title": "Northlight Studio Inbox",
+  "scenario_title": "Northlight Studio — Montréal Brand Consultancy Inbox",
   "studio_name": "Northlight Studio",
   "inbox_owner": "Sarah Chen",
   "people": [
@@ -23,14 +23,6 @@
       "name": "Bob Reyes",
       "kind": "studio",
       "at_org": "Northlight Studio",
-      "language": "en",
-      "trap": false,
-      "collision_with": "Bob Reyes"
-    },
-    {
-      "name": "Bob Reyes",
-      "kind": "vendor",
-      "at_org": "Meridian Bank",
       "language": "en",
       "trap": false,
       "collision_with": "Bob Reyes"
@@ -100,6 +92,14 @@
       "collision_with": null
     },
     {
+      "name": "Bob Reyes",
+      "kind": "vendor",
+      "at_org": "Meridian Bank",
+      "language": "en",
+      "trap": false,
+      "collision_with": "Bob Reyes"
+    },
+    {
       "name": "Olivier Girard",
       "kind": "vendor",
       "at_org": "Atelier Presse",
@@ -132,7 +132,15 @@
       "collision_with": null
     },
     {
-      "name": "Sophie Lapointe",
+      "name": "IT Helpdesk",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Claire Fontaine",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -148,7 +156,15 @@
       "collision_with": null
     },
     {
-      "name": "Grace Osei",
+      "name": "Sophie Lambert",
+      "kind": "oneoff",
+      "at_org": "École du Plateau",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Derek Vo",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -156,15 +172,7 @@
       "collision_with": null
     },
     {
-      "name": "IT Helpdesk",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Étienne Caron",
+      "name": "Hélène Côté",
       "kind": "oneoff",
       "at_org": null,
       "language": "fr",
@@ -172,42 +180,10 @@
       "collision_with": null
     },
     {
-      "name": "Marie Ngoyi",
+      "name": "Marcus Bell",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Kevin Lau",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Lucie Fournier",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "fr",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Daniel Brooks",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Fatima Zahra El Amrani",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "fr",
       "trap": false,
       "collision_with": null
     }
@@ -215,7 +191,7 @@
   "organizations": [
     {
       "name": "Northlight Studio",
-      "domain": "northlightstudio.ca",
+      "domain": "northlight.studio",
       "kind": "client",
       "language": "en"
     },
@@ -227,7 +203,7 @@
     },
     {
       "name": "Fondation Rivière",
-      "domain": "fondationriviere.org",
+      "domain": "fondationriviere.qc.ca",
       "kind": "client",
       "language": "fr"
     },
@@ -251,13 +227,13 @@
     },
     {
       "name": "Ledgerly",
-      "domain": "ledgerly.com",
+      "domain": "ledgerly.io",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Northbeam",
-      "domain": "northbeam.io",
+      "domain": "northbeam.dev",
       "kind": "saas",
       "language": "en"
     },
@@ -269,20 +245,20 @@
     },
     {
       "name": "Fieldnotes Weekly",
-      "domain": "fieldnotes.weekly",
+      "domain": "fieldnotes.email",
       "kind": "newsletter",
       "language": "en"
     },
     {
-      "name": "Design Montréal List",
-      "domain": "lists.designmtl.ca",
-      "kind": "list",
+      "name": "École du Plateau",
+      "domain": "ecoleduplateau.qc.ca",
+      "kind": "school",
       "language": "fr"
     },
     {
-      "name": "Concordia Design Program",
-      "domain": "concordia.ca",
-      "kind": "school",
+      "name": "Design-MTL List",
+      "domain": "lists.designmtl.ca",
+      "kind": "list",
       "language": "en"
     }
   ],
@@ -294,11 +270,12 @@
         "Sarah Chen",
         "Devi Rao",
         "Bob Reyes",
-        "Amélie Lavoie",
         "Marc Tremblay"
       ],
       "tags": [
-        "collision"
+        "collision",
+        "french",
+        "chain"
       ]
     },
     {
@@ -307,8 +284,7 @@
       "people": [
         "Sarah Chen",
         "Amélie Lavoie",
-        "Chantal Dubois",
-        "Olivier Girard"
+        "Chantal Dubois"
       ],
       "tags": [
         "french"
@@ -347,26 +323,27 @@
         "Tomás Ferreira",
         "Amélie Lavoie"
       ],
-      "tags": []
+      "tags": [
+        "chain"
+      ]
     },
     {
-      "name": "Conference talk 2026",
+      "name": "Sarah's conference talk",
       "client": "Northlight Studio",
       "people": [
-        "Sarah Chen",
-        "Jonah Peters"
+        "Sarah Chen"
       ],
       "tags": []
     }
   ],
   "events": [
     {
-      "description": "Studio 9th anniversary",
+      "description": "Studio anniversary",
       "month": "2024-01",
       "changes": null
     },
     {
-      "description": "Kestrel Robotics kickoff",
+      "description": "Kestrel brand refresh kickoff (later dormant)",
       "month": "2024-06",
       "changes": null
     },
@@ -376,19 +353,19 @@
       "changes": null
     },
     {
-      "description": "Meridian Bank wire cutoff moves 2pm to noon",
+      "description": "Meridian wire cutoff moved from 2pm to noon",
       "month": "2025-03",
       "changes": "wire_cutoff"
     },
     {
-      "description": "Halcyon deadline slips March 20 to March 27",
+      "description": "Halcyon deadline slips March 20 → March 27",
       "month": "2025-03",
       "changes": "deadline"
     },
     {
-      "description": "Fondation Rivière annual report cycle",
+      "description": "Fondation Rivière annual-report cycle",
       "month": "2025-04",
-      "changes": "page_count"
+      "changes": null
     },
     {
       "description": "Jonah Peters starts as intern",
@@ -396,14 +373,14 @@
       "changes": null
     },
     {
-      "description": "Conference talk invitation",
+      "description": "Conference talk invite",
       "month": "2026-03",
       "changes": null
     },
     {
       "description": "Ledgerly plan price change",
       "month": "2026-06",
-      "changes": "plan_price"
+      "changes": "ledgerly_price"
     }
   ],
   "stress": [
