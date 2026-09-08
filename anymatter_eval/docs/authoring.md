@@ -20,9 +20,20 @@ The outline is expanded into a full `world.yaml` under strict schema rules
 (`anymatter_eval/src/schema/`): every entity gets ids, exact alias forms
 with pinned emails, absolute dates on a total order, per-thread value
 tables, sampled style slots matching the corpus distributions, lookup-rule
-queries, and the coverage grid. The expansion assigns concrete emails so
-that `meta.calibration` targets are met — the linter verifies this, the
-model only proposes it.
+queries, and the coverage grid.
+
+For any corpus beyond a handful of emails, expand in batches against the
+census planner first:
+
+    cargo run -- census scenarios/<name>/world.yaml scenarios/<name>/plan.tsv
+
+The plan is a TSV of `address class count` lines for the next batch; the
+census projects every calibration verdict (shares, floors, singleton
+rate) of world + plan BEFORE any email is authored. Author the batch only
+against a green plan — the calibration constraints (top-10 sender cap vs
+one-timer floor vs class floors) pull against each other, and iterating a
+TSV beats iterating a hundred emails. Lint after every batch; the
+findings name the worklist for the next one.
 
 ## Stage 3 — Deterministic lint
 
