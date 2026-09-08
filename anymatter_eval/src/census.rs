@@ -119,6 +119,42 @@ fn parse_class(name: &str) -> Option<EmailClass> {
     }
 }
 
+/// Distributes `count` draws across items to match the target shares
+/// exactly (within rounding) — largest-remainder allocation, immune to
+/// RNG skew. A share sum of zero or less (e.g. an all-zero histogram)
+/// would turn shares into NaN; allocation then falls back to equal
+/// shares so it never panics.
+pub fn exact_allocation<T: Clone>(items: &[(T, f64)], count: usize) -> Vec<T> {
+    let total: f64 = items.iter().map(|(_, share)| share).sum();
+    let shares: Vec<f64> = if total > 0.0 {
+        items
+            .iter()
+            .map(|(_, share)| (share / total).clamp(0.0, 1.0))
+            .collect()
+    } else {
+        vec![1.0 / items.len().max(1) as f64; items.len()]
+    };
+    let exact: Vec<f64> = shares.iter().map(|share| share * count as f64).collect();
+    let mut counts: Vec<usize> = exact.iter().map(|v| v.floor() as usize).collect();
+    let mut remainder: Vec<usize> = (0..items.len()).collect();
+    remainder.sort_by(|&a, &b| exact[b].fract().partial_cmp(&exact[a].fract()).unwrap());
+    let mut assigned: usize = counts.iter().sum();
+    let mut index = 0;
+    while assigned < count && !remainder.is_empty() {
+        counts[remainder[index % remainder.len()]] += 1;
+        assigned += 1;
+        index += 1;
+    }
+    let mut out = Vec::with_capacity(count);
+    for ((item, _), n) in items.iter().zip(counts) {
+        for _ in 0..n {
+            out.push(item.clone());
+        }
+    }
+    out.truncate(count);
+    out
+}
+
 pub struct Verdict {
     pub name: String,
     pub detail: String,

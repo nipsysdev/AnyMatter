@@ -1,4 +1,4 @@
-use anymatter_eval::expand2::Expander2;
+use anymatter_eval::expand::Expander;
 use anymatter_eval::glm::GlmClient;
 use anymatter_eval::lint;
 use std::cell::RefCell;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 /// Canned two-call client: serves the studio roster fixture for the
 /// naming call, then fills every requested slot with kind-valid strings.
-/// Asserting the call count here pins the v2 contract: exactly two model
+/// Asserting the call count here pins the expander contract: exactly two model
 /// calls per scenario when the model returns every key.
 struct FakeFillClient {
     calls: RefCell<Vec<(String, String)>>,
@@ -234,7 +234,7 @@ impl GlmClient for FakeFillClient {
 
 fn temp_out_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "anymatter-eval-expand2-{tag}-{}",
+        "anymatter-eval-expand-{tag}-{}",
         std::process::id()
     ));
     std::fs::remove_dir_all(&dir).ok();
@@ -258,10 +258,10 @@ fn chunked_fill_produces_lint_clean_world() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("fill");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the fake fill test.")
-        .expect("expand2 run succeeds with canned model");
+        .expect("expand run succeeds with canned model");
 
     // Chunked fill: one roster call plus bounded-size fill calls, each
     // payload no larger than the chunk cap and the union of payloads
@@ -409,7 +409,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("repair");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the repair round test.")
         .expect("run succeeds via repair");
@@ -473,7 +473,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupaddr");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the duplicate address test.")
         .expect("run succeeds via banned repair");
@@ -532,7 +532,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("shortsample");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the short sample test.")
         .expect("run succeeds via deficiency repair");
@@ -591,7 +591,7 @@ fn duplicate_person_names_get_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("dupname");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the duplicate name test.")
         .expect("run succeeds via banned-name repair");
@@ -662,7 +662,7 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("duproster");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the duplicate roster test.")
         .expect("run succeeds via roster redraw");
@@ -716,7 +716,7 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("crosschunk");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the cross-chunk theft test.")
         .expect("run succeeds via cross-chunk ban");
@@ -763,7 +763,7 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("hopeless");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let result = expander.run("Outline for the exhaustion test.");
     assert!(result.is_err(), "the run fails cleanly");
     let fill_calls = client
@@ -805,7 +805,7 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("sweep");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the sweep test.")
         .expect("sweep recovers the scattered miss");
@@ -838,7 +838,7 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
 /// ever reaching splice.
 #[test]
 fn fill_values_containing_a_token_are_rejected_by_key() {
-    use anymatter_eval::expand2::validate_fill;
+    use anymatter_eval::expand::validate_fill;
 
     let slots = vec![(
         "sample-1".to_string(),
@@ -891,7 +891,7 @@ fn token_bearing_values_get_rewritten_by_the_repair_round() {
         middle_dropped: RefCell::new(None),
     };
     let out = temp_out_dir("tokenfill");
-    let expander = Expander2::new(&client, "studio-v2", &out);
+    let expander = Expander::new(&client, "studio-v2", &out);
     let world = expander
         .run("Outline for the token fill test.")
         .expect("run succeeds via token repair");

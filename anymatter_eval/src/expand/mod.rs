@@ -18,7 +18,7 @@ const MAX_FILL_RETRIES: u32 = 3;
 const FILL_CHUNK: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Expand2Error {
+pub enum ExpandError {
     #[error("model call failed: {0}")]
     Model(#[from] GlmError),
     #[error("stage '{stage}': {detail}")]
@@ -119,27 +119,27 @@ pub struct Skeleton {
     pub slots: Vec<(String, String, String)>,
 }
 
-/// Expander v2: code builds the entire world skeleton (ids, counts,
-/// classes, dates, thread topology, traps, value positions — everything
-/// structural); the model only names entities and fills prose strings.
-/// The model physically cannot drift the structure because it never
-/// touches it. v1 (src/expand.rs) is frozen as the law-validation record.
-pub struct Expander2<'a> {
+/// Code builds the entire world skeleton (ids, counts, classes, dates,
+/// thread topology, traps, value positions — everything structural);
+/// the model only names entities and fills prose strings. The model
+/// physically cannot drift the structure because it never touches it.
+/// Supersedes the staged-batch flow retired in scenarios/law-validation/.
+pub struct Expander<'a> {
     client: &'a dyn GlmClient,
     name: String,
     out_dir: PathBuf,
 }
 
-impl<'a> Expander2<'a> {
+impl<'a> Expander<'a> {
     pub fn new(client: &'a dyn GlmClient, name: &str, out_dir: &Path) -> Self {
-        Expander2 {
+        Expander {
             client,
             name: name.to_string(),
             out_dir: out_dir.to_path_buf(),
         }
     }
 
-    pub fn run(&self, outline: &str) -> Result<World, Expand2Error> {
+    pub fn run(&self, outline: &str) -> Result<World, ExpandError> {
         std::fs::create_dir_all(&self.out_dir)?;
         let started = Instant::now();
         eprintln!("[1/4] roster (naming call)");
@@ -154,7 +154,7 @@ impl<'a> Expander2<'a> {
 
         eprintln!("[2/4] skeleton synthesis (deterministic)");
         let mut skeleton =
-            skeleton::synthesize(&roster, &self.name).map_err(|detail| Expand2Error::Stage {
+            skeleton::synthesize(&roster, &self.name).map_err(|detail| ExpandError::Stage {
                 stage: "skeleton",
                 detail,
             })?;
@@ -184,7 +184,7 @@ impl<'a> Expander2<'a> {
             if let Ok(yaml) = serde_yaml_ng::to_string(&world) {
                 std::fs::write(self.out_dir.join("world-failed.yaml"), yaml)?;
             }
-            return Err(Expand2Error::Stage {
+            return Err(ExpandError::Stage {
                 stage: "final-gate",
                 detail: format!(
                     "skeleton must be lint-clean by construction (world-failed.yaml + roster.json saved for a fixture): {}",
@@ -192,7 +192,7 @@ impl<'a> Expander2<'a> {
                 ),
             });
         }
-        let yaml = serde_yaml_ng::to_string(&world).map_err(|e| Expand2Error::Stage {
+        let yaml = serde_yaml_ng::to_string(&world).map_err(|e| ExpandError::Stage {
             stage: "serialize",
             detail: e.to_string(),
         })?;
@@ -205,7 +205,7 @@ impl<'a> Expander2<'a> {
         Ok(world)
     }
 
-    fn stage_roster(&self, outline: &str) -> Result<Roster, Expand2Error> {
+    fn stage_roster(&self, outline: &str) -> Result<Roster, ExpandError> {
         let system = r#"You turn a fictional email-universe outline into a NAMING roster. You name entities; you never invent structure. Return JSON only:
 
 {"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names], "tags": subset of ["french","revive","collision"]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","dsn","trio","esp_receipt","revive"], "target_emails": int}
@@ -217,7 +217,7 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
             let raw = self
                 .client
                 .complete_json(system, &user, 0.3, false)
-                .map_err(Expand2Error::Model)?;
+                .map_err(ExpandError::Model)?;
             match serde_json::from_str::<Roster>(&raw) {
                 Ok(roster) => {
                     let errors = validate_roster(&roster);
@@ -233,13 +233,13 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
                 }
             }
         }
-        Err(Expand2Error::Stage {
+        Err(ExpandError::Stage {
             stage: "roster",
             detail: format!("never valid after retries: {last}"),
         })
     }
 
-    fn stage_fill(&self, skeleton: &mut Skeleton) -> Result<usize, Expand2Error> {
+    fn stage_fill(&self, skeleton: &mut Skeleton) -> Result<usize, ExpandError> {
         let slots: Vec<(String, String, String)> = skeleton.slots.clone();
         if slots.is_empty() {
             return Ok(0);
@@ -302,7 +302,7 @@ Write like a human; French slots get French prose."#;
                         FILL_TEMPERATURE,
                         false,
                     )
-                    .map_err(Expand2Error::Model)?;
+                    .map_err(ExpandError::Model)?;
                 match serde_json::from_str::<FillWire>(&raw) {
                     Ok(wire) => {
                         values.extend(wire.values);
@@ -331,7 +331,7 @@ Write like a human; French slots get French prose."#;
                 }
             }
             if !remaining.is_empty() {
-                return Err(Expand2Error::Stage {
+                return Err(ExpandError::Stage {
                     stage: "fill",
                     detail: format!(
                         "chunk {}/{} failed after repairs: {last}",
@@ -369,7 +369,7 @@ Write like a human; French slots get French prose."#;
                     FILL_TEMPERATURE,
                     false,
                 )
-                .map_err(Expand2Error::Model)?;
+                .map_err(ExpandError::Model)?;
             match serde_json::from_str::<FillWire>(&raw) {
                 Ok(wire) => {
                     values.extend(wire.values);
@@ -382,7 +382,7 @@ Write like a human; French slots get French prose."#;
             }
         }
         if !sweep.is_empty() {
-            return Err(Expand2Error::Stage {
+            return Err(ExpandError::Stage {
                 stage: "fill",
                 detail: format!(
                     "slots never filled after final sweep ({first}: {last})",
@@ -392,13 +392,13 @@ Write like a human; French slots get French prose."#;
         }
         let errors = validate_fill(&slots, &values);
         if !errors.is_empty() {
-            return Err(Expand2Error::Stage {
+            return Err(ExpandError::Stage {
                 stage: "fill",
                 detail: format!("fill validation: {}", errors.join("; ")),
             });
         }
         let count = values.len();
-        splice(skeleton, &values).map_err(|detail| Expand2Error::Stage {
+        splice(skeleton, &values).map_err(|detail| ExpandError::Stage {
             stage: "splice",
             detail,
         })?;

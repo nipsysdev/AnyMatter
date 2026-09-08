@@ -7,7 +7,7 @@ const REFERENCE_FLOORS: (usize, usize, usize, usize, usize, usize) = (30, 10, 12
 /// Deterministic skeleton synthesis: everything structural is minted here
 /// from the roster + a seed derived from the scenario name. Placeholders
 /// (unique "{{k:...}}" tokens) mark every prose field the fill call owns.
-pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleton, String> {
+pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     let seed = hash_seed(name);
     let mut slots: Vec<(String, String, String)> = Vec::new();
 
@@ -1384,7 +1384,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     // Queries template off value tables, so they mint only after the
     // tables are attached.
     world.queries = templated_queries(&world);
-    world.coverage = crate::expand::derive_coverage_pub(&world);
+    world.coverage = crate::lint::coverage::derive_coverage(&world);
     Ok(Skeleton { world, slots })
 }
 
@@ -1513,9 +1513,9 @@ fn default_slot() -> StyleSlot {
     }
 }
 
-// -- deterministic census solver (replaces the v1 model-compensation
-//    balancer; here every email materializes exactly once, so the filler
-//    counts solve by direct search over small integers) --
+// -- deterministic census solver (every email materializes exactly
+//    once, so the filler counts solve by direct search over small
+//    integers) --
 
 const ORG_ADDRESS_CAP: usize = 4;
 
@@ -2483,10 +2483,10 @@ fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
         .filter(|(_, e)| e.class == EmailClass::Personal)
         .map(|(i, _)| i)
         .collect();
-    let lengths = crate::expand::exact_allocation_pub(&buckets, personal.len());
-    let forms = crate::expand::exact_allocation_pub(&formalities, personal.len());
-    let greet_alloc = crate::expand::exact_allocation_pub(&greetings, personal.len());
-    let sign_alloc = crate::expand::exact_allocation_pub(&signoffs, personal.len());
+    let lengths = crate::census::exact_allocation(&buckets, personal.len());
+    let forms = crate::census::exact_allocation(&formalities, personal.len());
+    let greet_alloc = crate::census::exact_allocation(&greetings, personal.len());
+    let sign_alloc = crate::census::exact_allocation(&signoffs, personal.len());
     for (slot_index, email_index) in personal.iter().enumerate() {
         let email = &mut emails[*email_index];
         if let Some(&(lo, hi)) = lengths.get(slot_index) {

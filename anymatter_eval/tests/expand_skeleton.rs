@@ -1,8 +1,8 @@
-use anymatter_eval::expand2::skeleton::synthesize;
-use anymatter_eval::expand2::{validate_roster, Roster};
+use anymatter_eval::expand::skeleton::synthesize;
+use anymatter_eval::expand::{validate_roster, Roster};
 use anymatter_eval::lint;
 
-/// The v2 contract test: the deterministic skeleton — no model calls —
+/// The contract test: the deterministic skeleton — no model calls —
 /// must already be a lint-clean world. Placeholders satisfy every
 /// length/format check by construction.
 #[test]
@@ -326,7 +326,7 @@ fn span_depends_on_month_extremes_not_list_order() {
     reversed.events.reverse();
     let natural = synthesize(&roster, "studio-v2").expect("natural order synthesizes");
     let shuffled = synthesize(&reversed, "studio-v2").expect("reversed order synthesizes");
-    let dates = |s: &anymatter_eval::expand2::Skeleton| {
+    let dates = |s: &anymatter_eval::expand::Skeleton| {
         let mut all: Vec<String> = s.world.emails.iter().map(|e| e.date.to_rfc3339()).collect();
         all.sort();
         all
