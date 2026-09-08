@@ -21,6 +21,9 @@ struct FakeFillClient {
     /// First response writes an under-length writing sample (the third
     /// observed live class); the repair context must say what was wrong.
     short_sample_first: bool,
+    /// First response names two distinct people identically (the fourth
+    /// observed live class); the repair must force a distinct name.
+    duplicate_name_first: bool,
 }
 
 impl FakeFillClient {
@@ -29,17 +32,32 @@ impl FakeFillClient {
         drop_tail: usize,
         duplicate_address: bool,
         short_sample: bool,
+        duplicate_name: bool,
     ) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
         let mut values: HashMap<String, String> = HashMap::new();
         let mut address_index = 0usize;
+        let mut name_index = 0usize;
         for (key, kind, _) in slots.iter().take(slots.len().saturating_sub(drop_tail)) {
             // Key-derived numbering stays unique across repair rounds,
             // where a per-payload counter would restart and collide.
             let num = key.rsplit('-').next().unwrap_or("0");
             let value = match kind.as_str() {
-                "person_name" => format!("Person {num}"),
+                "person_name" => {
+                    name_index += 1;
+                    if duplicate_name && name_index == 2 {
+                        // Reuse the first person's name — the duplicate
+                        // the repair round must reject.
+                        values
+                            .values()
+                            .find(|v| v.starts_with("Person "))
+                            .cloned()
+                            .unwrap_or_else(|| format!("Person {num}"))
+                    } else {
+                        format!("Person {num}")
+                    }
+                }
                 "org_name" => format!("Studio Org {num}"),
                 "address" => {
                     address_index += 1;
@@ -115,7 +133,13 @@ impl GlmClient for FakeFillClient {
                 && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
                     s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
                 });
-            Ok(Self::fill_payload(user, drop, duplicate, short_sample))
+            Ok(Self::fill_payload(
+                user,
+                drop,
+                duplicate,
+                short_sample,
+                self.duplicate_name_first,
+            ))
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
                 "unexpected stage".into(),
@@ -140,6 +164,7 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        duplicate_name_first: false,
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -283,6 +308,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         drop_tail_first: 17,
         duplicate_address_first: false,
         short_sample_first: false,
+        duplicate_name_first: false,
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -339,6 +365,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         drop_tail_first: 0,
         duplicate_address_first: true,
         short_sample_first: false,
+        duplicate_name_first: false,
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -390,6 +417,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: true,
+        duplicate_name_first: false,
     };
     let out = temp_out_dir("shortsample");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -422,4 +450,61 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
     }
     let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
     assert!(!yaml.contains("{{k:"));
+}
+
+/// The fourth observed live class: two distinct people named
+/// identically, which the alias-collision lint forbids outside a
+/// collision group (whose members share one slot by construction).
+#[test]
+fn duplicate_person_names_get_banned_and_repaired() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        duplicate_name_first: true,
+    };
+    let out = temp_out_dir("dupname");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the duplicate name test.")
+        .expect("run succeeds via banned-name repair");
+
+    let calls = client.calls.borrow();
+    let repairs: Vec<Vec<(String, String, String)>> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .filter_map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            (slots.len() < 50).then_some(slots)
+        })
+        .collect();
+    assert!(
+        repairs.iter().any(|slots| slots
+            .iter()
+            .any(|(_, kind, ctx)| kind == "person_name" && ctx.contains("already named"))),
+        "the repair context names the collision"
+    );
+    let mut by_name: std::collections::HashMap<&str, Vec<Option<&str>>> =
+        std::collections::HashMap::new();
+    for person in &world.cast.people {
+        by_name
+            .entry(person.canonical.name.as_str())
+            .or_default()
+            .push(person.collision_group.as_deref());
+    }
+    let bad: Vec<(&str, usize)> = by_name
+        .iter()
+        .filter(|(_, groups)| {
+            // A shared name is legal only when every holder belongs to
+            // the SAME collision group (None is not a group).
+            let legal = groups.iter().all(|g| g.is_some() && *g == groups[0]);
+            groups.len() > 1 && !legal
+        })
+        .map(|(name, _)| (*name, by_name[name].len()))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "names duplicate only inside a collision group: {bad:?}"
+    );
 }

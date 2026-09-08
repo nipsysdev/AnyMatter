@@ -403,22 +403,32 @@ fn valid_local_part(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
 }
 
-/// Drops later address slots whose local part duplicates an earlier
-/// one, recording the banned value so the repair round can avoid it —
-/// the model happily reuses a local part across correspondents.
+/// Drops later slots whose value duplicates an earlier same-kind slot,
+/// recording a banned note so the repair round can avoid it — the model
+/// happily reuses local parts and even whole names across entities.
 fn enforce_unique_local_parts(
     chunk: &[(String, String, String)],
     values: &mut HashMap<String, String>,
     banned: &mut HashMap<String, String>,
 ) {
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let unique_kinds = ["address", "person_name", "org_name"];
+    let mut seen: std::collections::HashSet<(&str, String)> = std::collections::HashSet::new();
     for (key, kind, _) in chunk {
-        if kind != "address" {
+        if !unique_kinds.contains(&kind.as_str()) {
             continue;
         }
         if let Some(value) = values.get(key).cloned() {
-            if !seen.insert(value.clone()) {
-                banned.insert(key.clone(), format!("must not be {value}"));
+            if !seen.insert((kind.as_str(), value.clone())) {
+                let note = match kind.as_str() {
+                    "person_name" => {
+                        format!("another person is already named {value}; choose a different name")
+                    }
+                    "org_name" => format!(
+                        "another organization is already named {value}; choose a different name"
+                    ),
+                    _ => format!("must not be {value}"),
+                };
+                banned.insert(key.clone(), note);
                 values.remove(key);
             }
         }
@@ -431,6 +441,7 @@ fn validate_fill(
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut seen_addresses: HashMap<&str, &str> = HashMap::new();
+    let mut seen_names: HashMap<&str, &str> = HashMap::new();
     for (key, kind, _) in slots {
         let Some(value) = values.get(key) else {
             errors.push(format!("missing value for {key}"));
@@ -447,11 +458,16 @@ fn validate_fill(
                 errors.push(format!("{key}: subject over 60 chars"))
             }
             "address" => {
-                if !value_valid(key, value) {
+                if !valid_local_part(value) {
                     errors.push(format!("{key}: invalid local part: {value}"));
                 }
                 if let Some(first) = seen_addresses.insert(value.as_str(), key) {
                     errors.push(format!("{key}: local part already used by {first}"));
+                }
+            }
+            "person_name" | "org_name" => {
+                if let Some(first) = seen_names.insert(value.as_str(), key) {
+                    errors.push(format!("{key}: name {value:?} already given to {first}"));
                 }
             }
             _ if value.trim().is_empty() => errors.push(format!("{key}: empty")),
