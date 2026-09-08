@@ -233,7 +233,7 @@ fn field_name(field: &ProjectField) -> String {
 }
 
 /// Case-insensitive match over alias forms, canonical names, and addresses.
-pub fn resolve_alias(ctx: &Ctx, form: &str) -> Vec<String> {
+fn resolve_alias(ctx: &Ctx, form: &str) -> Vec<String> {
     let needle = form.to_lowercase();
     let mut matches = Vec::new();
     for person in &ctx.world.cast.people {

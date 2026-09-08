@@ -278,7 +278,7 @@ fn semantics(ctx: &Ctx, case: &StressCase) -> Vec<Finding> {
 /// Derive the coverage grid from the world itself: each stress case
 /// resolves to the emails that actually carry it, or is omitted (the
 /// coverage-case lint then names the honest gap).
-pub fn derive_coverage(world: &World) -> Coverage {
+pub(crate) fn derive_coverage(world: &World) -> Coverage {
     let mut cases = Vec::new();
     if let Some(esp) = world
         .emails

@@ -106,6 +106,13 @@ fn default_language() -> String {
 // Fill-call output: prose strings. Keys are code-minted slot ids;
 // values are strings. Nothing else. Requests arrive in bounded chunks.
 
+/// Fill-value limits enforced identically by the repair predicate
+/// (deficiency) and the final gate (validate_fill). The skeleton's
+/// placeholder padding for samples is deliberately a bit longer
+/// (padded_min), so a padded token can never squeak under the bar.
+const SAMPLE_MIN_CHARS: usize = 120;
+const SUBJECT_MAX_CHARS: usize = 60;
+
 #[derive(Debug, Deserialize, Serialize)]
 struct FillWire {
     values: HashMap<String, String>,
@@ -504,10 +511,10 @@ fn deficiency(key: &str, value: &str) -> String {
     }
     let kind = key.split('-').next().unwrap_or_default();
     match kind {
-        "sample" if value.chars().count() < 120 => {
+        "sample" if value.chars().count() < SAMPLE_MIN_CHARS => {
             format!("previous answer was {}/120 characters, write 2-3 full sentences (at least 120 characters)", value.chars().count())
         }
-        "subject" if value.chars().count() > 60 => {
+        "subject" if value.chars().count() > SUBJECT_MAX_CHARS => {
             format!(
                 "previous answer was {} characters, keep it under 60",
                 value.chars().count()
@@ -594,10 +601,10 @@ pub fn validate_fill(
             continue;
         }
         match kind.as_str() {
-            "sample" if value.chars().count() < 120 => {
+            "sample" if value.chars().count() < SAMPLE_MIN_CHARS => {
                 errors.push(format!("{key}: sample under 120 chars"))
             }
-            "subject" if value.chars().count() > 60 => {
+            "subject" if value.chars().count() > SUBJECT_MAX_CHARS => {
                 errors.push(format!("{key}: subject over 60 chars"))
             }
             "address" => {

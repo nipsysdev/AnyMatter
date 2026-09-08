@@ -73,15 +73,12 @@ impl Census {
     }
 
     pub fn automated_share(&self) -> f64 {
-        let automated: u64 = [
-            EmailClass::Newsletter,
-            EmailClass::Transactional,
-            EmailClass::Notification,
-            EmailClass::Automated,
-        ]
-        .iter()
-        .map(|c| self.class_counts.get(c).copied().unwrap_or(0))
-        .sum();
+        let automated: u64 = self
+            .class_counts
+            .iter()
+            .filter(|(class, _)| class.is_automated())
+            .map(|(_, count)| *count)
+            .sum();
         automated as f64 / self.total as f64
     }
 }

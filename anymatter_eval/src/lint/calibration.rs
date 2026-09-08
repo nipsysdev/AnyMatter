@@ -27,17 +27,11 @@ fn mix(ctx: &Ctx) -> Vec<Finding> {
         return findings;
     }
 
-    let automated_classes = [
-        EmailClass::Newsletter,
-        EmailClass::Transactional,
-        EmailClass::Notification,
-        EmailClass::Automated,
-    ];
     let automated = ctx
         .world
         .emails
         .iter()
-        .filter(|e| automated_classes.contains(&e.class))
+        .filter(|e| e.class.is_automated())
         .count();
     let share = automated as f64 / total as f64;
     range_check(

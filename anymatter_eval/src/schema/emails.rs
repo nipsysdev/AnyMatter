@@ -95,6 +95,21 @@ pub enum EmailClass {
     Automated,
 }
 
+impl EmailClass {
+    /// The machine-sent classes counted by every census share and
+    /// spread cap — one predicate shared by the generator, the lint,
+    /// and the census.
+    pub fn is_automated(self) -> bool {
+        matches!(
+            self,
+            EmailClass::Newsletter
+                | EmailClass::Transactional
+                | EmailClass::Notification
+                | EmailClass::Automated
+        )
+    }
+}
+
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Flags {
