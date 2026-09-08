@@ -33,6 +33,8 @@ pub enum ExpandError {
     },
     #[error("stage '{stage}': {detail}")]
     Stage { stage: &'static str, detail: String },
+    #[error("checkpoint {path} is corrupt: {detail}")]
+    CorruptCheckpoint { path: PathBuf, detail: String },
     #[error("write failed: {0}")]
     Write(#[from] std::io::Error),
 }
@@ -156,7 +158,8 @@ impl<'a> Expander<'a> {
     pub fn run(&self, outline: &str, resume: bool) -> Result<World, ExpandError> {
         std::fs::create_dir_all(&self.debug_dir)?;
         let mut world = if resume {
-            self.load_checkpoint().unwrap_or_else(|| self.empty_world())
+            self.load_checkpoint()?
+                .unwrap_or_else(|| self.empty_world())
         } else {
             self.empty_world()
         };
@@ -270,9 +273,25 @@ impl<'a> Expander<'a> {
         }
     }
 
-    fn load_checkpoint(&self) -> Option<World> {
-        let yaml = std::fs::read_to_string(self.out_dir.join("world.yaml")).ok()?;
-        serde_yaml_ng::from_str(&yaml).ok()
+    /// Absent world.yaml means a fresh run; a present-but-unparseable one
+    /// is an error — silently restarting from an empty world would
+    /// overwrite every checkpoint so far.
+    fn load_checkpoint(&self) -> Result<Option<World>, ExpandError> {
+        let path = self.out_dir.join("world.yaml");
+        let yaml = match std::fs::read_to_string(&path) {
+            Ok(yaml) => yaml,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(ExpandError::CorruptCheckpoint {
+                    path,
+                    detail: e.to_string(),
+                })
+            }
+        };
+        serde_yaml_ng::from_str(&yaml).map_err(|e| ExpandError::CorruptCheckpoint {
+            path,
+            detail: e.to_string(),
+        })
     }
 
     fn checkpoint(&self, world: &World) -> Result<(), ExpandError> {
@@ -842,12 +861,11 @@ impl<'a> Expander<'a> {
         (system, user)
     }
 
-    /// Style slots are sampling artifacts drawn against the corpus targets;
-    /// the sampler is deterministic (seeded from meta.seed) code, not model
-    /// output. Lengths follow the histogram buckets, formality the targets,
-    /// families rotate through the declared lists.
+    /// Style slots are assigned by deterministic code, not model output:
+    /// lengths and formality come from exact allocation against the
+    /// corpus targets; greeting and signoff families rotate through the
+    /// declared lists.
     fn resample_style_slots(&self, world: &mut World) {
-        let seed = world.meta.seed;
         let buckets: Vec<(u32, u32, f64)> = world
             .style
             .length_histogram
@@ -872,7 +890,6 @@ impl<'a> Expander<'a> {
         {
             return;
         }
-        let _ = seed;
         let personal_count = world
             .emails
             .iter()
@@ -1308,8 +1325,6 @@ impl<'a> Expander<'a> {
             .flatten()
         {
             for participant_key in ["sender", "to"] {
-                let fix = participant_key == "to";
-                let _ = fix;
                 if let Some(participant) = email.get_mut(participant_key) {
                     let both = participant.get("person").is_some_and(|v| !v.is_null())
                         && participant
@@ -1704,7 +1719,7 @@ fn derive_coverage(world: &World) -> Coverage {
             .or_default()
             .push(email);
     }
-    for (address, emails) in &by_address {
+    for emails in by_address.values() {
         let has = |class: EmailClass| emails.iter().any(|e| e.class == class);
         if has(EmailClass::Transactional)
             && has(EmailClass::Notification)
@@ -1724,7 +1739,6 @@ fn derive_coverage(world: &World) -> Coverage {
                     pick(EmailClass::Newsletter),
                 ],
             });
-            let _ = address;
             break;
         }
     }
@@ -2262,15 +2276,22 @@ coverage: {stress_cases: [{case: esp_receipt_marketing_footer, email} | {case: s
 
 Hard rules: ids unique with entity prefixes; two distinct people may share an alias form ONLY via the same collision_group; emails may reference only timeline events at or before their date; a value change at thread position p must be announced by the email at that position via value_refs; traps appear only in their designated emails and inform no matter; the inbox owner receives nearly everything."#;
 
-/// Returns a closure drawing items with the target frequency distribution.
-/// Largest-remainder allocation: `count` slots distributed to match the
-/// target shares exactly (within rounding), immune to RNG skew.
+/// Distributes `count` draws across items to match the target shares
+/// exactly (within rounding) — largest-remainder allocation, immune to
+/// RNG skew. A share sum of zero or less (e.g. an all-zero histogram
+/// from the model) would turn shares into NaN; allocation then falls
+/// back to equal shares so it never panics.
 fn exact_allocation<T: Clone>(items: &[(T, f64)], count: usize) -> Vec<T> {
     let total: f64 = items.iter().map(|(_, share)| share).sum();
-    let exact: Vec<f64> = items
-        .iter()
-        .map(|(_, share)| share / total * count as f64)
-        .collect();
+    let shares: Vec<f64> = if total > 0.0 {
+        items
+            .iter()
+            .map(|(_, share)| (share / total).clamp(0.0, 1.0))
+            .collect()
+    } else {
+        vec![1.0 / items.len().max(1) as f64; items.len()]
+    };
+    let exact: Vec<f64> = shares.iter().map(|share| share * count as f64).collect();
     let mut counts: Vec<usize> = exact.iter().map(|v| v.floor() as usize).collect();
     let mut remainder: Vec<usize> = (0..items.len()).collect();
     remainder.sort_by(|&a, &b| exact[b].fract().partial_cmp(&exact[a].fract()).unwrap());
@@ -2289,14 +2310,6 @@ fn exact_allocation<T: Clone>(items: &[(T, f64)], count: usize) -> Vec<T> {
     }
     out.truncate(count);
     out
-}
-
-/// Public shim for the v2 skeleton synthesizer.
-pub fn balance_plan_pub(
-    world: &World,
-    lines: Vec<crate::census::PlanLine>,
-) -> Vec<crate::census::PlanLine> {
-    balance_plan(world, lines)
 }
 
 /// Public shim for the v2 skeleton synthesizer.
