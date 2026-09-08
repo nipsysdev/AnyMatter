@@ -1,0 +1,22 @@
+name: eval-ci
+
+on:
+  push:
+    paths:
+      - "anymatter_eval/**"
+  pull_request:
+    paths:
+      - "anymatter_eval/**"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: anymatter_eval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
