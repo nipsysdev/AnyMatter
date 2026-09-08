@@ -1,6 +1,6 @@
-use super::super::OrgHint;
+use super::super::{OrgHint, Roster};
 use super::filler::slot;
-use super::{base_email, participant, DateMint};
+use super::{base_email, org_participant, participant, DateMint};
 use crate::schema::*;
 use std::collections::HashMap;
 
@@ -323,4 +323,336 @@ pub(super) fn add_purpose_email(
         emails: vec![id],
         structure: None,
     });
+}
+
+/// Org-kind purpose mix: each organization kind carries a deterministic
+/// set of service purposes and overflow addresses.
+pub(super) fn build_org_purposes(
+    roster: &Roster,
+    world: &World,
+    org_ids: &HashMap<String, String>,
+    purposes: &mut Vec<(String, EmailClass, Flags, &'static str)>,
+    extra_addresses: &mut Vec<(String, String)>,
+) {
+    for org in &roster.organizations {
+        let id = &org_ids[&org.name];
+        let org_ref = world
+            .cast
+            .organizations
+            .iter()
+            .find(|o| &o.id == id)
+            .unwrap();
+        match org.kind.as_str() {
+            "bank" => {
+                let notifications = org_ref.addresses[0].clone();
+                purposes.push((
+                    notifications.clone(),
+                    EmailClass::Transactional,
+                    Flags::default(),
+                    "esp",
+                ));
+                for _ in 0..2 {
+                    purposes.push((
+                        notifications.clone(),
+                        EmailClass::Transactional,
+                        Flags::default(),
+                        "receipt",
+                    ));
+                }
+                for _ in 0..2 {
+                    purposes.push((
+                        notifications.clone(),
+                        EmailClass::Notification,
+                        Flags::default(),
+                        "notice",
+                    ));
+                }
+                purposes.push((
+                    notifications.clone(),
+                    EmailClass::Newsletter,
+                    Flags::default(),
+                    "digest",
+                ));
+                let statements = format!("statements@{}", org_ref.domain);
+                extra_addresses.push((id.clone(), statements.clone()));
+                purposes.push((
+                    statements,
+                    EmailClass::Newsletter,
+                    Flags::default(),
+                    "digest",
+                ));
+                let daemon = org_ref.addresses.last().unwrap().clone();
+                for _ in 0..3 {
+                    purposes.push((
+                        daemon.clone(),
+                        EmailClass::Automated,
+                        Flags::default(),
+                        "dsn",
+                    ));
+                }
+            }
+            "saas" => {
+                let invoices = org_ref.addresses[0].clone();
+                for _ in 0..3 {
+                    purposes.push((
+                        invoices.clone(),
+                        EmailClass::Transactional,
+                        Flags::default(),
+                        "invoice",
+                    ));
+                }
+                let notifications = org_ref.addresses.get(1).cloned().unwrap_or(invoices);
+                purposes.push((
+                    notifications,
+                    EmailClass::Notification,
+                    Flags::default(),
+                    "price",
+                ));
+                let noreply = org_ref.addresses.last().unwrap().clone();
+                purposes.push((
+                    noreply.clone(),
+                    EmailClass::Automated,
+                    Flags::default(),
+                    "confirm",
+                ));
+                for _ in 0..2 {
+                    purposes.push((
+                        noreply.clone(),
+                        EmailClass::Transactional,
+                        Flags {
+                            is_otp: true,
+                            ..Flags::default()
+                        },
+                        "otp",
+                    ));
+                }
+            }
+            "newsletter" => {
+                let hello = org_ref.addresses[0].clone();
+                for _ in 0..5 {
+                    purposes.push((
+                        hello.clone(),
+                        EmailClass::Newsletter,
+                        Flags {
+                            is_mailing_list: true,
+                            ..Flags::default()
+                        },
+                        "issue",
+                    ));
+                }
+                purposes.push((
+                    hello.clone(),
+                    EmailClass::Automated,
+                    Flags::default(),
+                    "confirm",
+                ));
+                // Overflow issues land on a second newsletter so no single
+                // address carries the whole class floor.
+                let second = format!("bureau@{}", org_ref.domain);
+                extra_addresses.push((id.clone(), second.clone()));
+                for _ in 0..3 {
+                    purposes.push((
+                        second.clone(),
+                        EmailClass::Newsletter,
+                        Flags::default(),
+                        "issue",
+                    ));
+                }
+                purposes.push((second, EmailClass::Automated, Flags::default(), "confirm"));
+            }
+            "school" => {
+                let comms = org_ref.addresses[0].clone();
+                for _ in 0..2 {
+                    purposes.push((
+                        comms.clone(),
+                        EmailClass::Calendar,
+                        Flags::default(),
+                        "invite",
+                    ));
+                }
+                for _ in 0..3 {
+                    purposes.push((
+                        comms.clone(),
+                        EmailClass::Notification,
+                        Flags::default(),
+                        "notice",
+                    ));
+                }
+                let cantine = org_ref.addresses.last().unwrap().clone();
+                for _ in 0..3 {
+                    purposes.push((
+                        cantine.clone(),
+                        EmailClass::Notification,
+                        Flags::default(),
+                        "menu",
+                    ));
+                }
+            }
+            _ => {
+                let info = org_ref.addresses[0].clone();
+                purposes.push((info, EmailClass::Transactional, Flags::default(), "receipt"));
+            }
+        }
+    }
+}
+
+/// Person-driven stress purposes: out-of-office autoreplies from staff.
+pub(super) fn add_ooo_purposes(
+    roster: &Roster,
+    world: &World,
+    staff: &[(String, String)],
+    purposes: &mut Vec<(String, EmailClass, Flags, &'static str)>,
+) {
+    if roster.stress.iter().any(|s| s == "ooo") {
+        for member in staff.iter().take(3) {
+            purposes.push((
+                world
+                    .cast
+                    .people
+                    .iter()
+                    .find(|p| p.id == member.0)
+                    .unwrap()
+                    .addresses[0]
+                    .clone(),
+                EmailClass::Automated,
+                Flags::default(),
+                "ooo",
+            ));
+        }
+    }
+}
+
+/// Mailing-list signup confirmation from the list org's first address.
+pub(super) fn add_list_confirm_purpose(
+    roster: &Roster,
+    world: &World,
+    org_ids: &HashMap<String, String>,
+    purposes: &mut Vec<(String, EmailClass, Flags, &'static str)>,
+) {
+    if let Some(list_org) = roster.organizations.iter().find(|o| o.kind == "list") {
+        let list_address = world
+            .cast
+            .organizations
+            .iter()
+            .find(|o| o.id == org_ids[&list_org.name])
+            .unwrap()
+            .addresses[0]
+            .clone();
+        purposes.push((
+            list_address,
+            EmailClass::Automated,
+            Flags::default(),
+            "confirm",
+        ));
+    }
+}
+
+/// A post a studio member sent to the mailing list: the list address is
+/// the recipient, so the sender stays a person.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mint_list_post(
+    roster: &Roster,
+    world: &World,
+    org_ids: &HashMap<String, String>,
+    staff: &[(String, String)],
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+    emails: &mut Vec<Email>,
+    threads: &mut Vec<Thread>,
+) {
+    if roster.stress.iter().any(|s| s == "list_post") {
+        if let (Some(list_org), Some(staff_second)) = (
+            roster.organizations.iter().find(|o| o.kind == "list"),
+            staff.get(1).or(staff.first()),
+        ) {
+            let list_address = world
+                .cast
+                .organizations
+                .iter()
+                .find(|o| o.id == org_ids[&list_org.name])
+                .unwrap()
+                .addresses[0]
+                .clone();
+            let thread_id = format!("T{:03}", threads.len() + 1);
+            let id = format!("E{:03}", emails.len() + 1);
+            emails.push(Email {
+            flags: Flags {
+                is_mailing_list: true,
+                ..Flags::default()
+            },
+            ..base_email(
+                &id,
+                &thread_id,
+                chrono::DateTime::from_naive_utc_and_offset(
+                    mint.next_service(),
+                    chrono::Utc,
+                ),
+                EmailClass::Personal,
+                participant(world, &staff_second.0),
+                vec![org_participant(
+                    world,
+                    &org_ids[&list_org.name],
+                    &list_address,
+                )],
+                Some(slot(
+                    slots,
+                    "note",
+                    "note for a post this studio member sent to a mailing list (the list address is the recipient)",
+                )),
+            )
+        });
+            threads.push(Thread {
+                id: thread_id,
+                kind: ThreadKind::Singleton,
+                subject_pinned: None,
+                collides_with: None,
+                emails: vec![id],
+                structure: None,
+            });
+        }
+    }
+}
+
+/// Coverage requires one address speaking in three classes (the
+/// same-sender divergent-verbs stress case): a dedicated bulletin@
+/// trio, volume 3, within the address cap.
+pub(super) fn add_bulletin_trio(
+    roster: &Roster,
+    org_ids: &HashMap<String, String>,
+    purposes: &mut Vec<(String, EmailClass, Flags, &'static str)>,
+    extra_addresses: &mut Vec<(String, String)>,
+) {
+    // Coverage requires one address speaking in three classes (the
+    // same-sender divergent-verbs stress case): a dedicated bulletin@
+    // trio, volume 3, within the address cap.
+    if let Some(org) = roster
+        .organizations
+        .iter()
+        .find(|o| o.kind == "bank")
+        .or_else(|| roster.organizations.first())
+    {
+        let trio = format!("bulletin@{}", org.domain);
+        extra_addresses.push((org_ids[&org.name].clone(), trio.clone()));
+        purposes.push((
+            trio.clone(),
+            EmailClass::Transactional,
+            Flags::default(),
+            "trio_receipt",
+        ));
+        purposes.push((
+            trio.clone(),
+            EmailClass::Notification,
+            Flags::default(),
+            "trio_notice",
+        ));
+        purposes.push((
+            trio,
+            EmailClass::Newsletter,
+            Flags {
+                is_mailing_list: true,
+                ..Flags::default()
+            },
+            "trio_digest",
+        ));
+    }
 }

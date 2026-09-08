@@ -18,8 +18,9 @@ pub(crate) use filler::padded_min;
 use filler::{assign_chains, slot, solve_filler, CensusBase, CALENDAR_CADENCE};
 use queries::templated_queries;
 use service_mail::{
-    add_purpose_email, register_extra_addresses, spread_purposes, top_up_automated,
-    top_up_class_floors,
+    add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
+    build_org_purposes, mint_list_post, register_extra_addresses, spread_purposes,
+    top_up_automated, top_up_class_floors,
 };
 
 const CALIBRATION_FLOORS: (usize, usize, usize, usize, usize, usize) = (30, 10, 12, 10, 5, 9);
@@ -411,253 +412,27 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // ---- automated + service mail (deterministic purposes) ----
     let mut purposes: Vec<(String, EmailClass, Flags, &'static str)> = Vec::new();
     let mut extra_addresses: Vec<(String, String)> = Vec::new();
-    for org in &roster.organizations {
-        let id = &org_ids[&org.name];
-        let org_ref = world
-            .cast
-            .organizations
-            .iter()
-            .find(|o| &o.id == id)
-            .unwrap();
-        match org.kind.as_str() {
-            "bank" => {
-                let notifications = org_ref.addresses[0].clone();
-                purposes.push((
-                    notifications.clone(),
-                    EmailClass::Transactional,
-                    Flags::default(),
-                    "esp",
-                ));
-                for _ in 0..2 {
-                    purposes.push((
-                        notifications.clone(),
-                        EmailClass::Transactional,
-                        Flags::default(),
-                        "receipt",
-                    ));
-                }
-                for _ in 0..2 {
-                    purposes.push((
-                        notifications.clone(),
-                        EmailClass::Notification,
-                        Flags::default(),
-                        "notice",
-                    ));
-                }
-                purposes.push((
-                    notifications.clone(),
-                    EmailClass::Newsletter,
-                    Flags::default(),
-                    "digest",
-                ));
-                let statements = format!("statements@{}", org_ref.domain);
-                extra_addresses.push((id.clone(), statements.clone()));
-                purposes.push((
-                    statements,
-                    EmailClass::Newsletter,
-                    Flags::default(),
-                    "digest",
-                ));
-                let daemon = org_ref.addresses.last().unwrap().clone();
-                for _ in 0..3 {
-                    purposes.push((
-                        daemon.clone(),
-                        EmailClass::Automated,
-                        Flags::default(),
-                        "dsn",
-                    ));
-                }
-            }
-            "saas" => {
-                let invoices = org_ref.addresses[0].clone();
-                for _ in 0..3 {
-                    purposes.push((
-                        invoices.clone(),
-                        EmailClass::Transactional,
-                        Flags::default(),
-                        "invoice",
-                    ));
-                }
-                let notifications = org_ref.addresses.get(1).cloned().unwrap_or(invoices);
-                purposes.push((
-                    notifications,
-                    EmailClass::Notification,
-                    Flags::default(),
-                    "price",
-                ));
-                let noreply = org_ref.addresses.last().unwrap().clone();
-                purposes.push((
-                    noreply.clone(),
-                    EmailClass::Automated,
-                    Flags::default(),
-                    "confirm",
-                ));
-                for _ in 0..2 {
-                    purposes.push((
-                        noreply.clone(),
-                        EmailClass::Transactional,
-                        Flags {
-                            is_otp: true,
-                            ..Flags::default()
-                        },
-                        "otp",
-                    ));
-                }
-            }
-            "newsletter" => {
-                let hello = org_ref.addresses[0].clone();
-                for _ in 0..5 {
-                    purposes.push((
-                        hello.clone(),
-                        EmailClass::Newsletter,
-                        Flags {
-                            is_mailing_list: true,
-                            ..Flags::default()
-                        },
-                        "issue",
-                    ));
-                }
-                purposes.push((
-                    hello.clone(),
-                    EmailClass::Automated,
-                    Flags::default(),
-                    "confirm",
-                ));
-                // Overflow issues land on a second newsletter so no single
-                // address carries the whole class floor.
-                let second = format!("bureau@{}", org_ref.domain);
-                extra_addresses.push((id.clone(), second.clone()));
-                for _ in 0..3 {
-                    purposes.push((
-                        second.clone(),
-                        EmailClass::Newsletter,
-                        Flags::default(),
-                        "issue",
-                    ));
-                }
-                purposes.push((second, EmailClass::Automated, Flags::default(), "confirm"));
-            }
-            "school" => {
-                let comms = org_ref.addresses[0].clone();
-                for _ in 0..2 {
-                    purposes.push((
-                        comms.clone(),
-                        EmailClass::Calendar,
-                        Flags::default(),
-                        "invite",
-                    ));
-                }
-                for _ in 0..3 {
-                    purposes.push((
-                        comms.clone(),
-                        EmailClass::Notification,
-                        Flags::default(),
-                        "notice",
-                    ));
-                }
-                let cantine = org_ref.addresses.last().unwrap().clone();
-                for _ in 0..3 {
-                    purposes.push((
-                        cantine.clone(),
-                        EmailClass::Notification,
-                        Flags::default(),
-                        "menu",
-                    ));
-                }
-            }
-            _ => {
-                let info = org_ref.addresses[0].clone();
-                purposes.push((info, EmailClass::Transactional, Flags::default(), "receipt"));
-            }
-        }
-    }
+    build_org_purposes(
+        roster,
+        &world,
+        &org_ids,
+        &mut purposes,
+        &mut extra_addresses,
+    );
 
     // Person-driven stress purposes.
-    if roster.stress.iter().any(|s| s == "ooo") {
-        for member in staff.iter().take(3) {
-            purposes.push((
-                world
-                    .cast
-                    .people
-                    .iter()
-                    .find(|p| p.id == member.0)
-                    .unwrap()
-                    .addresses[0]
-                    .clone(),
-                EmailClass::Automated,
-                Flags::default(),
-                "ooo",
-            ));
-        }
-    }
-    if let Some(list_org) = roster.organizations.iter().find(|o| o.kind == "list") {
-        let list_address = world
-            .cast
-            .organizations
-            .iter()
-            .find(|o| o.id == org_ids[&list_org.name])
-            .unwrap()
-            .addresses[0]
-            .clone();
-        purposes.push((
-            list_address,
-            EmailClass::Automated,
-            Flags::default(),
-            "confirm",
-        ));
-    }
-    if roster.stress.iter().any(|s| s == "list_post") {
-        if let (Some(list_org), Some(staff_second)) = (
-            roster.organizations.iter().find(|o| o.kind == "list"),
-            staff.get(1).or(staff.first()),
-        ) {
-            let list_address = world
-                .cast
-                .organizations
-                .iter()
-                .find(|o| o.id == org_ids[&list_org.name])
-                .unwrap()
-                .addresses[0]
-                .clone();
-            let thread_id = format!("T{:03}", threads.len() + 1);
-            let id = format!("E{:03}", emails.len() + 1);
-            emails.push(Email {
-                flags: Flags {
-                    is_mailing_list: true,
-                    ..Flags::default()
-                },
-                ..base_email(
-                    &id,
-                    &thread_id,
-                    chrono::DateTime::from_naive_utc_and_offset(
-                        mint.next_service(),
-                        chrono::Utc,
-                    ),
-                    EmailClass::Personal,
-                    participant(&world, &staff_second.0),
-                    vec![org_participant(
-                        &world,
-                        &org_ids[&list_org.name],
-                        &list_address,
-                    )],
-                    Some(slot(
-                        &mut slots,
-                        "note",
-                        "note for a post this studio member sent to a mailing list (the list address is the recipient)",
-                    )),
-                )
-            });
-            threads.push(Thread {
-                id: thread_id,
-                kind: ThreadKind::Singleton,
-                subject_pinned: None,
-                collides_with: None,
-                emails: vec![id],
-                structure: None,
-            });
-        }
-    }
-
+    add_ooo_purposes(roster, &world, &staff, &mut purposes);
+    add_list_confirm_purpose(roster, &world, &org_ids, &mut purposes);
+    mint_list_post(
+        roster,
+        &world,
+        &org_ids,
+        &staff,
+        &mut mint,
+        &mut slots,
+        &mut emails,
+        &mut threads,
+    );
     // ---- spam trio: classification ground truth. Spam is a flag; the
     // classes stay the real shapes each spam mimics. Senders are cast
     // persons on lookalike domains so the phishing tells (reply-to
@@ -683,39 +458,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         &roster.organizations,
     );
 
-    // Coverage requires one address speaking in three classes (the
-    // same-sender divergent-verbs stress case): a dedicated bulletin@
-    // trio, volume 3, within the address cap.
-    if let Some(org) = roster
-        .organizations
-        .iter()
-        .find(|o| o.kind == "bank")
-        .or_else(|| roster.organizations.first())
-    {
-        let trio = format!("bulletin@{}", org.domain);
-        extra_addresses.push((org_ids[&org.name].clone(), trio.clone()));
-        purposes.push((
-            trio.clone(),
-            EmailClass::Transactional,
-            Flags::default(),
-            "trio_receipt",
-        ));
-        purposes.push((
-            trio.clone(),
-            EmailClass::Notification,
-            Flags::default(),
-            "trio_notice",
-        ));
-        purposes.push((
-            trio,
-            EmailClass::Newsletter,
-            Flags {
-                is_mailing_list: true,
-                ..Flags::default()
-            },
-            "trio_digest",
-        ));
-    }
+    add_bulletin_trio(roster, &org_ids, &mut purposes, &mut extra_addresses);
 
     top_up_class_floors(
         &mut purposes,
