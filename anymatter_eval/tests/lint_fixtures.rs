@@ -1,7 +1,7 @@
 use anymatter_eval::lint::{self, Finding};
 use anymatter_eval::parse_world;
 
-const MINIMAL: &str = include_str!("../scenarios/minimal.yaml");
+const MINIMAL: &str = include_str!("fixtures/minimal.yaml");
 
 /// Apply a single-point mutation to the clean fixture. The anchor must
 /// occur exactly once so each test mutates exactly one schema feature.
