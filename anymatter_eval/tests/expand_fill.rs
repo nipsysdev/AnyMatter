@@ -5,10 +5,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// Canned two-call client: serves the studio roster fixture for the
-/// naming call, then fills every requested slot with kind-valid strings.
-/// Asserting the call count here pins the expander contract: exactly two model
-/// calls per scenario when the model returns every key.
+/// Canned client: serves the studio roster fixture for the naming call,
+/// then fills every requested slot with kind-valid strings (chunked —
+/// the expander requests bounded batches). The call-count assertions
+/// pin the chunking contract: one roster call plus fill calls of at
+/// most the chunk cap, covering every slot exactly once.
 struct FakeFillClient {
     calls: RefCell<Vec<(String, String)>>,
     /// Number of trailing keys the first fill response drops, and the
@@ -112,7 +113,6 @@ impl FakeFillClient {
                 }
                 "title" => "Fake Studio Scenario".to_string(),
                 "subject" => "Quarterly design review".to_string(),
-                "value_date" => "2025-06-15".to_string(),
                 "fact" => "Fact about this person for the eval.".to_string(),
                 "summary" => "A matter summary sentence.".to_string(),
                 "note" => "Purpose note for this email.".to_string(),
@@ -546,13 +546,6 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         .expect("run succeeds via deficiency repair");
 
     let calls = client.calls.borrow();
-    for (i, (s, payload)) in calls.iter().enumerate() {
-        if s.contains("fill prose slots") {
-            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
-            let addr = slots.iter().filter(|(_, k, _)| k == "address").count();
-            eprintln!("[dbg] call {i}: {} slots, {addr} addresses", slots.len());
-        }
-    }
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -605,13 +598,6 @@ fn duplicate_person_names_get_banned_and_repaired() {
         .expect("run succeeds via banned-name repair");
 
     let calls = client.calls.borrow();
-    for (i, (s, payload)) in calls.iter().enumerate() {
-        if s.contains("fill prose slots") {
-            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
-            let addr = slots.iter().filter(|(_, k, _)| k == "address").count();
-            eprintln!("[dbg] call {i}: {} slots, {addr} addresses", slots.len());
-        }
-    }
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))

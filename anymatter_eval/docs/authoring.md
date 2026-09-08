@@ -39,7 +39,7 @@ Three subcommands:
    grid. Every prose field becomes a unique `{{k:slot}}` token. The model
    physically cannot drift the structure because it never touches it.
 
-4. **One strings-only fill call.** The model receives the slot list
+4. **One strings-only fill stage.** The model receives the slot list
    (key, kind, context) and returns strings; the values are spliced into
    the tokens. Filling runs in chunks with targeted repair rounds for
    deficient slots.

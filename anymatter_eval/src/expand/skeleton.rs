@@ -850,11 +850,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-            cc: Vec::new(),
-            reply_to: None,
-            attachments: Vec::new(),
-            method: None,
-            otp: None,
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1176,11 +1176,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-            cc: Vec::new(),
-            reply_to: None,
-            attachments: Vec::new(),
-            method: None,
-            otp: None,
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1316,11 +1316,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-            cc: Vec::new(),
-            reply_to: None,
-            attachments: Vec::new(),
-            method: None,
-            otp: None,
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
+                method: None,
+                otp: None,
                 notes: Some(slot(
                     &mut slots,
                     "note",
@@ -1617,7 +1617,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         }
     }
 
-    // ---- queries (code-templated) ----
     // ---- style slots (exact allocation over personal mail) ----
     apply_style_slots(&mut world, &mut emails);
 
@@ -2723,18 +2722,6 @@ fn assign_positive_mentions(
         format!("discusses {name} (a client organization)")
     });
     let vendor_orgs = org_cands("vendor", |name| format!("brings up {name} (a vendor)"));
-    // Colleagues exclude the inbox owner (their own mail always
-    // involves them).
-    let colleague_ids: HashSet<String> = roster
-        .people
-        .iter()
-        .filter(|p| p.kind == "studio" && p.name != *owner && !p.trap)
-        .filter_map(|p| pid(person_ids, roster, &p.name, "studio"))
-        .collect();
-    let colleagues: Vec<MentionCandidate> = colleagues
-        .into_iter()
-        .filter(|c| colleague_ids.contains(&c.id))
-        .collect();
     let buckets = [
         client_persons,
         client_orgs,
@@ -2947,9 +2934,6 @@ fn pin_core_aliases(
     }
 }
 
-/// Calendar mail gets its iCalendar method (every 5th is a
-/// cancellation, forced to at least one) and OTP mail gets its code
-/// shape; both append the render contract to the fill note.
 /// Secondary alias taxonomy: a nickname for the inbox owner, a typo
 /// near-miss for a client, a formal title for a professional. Each form
 /// is a fill slot, registered as a new alias, and pinned to an email
@@ -3098,6 +3082,9 @@ fn emit_secondary_alias_forms(
     }
 }
 
+/// Calendar mail gets its iCalendar method (every 5th is a
+/// cancellation, forced to at least one) and OTP mail gets its code
+/// shape; both append the render contract to the fill note.
 fn enrich_calendar_and_otp(emails: &mut [Email], slots: &mut [(String, String, String)]) {
     let mut calendar_seen = 0usize;
     let mut otp_seen = 0usize;

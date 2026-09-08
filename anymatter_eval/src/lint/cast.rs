@@ -230,16 +230,15 @@ fn addresses(ctx: &Ctx) -> Vec<Finding> {
 fn participants(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
     for email in &ctx.world.emails {
-        let all = std::iter::once(&email.sender)
-            .chain(email.to.iter())
-            .chain(email.cc.iter())
-            .chain(email.reply_to.iter());
-        for participant in all {
-            let role_target = |role: &str| format!("{}/{} {role}", email.id, participant.address);
+        let sender = std::iter::once(("sender", &email.sender));
+        let to = email.to.iter().map(|p| ("to", p));
+        let cc = email.cc.iter().map(|p| ("cc", p));
+        let reply_to = email.reply_to.iter().map(|p| ("reply_to", p));
+        for (role, participant) in sender.chain(to).chain(cc).chain(reply_to) {
             match (&participant.person, &participant.organization) {
                 (Some(_), Some(_)) | (None, None) => findings.push(error(
                     "participant-cardinality",
-                    role_target(&email.id),
+                    format!("{}/{} {role}", email.id, participant.address),
                     format!(
                         "{}: participant {} must set exactly one of person or organization",
                         email.id, participant.address

@@ -28,7 +28,8 @@ pub enum ExpandError {
 }
 
 // ---------------------------------------------------------------------------
-// Call 1 output: the roster. Naming only — no ids, no counts, no dates.
+// Naming-call output: the roster. Naming only — no ids, no counts, no
+// dates.
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Roster {
@@ -102,8 +103,8 @@ fn default_language() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Call 2 output: prose fill. Keys are code-minted slot ids; values are
-// strings. Nothing else.
+// Fill-call output: prose strings. Keys are code-minted slot ids;
+// values are strings. Nothing else. Requests arrive in bounded chunks.
 
 #[derive(Debug, Deserialize, Serialize)]
 struct FillWire {
@@ -250,7 +251,6 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
 - address: an email local part derived from that person's name (lowercase letters, dots and digits only, no spaces, under 32 chars, unique per person).
 - title: a short scenario title.
 - subject: an email subject line, under 60 chars, no "RE:" prefix.
-- value_date: an ISO date (YYYY-MM-DD) consistent with the context.
 - fact: one concrete sentence about the person (no trait adjectives).
 - sample: 2-3 sentences in the person's voice, at least 120 characters.
 - summary: 1-2 sentences describing the matter.
@@ -507,9 +507,6 @@ fn deficiency(key: &str, value: &str) -> String {
         "sample" if value.chars().count() < 120 => {
             format!("previous answer was {}/120 characters, write 2-3 full sentences (at least 120 characters)", value.chars().count())
         }
-        "value_date" if value.parse::<chrono::NaiveDate>().is_err() => {
-            format!("previous answer {value:?} was not an ISO date (YYYY-MM-DD)")
-        }
         "subject" if value.chars().count() > 60 => {
             format!(
                 "previous answer was {} characters, keep it under 60",
@@ -599,9 +596,6 @@ pub fn validate_fill(
         match kind.as_str() {
             "sample" if value.chars().count() < 120 => {
                 errors.push(format!("{key}: sample under 120 chars"))
-            }
-            "value_date" if value.parse::<chrono::NaiveDate>().is_err() => {
-                errors.push(format!("{key}: not an ISO date: {value}"))
             }
             "subject" if value.chars().count() > 60 => {
                 errors.push(format!("{key}: subject over 60 chars"))
