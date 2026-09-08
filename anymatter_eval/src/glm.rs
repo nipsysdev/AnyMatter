@@ -67,6 +67,14 @@ impl ZaiClient {
             "response_format": {"type": "json_object"},
             "max_tokens": 32768
         });
+        let started = std::time::Instant::now();
+        eprintln!(
+            "[glm] -> {} (payload {} bytes)",
+            self.model,
+            body.get("messages")
+                .map(|m| m.to_string().len())
+                .unwrap_or(0)
+        );
         let response = self
             .http
             .post(ENDPOINT)
@@ -86,7 +94,19 @@ impl ZaiClient {
             .map_err(|e| GlmError::Transport(e.to_string()))?;
         let parsed: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| GlmError::Transport(e.to_string()))?;
-        Ok(parsed["choices"][0]["message"]["content"]
+        let choice = &parsed["choices"][0];
+        let finish = choice["finish_reason"].as_str().unwrap_or("<none>");
+        let tokens = parsed["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+        eprintln!(
+            "[glm] <- 200 in {:.0}s, {tokens} completion tokens, finish {finish}",
+            started.elapsed().as_secs_f64()
+        );
+        if finish == "length" {
+            return Err(GlmError::Transport(
+                "response truncated at max_tokens".into(),
+            ));
+        }
+        Ok(choice["message"]["content"]
             .as_str()
             .unwrap_or_default()
             .to_string())
@@ -101,20 +121,31 @@ impl GlmClient for ZaiClient {
         temperature: f64,
         thinking: bool,
     ) -> Result<String, GlmError> {
+        // The server drops idle keep-alive connections, so reused
+        // connections can reset mid-request; transient 500s and 429s are
+        // routine. All of them get the same bounded backoff ladder.
         let mut delay = Duration::from_secs(15);
         let mut last = None;
-        for _ in 0..MAX_ATTEMPTS {
+        for attempt in 1..=MAX_ATTEMPTS {
             match self.call_once(system, user, temperature, thinking) {
                 Ok(text) => return Ok(text),
-                Err(
-                    err @ (GlmError::Http { status: 429, .. } | GlmError::Http { status: 503, .. }),
-                ) => {
-                    eprintln!("rate-limited, retrying in {delay:?}");
+                Err(err) => {
+                    let retryable = matches!(
+                        &err,
+                        GlmError::Http { status: 429, .. }
+                            | GlmError::Http { status: 500, .. }
+                            | GlmError::Http { status: 503, .. }
+                            | GlmError::Transport(_)
+                    ) && attempt < MAX_ATTEMPTS
+                        && err.to_string() != "transport: response truncated at max_tokens";
+                    if !retryable {
+                        return Err(err);
+                    }
+                    eprintln!("[glm] attempt {attempt} failed ({err}), retrying in {delay:?}");
                     last = Some(err);
                     std::thread::sleep(delay);
                     delay *= 2;
                 }
-                Err(err) => return Err(err),
             }
         }
         Err(last.unwrap_or(GlmError::Transport("retries exhausted".into())))

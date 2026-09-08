@@ -8,23 +8,28 @@ use std::path::PathBuf;
 /// Canned two-call client: serves the studio roster fixture for the
 /// naming call, then fills every requested slot with kind-valid strings.
 /// Asserting the call count here pins the v2 contract: exactly two model
-/// calls per scenario.
+/// calls per scenario when the model returns every key.
 struct FakeFillClient {
     calls: RefCell<Vec<(String, String)>>,
+    /// Number of trailing keys the first fill response drops, and the
+    /// repair round must re-request (the observed live failure class:
+    /// long single responses lose their tail).
+    drop_tail_first: usize,
 }
 
 impl FakeFillClient {
-    fn fill_payload(user: &str) -> String {
+    fn fill_payload(user: &str, drop_tail: usize) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
         let mut values = HashMap::new();
-        let mut n = 0usize;
-        for (key, kind, _) in slots {
-            n += 1;
+        for (key, kind, _) in slots.iter().take(slots.len().saturating_sub(drop_tail)) {
+            // Key-derived numbering stays unique across repair rounds,
+            // where a per-payload counter would restart and collide.
+            let num = key.rsplit('-').next().unwrap_or("0");
             let value = match kind.as_str() {
-                "person_name" => format!("Person {n}"),
-                "org_name" => format!("Studio Org {n}"),
-                "address" => format!("person{n}"),
+                "person_name" => format!("Person {num}"),
+                "org_name" => format!("Studio Org {num}"),
+                "address" => format!("person{num}"),
                 "title" => "Fake Studio Scenario".to_string(),
                 "subject" => "Quarterly design review".to_string(),
                 "value_date" => "2025-06-15".to_string(),
@@ -40,7 +45,7 @@ impl FakeFillClient {
                 }
                 other => panic!("unknown slot kind {other}"),
             };
-            values.insert(key, value);
+            values.insert(key.clone(), value);
         }
         serde_json::to_string(&serde_json::json!({ "values": values })).unwrap()
     }
@@ -54,13 +59,24 @@ impl GlmClient for FakeFillClient {
         _temperature: f64,
         _thinking: bool,
     ) -> Result<String, anymatter_eval::glm::GlmError> {
+        let fill_round = self
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(s, _)| s.contains("fill prose slots"))
+            .count();
         self.calls
             .borrow_mut()
             .push((system.to_string(), user.to_string()));
         if system.contains("NAMING roster") {
             Ok(include_str!("fixtures/studio-roster.json").to_string())
         } else if system.contains("fill prose slots") {
-            Ok(Self::fill_payload(user))
+            let drop = if fill_round == 0 {
+                self.drop_tail_first
+            } else {
+                0
+            };
+            Ok(Self::fill_payload(user, drop))
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
                 "unexpected stage".into(),
@@ -82,6 +98,7 @@ fn temp_out_dir(tag: &str) -> PathBuf {
 fn fill_call_produces_lint_clean_world_in_two_calls() {
     let client = FakeFillClient {
         calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -89,10 +106,35 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         .run("Outline for the fake fill test.")
         .expect("expand2 run succeeds with canned model");
 
+    // Chunked fill: one roster call plus bounded-size fill calls, each
+    // payload no larger than the chunk cap and the union of payloads
+    // covering every slot exactly once.
+    let calls = client.calls.borrow();
+    let fill_calls: Vec<&(String, String)> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .collect();
+    assert!(
+        fill_calls.len() >= 2,
+        "fill is chunked, not one monolithic call"
+    );
+    let mut requested: Vec<String> = Vec::new();
+    for (_, payload) in &fill_calls {
+        let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+        assert!(
+            slots.len() <= 50,
+            "fill payloads stay at the response-size cap: {}",
+            slots.len()
+        );
+        requested.extend(slots.into_iter().map(|(key, _, _)| key));
+    }
     assert_eq!(
-        client.calls.borrow().len(),
-        2,
-        "v2 is exactly two model calls: roster + fill"
+        requested.len(),
+        requested
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        "no slot is requested twice in the clean path"
     );
     let findings = lint::run(&world);
     let errors: Vec<String> = findings
@@ -136,4 +178,58 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         collisions.windows(2).all(|p| p[0] == p[1]),
         "collision partners keep the identical filled subject: {collisions:?}"
     );
+}
+
+/// The observed live failure class: one long fill response drops its
+/// trailing keys (facts and samples at the end of the slot array), and
+/// replaying the identical payload would fail identically. The repair
+/// round must re-request ONLY the missing slots and still finish clean.
+#[test]
+fn dropped_tail_keys_get_a_targeted_repair_round() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 17,
+    };
+    let out = temp_out_dir("repair");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the repair round test.")
+        .expect("run succeeds via repair");
+
+    let calls = client.calls.borrow();
+    let fill_calls: Vec<&(String, String)> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .collect();
+    let payload_sizes: Vec<usize> = fill_calls
+        .iter()
+        .map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            slots.len()
+        })
+        .collect();
+    // First chunk at cap, then one repair call carrying exactly the 17
+    // dropped keys, then the remaining chunks.
+    assert_eq!(payload_sizes[0], 50, "first fill call is a full chunk");
+    assert_eq!(
+        payload_sizes[1], 17,
+        "repair round carries exactly the dropped tail"
+    );
+    assert!(
+        payload_sizes.iter().all(|size| *size <= 50),
+        "no payload exceeds the chunk cap: {payload_sizes:?}"
+    );
+
+    let findings = lint::run(&world);
+    let errors: Vec<String> = findings
+        .iter()
+        .filter(|f| f.severity == lint::Severity::Error)
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "repaired world is lint-clean: {errors:?}"
+    );
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"), "every slot filled after repair");
 }

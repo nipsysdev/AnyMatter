@@ -10,6 +10,12 @@ pub mod skeleton;
 
 const FILL_TEMPERATURE: f64 = 0.6;
 const MAX_FILL_RETRIES: u32 = 3;
+/// One fill response generates roughly 40 tokens/s under load, and the
+/// longer the response the more likely z.ai silently drops its tail
+/// (measured: 86/90 keys at 3.8k completion tokens, 17/224 at ~9k). Fifty
+/// slots per call keeps every response under ~90s and the drop rate near
+/// zero; the repair round covers what still slips.
+const FILL_CHUNK: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Expand2Error {
@@ -237,30 +243,63 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
 - summary: 1-2 sentences describing the matter.
 - note: one sentence describing the email's purpose and eval intent.
 Write like a human; French slots get French prose."#;
-        let payload = serde_json::to_string(&slots).unwrap_or_default();
-        let mut last = String::new();
+        let payload_of =
+            |slots: &[(String, String, String)]| serde_json::to_string(slots).unwrap_or_default();
+        let chunk_total = slots.len().div_ceil(FILL_CHUNK);
         let mut values = HashMap::new();
-        for _ in 0..=MAX_FILL_RETRIES {
-            let raw = self
-                .client
-                .complete_json(system, &payload, FILL_TEMPERATURE, false)
-                .map_err(Expand2Error::Model)?;
-            match serde_json::from_str::<FillWire>(&raw) {
-                Ok(wire) => {
-                    let errors = validate_fill(&slots, &wire.values);
-                    if errors.is_empty() {
-                        values = wire.values;
-                        break;
+        let started = Instant::now();
+        for (chunk_index, chunk) in slots.chunks(FILL_CHUNK).enumerate() {
+            // Each round re-requests only the slots still missing or
+            // invalid: long responses drop their trailing keys, and
+            // replaying the identical payload fails identically.
+            let mut remaining: Vec<(String, String, String)> = chunk.to_vec();
+            let mut last = String::new();
+            for _ in 0..=MAX_FILL_RETRIES {
+                let raw = self
+                    .client
+                    .complete_json(system, &payload_of(&remaining), FILL_TEMPERATURE, false)
+                    .map_err(Expand2Error::Model)?;
+                match serde_json::from_str::<FillWire>(&raw) {
+                    Ok(wire) => {
+                        values.extend(wire.values);
+                        remaining.retain(|(key, _, _)| {
+                            !values.get(key).is_some_and(|value| value_valid(key, value))
+                        });
+                        if remaining.is_empty() {
+                            break;
+                        }
+                        last = format!(
+                            "{} slots still missing or invalid, e.g. {}",
+                            remaining.len(),
+                            remaining[0].0
+                        );
                     }
-                    last = errors.join("; ");
+                    Err(err) => last = err.to_string(),
                 }
-                Err(err) => last = err.to_string(),
             }
+            if !remaining.is_empty() {
+                return Err(Expand2Error::Stage {
+                    stage: "fill",
+                    detail: format!(
+                        "chunk {}/{} failed after repairs: {last}",
+                        chunk_index + 1,
+                        chunk_total
+                    ),
+                });
+            }
+            eprintln!(
+                "[3/4] chunk {}/{} filled ({} slots, {:.0}s elapsed)",
+                chunk_index + 1,
+                chunk_total,
+                chunk.len(),
+                started.elapsed().as_secs_f64()
+            );
         }
-        if values.is_empty() {
+        let errors = validate_fill(&slots, &values);
+        if !errors.is_empty() {
             return Err(Expand2Error::Stage {
                 stage: "fill",
-                detail: format!("fill failed: {last}"),
+                detail: format!("fill validation: {}", errors.join("; ")),
             });
         }
         let count = values.len();
@@ -277,6 +316,25 @@ Write like a human; French slots get French prose."#;
 /// with specifics rather than downstream weirdness.
 fn validate_roster(roster: Roster) -> Roster {
     roster
+}
+
+/// A slot value is acceptable only if present and kind-valid; address
+/// uniqueness is checked across the merged value set at the end.
+fn value_valid(key: &str, value: &str) -> bool {
+    let kind = key.split('-').next().unwrap_or_default();
+    match kind {
+        "sample" => value.chars().count() >= 120,
+        "value_date" => value.parse::<chrono::NaiveDate>().is_ok(),
+        "subject" => value.chars().count() <= 60,
+        "address" => {
+            !value.is_empty()
+                && value.chars().count() <= 32
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
+        }
+        _ => !value.trim().is_empty(),
+    }
 }
 
 fn validate_fill(
@@ -301,12 +359,7 @@ fn validate_fill(
                 errors.push(format!("{key}: subject over 60 chars"))
             }
             "address" => {
-                let valid = !value.is_empty()
-                    && value.chars().count() <= 32
-                    && value
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.');
-                if !valid {
+                if !value_valid(key, value) {
                     errors.push(format!("{key}: invalid local part: {value}"));
                 }
                 if let Some(first) = seen_addresses.insert(value.as_str(), key) {
