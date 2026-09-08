@@ -33,7 +33,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         });
         org_ids.insert(org.name.clone(), id);
     }
-    let mut person_ids: HashMap<String, String> = HashMap::new();
+    let mut person_ids: HashMap<(String, String), String> = HashMap::new();
     let mut collision_groups: HashMap<String, Vec<String>> = HashMap::new();
     for (index, person) in roster.people.iter().enumerate() {
         let id = format!("P{:02}", index + 1);
@@ -86,7 +86,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             trap: person.trap,
             appears_in: Vec::new(),
         });
-        person_ids.insert(person.name.clone(), id);
+        person_ids.insert((person.name.clone(), person.kind.clone()), id);
     }
     // Collision groups need a shared concrete value (empty strings collide).
     let mut group_values: HashMap<String, String> = HashMap::new();
@@ -135,21 +135,26 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
 
     // ---- structured threads + their emails ----
     let owner = &roster.inbox_owner;
-    let owner_id = person_ids
-        .get(owner)
+    let owner_id = pid(&person_ids, roster, owner, "studio")
         .ok_or_else(|| format!("inbox owner {owner} missing from roster people"))?;
     let staff: Vec<(String, String)> = roster
         .people
         .iter()
         .filter(|p| p.kind == "studio" && p.name != *owner)
-        .map(|p| (person_ids[&p.name].clone(), p.name.clone()))
+        .map(|p| {
+            (
+                pid(&person_ids, roster, &p.name, "studio").unwrap_or_default(),
+                p.name.clone(),
+            )
+        })
         .collect();
     let primary_client = roster
         .people
         .iter()
         .find(|p| p.kind == "client")
         .ok_or("roster needs at least one client person")?;
-    let primary_client_id = &person_ids[&primary_client.name];
+    let primary_client_id = pid(&person_ids, roster, &primary_client.name, "client")
+        .ok_or("primary client id missing")?;
 
     let mut mint = DateMint::new(span_start, span_end, seed);
     let mut threads: Vec<Thread> = Vec::new();
@@ -196,7 +201,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 class: EmailClass::Personal,
                 flags: Flags::default(),
                 sender: participant(&world, &sender, "canonical"),
-                to: vec![participant(&world, primary_client_id, "canonical")],
+                to: vec![participant(&world, &primary_client_id, "canonical")],
                 language: Language::En,
                 style_slot: default_slot(),
                 event_refs: Vec::new(),
@@ -206,37 +211,36 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             });
             ids.push(id);
         }
-        let table_index = value_tables.len();
         value_tables.push(ValueTable {
             thread: thread_id.to_string(),
             key: chain_value_key.clone(),
             positions: vec![
                 ValueAt {
                     position: 0,
-                    value: format!("{{{{k:value-{table_index}-0}}}}"),
+                    value: slot(
+                        &mut slots,
+                        "value_date",
+                        &format!("{chain_value_key} value at chain position 0"),
+                    ),
                 },
                 ValueAt {
                     position: 2,
-                    value: format!("{{{{k:value-{table_index}-2}}}}"),
+                    value: slot(
+                        &mut slots,
+                        "value_date",
+                        &format!("{chain_value_key} value at chain position 2"),
+                    ),
                 },
                 ValueAt {
                     position: 3,
-                    value: format!("{{{{k:value-{table_index}-3}}}}"),
+                    value: slot(
+                        &mut slots,
+                        "value_date",
+                        &format!("{chain_value_key} value at chain position 3"),
+                    ),
                 },
             ],
         });
-        for (position, key) in [
-            (0, format!("value-{table_index}-0")),
-            (2, format!("value-{table_index}-2")),
-            (3, format!("value-{table_index}-3")),
-        ] {
-            padded_token(
-                &mut slots,
-                "value_date",
-                &format!("{chain_value_key} value at chain position {position} (token {key})"),
-                10,
-            );
-        }
         threads.push(Thread {
             id: thread_id.to_string(),
             kind: ThreadKind::Chain,
@@ -373,7 +377,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                     .people
                     .iter()
                     .find(|p| p.kind == "client" && p.name != primary_client.name)
-                    .map(|p| person_ids[&p.name].clone())
+                    .map(|p| pid(&person_ids, roster, &p.name, "client").unwrap_or_default())
                     .unwrap_or_else(|| staff[0].0.clone());
                 let (sender, to) = if *tag == "collision-a" {
                     (owner_id.clone(), staff[0].0.clone())
@@ -429,7 +433,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         for i in 0..2 {
             let id = format!("E{:03}", emails.len() + 1);
             let sender = if i == 0 {
-                person_ids[&fr_client.name].clone()
+                pid(&person_ids, roster, &fr_client.name, "client").unwrap_or_default()
             } else {
                 owner_id.clone()
             };
@@ -443,7 +447,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 class: EmailClass::Personal,
                 flags: Flags::default(),
                 sender: participant(&world, &sender, "canonical"),
-                to: vec![participant(&world, owner_id, "canonical")],
+                to: vec![participant(&world, &owner_id, "canonical")],
                 language: Language::Fr,
                 style_slot: default_slot(),
                 event_refs: Vec::new(),
@@ -767,6 +771,53 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         }
     }
 
+    // Coverage requires one address speaking in three classes (the
+    // same-sender divergent-verbs stress case): a dedicated bulletin@
+    // trio, volume 3, within the address cap.
+    if let Some(org) = roster
+        .organizations
+        .iter()
+        .find(|o| o.kind == "bank")
+        .or_else(|| roster.organizations.first())
+    {
+        let trio = format!("bulletin@{}", org.domain);
+        extra_addresses.push((org_ids[&org.name].clone(), trio.clone()));
+        purposes.push((
+            trio.clone(),
+            EmailClass::Transactional,
+            Flags::default(),
+            "trio_receipt",
+        ));
+        purposes.push((
+            trio.clone(),
+            EmailClass::Notification,
+            Flags::default(),
+            "trio_notice",
+        ));
+        purposes.push((
+            trio,
+            EmailClass::Newsletter,
+            Flags {
+                is_mailing_list: true,
+                ..Flags::default()
+            },
+            "trio_digest",
+        ));
+    }
+
+    top_up_class_floors(
+        &mut purposes,
+        &world,
+        &roster.organizations,
+        &mut extra_addresses,
+    );
+    spread_purposes(
+        &mut purposes,
+        &world,
+        &roster.organizations,
+        &mut extra_addresses,
+    );
+
     for (org_id, address) in &extra_addresses {
         if let Some(org) = world
             .cast
@@ -781,7 +832,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         add_purpose_email(
             &mut mint,
             &world,
-            owner_id,
+            &owner_id,
             address,
             *class,
             flags.clone(),
@@ -791,9 +842,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         );
     }
 
-    // ---- balance the rest as personal/one-off singletons ----
+    // ---- direct filler solver: close the census exactly ----
+    let base = CensusBase::of(&emails, &threads);
+    let cal = world.meta.calibration.clone();
     let target = roster.target_emails.max(40) as usize;
-    let remaining = target.saturating_sub(emails.len());
     // Roster one-offs match synthesized people positionally: the people
     // list was built in roster order, so the i-th oneoff hint is the
     // i-th person whose role tag is "oneoff" and trap flag false.
@@ -816,297 +868,127 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             cursor += 1;
         }
     }
-    // Code may synthesize additional filler people when the roster lacks
-    // enough distinct one-off senders for the census; the fill call names
-    // them (person_name slots).
-    let needed_once_senders = (remaining / 2).saturating_sub(oneoffs.len());
-    let filler_domain = roster
-        .organizations
-        .first()
-        .map(|o| o.domain.clone())
-        .unwrap_or_else(|| "personal.example".to_string());
-    for i in 0..needed_once_senders {
-        let id = format!("P{:02}", world.cast.people.len() + 1);
-        let label = i + 1;
-        let name_token = slot(
-            &mut slots,
-            "person_name",
-            &format!("one-off human correspondent {label} (a plausible Montréal name)"),
-        );
-        world.cast.people.push(Person {
-            id: id.clone(),
-            canonical: Canonical {
-                name: String::new(),
-                organization: None,
-                role: Some("oneoff".to_string()),
-            },
-            addresses: vec![format!(
-                "correspondent{}@{filler_domain}",
-                world.cast.people.len() + 1
-            )],
-            aliases: vec![Alias {
-                form: name_token,
-                kind: AliasKind::DisplayName,
-                emails: Vec::new(),
-            }],
-            persona: None,
-            collision_group: None,
-            trap: false,
-            appears_in: Vec::new(),
-        });
-        oneoffs.push(id);
-    }
-    // Purposes AND fillers become plan lines through the v1 census
-    // balancer (it already solves the interacting share constraints);
-    // then each line materializes as that many singleton emails, and the
-    // revive-pair loop tops the singleton ratio down if needed.
-    let mut lines: Vec<crate::census::PlanLine> = Vec::new();
-    {
-        let mut grouped: HashMap<(String, String), u64> = HashMap::new();
-        for (address, class, _, _) in &purposes {
-            let class_name = match class {
-                EmailClass::Personal => "personal",
-                EmailClass::Newsletter => "newsletter",
-                EmailClass::Transactional => "transactional",
-                EmailClass::Notification => "notification",
-                EmailClass::Calendar => "calendar",
-                EmailClass::Automated => "automated",
-            };
-            *grouped
-                .entry((address.clone(), class_name.to_string()))
-                .or_default() += 1;
-        }
-        for ((address, class), count) in grouped {
-            lines.push(crate::census::PlanLine {
-                address,
-                class,
-                count,
-            });
-        }
-    }
-    let cal = &world.meta.calibration;
-    let t0 = emails.len();
-    let a0 = emails
-        .iter()
-        .filter(|e| {
-            matches!(
-                e.class,
-                EmailClass::Newsletter
-                    | EmailClass::Transactional
-                    | EmailClass::Notification
-                    | EmailClass::Automated
-            )
-        })
-        .count();
-    let s0_top: u64 = {
-        let mut volumes: Vec<u64> = {
-            let mut counts: HashMap<String, u64> = HashMap::new();
-            for email in &emails {
-                *counts.entry(email.sender.address.clone()).or_default() += 1;
-            }
-            for line in &lines {
-                *counts.entry(line.address.clone()).or_default() += line.count;
-            }
-            counts.values().copied().collect()
-        };
-        volumes.sort_unstable_by(|a, b| b.cmp(a));
-        volumes.iter().take(10).sum()
-    };
-    let structural_total = t0 + lines.iter().map(|l| l.count as usize).sum::<usize>();
-    let mut target = roster.target_emails.max(40) as usize;
-    target = target.max((a0 as f64 / (cal.automated_share.max - 0.02)).ceil() as usize);
-    target = target.max((s0_top as f64 / (cal.top10_sender_share.max - 0.03)).ceil() as usize);
-    let personal_needed = target.saturating_sub(structural_total);
-
-    // Filler senders: synthesized one-off people (names are fill slots)
-    // plus the studio humans as the multi tier.
-    let filler_domain = roster
-        .organizations
-        .first()
-        .map(|o| o.domain.clone())
-        .unwrap_or_else(|| "personal.example".to_string());
-    let once_tier = (personal_needed / 2).max(1);
-    let mut filler_pool: Vec<String> = Vec::new();
-    while filler_pool.len() < once_tier {
-        let id = format!("P{:02}", world.cast.people.len() + 1);
-        let label = world.cast.people.len() + 1;
-        let name_token = slot(
-            &mut slots,
-            "person_name",
-            &format!("one-off human correspondent number {label} (a plausible name for the scenario's city)"),
-        );
-        world.cast.people.push(Person {
-            id: id.clone(),
-            canonical: Canonical {
-                name: String::new(),
-                organization: None,
-                role: Some("oneoff".to_string()),
-            },
-            addresses: vec![format!("correspondent{label}@{filler_domain}")],
-            aliases: vec![Alias {
-                form: name_token,
-                kind: AliasKind::DisplayName,
-                emails: Vec::new(),
-            }],
-            persona: None,
-            collision_group: None,
-            trap: false,
-            appears_in: Vec::new(),
-        });
-        filler_pool.push(id);
-    }
-    for person in &filler_pool {
-        let address = world
-            .cast
-            .people
-            .iter()
-            .find(|p| &p.id == person)
-            .unwrap()
-            .addresses[0]
-            .clone();
-        lines.push(crate::census::PlanLine {
-            address,
-            class: "personal".to_string(),
-            count: 1,
-        });
-    }
-    let staff_pool: Vec<String> = std::iter::once(owner_id.clone())
+    let filler_domain = "freemail.example".to_string();
+    let chain_pool: Vec<(String, String)> = std::iter::once(owner_id.clone())
         .chain(staff.iter().map(|s| s.0.clone()))
+        .map(|id| {
+            let address = world
+                .cast
+                .people
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.addresses[0].clone())
+                .unwrap_or_default();
+            (id, address)
+        })
         .collect();
-    for id in &staff_pool {
-        let address = world
-            .cast
-            .people
-            .iter()
-            .find(|p| &p.id == id)
-            .unwrap()
-            .addresses[0]
-            .clone();
-        lines.push(crate::census::PlanLine {
-            address,
-            class: "personal".to_string(),
-            count: 2,
-        });
+    let solution = solve_filler(&base, &chain_pool, target, &cal);
+
+    // Once tier: roster one-off people first (already in cast, names are
+    // slots), then synthesized correspondents. Dual tier: synthesized
+    // correspondents writing two singleton emails each.
+    let mut singleton_senders: Vec<(String, &'static str)> = Vec::new();
+    for id in oneoffs.iter().take(solution.once_tier) {
+        singleton_senders.push((id.clone(), "oneoff"));
     }
-    {
-        let mut structural = world.clone();
-        structural.threads = threads.clone();
-        structural.emails = emails.clone();
-        lines = crate::expand::balance_plan_pub(&structural, lines);
+    while singleton_senders.len() < solution.once_tier {
+        let id = mint_correspondent(&mut world, &mut slots, &filler_domain);
+        singleton_senders.push((id, "oneoff"));
+    }
+    for _ in 0..solution.dual_tier {
+        let id = mint_correspondent(&mut world, &mut slots, &filler_domain);
+        singleton_senders.push((id.clone(), "correspondent"));
+        singleton_senders.push((id, "correspondent"));
     }
 
-    // Materialize every line as singleton emails (calendar sprinkled in
-    // for personal senders); the thread-level revive pairs afterwards fix
-    // the singleton ratio if it rides above the cap.
+    // Materialize singleton filler emails; every 9th becomes a calendar
+    // invite so the calendar floor is met from the filler itself.
     let mut calendar_counter = 0usize;
-    for line in &lines {
-        // Balancer-synthesized addresses get cast people on materialization.
-        let unowned = !world
-            .cast
-            .people
-            .iter()
-            .any(|p| p.addresses.contains(&line.address))
-            && !world
-                .cast
-                .organizations
-                .iter()
-                .any(|o| o.addresses.contains(&line.address));
-        if unowned {
-            let id = format!("P{:02}", world.cast.people.len() + 1);
-            let label = world.cast.people.len() + 1;
-            let name_token = slot(
-                &mut slots,
-                "person_name",
-                &format!("one-off human correspondent number {label} (a plausible name for the scenario's city)"),
-            );
-            world.cast.people.push(Person {
-                id: id.clone(),
-                canonical: Canonical {
-                    name: String::new(),
-                    organization: None,
-                    role: Some("oneoff".to_string()),
-                },
-                addresses: vec![line.address.clone()],
-                aliases: vec![Alias {
-                    form: name_token,
-                    kind: AliasKind::DisplayName,
-                    emails: Vec::new(),
-                }],
-                persona: None,
-                collision_group: None,
-                trap: false,
-                appears_in: Vec::new(),
-            });
+    for (sender_id, tag) in &singleton_senders {
+        let thread_id = format!("T{:03}", threads.len() + 1);
+        let id = format!("E{:03}", emails.len() + 1);
+        calendar_counter += 1;
+        let class = if calendar_counter % 9 == 4 {
+            EmailClass::Calendar
+        } else {
+            EmailClass::Personal
+        };
+        emails.push(Email {
+            id: id.clone(),
+            thread: thread_id.clone(),
+            date: chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
+            class,
+            flags: Flags::default(),
+            sender: participant(&world, sender_id, "canonical"),
+            to: vec![participant(&world, &owner_id, "canonical")],
+            language: Language::En,
+            style_slot: default_slot(),
+            event_refs: Vec::new(),
+            value_refs: Vec::new(),
+            mentions: Vec::new(),
+            notes: Some(format!("[{tag}]")),
+        });
+        threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![id],
+            structure: None,
+        });
+    }
+
+    // Multi tier: 2-email follow-up chains sent by existing humans
+    // (owner/staff), lowest current volume first so no sender
+    // concentrates. Adds non-singleton threads without new senders.
+    let mut chain_volumes: HashMap<String, u64> = HashMap::new();
+    for email in &emails {
+        if let Some(person) = &email.sender.person {
+            *chain_volumes.entry(person.clone()).or_default() += 1;
         }
-        let sender_id = world
-            .cast
-            .people
-            .iter()
-            .find(|p| p.addresses.contains(&line.address))
-            .map(|p| p.id.clone());
-        for _ in 0..line.count {
-            let thread_id = format!("T{:03}", threads.len() + 1);
+    }
+    let pool_ids: Vec<String> = chain_pool.iter().map(|(id, _)| id.clone()).collect();
+    let chain_assignment = assign_chains(&mut chain_volumes, &pool_ids, solution.chains);
+    for sender_id in &chain_assignment {
+        let thread_id = format!("T{:03}", threads.len() + 1);
+        let mut ids = Vec::new();
+        for _ in 0..2 {
             let id = format!("E{:03}", emails.len() + 1);
-            let class = match EmailClass::from_name(&line.class) {
-                Some(class) => class,
-                None => EmailClass::Personal,
-            };
-            let class = if class == EmailClass::Personal {
-                calendar_counter += 1;
-                if calendar_counter % 9 == 4 {
-                    EmailClass::Calendar
-                } else {
-                    class
-                }
-            } else {
-                class
-            };
-            let flags = if line.class == "transactional" && line.address.contains("no-reply") {
-                Flags {
-                    is_otp: true,
-                    ..Flags::default()
-                }
-            } else if line.class == "newsletter" {
-                Flags {
-                    is_mailing_list: true,
-                    ..Flags::default()
-                }
-            } else {
-                Flags::default()
-            };
-            let sender = match &sender_id {
-                Some(person_id) => participant(&world, person_id, "canonical"),
-                None => org_or_person_sender(&world, &line.address),
-            };
             emails.push(Email {
                 id: id.clone(),
                 thread: thread_id.clone(),
                 date: chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
-                class,
-                flags,
-                sender,
-                to: vec![participant(&world, owner_id, "canonical")],
+                class: EmailClass::Personal,
+                flags: Flags::default(),
+                sender: participant(&world, sender_id, "canonical"),
+                to: vec![participant(&world, &owner_id, "canonical")],
                 language: Language::En,
                 style_slot: default_slot(),
                 event_refs: Vec::new(),
                 value_refs: Vec::new(),
                 mentions: Vec::new(),
-                notes: Some(format!("[{}]", line.class)),
+                notes: Some("[followup]".to_string()),
             });
-            threads.push(Thread {
-                id: thread_id,
-                kind: ThreadKind::Singleton,
-                subject_pinned: None,
-                collides_with: None,
-                emails: vec![id],
-                structure: None,
-            });
+            ids.push(id);
         }
+        threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Chain,
+            subject_pinned: None,
+            collides_with: None,
+            emails: ids.clone(),
+            structure: Some(vec![StructureEdge {
+                email: ids[1].clone(),
+                parent: ids[0].clone(),
+                omit_references: false,
+            }]),
+        });
     }
 
-    // Trim balancer overshoot back to target, then split any top-sender
-    // concentration directly: excess singletons move to fresh people.
-    let target_total = target.max(t0 + 20);
+    // Backstops for solver miss (e.g. structurally infeasible roster):
+    // trim overshoot, then split top-sender concentration by moving
+    // excess personal singletons onto fresh people.
+    let target_total = solution.total.max(base.total + 20);
     while emails.len() > target_total {
         let last_singleton = threads
             .iter()
@@ -1203,8 +1085,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 date: chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
                 class: EmailClass::Personal,
                 flags: Flags::default(),
-                sender: participant(&world, primary_client_id, "canonical"),
-                to: vec![participant(&world, owner_id, "canonical")],
+                sender: participant(&world, &primary_client_id, "canonical"),
+                to: vec![participant(&world, &owner_id, "canonical")],
                 language: Language::En,
                 style_slot: default_slot(),
                 event_refs: Vec::new(),
@@ -1453,20 +1335,6 @@ fn default_style() -> Style {
     }
 }
 
-impl EmailClass {
-    fn from_name(name: &str) -> Option<EmailClass> {
-        match name {
-            "personal" => Some(EmailClass::Personal),
-            "newsletter" => Some(EmailClass::Newsletter),
-            "transactional" => Some(EmailClass::Transactional),
-            "notification" => Some(EmailClass::Notification),
-            "calendar" => Some(EmailClass::Calendar),
-            "automated" => Some(EmailClass::Automated),
-            _ => None,
-        }
-    }
-}
-
 fn default_slot() -> StyleSlot {
     StyleSlot {
         length_words: (45, 70),
@@ -1476,6 +1344,405 @@ fn default_slot() -> StyleSlot {
         typo_budget: 0,
         phone_sent: false,
     }
+}
+
+// -- deterministic census solver (replaces the v1 model-compensation
+//    balancer; here every email materializes exactly once, so the filler
+//    counts solve by direct search over small integers) --
+
+const ORG_ADDRESS_CAP: usize = 4;
+
+/// A second local part per org kind, used when one address would carry
+/// more service mail than ORG_ADDRESS_CAP allows.
+fn spill_local(kind: &str) -> &'static str {
+    match kind {
+        "bank" => "alerts",
+        "newsletter" => "dispatch",
+        "school" => "notices",
+        "saas" => "bulletins",
+        _ => "office",
+    }
+}
+
+fn spread_purposes(
+    purposes: &mut [(String, EmailClass, Flags, &'static str)],
+    world: &World,
+    roster_orgs: &[super::OrgHint],
+    extra_addresses: &mut Vec<(String, String)>,
+) {
+    let org_of_address: HashMap<&str, (String, String, String)> = world
+        .cast
+        .organizations
+        .iter()
+        .flat_map(|org| {
+            let kind = roster_orgs
+                .iter()
+                .find(|hint| hint.domain == org.domain)
+                .map(|hint| hint.kind.clone())
+                .unwrap_or_default();
+            org.addresses.iter().map(move |a| {
+                (
+                    a.as_str(),
+                    (org.id.clone(), org.domain.clone(), kind.clone()),
+                )
+            })
+        })
+        .collect();
+    let mut load: HashMap<String, usize> = HashMap::new();
+    let mut spills: usize = 0;
+    for (address, _, _, _) in purposes.iter_mut() {
+        let Some((org_id, domain, kind)) = org_of_address.get(address.as_str()).cloned() else {
+            continue;
+        };
+        let count = load.entry(address.clone()).or_insert(0);
+        *count += 1;
+        if *count <= ORG_ADDRESS_CAP {
+            continue;
+        }
+        spills += 1;
+        let base = spill_local(&kind);
+        let spill = if spills == 1 {
+            format!("{base}@{domain}")
+        } else {
+            format!("{base}{spills}@{domain}")
+        };
+        let spill_count = load.entry(spill.clone()).or_insert(0);
+        *spill_count += 1;
+        if *spill_count == 1 {
+            extra_addresses.push((org_id, spill.clone()));
+        }
+        *address = spill;
+    }
+}
+
+/// Rosters without an org of the needed kind can leave an automated
+/// class under its floor; deterministic top-up purposes close the gap
+/// before the census solver runs.
+fn top_up_class_floors(
+    purposes: &mut Vec<(String, EmailClass, Flags, &'static str)>,
+    world: &World,
+    roster_orgs: &[super::OrgHint],
+    extra_addresses: &mut Vec<(String, String)>,
+) {
+    let floors = &world.meta.calibration.per_class_floor;
+    let wanted: [(EmailClass, usize, &str, &str); 4] = [
+        (
+            EmailClass::Newsletter,
+            floors.newsletter,
+            "newsletter",
+            "digest",
+        ),
+        (
+            EmailClass::Transactional,
+            floors.transactional,
+            "saas",
+            "receipt",
+        ),
+        (
+            EmailClass::Notification,
+            floors.notification,
+            "school",
+            "notice",
+        ),
+        (EmailClass::Automated, floors.automated, "bank", "confirm"),
+    ];
+    for (class, floor, org_kind, purpose) in wanted {
+        let have = purposes.iter().filter(|(_, c, _, _)| *c == class).count();
+        let deficit = floor.saturating_sub(have);
+        if deficit == 0 {
+            continue;
+        }
+        let org = roster_orgs
+            .iter()
+            .find(|o| o.kind == org_kind)
+            .or_else(|| roster_orgs.first());
+        let Some(org) = org else { continue };
+        let org_id = world
+            .cast
+            .organizations
+            .iter()
+            .find(|o| o.domain == org.domain)
+            .map(|o| o.id.clone());
+        let Some(org_id) = org_id else { continue };
+        let address = format!("{}@{}", spill_local(org_kind), org.domain);
+        if !extra_addresses
+            .iter()
+            .any(|(id, a)| id == &org_id && a == &address)
+        {
+            extra_addresses.push((org_id, address.clone()));
+        }
+        for _ in 0..deficit {
+            let flags = if class == EmailClass::Newsletter {
+                Flags {
+                    is_mailing_list: true,
+                    ..Flags::default()
+                }
+            } else {
+                Flags::default()
+            };
+            purposes.push((address.clone(), class, flags, purpose));
+        }
+    }
+}
+
+struct CensusBase {
+    total: usize,
+    automated: usize,
+    personal: usize,
+    calendar: usize,
+    threads: usize,
+    singleton_threads: usize,
+    volumes: Vec<(String, u64)>,
+}
+
+impl CensusBase {
+    fn of(emails: &[Email], threads: &[Thread]) -> Self {
+        let mut volumes: HashMap<String, u64> = HashMap::new();
+        let mut automated = 0usize;
+        let mut personal = 0usize;
+        let mut calendar = 0usize;
+        for email in emails {
+            *volumes.entry(email.sender.address.clone()).or_default() += 1;
+            match email.class {
+                EmailClass::Newsletter
+                | EmailClass::Transactional
+                | EmailClass::Notification
+                | EmailClass::Automated => automated += 1,
+                EmailClass::Personal => personal += 1,
+                EmailClass::Calendar => calendar += 1,
+            }
+        }
+        CensusBase {
+            total: emails.len(),
+            automated,
+            personal,
+            calendar,
+            threads: threads.len(),
+            singleton_threads: threads.iter().filter(|t| t.emails.len() == 1).count(),
+            volumes: volumes.into_iter().collect(),
+        }
+    }
+}
+
+struct FillerSolution {
+    total: usize,
+    once_tier: usize,
+    dual_tier: usize,
+    chains: usize,
+}
+
+/// Collision pairs share a display name by design, so person ids are
+/// keyed by (name, kind). Senders resolve through the kind they act as;
+/// the roster-order fallback covers hints with a looser kind.
+fn pid(
+    person_ids: &HashMap<(String, String), String>,
+    roster: &Roster,
+    name: &str,
+    kind: &str,
+) -> Option<String> {
+    if let Some(id) = person_ids.get(&(name.to_string(), kind.to_string())) {
+        return Some(id.clone());
+    }
+    let fallback_kind = roster
+        .people
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| p.kind.clone())?;
+    person_ids.get(&(name.to_string(), fallback_kind)).cloned()
+}
+
+/// Hands out `chains` 2-email chains to pool members, always the current
+/// lowest-volume sender (ties: pool order), so added volume stays flat.
+/// `load` is keyed by pool member id.
+fn assign_chains(
+    volumes: &mut HashMap<String, u64>,
+    pool: &[String],
+    chains: usize,
+) -> Vec<String> {
+    let mut assigned = Vec::new();
+    for _ in 0..chains {
+        let Some(pick) = pool
+            .iter()
+            .min_by_key(|id| volumes.get(*id).copied().unwrap_or(0))
+            .cloned()
+        else {
+            break;
+        };
+        *volumes.entry(pick.clone()).or_insert(0) += 2;
+        assigned.push(pick);
+    }
+    assigned
+}
+
+/// Projects the census after adding `once` one-off singleton senders,
+/// `dual` two-singleton senders, and `chains` 2-email chains on pool
+/// members. Mirrors the materializer exactly (chains via assign_chains,
+/// every 9th filler singleton converting to calendar).
+fn project_census(
+    base: &CensusBase,
+    chain_pool: &[(String, String)],
+    once: usize,
+    dual: usize,
+    chains: usize,
+) -> [f64; 4] {
+    let base_load = |addr: &str| {
+        base.volumes
+            .iter()
+            .find(|(a, _)| a == addr)
+            .map(|(_, v)| *v)
+            .unwrap_or(0)
+    };
+    let mut loads: HashMap<String, u64> = chain_pool
+        .iter()
+        .map(|(id, addr)| (id.clone(), base_load(addr)))
+        .collect();
+    let pool_ids: Vec<String> = chain_pool.iter().map(|(id, _)| id.clone()).collect();
+    assign_chains(&mut loads, &pool_ids, chains);
+    let mut volumes: HashMap<String, u64> = base.volumes.iter().cloned().collect();
+    for (id, addr) in chain_pool {
+        let delta = loads[id].saturating_sub(base_load(addr));
+        if delta > 0 {
+            *volumes.entry(addr.clone()).or_insert(0) += delta;
+        }
+    }
+    let mut values: Vec<u64> = volumes.values().copied().collect();
+    values.extend(std::iter::repeat_n(1u64, once));
+    values.extend(std::iter::repeat_n(2u64, dual));
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    let top10: u64 = values.iter().take(10).sum();
+    let distinct = values.len();
+    let once_senders = values.iter().filter(|v| **v == 1).count();
+    let total = base.total + once + 2 * dual + 2 * chains;
+    let singletons = base.singleton_threads + once + 2 * dual;
+    let thread_total = base.threads + once + 2 * dual + chains;
+    [
+        base.automated as f64 / total as f64,
+        top10 as f64 / total as f64,
+        once_senders as f64 / distinct as f64,
+        singletons as f64 / thread_total as f64,
+    ]
+}
+
+fn range_violation(actual: f64, range: &crate::schema::Range) -> f64 {
+    if actual < range.min {
+        range.min - actual
+    } else if actual > range.max {
+        actual - range.max
+    } else {
+        0.0
+    }
+}
+
+/// Direct search for filler counts satisfying every calibration range.
+/// The space is tiny (total x chains x dual split), so exhaustive search
+/// beats analytic solving and stays exact for any roster shape.
+fn solve_filler(
+    base: &CensusBase,
+    chain_pool: &[(String, String)],
+    target: usize,
+    cal: &crate::schema::Calibration,
+) -> FillerSolution {
+    let ranges = [
+        cal.automated_share.clone(),
+        cal.top10_sender_share.clone(),
+        cal.senders_appearing_once.clone(),
+        cal.singleton_thread_share.clone(),
+    ];
+    let lo = target.max(40).max(base.total);
+    let hi =
+        ((base.automated as f64 / cal.automated_share.min.max(0.01)) as usize).max(base.total + 60);
+    let mut best: Option<(f64, FillerSolution)> = None;
+    for total in lo..=hi {
+        for chains in 0..=8usize {
+            let filler = total as i64 - base.total as i64 - 2 * chains as i64;
+            if filler < 0 {
+                continue;
+            }
+            for dual in 0..=(filler / 2) as usize {
+                let once = filler as usize - 2 * dual;
+                let shares = project_census(base, chain_pool, once, dual, chains);
+                let violation: f64 = shares
+                    .iter()
+                    .zip(&ranges)
+                    .map(|(actual, range)| range_violation(*actual, range))
+                    .sum();
+                let converted = (once + 2 * dual + 4) / 9;
+                let personal_after = base.personal + once + 2 * dual + 2 * chains - converted;
+                let calendar_after = base.calendar + converted;
+                let floor_violation = (cal.per_class_floor.personal.saturating_sub(personal_after)
+                    + cal.per_class_floor.calendar.saturating_sub(calendar_after))
+                    as f64;
+                let score = violation * 100.0
+                    + floor_violation
+                    + shares
+                        .iter()
+                        .zip(&ranges)
+                        .map(|(actual, range)| (actual - (range.min + range.max) / 2.0).abs())
+                        .sum::<f64>()
+                    + (total as f64 - target as f64).abs() * 0.001;
+                if best.as_ref().is_none_or(|(b, _)| score < *b) {
+                    best = Some((
+                        score,
+                        FillerSolution {
+                            total,
+                            once_tier: once,
+                            dual_tier: dual,
+                            chains,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    best.map(|(_, solution)| solution)
+        .unwrap_or(FillerSolution {
+            total: base.total + 40,
+            once_tier: 20,
+            dual_tier: 10,
+            chains: 2,
+        })
+}
+
+/// Synthesizes a one-off correspondent: canonical name and address are
+/// fill slots (the model owns both), everything structural is minted.
+fn mint_correspondent(
+    world: &mut World,
+    slots: &mut Vec<(String, String, String)>,
+    domain: &str,
+) -> String {
+    let label = world.cast.people.len() + 1;
+    let id = format!("P{label:02}");
+    let name_token = slot(
+        slots,
+        "person_name",
+        &format!("one-off correspondent {label} (a plausible name for the scenario's city)"),
+    );
+    let address_token = slot(
+        slots,
+        "address",
+        &format!(
+            "email local part for one-off correspondent {label}, derived from their name (lowercase, dots allowed)"
+        ),
+    );
+    world.cast.people.push(Person {
+        id: id.clone(),
+        canonical: Canonical {
+            name: String::new(),
+            organization: None,
+            role: Some("oneoff".to_string()),
+        },
+        addresses: vec![format!("{address_token}@{domain}")],
+        aliases: vec![Alias {
+            form: name_token,
+            kind: AliasKind::DisplayName,
+            emails: Vec::new(),
+        }],
+        persona: None,
+        collision_group: None,
+        trap: false,
+        appears_in: Vec::new(),
+    });
+    id
 }
 
 /// Canonical names are fill tokens; matching roster hints to synthesized
@@ -1554,6 +1821,11 @@ fn person_address(
         if let Some(org) = world.cast.organizations.iter().find(|o| o.id == org_id) {
             return format!("{slug_name}@{}", org.domain);
         }
+    }
+    // One-off correspondents write from personal mailboxes, not the
+    // studio domain, so they cannot be mistaken for staff.
+    if person.kind == "oneoff" {
+        return format!("{slug_name}@freemail.example");
     }
     let fallback_domain = roster
         .organizations
