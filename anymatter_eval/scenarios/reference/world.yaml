@@ -107,6 +107,20 @@ cast:
       aliases:
         - {form: "Olivier Girard", kind: display_name, emails: []}
       persona: PER12
+    - id: P15
+      canonical: {name: "Jean Perron", organization: O03, role: "Editor"}
+      addresses: ["jean@fieldnotes.example"]
+      aliases:
+        - {form: "Jean Perron", kind: display_name, emails: []}
+      trap: true
+      appears_in: [E037, E038, E039, E040, E041]
+    - id: P16
+      canonical: {name: "Anna Weiss", organization: null, role: "Type designer"}
+      addresses: ["anna@weiss.example"]
+      aliases:
+        - {form: "Anna Weiss", kind: display_name, emails: []}
+      trap: true
+      appears_in: [E039]
   organizations:
     - id: O01
       name: "Northlight Studio"
@@ -190,9 +204,81 @@ cast:
     - id: O14
       name: "École Saint-Henri"
       domain: ecolesainthenri.example
-      addresses: ["communications@ecolesainthenri.example"]
+      addresses: ["communications@ecolesainthenri.example", "cantine@ecolesainthenri.example"]
       aliases:
         - {form: "École Saint-Henri", kind: display_name, emails: []}
+    - id: O15
+      name: "Atelier Supply"
+      domain: ateliersupply.example
+      addresses: ["orders@ateliersupply.example"]
+      aliases:
+        - {form: "Atelier Supply", kind: display_name, emails: []}
+    - id: O16
+      name: "Brand North"
+      domain: brandnorth.example
+      addresses: ["support@brandnorth.example"]
+      aliases:
+        - {form: "Brand North", kind: display_name, emails: []}
+    - id: O17
+      name: "Rendezvous"
+      domain: rendezvous.example
+      addresses: ["no-reply@rendezvous.example"]
+      aliases:
+        - {form: "Rendezvous", kind: display_name, emails: []}
+    - id: O18
+      name: "Hydro Métro"
+      domain: hydro.example
+      addresses: ["factures@hydro.example"]
+      aliases:
+        - {form: "Hydro Métro", kind: display_name, emails: []}
+    - id: O19
+      name: "Uptime Alerts"
+      domain: uptime.example
+      addresses: ["alerts@uptime.example"]
+      aliases:
+        - {form: "Uptime Alerts", kind: display_name, emails: []}
+    - id: O20
+      name: "GraineVerte"
+      domain: jardinexample.example
+      addresses: ["seed@jardinexample.example"]
+      aliases:
+        - {form: "GraineVerte", kind: display_name, emails: []}
+    - id: O21
+      name: "Stationnement Ville"
+      domain: ville.example
+      addresses: ["parking@ville.example"]
+      aliases:
+        - {form: "Stationnement Ville", kind: display_name, emails: []}
+    - id: O22
+      name: "UQAM Formation"
+      domain: uqam.example
+      addresses: ["formation@uqam.example"]
+      aliases:
+        - {form: "UQAM Formation", kind: display_name, emails: []}
+    - id: O23
+      name: "Papeterie du Coin"
+      domain: papeterie.example
+      addresses: ["librairie@papeterie.example"]
+      aliases:
+        - {form: "Papeterie du Coin", kind: display_name, emails: []}
+    - id: O24
+      name: "Badge Security"
+      domain: security.example
+      addresses: ["badge@security.example"]
+      aliases:
+        - {form: "Badge Security", kind: display_name, emails: []}
+    - id: O25
+      name: "Météo Alerte"
+      domain: alerts.example
+      addresses: ["meteo@alerts.example"]
+      aliases:
+        - {form: "Météo Alerte", kind: display_name, emails: []}
+    - id: O26
+      name: "Revcompte"
+      domain: revcompte.example
+      addresses: ["comptabilite@revcompte.example"]
+      aliases:
+        - {form: "Revcompte", kind: display_name, emails: []}
 
 personas:
   - id: PER01
@@ -356,8 +442,8 @@ timeline:
       description: "Brand North conference invitation lands"
       key: conference_invite
     - id: EV12
-      date: 2026-06-01
-      description: "Ledgerly plan price changes from $29 to $39 per month"
+      date: 2026-05-25
+      description: "Ledgerly announces the plan price rising from $29 to $39 on June 1"
       key: ledgerly_price_change
     - id: EV13
       date: 2026-07-15
@@ -381,6 +467,8 @@ matters:
       - {email: E009, primary: false}
       - {email: E010, primary: false}
       - {email: E016, primary: false}
+      - {email: E022, primary: false}
+      - {email: E058, primary: false}
     threads: [T001, T003, T007]
   - id: M02
     name: "Fondation Rivière annual report"
@@ -406,6 +494,24 @@ matters:
       - {email: E020, primary: false}
       - {email: E021, primary: false}
     threads: [T009, T010]
+  - id: M05
+    name: "Studio operations"
+    summary: "Bookkeeping, bank admin, utilities, accounting — the studio's own running costs."
+    emails:
+      - {email: E022, primary: false}
+      - {email: E023, primary: false}
+      - {email: E024, primary: false}
+      - {email: E025, primary: false}
+      - {email: E042, primary: true}
+      - {email: E043, primary: false}
+      - {email: E044, primary: false}
+      - {email: E045, primary: false}
+      - {email: E057, primary: false}
+      - {email: E058, primary: false}
+      - {email: E063, primary: false}
+      - {email: E064, primary: false}
+      - {email: E078, primary: false}
+      - {email: E079, primary: false}
 
 threads:
   - id: T001
@@ -479,6 +585,73 @@ threads:
     structure:
       - {email: E020, parent: E019, omit_references: false}
       - {email: E021, parent: E020, omit_references: false}
+  - {id: T011, kind: singleton, subject_pinned: null, collides_with: null, emails: [E022], structure: null}
+  - {id: T012, kind: singleton, subject_pinned: null, collides_with: null, emails: [E023], structure: null}
+  - {id: T013, kind: singleton, subject_pinned: null, collides_with: null, emails: [E024], structure: null}
+  - {id: T014, kind: singleton, subject_pinned: null, collides_with: null, emails: [E025], structure: null}
+  - {id: T015, kind: singleton, subject_pinned: null, collides_with: null, emails: [E026], structure: null}
+  - {id: T016, kind: singleton, subject_pinned: null, collides_with: null, emails: [E027], structure: null}
+  - {id: T017, kind: singleton, subject_pinned: null, collides_with: null, emails: [E028], structure: null}
+  - {id: T018, kind: singleton, subject_pinned: null, collides_with: null, emails: [E029], structure: null}
+  - {id: T019, kind: singleton, subject_pinned: null, collides_with: null, emails: [E030], structure: null}
+  - {id: T020, kind: singleton, subject_pinned: null, collides_with: null, emails: [E031], structure: null}
+  - {id: T021, kind: singleton, subject_pinned: null, collides_with: null, emails: [E032], structure: null}
+  - {id: T022, kind: singleton, subject_pinned: null, collides_with: null, emails: [E033], structure: null}
+  - {id: T023, kind: singleton, subject_pinned: null, collides_with: null, emails: [E034], structure: null}
+  - {id: T024, kind: singleton, subject_pinned: null, collides_with: null, emails: [E035], structure: null}
+  - {id: T025, kind: singleton, subject_pinned: null, collides_with: null, emails: [E036], structure: null}
+  - {id: T026, kind: singleton, subject_pinned: null, collides_with: null, emails: [E037], structure: null}
+  - {id: T027, kind: singleton, subject_pinned: null, collides_with: null, emails: [E038], structure: null}
+  - {id: T028, kind: singleton, subject_pinned: null, collides_with: null, emails: [E039], structure: null}
+  - {id: T029, kind: singleton, subject_pinned: null, collides_with: null, emails: [E040], structure: null}
+  - {id: T030, kind: singleton, subject_pinned: null, collides_with: null, emails: [E041], structure: null}
+  - {id: T031, kind: singleton, subject_pinned: null, collides_with: null, emails: [E042], structure: null}
+  - {id: T032, kind: singleton, subject_pinned: null, collides_with: null, emails: [E043], structure: null}
+  - {id: T033, kind: singleton, subject_pinned: null, collides_with: null, emails: [E044], structure: null}
+  - {id: T034, kind: singleton, subject_pinned: null, collides_with: null, emails: [E045], structure: null}
+  - {id: T035, kind: singleton, subject_pinned: null, collides_with: null, emails: [E046], structure: null}
+  - {id: T036, kind: singleton, subject_pinned: null, collides_with: null, emails: [E047], structure: null}
+  - {id: T037, kind: singleton, subject_pinned: null, collides_with: null, emails: [E048], structure: null}
+  - {id: T038, kind: singleton, subject_pinned: null, collides_with: null, emails: [E049], structure: null}
+  - {id: T039, kind: singleton, subject_pinned: null, collides_with: null, emails: [E050], structure: null}
+  - {id: T040, kind: singleton, subject_pinned: null, collides_with: null, emails: [E051], structure: null}
+  - {id: T041, kind: singleton, subject_pinned: null, collides_with: null, emails: [E052], structure: null}
+  - {id: T042, kind: singleton, subject_pinned: null, collides_with: null, emails: [E053], structure: null}
+  - {id: T043, kind: singleton, subject_pinned: null, collides_with: null, emails: [E054], structure: null}
+  - {id: T044, kind: singleton, subject_pinned: null, collides_with: null, emails: [E055], structure: null}
+  - {id: T045, kind: singleton, subject_pinned: null, collides_with: null, emails: [E056], structure: null}
+  - {id: T046, kind: singleton, subject_pinned: null, collides_with: null, emails: [E057], structure: null}
+  - {id: T047, kind: singleton, subject_pinned: null, collides_with: null, emails: [E058], structure: null}
+  - {id: T048, kind: singleton, subject_pinned: null, collides_with: null, emails: [E059], structure: null}
+  - {id: T049, kind: singleton, subject_pinned: null, collides_with: null, emails: [E060], structure: null}
+  - {id: T050, kind: singleton, subject_pinned: null, collides_with: null, emails: [E061], structure: null}
+  - {id: T051, kind: singleton, subject_pinned: null, collides_with: null, emails: [E062], structure: null}
+  - {id: T052, kind: singleton, subject_pinned: null, collides_with: null, emails: [E063], structure: null}
+  - {id: T053, kind: singleton, subject_pinned: null, collides_with: null, emails: [E064], structure: null}
+  - {id: T054, kind: singleton, subject_pinned: null, collides_with: null, emails: [E065], structure: null}
+  - {id: T055, kind: singleton, subject_pinned: null, collides_with: null, emails: [E066], structure: null}
+  - {id: T056, kind: singleton, subject_pinned: null, collides_with: null, emails: [E067], structure: null}
+  - {id: T057, kind: singleton, subject_pinned: null, collides_with: null, emails: [E068], structure: null}
+  - {id: T058, kind: singleton, subject_pinned: null, collides_with: null, emails: [E069], structure: null}
+  - {id: T059, kind: singleton, subject_pinned: null, collides_with: null, emails: [E070], structure: null}
+  - {id: T060, kind: singleton, subject_pinned: null, collides_with: null, emails: [E071], structure: null}
+  - {id: T061, kind: singleton, subject_pinned: null, collides_with: null, emails: [E072], structure: null}
+  - {id: T062, kind: singleton, subject_pinned: null, collides_with: null, emails: [E073], structure: null}
+  - {id: T063, kind: singleton, subject_pinned: null, collides_with: null, emails: [E074], structure: null}
+  - {id: T064, kind: singleton, subject_pinned: null, collides_with: null, emails: [E075], structure: null}
+  - {id: T065, kind: singleton, subject_pinned: null, collides_with: null, emails: [E076], structure: null}
+  - {id: T066, kind: singleton, subject_pinned: null, collides_with: null, emails: [E077], structure: null}
+  - {id: T067, kind: singleton, subject_pinned: null, collides_with: null, emails: [E078], structure: null}
+  - {id: T068, kind: singleton, subject_pinned: null, collides_with: null, emails: [E079], structure: null}
+  - {id: T069, kind: singleton, subject_pinned: null, collides_with: null, emails: [E080], structure: null}
+  - {id: T070, kind: singleton, subject_pinned: null, collides_with: null, emails: [E081], structure: null}
+  - {id: T071, kind: singleton, subject_pinned: null, collides_with: null, emails: [E082], structure: null}
+  - {id: T072, kind: singleton, subject_pinned: null, collides_with: null, emails: [E083], structure: null}
+  - {id: T073, kind: singleton, subject_pinned: null, collides_with: null, emails: [E084], structure: null}
+  - {id: T074, kind: singleton, subject_pinned: null, collides_with: null, emails: [E085], structure: null}
+  - {id: T075, kind: singleton, subject_pinned: null, collides_with: null, emails: [E086], structure: null}
+  - {id: T076, kind: singleton, subject_pinned: null, collides_with: null, emails: [E087], structure: null}
+  - {id: T077, kind: singleton, subject_pinned: null, collides_with: null, emails: [E088], structure: null}
 
 emails:
   - id: E001
@@ -779,6 +952,947 @@ emails:
     value_refs: []
     mentions: []
     notes: "Closes the checklist; confirms the launch target date."
+  - id: E022
+    thread: T011
+    date: 2025-03-14T06:12:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02, O05]
+    notes: "ESP-SENT STRESS CASE: Halcyon deposit receipt $4,800 with a marketing footer; headers carry List-Unsubscribe + Precedence bulk, truth says transactional. Informs M01 and M05."
+  - id: E023
+    thread: T012
+    date: 2025-06-10T06:05:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02]
+    notes: "Wire transfer confirmation receipt; M05."
+  - id: E024
+    thread: T013
+    date: 2025-09-15T06:08:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02]
+    notes: "Quarterly account fee receipt; M05."
+  - id: E025
+    thread: T014
+    date: 2026-01-12T06:10:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02]
+    notes: "RRSP contribution receipt; M05."
+  - id: E026
+    thread: T015
+    date: 2025-05-20T14:22:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P12]
+    notes: "TRIO LEG (mention): 'new secure message from Bob Reyes, Relationship Manager' — same address as the receipts, only the body verb differs."
+  - id: E027
+    thread: T016
+    date: 2025-04-07T11:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02]
+    notes: "TRIO LEG (digest): Meridian Money Tips April — same notifications@ address as the receipt and the mention."
+  - id: E028
+    thread: T017
+    date: 2025-07-07T11:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Meridian Bank", address: "notifications@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O02]
+    notes: "Meridian Money Tips July."
+  - id: E029
+    thread: T018
+    date: 2025-03-16T09:45:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "notifications@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P02]
+    notes: "Task assigned: 'Halcyon mood board' assigned to Devi; reason encoded in a Cc suffix downstream."
+  - id: E030
+    thread: T019
+    date: 2025-08-11T15:30:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "notifications@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P03]
+    notes: "Review requested on staging site; mentions Bob."
+  - id: E031
+    thread: T020
+    date: 2026-02-03T10:12:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "notifications@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Comment on the Lumen launch checklist."
+  - id: E032
+    thread: T021
+    date: 2025-04-22T08:03:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: true, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "no-reply@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [20, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "OTP: 6-digit login code, 10-minute expiry, 'didn't request this' footer."
+  - id: E033
+    thread: T022
+    date: 2025-10-30T19:41:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: true, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "no-reply@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [20, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "OTP, evening login."
+  - id: E034
+    thread: T023
+    date: 2026-05-14T07:55:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: true, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "no-reply@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [20, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "OTP, alphanumeric format this time."
+  - id: E035
+    thread: T024
+    date: 2025-10-06T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "notifications@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Northbeam weekly digest; '[northlight/halcyon] …' subject convention."
+  - id: E036
+    thread: T025
+    date: 2026-03-09T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O04, alias: "Northbeam", address: "notifications@northbeam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Northbeam weekly digest."
+  - id: E037
+    thread: T026
+    date: 2025-02-17T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O03, alias: "Fieldnotes Weekly", address: "hello@fieldnotes.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P15]
+    notes: "Fieldnotes issue 214; editor byline Jean Perron (trap)."
+  - id: E038
+    thread: T027
+    date: 2025-05-12T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O03, alias: "Fieldnotes Weekly", address: "hello@fieldnotes.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P15]
+    notes: "Fieldnotes issue 227."
+  - id: E039
+    thread: T028
+    date: 2025-08-18T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O03, alias: "Fieldnotes Weekly", address: "hello@fieldnotes.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P15, P16]
+    notes: "Fieldnotes issue 240 — the Anna Weiss interview (second trap: quoted type designer, never a correspondent)."
+  - id: E040
+    thread: T029
+    date: 2025-11-10T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O03, alias: "Fieldnotes Weekly", address: "hello@fieldnotes.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P15]
+    notes: "Fieldnotes issue 253."
+  - id: E041
+    thread: T030
+    date: 2026-04-13T07:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O03, alias: "Fieldnotes Weekly", address: "hello@fieldnotes.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P15]
+    notes: "Fieldnotes issue 301."
+  - id: E042
+    thread: T031
+    date: 2025-01-05T09:00:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O09, alias: "Ledgerly", address: "invoices@ledgerly.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs:
+      - {thread: T031, key: plan_price, position: 0}
+    mentions: [O09]
+    notes: "Ledgerly invoice L-2501: plan at $29/mo. M05 primary."
+  - id: E043
+    thread: T032
+    date: 2026-01-05T09:00:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O09, alias: "Ledgerly", address: "invoices@ledgerly.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs:
+      - {thread: T032, key: plan_price, position: 0}
+    mentions: [O09]
+    notes: "Ledgerly invoice L-2601: still $29 — the last pre-change invoice."
+  - id: E044
+    thread: T033
+    date: 2026-07-01T09:00:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O09, alias: "Ledgerly", address: "invoices@ledgerly.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV12]
+    value_refs:
+      - {thread: T033, key: plan_price, position: 0}
+    mentions: [O09]
+    notes: "Ledgerly invoice L-2607: now $39/mo after the announced change."
+  - id: E045
+    thread: T034
+    date: 2026-05-28T10:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O09, alias: "Ledgerly", address: "notifications@ledgerly.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV12]
+    value_refs: []
+    mentions: [O09]
+    notes: "Price change announcement: $29 to $39 effective June 1."
+  - id: E046
+    thread: T035
+    date: 2025-09-15T16:45:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O14, alias: "École Saint-Henri", address: "communications@ecolesainthenri.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV10]
+    value_refs: []
+    mentions: []
+    notes: "Rentrée parents' evening invite (text/calendar REQUEST downstream); Élodie's school. Occasion mentions Jonah starting the same week."
+  - id: E047
+    thread: T036
+    date: 2026-02-10T16:30:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O14, alias: "École Saint-Henri", address: "communications@ecolesainthenri.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Pedagogical day, no school."
+  - id: E048
+    thread: T037
+    date: 2025-11-27T06:40:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O14, alias: "École Saint-Henri", address: "communications@ecolesainthenri.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Snow day closure notice, morning-of."
+  - id: E049
+    thread: T038
+    date: 2025-09-03T11:15:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O14, alias: "École Saint-Henri", address: "cantine@ecolesainthenri.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Cantine September menu and balance; second address of the same school org."
+  - id: E050
+    thread: T039
+    date: 2026-01-20T11:15:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O14, alias: "École Saint-Henri", address: "cantine@ecolesainthenri.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Cantine January menu; balance low warning."
+  - id: E051
+    thread: T040
+    date: 2025-02-20T05:15:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Mail Delivery System", address: "mailer-daemon@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O03]
+    notes: "DSN STRESS CASE: bounce wrapping a Fieldnotes newsletter delivery; classify the wrapper, not the payload. multipart/report + delivery-status downstream."
+  - id: E052
+    thread: T041
+    date: 2025-09-08T05:12:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Mail Delivery System", address: "mailer-daemon@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "DSN bounce (delay notification)."
+  - id: E053
+    thread: T042
+    date: 2026-06-17T05:18:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O02, alias: "Mail Delivery System", address: "mailer-daemon@meridian.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [90, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O13]
+    notes: "DSN bounce wrapping a Le Journal du Design issue."
+  - id: E054
+    thread: T043
+    date: 2025-02-24T09:30:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O13, alias: "Le Journal du Design", address: "bonjour@lejournaldesign.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Subscription confirmation ('confirmez votre abonnement'); precedes the first issue; French-language automated mail."
+  - id: E055
+    thread: T044
+    date: 2025-03-03T08:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O13, alias: "Le Journal du Design", address: "bonjour@lejournaldesign.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Édition 118; French newsletter. RE:/TR: subject prefixes only — never SV: (the Scandinavian trap is NOT used here)."
+  - id: E056
+    thread: T045
+    date: 2026-01-26T08:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O13, alias: "Le Journal du Design", address: "bonjour@lejournaldesign.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Édition 167."
+  - id: E057
+    thread: T046
+    date: 2025-03-26T13:00:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O10, alias: "Atelier Presse", address: "info@atelierpresse.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O10, P13]
+    notes: "Proof print receipt $340 (Halcyon cups proof); M05."
+  - id: E058
+    thread: T047
+    date: 2026-07-20T13:00:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O10, alias: "Atelier Presse", address: "info@atelierpresse.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV13]
+    value_refs: []
+    mentions: [O10, P13, O05]
+    notes: "Signage print receipt; follows the installation. Informs M01 and M05."
+  - id: E059
+    thread: T048
+    date: 2025-01-20T12:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O15, alias: "Atelier Supply", address: "orders@ateliersupply.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O15]
+    notes: "Paper order shipped (Cougar 100lb)."
+  - id: E060
+    thread: T049
+    date: 2025-11-05T12:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O15, alias: "Atelier Supply", address: "orders@ateliersupply.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O15]
+    notes: "Swatch books order."
+  - id: E061
+    thread: T050
+    date: 2025-04-10T10:00:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O17, alias: "Rendezvous", address: "no-reply@rendezvous.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P04]
+    notes: "Invitation: Fondation Rivière review, organized by Amélie via the meeting service; informs M02."
+  - id: E062
+    thread: T051
+    date: 2026-04-02T10:00:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O17, alias: "Rendezvous", address: "no-reply@rendezvous.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV11]
+    value_refs: []
+    mentions: []
+    notes: "Invitation: Brand North speaker prep."
+  - id: E063
+    thread: T052
+    date: 2025-02-14T08:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O18, alias: "Hydro Métro", address: "factures@hydro.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O18]
+    notes: "Electricity bill $212; M05."
+  - id: E064
+    thread: T053
+    date: 2026-02-16T08:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O18, alias: "Hydro Métro", address: "factures@hydro.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O18]
+    notes: "Electricity bill; equalized payments plan pitch in footer."
+  - id: E065
+    thread: T054
+    date: 2025-07-19T03:12:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O19, alias: "Uptime Alerts", address: "alerts@uptime.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Client portal down 6 minutes; 3am timestamp."
+  - id: E066
+    thread: T055
+    date: 2026-04-21T22:47:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O19, alias: "Uptime Alerts", address: "alerts@uptime.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "SSL certificate expiry warning."
+  - id: E067
+    thread: T056
+    date: 2025-05-02T14:20:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O20, alias: "GraineVerte", address: "seed@jardinexample.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O20]
+    notes: "Studio plant wall seed order."
+  - id: E068
+    thread: T057
+    date: 2026-04-08T14:20:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O20, alias: "GraineVerte", address: "seed@jardinexample.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O20]
+    notes: "Spring seed order."
+  - id: E069
+    thread: T058
+    date: 2025-06-30T09:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O21, alias: "Stationnement Ville", address: "parking@ville.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O21]
+    notes: "Residential parking permit renewal."
+  - id: E070
+    thread: T059
+    date: 2026-06-08T09:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O21, alias: "Stationnement Ville", address: "parking@ville.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O21]
+    notes: "Permit renewal again; price unchanged."
+  - id: E071
+    thread: T060
+    date: 2025-10-15T15:00:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O22, alias: "UQAM Formation", address: "formation@uqam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV10]
+    value_refs: []
+    mentions: [P07]
+    notes: "Workshop series registration confirmed for Jonah."
+  - id: E072
+    thread: T061
+    date: 2026-05-06T15:00:00Z
+    class: calendar
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O22, alias: "UQAM Formation", address: "formation@uqam.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [P07]
+    notes: "Summer workshop invitation."
+  - id: E073
+    thread: T062
+    date: 2025-08-04T16:10:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O23, alias: "Papeterie du Coin", address: "librairie@papeterie.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O23]
+    notes: "Order confirmation: notebooks and pencils."
+  - id: E074
+    thread: T063
+    date: 2026-03-17T16:10:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O23, alias: "Papeterie du Coin", address: "librairie@papeterie.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O23]
+    notes: "Order confirmation: large format paper."
+  - id: E075
+    thread: T064
+    date: 2025-09-04T10:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O24, alias: "Badge Security", address: "badge@security.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV10]
+    value_refs: []
+    mentions: [P07]
+    notes: "Visitor badge issued for Jonah's first week."
+  - id: E076
+    thread: T065
+    date: 2026-05-19T10:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O24, alias: "Badge Security", address: "badge@security.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Badge access renewal for the studio."
+  - id: E077
+    thread: T066
+    date: 2026-01-15T05:30:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O25, alias: "Météo Alerte", address: "meteo@alerts.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Storm warning (French-language alert)."
+  - id: E078
+    thread: T067
+    date: 2026-02-09T11:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O26, alias: "Revcompte", address: "comptabilite@revcompte.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O26]
+    notes: "Year-end accounting engagement invoice; M05."
+  - id: E079
+    thread: T068
+    date: 2026-08-03T11:30:00Z
+    class: transactional
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O26, alias: "Revcompte", address: "comptabilite@revcompte.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [80, 130], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O26]
+    notes: "Quarterly filing receipt; M05."
+  - id: E080
+    thread: T069
+    date: 2025-07-08T09:02:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P04, organization: null, alias: "Amélie Lavoie", address: "amelie@northlight.studio"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "OOO STRESS CASE: Amélie's July-vacation autoreply in French; Auto-Submitted header downstream, human sender."
+  - id: E081
+    thread: T070
+    date: 2025-11-12T08:15:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P05, organization: null, alias: "Tomás Ferreira", address: "tomas@northlight.studio"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Tomás OOO: at the accountant, back Thursday."
+  - id: E082
+    thread: T071
+    date: 2026-03-23T08:30:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P06, organization: null, alias: "Yusuf Adeyemi", address: "yusuf@northlight.studio"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Yusuf OOO: client offsite week."
+  - id: E083
+    thread: T072
+    date: 2025-08-11T09:00:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P09, organization: null, alias: "Chantal Dubois", address: "chantal@fondationriviere.example"}
+    to:
+      - {person: P04, organization: null, alias: "Amélie Lavoie", address: "amelie@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Chantal's August OOO in formal French; addressed to Amélie — lands in Sarah's inbox via the shared client thread context."
+  - id: E084
+    thread: T073
+    date: 2026-03-10T12:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O16, alias: "Brand North", address: "support@brandnorth.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: [EV11]
+    value_refs: []
+    mentions: [O16]
+    notes: "Speaker portal access for the conference; informs M06 (created in the next batch)."
+  - id: E085
+    thread: T074
+    date: 2026-06-11T12:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O16, alias: "Brand North", address: "support@brandnorth.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [40, 70], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O16]
+    notes: "Conference logistics update; rehearsal slot."
+  - id: E086
+    thread: T075
+    date: 2025-06-02T18:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O12, alias: "Liste Design MTL", address: "design-mtl@lists.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Liste Design MTL digest #92; community list digest (French mix)."
+  - id: E087
+    thread: T076
+    date: 2026-02-16T18:00:00Z
+    class: newsletter
+    flags: {is_mailing_list: true, is_otp: false, spam: false}
+    sender: {person: null, organization: O12, alias: "Liste Design MTL", address: "design-mtl@lists.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [160, 240], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Liste Design MTL digest #148."
+  - id: E088
+    thread: T077
+    date: 2025-05-26T18:00:00Z
+    class: automated
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: null, organization: O12, alias: "Liste Design MTL", address: "design-mtl@lists.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: fr
+    style_slot: {length_words: [25, 35], formality: formal, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Subscription confirmation for the community list."
 
 value_tables:
   - thread: T001
@@ -792,6 +1906,18 @@ value_tables:
     positions:
       - {position: 0, value: "24"}
       - {position: 1, value: "32"}
+  - thread: T031
+    key: plan_price
+    positions:
+      - {position: 0, value: "29"}
+  - thread: T032
+    key: plan_price
+    positions:
+      - {position: 0, value: "29"}
+  - thread: T033
+    key: plan_price
+    positions:
+      - {position: 0, value: "39"}
 
 style:
   length_histogram: {"20-40": 0.28, "40-80": 0.45, "80-150": 0.17, "150-300": 0.10}
@@ -860,8 +1986,26 @@ queries:
         - {op: emails_of_matter, matter: M03}
         - {op: first_by_date}
     tie_break: {rule: none, entity: null}
+  - id: Q09
+    question: "What does the studio's Ledgerly plan cost after the June 2026 change?"
+    lookup:
+      steps:
+        - {op: value_at, thread: T033, key: plan_price, position: 0}
+    tie_break: {rule: none, entity: null}
+  - id: Q10
+    question: "Which bank issued the Halcyon deposit receipt?"
+    lookup:
+      steps:
+        - {op: sender_of, email: E022}
+        - {op: project, fields: [name]}
+    tie_break: {rule: none, entity: null}
+    answer_shape: {name: string}
 
 coverage:
   stress_cases:
+    - {case: esp_receipt_marketing_footer, email: E022}
+    - {case: same_sender_divergent_verbs, emails: [E022, E026, E027]}
+    - {case: human_ooo_autoreply, email: E080}
+    - {case: dsn_bounce_wrapper, email: E051}
     - {case: same_name_collision, people: [P03, P12]}
     - {case: french_thread, thread: T005}
