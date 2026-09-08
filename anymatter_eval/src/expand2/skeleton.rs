@@ -1177,10 +1177,33 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         });
     }
 
-    // ---- traps: designate host emails (newsletters) ----
+    // ---- matter linkage (before trap hosts: a trap's host newsletter
+    // must never inform a matter, so hosts are picked from newsletters
+    // no matter claims) ----
+    let mut matter_fill = world.matters.clone();
+    for (index, matter) in matter_fill.iter_mut().enumerate() {
+        let start = index * 4;
+        for (offset, thread) in threads.iter().skip(start).take(4).enumerate() {
+            matter.threads.push(thread.id.clone());
+            for email_id in &thread.emails {
+                matter.emails.push(MatterEmail {
+                    email: email_id.clone(),
+                    primary: index == 0 && offset == 0 && email_id == &thread.emails[0],
+                });
+            }
+        }
+    }
+    world.matters = matter_fill;
+
+    // ---- traps: designate host emails (unclaimed newsletters) ----
+    let matter_emails: HashSet<String> = world
+        .matters
+        .iter()
+        .flat_map(|m| m.emails.iter().map(|me| me.email.clone()))
+        .collect();
     let newsletter_emails: Vec<String> = emails
         .iter()
-        .filter(|e| e.class == EmailClass::Newsletter)
+        .filter(|e| e.class == EmailClass::Newsletter && !matter_emails.contains(&e.id))
         .take(2)
         .map(|e| e.id.clone())
         .collect();
@@ -1201,22 +1224,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             email.mentions.push(trap_id);
         }
     }
-
-    // ---- matter linkage ----
-    let mut matter_fill = world.matters.clone();
-    for (index, matter) in matter_fill.iter_mut().enumerate() {
-        let start = index * 4;
-        for (offset, thread) in threads.iter().skip(start).take(4).enumerate() {
-            matter.threads.push(thread.id.clone());
-            for email_id in &thread.emails {
-                matter.emails.push(MatterEmail {
-                    email: email_id.clone(),
-                    primary: index == 0 && offset == 0 && email_id == &thread.emails[0],
-                });
-            }
-        }
-    }
-    world.matters = matter_fill;
 
     // ---- horizons: safe event refs (only past events, at most one) ----
     for email in &mut emails {

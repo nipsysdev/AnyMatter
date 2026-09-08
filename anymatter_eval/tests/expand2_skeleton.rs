@@ -150,3 +150,39 @@ fn edge_roster_traps_stay_out_of_mail_and_initials_stay_unique() {
         "partners share the same name token: {collision_names:?}"
     );
 }
+
+/// The first live-run roster (three traps, six matters): its trap-host
+/// newsletters used to land inside matters via the positional linkage,
+/// tripping trap-matter at the final gate. Trap hosts must come from
+/// newsletters no matter claims.
+#[test]
+fn live_roster_trap_hosts_never_inform_matters() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-live1.json")).unwrap();
+    let skeleton = synthesize(&roster, "studio-live1").expect("live roster skeleton synthesizes");
+    let findings = lint::run(&skeleton.world);
+    let errors: Vec<String> = findings
+        .iter()
+        .filter(|f| f.severity == lint::Severity::Error)
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "live roster skeleton is lint-clean: {errors:?}"
+    );
+    let matter_emails: Vec<String> = skeleton
+        .world
+        .matters
+        .iter()
+        .flat_map(|m| m.emails.iter().map(|me| me.email.clone()))
+        .collect();
+    for trap in skeleton.world.cast.people.iter().filter(|p| p.trap) {
+        assert!(!trap.appears_in.is_empty(), "trap {} has hosts", trap.id);
+        for host in &trap.appears_in {
+            assert!(
+                !matter_emails.contains(host),
+                "trap host {host} informs a matter"
+            );
+        }
+    }
+}
