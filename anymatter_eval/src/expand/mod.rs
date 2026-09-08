@@ -246,6 +246,7 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
         }
         let system = r#"You fill prose slots for a fictional email universe. You receive a JSON array of {"key", "kind", "context"} slots; return {"values": {key: string}} — every key filled, strings only. Kinds and their contracts:
 - person_name / org_name: a natural name (distinct people get distinct names).
+- nickname / typo / formal: a name VARIANT of the person named in the context, following the context's derivation rule exactly (never the plain name itself).
 - address: an email local part derived from that person's name (lowercase letters, dots and digits only, no spaces, under 32 chars, unique per person).
 - title: a short scenario title.
 - subject: an email subject line, under 60 chars, no "RE:" prefix.
@@ -254,6 +255,7 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
 - sample: 2-3 sentences in the person's voice, at least 120 characters.
 - summary: 1-2 sentences describing the matter.
 - note: one sentence describing the email's purpose and eval intent.
+- question: one question sentence following the pattern the context demands (French when it says so).
 Write like a human; French slots get French prose."#;
         let chunk_total = slots.len().div_ceil(FILL_CHUNK);
         let mut values = HashMap::new();

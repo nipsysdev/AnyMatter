@@ -206,11 +206,42 @@ fn skeleton_closes_every_enrichment_axis() {
         "French share {share:.3} ({fr}/{}) must reach 8%",
         emails.len()
     );
-
-    // Axis 8: every templated query declares its answer shape.
+    // Axis 8: every templated query declares its answer shape, the set
+    // covers every lookup shape, and the French question is a fill slot.
     assert!(
         !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
         "all templated queries carry answer_shape maps"
+    );
+    assert!(
+        world.queries.len() >= 10,
+        "the richness set lands: {} queries",
+        world.queries.len()
+    );
+    let lookup_kinds: Vec<String> = world
+        .queries
+        .iter()
+        .map(|q| {
+            q.lookup
+                .steps
+                .iter()
+                .map(|step| format!("{step:?}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect();
+    for wanted in ["FirstByDate", "SenderOf", "Count", "ValueAt", "Project"] {
+        assert!(
+            lookup_kinds.iter().any(|k| k.contains(wanted)),
+            "query set covers {wanted}: {lookup_kinds:?}"
+        );
+    }
+    assert!(
+        skeleton.slots.iter().any(|(_, kind, _)| kind == "question"),
+        "the French question's text is a fill slot"
+    );
+    assert!(
+        world.queries.iter().any(|q| q.question.contains("{{k:")),
+        "one query question is tokenized pre-fill"
     );
 
     // Axis 9: alias pins for the owner's canonical + initials forms and
@@ -241,6 +272,30 @@ fn skeleton_closes_every_enrichment_axis() {
     assert!(
         client_pins >= 2,
         "at least two clients have pinned surface forms, found {client_pins}"
+    );
+
+    // Axis 10: alias taxonomy — nickname, typo, and formal forms exist
+    // and are pinned (the lint-clean run proves the pins hold verbatim).
+    let kinds_pinned = |kind: AliasKind| {
+        world
+            .cast
+            .people
+            .iter()
+            .flat_map(|p| p.aliases.iter())
+            .filter(|a| a.kind == kind && !a.emails.is_empty())
+            .count()
+    };
+    assert!(
+        kinds_pinned(AliasKind::Nickname) >= 1,
+        "the owner's nickname form is minted and pinned"
+    );
+    assert!(
+        kinds_pinned(AliasKind::Typo) >= 1,
+        "a client typo near-miss form is minted and pinned"
+    );
+    assert!(
+        kinds_pinned(AliasKind::Formal) >= 1,
+        "a professional's formal-title form is minted and pinned"
     );
 }
 

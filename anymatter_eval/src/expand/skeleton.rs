@@ -1581,6 +1581,18 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // must carry them verbatim ----
     pin_core_aliases(&mut world, &mut emails, &mut slots, &owner_id);
 
+    // ---- secondary alias taxonomy: nickname (owner), typo near-miss
+    // (client), formal title (professional) — each pinned to an email
+    // whose surface form rewrites to match ----
+    emit_secondary_alias_forms(
+        &mut world,
+        &mut emails,
+        &mut slots,
+        roster,
+        &person_ids,
+        &owner_id,
+    );
+
     // ---- structured calendar/otp ground truth + content-bearing
     // attachments, minted over the final email set ----
     enrich_calendar_and_otp(&mut emails, &mut slots);
@@ -1612,8 +1624,48 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     world.emails = emails;
     world.value_tables = value_tables;
     // Queries template off value tables, so they mint only after the
-    // tables are attached.
-    world.queries = templated_queries(&world);
+    // tables are attached. The French question's text is a fill slot
+    // minted here (the model writes the question); the target
+    // francophone's roster name rides along via the persona hints.
+    let french_speaker = world
+        .emails
+        .iter()
+        .find(|e| e.language == Language::Fr)
+        .and_then(|e| e.sender.person.clone())
+        .and_then(|id| {
+            world
+                .cast
+                .people
+                .iter()
+                .find(|p| p.id == id && p.collision_group.is_none() && !p.trap)
+                .cloned()
+        })
+        .map(|person| {
+            let form = person
+                .aliases
+                .iter()
+                .find(|a| a.kind == AliasKind::DisplayName)
+                .map(|a| a.form.clone())
+                .unwrap_or_else(|| person.canonical.name.clone());
+            (
+                form,
+                persona_hints.get(&person.id).cloned().unwrap_or_default(),
+            )
+        });
+    let french_target = match french_speaker {
+        Some((form, name)) if !name.is_empty() => Some((
+            form,
+            slot(
+                &mut slots,
+                "question",
+                &format!(
+                    "a question in French asking who {name} is, in the exact pattern \"Qui est {name} ? Donnez son nom et son organisation.\""
+                ),
+            ),
+        )),
+        _ => None,
+    };
+    world.queries = templated_queries(&world, french_target);
     world.coverage = crate::lint::coverage::derive_coverage(&world);
     Ok(Skeleton { world, slots })
 }
@@ -2897,6 +2949,154 @@ fn pin_core_aliases(
 /// Calendar mail gets its iCalendar method (every 5th is a
 /// cancellation, forced to at least one) and OTP mail gets its code
 /// shape; both append the render contract to the fill note.
+/// Secondary alias taxonomy: a nickname for the inbox owner, a typo
+/// near-miss for a client, a formal title for a professional. Each form
+/// is a fill slot, registered as a new alias, and pinned to an email
+/// whose participant surface rewrites to it (the pin-holds-verbatim
+/// contract).
+fn emit_secondary_alias_forms(
+    world: &mut World,
+    emails: &mut [Email],
+    slots: &mut Vec<(String, String, String)>,
+    roster: &Roster,
+    person_ids: &HashMap<(String, String), String>,
+    owner_id: &str,
+) {
+    let try_pin = |world: &mut World,
+                   emails: &mut [Email],
+                   slots: &mut Vec<(String, String, String)>,
+                   person_id: &str,
+                   kind: AliasKind,
+                   kind_name: &str,
+                   context: String|
+     -> bool {
+        let Some(person) = world.cast.people.iter().find(|p| p.id == person_id) else {
+            return false;
+        };
+        if person.collision_group.is_some() || person.trap {
+            return false;
+        }
+        let already_pinned: HashSet<&String> = person
+            .aliases
+            .iter()
+            .flat_map(|a| a.emails.iter())
+            .collect();
+        let Some(index) = emails
+            .iter()
+            .enumerate()
+            .find(|(_, e)| {
+                !already_pinned.contains(&e.id)
+                    && (e.sender.person.as_deref() == Some(person_id)
+                        || e.to.iter().any(|p| p.person.as_deref() == Some(person_id)))
+            })
+            .map(|(index, _)| index)
+        else {
+            return false;
+        };
+        let form = slot(slots, kind_name, &context);
+        {
+            let email = &mut emails[index];
+            let target = if email.sender.person.as_deref() == Some(person_id) {
+                Some(&mut email.sender)
+            } else {
+                email
+                    .to
+                    .iter_mut()
+                    .find(|p| p.person.as_deref() == Some(person_id))
+            };
+            if let Some(participant) = target {
+                participant.alias = form.clone();
+            }
+        }
+        let email_id = emails[index].id.clone();
+        let notes = emails[index].notes.clone();
+        extend_note_context(
+            slots,
+            &notes,
+            &format!("this email addresses the participant by their {kind_name} alias form"),
+        );
+        if let Some(person) = world.cast.people.iter_mut().find(|p| p.id == person_id) {
+            person.aliases.push(Alias {
+                form,
+                kind,
+                emails: vec![email_id],
+            });
+        }
+        true
+    };
+
+    // Nickname: the inbox owner, in a colleague's mail.
+    try_pin(
+        world,
+        emails,
+        slots,
+        owner_id,
+        AliasKind::Nickname,
+        "nickname",
+        format!(
+            "a short one-word nickname colleagues use for {} (derived from their first name, not their real name, not their initials)",
+            roster.inbox_owner
+        ),
+    );
+    // Typo near-miss: the first client it fits.
+    for client in roster
+        .people
+        .iter()
+        .filter(|p| p.kind == "client" && !p.trap)
+    {
+        let Some(id) = pid(person_ids, roster, &client.name, "client") else {
+            continue;
+        };
+        if try_pin(
+            world,
+            emails,
+            slots,
+            &id,
+            AliasKind::Typo,
+            "typo",
+            format!(
+                "a near-miss misspelling of {} — change, drop, or swap exactly one letter, keeping the name recognizable",
+                client.name
+            ),
+        ) {
+            break;
+        }
+    }
+    // Formal title: a professional — vendors first, then the wider
+    // client bench.
+    let mut professionals: Vec<&super::PersonHint> = roster
+        .people
+        .iter()
+        .filter(|p| p.kind == "vendor" && !p.trap)
+        .collect();
+    professionals.extend(
+        roster
+            .people
+            .iter()
+            .filter(|p| p.kind == "client" && !p.trap)
+            .skip(1),
+    );
+    for professional in professionals {
+        let Some(id) = pid(person_ids, roster, &professional.name, &professional.kind) else {
+            continue;
+        };
+        if try_pin(
+            world,
+            emails,
+            slots,
+            &id,
+            AliasKind::Formal,
+            "formal",
+            format!(
+                "the formal titled form of {} for official correspondence: their exact name prefixed with one professional title such as \"Me \", \"Dr \", or \"Mme \"",
+                professional.name
+            ),
+        ) {
+            break;
+        }
+    }
+}
+
 fn enrich_calendar_and_otp(emails: &mut [Email], slots: &mut [(String, String, String)]) {
     let mut calendar_seen = 0usize;
     let mut otp_seen = 0usize;
@@ -3248,7 +3448,7 @@ impl DateMint {
     }
 }
 
-fn templated_queries(world: &World) -> Vec<Query> {
+fn templated_queries(world: &World, french_target: Option<(String, String)>) -> Vec<Query> {
     let mut queries = Vec::new();
     let mut query_index = 0;
     let mut push = |question: String,
@@ -3361,6 +3561,101 @@ fn templated_queries(world: &World) -> Vec<Query> {
                 entity: None,
             },
             Some(shape(&[("value", "string")])),
+            false,
+        );
+    }
+    // The richness set: earliest-email, receipt sender, thread span,
+    // a mid-thread value, and one French-language question — every
+    // lookup shape the downstream scorer must execute.
+    if let Some(matter) = world.matters.first() {
+        push(
+            format!("Which email opened the {} work?", matter.name),
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: matter.id.clone(),
+                },
+                LookupStep::FirstByDate,
+            ],
+            TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            Some(shape(&[("email", "string")])),
+            false,
+        );
+    }
+    if let Some(receipt) = world.emails.iter().find(|e| {
+        e.class == EmailClass::Transactional && !e.flags.spam && e.sender.person.is_none()
+    }) {
+        push(
+            "Which organization issued the first purchase receipt in the archive?".to_string(),
+            vec![
+                LookupStep::SenderOf {
+                    email: receipt.id.clone(),
+                },
+                LookupStep::Project {
+                    fields: vec![ProjectField::Name],
+                },
+            ],
+            TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            Some(shape(&[("name", "string")])),
+            false,
+        );
+    }
+    if let Some(matter) = world.matters.get(1).or_else(|| world.matters.first()) {
+        push(
+            format!("How many threads does the {} span?", matter.name),
+            vec![
+                LookupStep::ThreadsOfMatter {
+                    matter: matter.id.clone(),
+                },
+                LookupStep::Count,
+            ],
+            TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            Some(shape(&[("count", "integer")])),
+            false,
+        );
+    }
+    if let Some(table) = world.value_tables.iter().find(|t| t.positions.len() >= 2) {
+        let position = table.positions[table.positions.len() - 2].position;
+        push(
+            format!(
+                "What was the {} before its final change in the thread?",
+                table.key
+            ),
+            vec![LookupStep::ValueAt {
+                thread: table.thread.clone(),
+                key: table.key.clone(),
+                position,
+            }],
+            TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            Some(shape(&[("value", "string")])),
+            false,
+        );
+    }
+    if let Some((form, question)) = french_target {
+        push(
+            question,
+            vec![
+                LookupStep::ResolveAlias { form },
+                LookupStep::Project {
+                    fields: vec![ProjectField::Name, ProjectField::Organization],
+                },
+            ],
+            TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            Some(shape(&[("name", "string"), ("organization", "string")])),
             false,
         );
     }

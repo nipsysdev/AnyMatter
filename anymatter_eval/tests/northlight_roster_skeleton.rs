@@ -124,11 +124,31 @@ fn northlight_roster_skeleton_closes_every_axis_and_lints_clean() {
         "axis 7 French share: {share:.3} ({fr}/{})",
         emails.len()
     );
-
     assert!(
         !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
         "axis 8 answer shapes on all queries"
     );
+    assert!(
+        world.queries.len() >= 10,
+        "axis 8 richness set: {} queries",
+        world.queries.len()
+    );
+    assert!(
+        skeleton.slots.iter().any(|(_, kind, _)| kind == "question"),
+        "axis 8 French question is a fill slot"
+    );
+    let kinds_pinned = |kind: anymatter_eval::schema::AliasKind| {
+        world
+            .cast
+            .people
+            .iter()
+            .flat_map(|p| p.aliases.iter())
+            .filter(|a| a.kind == kind && !a.emails.is_empty())
+            .count()
+    };
+    assert!(kinds_pinned(anymatter_eval::schema::AliasKind::Nickname) >= 1);
+    assert!(kinds_pinned(anymatter_eval::schema::AliasKind::Typo) >= 1);
+    assert!(kinds_pinned(anymatter_eval::schema::AliasKind::Formal) >= 1);
 
     let owner_mails = world
         .cast

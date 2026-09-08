@@ -116,6 +116,10 @@ impl FakeFillClient {
                 "fact" => "Fact about this person for the eval.".to_string(),
                 "summary" => "A matter summary sentence.".to_string(),
                 "note" => "Purpose note for this email.".to_string(),
+                "nickname" => format!("Nick {num}"),
+                "typo" => format!("Persno {num}"),
+                "formal" => format!("Me Person {num}"),
+                "question" => format!("Qui est Person {num} ? Donnez son nom et son organisation."),
                 "sample" => {
                     let base = "Writing sample in this person's voice. ";
                     if short_sample {
