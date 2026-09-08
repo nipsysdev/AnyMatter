@@ -1,0 +1,78 @@
+X-AnyMatter-Exemplar-Type: mailing_list
+X-AnyMatter-Exemplar-Source: https://lists.apache.org/api/mbox.lua?list=dev@parquet.apache.org&date=2025-06
+X-AnyMatter-Exemplar-License: public ASF mail archive (posts are public correspondence; archive site Apache-2.0) - https://mail-archives.apache.org/
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: second reply, Apple Mail style - bottom attribution quote, workaround command, issue-tracker footnote link, self-Cc; posters/hosts fictionalized, tracker link host rewritten to youtrack.example
+From: Nils Bergström <nils.bergstrom@example.org>
+To: wren-dev@wren.example
+Cc: Nils Bergström <nils.bergstrom@example.org>
+Reply-To: wren-dev@wren.example
+Date: Thu, 5 Jun 2025 17:35:50 +0800
+Subject: Re: [wren-dev] NoSuchMethodError running tests through IntelliJ
+In-Reply-To: <c7f3a91x2m4kvq8sl0nt7ljdwm3rz1bq@mail.example>
+References: <c7f3a91x2m4kvq8sl0nt7ljdwm3rz1bq@mail.example>
+Message-ID: <b4f068b3-6328-49d5-ad3d-96af7c2a5715@mail.example>
+User-Agent: Apple Mail (2.3826.600.51.1.1)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Precedence: list
+List-Id: Wren format development <wren-dev.wren.example>
+List-Post: <mailto:wren-dev@wren.example>
+List-Help: <mailto:wren-dev-request@wren.example?subject=help>
+List-Unsubscribe: <mailto:wren-dev-request@wren.example?subject=unsubscribe>,
+	<https://lists.wren.example/mailman/options/wren-dev>
+List-Archive: <https://lists.wren.example/pipermail/wren-dev/>
+X-Beenthere: wren-dev@wren.example
+X-Mailman-Version: 2.1.39
+
+I hit the exactly same issue yesterday, and got resolved after running
+
+./mvnw clean install -DskipTests
+
+Not sure if it is caused by the recent versions of IntelliJ IDEA change[1],
+the behavior is a little different when the target/module-version.jar exists.
+
+[1] https://youtrack.example/issue/IDEA-93855
+
+Thanks,
+Nils
+
+
+
+> On Jun 5, 2025, at 02:40, Petra Lindqvist <petra.lindqvist@halvard.example> wrote:
+>
+> I'm trying to run a test through IntelliJ to identify why buffers aren't
+> being released. But when I do this,
+>
+> java.lang.NoSuchMethodError: 'shaded.wren.org.apache.thrift.TFieldIdEnum
+> org.wren.format.LogicalType.getSetField()'
+>
+> at
+> org.wren.format.converter.MetadataConverter.getLogicalTypeAnnotation(MetadataConverter.java:1291)
+> at
+> org.wren.format.converter.MetadataConverter.buildChildren(MetadataConverter.java:2012)
+> at
+> org.wren.format.converter.MetadataConverter.fromWrenSchema(MetadataConverter.java:1960)
+> at
+> org.wren.format.converter.MetadataConverter.fromWrenMetadata(MetadataConverter.java:1790)
+> at
+> org.wren.format.converter.MetadataConverter.readWrenMetadata(MetadataConverter.java:1749)
+> at
+> org.wren.hadoop.WrenFileReader.readFooter(WrenFileReader.java:634)
+> at
+> org.wren.hadoop.WrenFileReader.<init>(WrenFileReader.java:939)
+> at
+> org.wren.hadoop.WrenFileReader.<init>(WrenFileReader.java:930)
+>
+> I've tried handing off the build to maven, but the same problem surfaces
+>
+> Is there a secret to this? it's clearly shaded dependency related, which is
+> always a source of trouble. But it is a missing method, not missing class..
+>
+> petra
+>
+
+_______________________________________________
+wren-dev mailing list -- wren-dev@wren.example
+To unsubscribe send an email to wren-dev-leave@wren.example
+List archives: https://lists.wren.example/pipermail/wren-dev/

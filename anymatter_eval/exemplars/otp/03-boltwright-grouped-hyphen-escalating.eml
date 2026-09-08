@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: hyphen-grouped code, "valid for 15 minutes from the receipt of this email" phrasing, security@ sender with display name, escalating didn't-request footer
+From: Boltwright Security <security@boltwright.example>
+To: marc@atelier-nord.example
+Date: Fri, 14 Aug 2026 12:41:09 -0400
+Subject: Your security code
+Message-ID: <bw-20260814-4de7c8@boltwright.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Use this code to verify your Boltwright sign-in.
+
+293-741
+
+This OTP is valid for 15 minutes from the receipt of this email.
+
+If you did not request this code, someone may be trying to access your account — change your password immediately.

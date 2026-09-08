@@ -1,0 +1,36 @@
+X-AnyMatter-Exemplar-Type: notification
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: individual event mail - mention notification that quotes the triggering comment verbatim, reason encoded in the To local-part plus a mention+noreply Cc, thread-linked via In-Reply-To/References, product-form List-Id; same sender as the receipt and digest exemplars
+From: Northwind <notifications@northwind.example>
+To: Priya Nair <mention-7k3n9q@noreply.northwind.example>
+Cc: mention+noreply@northwind.example
+Date: Tue, 10 Jun 2025 09:14:31 +0000
+Subject: [Northwind] Camille mentioned you in "On-call rotation - week of July 7"
+Message-ID: <northwind/ops/on-call-rotation/mentions/7k3n9q@noreply.northwind.example>
+In-Reply-To: <northwind/ops/on-call-rotation/threads/8821@noreply.northwind.example>
+References: <northwind/ops/on-call-rotation/threads/8821@noreply.northwind.example>
+Auto-Submitted: auto-generated
+X-Auto-Response-Suppress: All
+Precedence: list
+List-Id: Northwind <northwind.example>
+List-Unsubscribe: <https://northwind.example/settings/notifications>,
+	<mailto:unsub-7k3n9q@noreply.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Reply to this email directly or view it on Northwind:
+https://northwind.example/ops/on-call-rotation/threads/8821#comment-44761
+
+--
+Camille Rousseau commented:
+
+> Can you take the second week of July? I'd rather not swap with the handover
+> again - last time the runbook wasn't updated and the failover steps were
+> wrong.
+
+--
+You're receiving this because you were mentioned.
+Mute this thread: https://northwind.example/mute/ops/on-call-rotation/threads/8821
+Change email settings: https://northwind.example/settings/notifications

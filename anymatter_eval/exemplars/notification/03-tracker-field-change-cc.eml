@@ -1,0 +1,69 @@
+X-AnyMatter-Exemplar-Type: notification
+X-AnyMatter-Exemplar-Source: https://hg.mozilla.org/comm-central/raw-file/tip/mailnews/test/data/bugmail4
+X-AnyMatter-Exemplar-License: MPL-2.0 - https://hg.mozilla.org/comm-central/
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: same tracker change mail with Cc-flagged wiring (To one placeholder account, Cc another); same adaptations as the other two variants - hosts to bugzilla.example, date 2008 to 2025, envelope lines dropped, From normalized
+Received: from caspiaco by host29.example with local-bsmtp (Exim 4.68)
+	(envelope-from <bugzilla-daemon@bugzilla.example>)
+	id 1JtrbR-0001Kc-Nf
+	for invalid@example.com; Wed, 07 May 2025 15:55:21 -0600
+X-Spam-Checker-Version: SpamAssassin 3.2.3 (2007-08-08) on
+	host29.example
+X-Spam-Level: 
+X-Spam-Status: No, score=-2.4 required=5.0 tests=AWL,BAYES_00 autolearn=ham
+	version=3.2.3
+Received: from webapp01.sj.bugzilla.example ([10.3.4.5] helo=webapp-out.bugzilla.example)
+	by host29.example with esmtps (TLSv1:AES256-SHA:256)
+	(Exim 4.68)
+	(envelope-from <bugzilla-daemon@bugzilla.example>)
+	id 1JtrbR-0001KT-FP
+	for invalid@example.com; Wed, 07 May 2025 15:55:09 -0600
+Received: from mrapp51.bugzilla.example (mrapp51.bugzilla.example [127.0.0.1])
+	by webapp-out.bugzilla.example (8.13.8/8.13.8) with ESMTP id m47LtAFJ007547
+	for <invalid@example.com>; Wed, 7 May 2025 14:55:10 -0700
+Received: (from daemon@bugzilla.example)
+	by mrapp51.bugzilla.example (8.13.8/8.13.8/Submit) id m47LtAEf007542;
+	Wed, 7 May 2025 14:55:10 -0700
+Date: Wed, 7 May 2025 14:55:10 -0700
+Message-Id: <bugmail4.m47LtAEf007542@mrapp51.bugzilla.example>
+From: bugzilla-daemon@bugzilla.example
+To: invalid@example.com
+Cc: PrimaryEmail1@test.invalid
+Subject: [Bug 397009] A filter will let me tag, but not untag
+X-Bugzilla-Reason: None
+X-Bugzilla-Type: newchanged
+X-Bugzilla-Watch-Reason: QAcontact filters@bugs.example
+X-Bugzilla-Product: Core
+X-Bugzilla-Component: MailNews: Filters
+X-Bugzilla-Keywords: 
+X-Bugzilla-Severity: enhancement
+X-Bugzilla-Who: bugmail@example.org
+X-Bugzilla-Status: NEW
+X-Bugzilla-Priority: --
+X-Bugzilla-Assigned-To: nobody@bugzilla.example
+X-Bugzilla-Target-Milestone: ---
+X-Bugzilla-Changed-Fields: Blocks
+In-Reply-To: <bug-397009-254728@https.bugzilla.example/>
+References: <bug-397009-254728@https.bugzilla.example/>
+Content-Type: text/plain; charset="UTF-8"
+MIME-Version: 1.0
+X-user: ::::10.3.4.5:mx29.example::::::
+DomainKey-Status: no signature
+
+Do not reply to this email.  You can add comments to this bug at
+https://bugzilla.example/show_bug.cgi?id=397009
+
+
+Some User <bugmail@example.org> changed:
+
+           What    |Removed                     |Added
+----------------------------------------------------------------------------
+             Blocks|                            |432710
+
+
+
+
+-- 
+Configure bugmail: https://bugzilla.example/userprefs.cgi?tab=email
+------- You are receiving this mail because: -------
+You are watching the QA contact of the bug.

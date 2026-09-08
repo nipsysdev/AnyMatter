@@ -1,0 +1,47 @@
+X-AnyMatter-Exemplar-Type: transactional
+X-AnyMatter-Exemplar-Source: https://github.com/eladnava/mailgen (examples/receipt.js + themes/default/index.txt)
+X-AnyMatter-Exemplar-License: Apache-2.0 - https://github.com/eladnava/mailgen/blob/master/LICENSE
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: Order-shipped confirmation (line items, ship-to block, fictional carrier + fabricated tracking number); mailgen receipt example's intro/table/action/outro shape kept, order/shipping details fictional.
+From: Bright Harbor Outfitters <orders@brightharbor.example>
+To: Nadia Lefevre <nadia@example.net>
+Date: Tue, 25 Nov 2025 08:22:14 +0000
+Subject: Your order has shipped! Order #BH-10488
+Message-ID: <ship-BH-10488@brightharbor.example>
+Content-Type: text/plain; charset=UTF-8
+
+Good news, Nadia — your order is on its way.
+
+Your order has shipped via Vosterly Express.
+
+Item                              Description                                    Amount
+
+Wool Camp Blanket                 Rust heather, 130 x 180 cm                     $58.00
+
+Enamel Camp Mug, 350ml            Moss green (x2)                                $32.00
+
+Standard shipping                                                                 $6.50
+
+TOTAL                                                                             $96.50
+
+Ship to:
+
+Nadia Lefevre
+118 Alder Street, Apt 3
+Portland, OR 97204
+United States
+
+Tracking number: VE 4471 8823 0091 62
+
+Track your package:
+
+https://track.vosterlyexpress.test/track?id=VE44718823009162
+
+You can check the status of your order and more in your dashboard:
+
+https://shop.brightharbor.example/orders/BH-10488
+
+We thank you for your purchase.
+
+Bright Harbor Outfitters
+https://shop.brightharbor.example

@@ -1,0 +1,73 @@
+X-AnyMatter-Exemplar-Type: mailing_list
+X-AnyMatter-Exemplar-Source: https://lists.apache.org/api/mbox.lua?list=dev@parquet.apache.org&date=2025-06
+X-AnyMatter-Exemplar-License: public ASF mail archive (posts are public correspondence; archive site Apache-2.0) - https://mail-archives.apache.org/
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: standalone [DISCUSSION] proposal follow-up with numbered 1/2/3 + a/b/c issue structure and docs/PR links; posters/hosts fictionalized, link hosts rewritten to docs.example / code.example, original Gmail Message-ID replaced with a fictional token
+From: Adaeze Obi <adaeze.obi@example.org>
+To: wren-dev@wren.example
+Reply-To: wren-dev@wren.example
+Date: Wed, 25 Jun 2025 12:15:44 -0700
+Subject: [wren-dev] [DISCUSSION] Follow up for INTERVAL type proposal
+Message-ID: <cak4hzw8nqfboxsmteyr2vjdp-g7bexql4uorwdynfcpka93sht@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Precedence: list
+List-Id: Wren format development <wren-dev.wren.example>
+List-Post: <mailto:wren-dev@wren.example>
+List-Help: <mailto:wren-dev-request@wren.example?subject=help>
+List-Unsubscribe: <mailto:wren-dev-request@wren.example?subject=unsubscribe>,
+	<https://lists.wren.example/mailman/options/wren-dev>
+List-Archive: <https://lists.wren.example/pipermail/wren-dev/>
+X-Beenthere: wren-dev@wren.example
+X-Mailman-Version: 2.1.39
+
+Hi Team,
+
+Thank you all for the valuable feedback on the INTERVAL type during today's
+community sync. I'd like to continue the discussion in this email thread.
+
+The primary focus of the conversation is the proposed INTERVAL type's
+*compatibility
+with Apache Arrow*. Several key issues have been raised:
+1. Naming of DayTimeInterval While the name DayTimeInterval closely follows
+the SQL standard and matches naming conventions used by most engines, some
+suggest that a name emphasizing precision—such as DayNanoInterval—might
+provide better clarity.
+2. Mapping DayTimeInterval to Arrow's MonthDayNano Mapping DayTimeInterval
+to Arrow's MonthDayNano type is problematic due to semantic differences: a)
+MonthDayNano combines both calendar-based and duration-based components,
+whereas DayTimeInterval represents a pure duration. b) MonthDayNano allows
+mixed signs across components (e.g., positive months and negative days),
+which complicates comparison and evaluation.
+Given these differences, MonthDayNano is not a suitable candidate for
+representing DayTimeInterval.
+3. Memory Footprint: Is 16 bytes necessary for DayTimeInterval? a) Some
+engines (e.g., Spark, Trino) represent DayTimeInterval using only 8 bytes,
+while others (like Oracle and Snowflake) support a wider range, potentially
+requiring more than 8 bytes. Additionally, there is interest in future
+support for higher precision, such as picoseconds, which would also demand
+a larger footprint. b) One proposal is to parameterize the size or
+precision, allowing engines to define their own representations. However,
+this approach introduces complexity and makes standardization difficult. A
+fixed-size format that provides enough range for most use cases is
+considered more robust. c) Several alternative strategies have been
+proposed: i) Use a 10-byte array, which is likely sufficient for all
+current engine requirements. ii) Use a 16-byte array now, with the option
+to evolve it into a standardized int128 in the future.
+iii) Start with an int64 representation, and plan for a future transition
+to int128, updating related types such as timestamps and intervals in
+parallel.
+
+Looking forward to hearing your thoughts on this!
+
+Link to the proposal:
+https://docs.example/document/d/12ghqxwxyahsqezyy0iwiwj02gtqfogfym8x851hzflk/edit?tab=t.0
+Link to the PR: https://code.example/wren/wren-format/pull/496
+
+Best Regards,
+Adaeze
+
+_______________________________________________
+wren-dev mailing list -- wren-dev@wren.example
+To unsubscribe send an email to wren-dev-leave@wren.example
+List archives: https://lists.wren.example/pipermail/wren-dev/

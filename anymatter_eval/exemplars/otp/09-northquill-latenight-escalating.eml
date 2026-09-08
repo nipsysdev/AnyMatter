@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: late-night (23:47) OTP from project-tool security sender, new-device framing, escalating footer - the credential-stuffing beat
+From: Northquill Security <security@northquill.example>
+To: marc@atelier-nord.example
+Date: Tue, 8 Sep 2026 23:47:03 -0400
+Subject: Your Northquill security code
+Message-ID: <nq-20260908-e4c17a@northquill.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+We received a request to sign in to your Northquill account from a new device near Montréal, QC.
+
+694802
+
+This code expires in 10 minutes.
+
+If you did not request this code, someone may be trying to access your account — change your password immediately.

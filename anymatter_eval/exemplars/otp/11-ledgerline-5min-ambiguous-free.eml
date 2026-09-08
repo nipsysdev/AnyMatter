@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: 5-minute expiry window, code digits avoid ambiguous 0/1 (generator convention), account-security@ payroll sender
+From: Ledgerline Payroll <account-security@ledgerline.example>
+To: rosalie@atelier-nord.example
+Date: Thu, 20 Aug 2026 14:22:51 -0400
+Subject: Your verification code
+Message-ID: <ll-20260820-73af09@ledgerline.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Enter this code to approve your Ledgerline sign-in.
+
+497632
+
+This code expires in 5 minutes.
+
+If you didn't request this code, you can safely ignore this email.

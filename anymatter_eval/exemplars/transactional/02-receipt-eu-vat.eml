@@ -1,0 +1,44 @@
+X-AnyMatter-Exemplar-Type: transactional
+X-AnyMatter-Exemplar-Source: https://github.com/eladnava/mailgen (examples/receipt.js + themes/default/index.txt)
+X-AnyMatter-Exemplar-License: Apache-2.0 - https://github.com/eladnava/mailgen/blob/master/LICENSE
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: EU/VAT invoice-receipt (subtotal, VAT 20%, seller VAT number, reverse-charge note, zero promo per EU style); mailgen intro/table/outro text shape adapted, VAT lines hand-written, values fictional, typeface name fictionalized.
+From: AtelierForm SARL <facturation@atelierform.example>
+To: Rowanholme Works AP <ap@rowanholmeworks.example>
+Date: Wed, 14 Jan 2026 16:40:22 +0100
+Subject: Your receipt from AtelierForm - Invoice AF-2026-0142
+Message-ID: <invoice-AF-2026-0142@atelierform.example>
+Content-Type: text/plain; charset=UTF-8
+
+Hello Rowanholme Works,
+
+Your payment for invoice AF-2026-0142 has been received. This email serves as your receipt. No payment is due.
+
+Item                              Description                                    Amount
+
+Brand audit report                Full identity and messaging audit, January     EUR 640.00
+
+Typeface licence, 2 seats         Sarizonne Display Office licence, perpetual         EUR 160.00
+
+Subtotal                                                                         EUR 800.00
+
+VAT (20%)                                                                        EUR 160.00
+
+TOTAL                                                                            EUR 960.00
+
+Seller VAT number: FR 40 1234 5678 90 (AtelierForm SARL)
+Invoice number: AF-2026-0142
+Date of issue: January 14, 2026
+Payment method: Bank transfer
+
+Reverse charge: VAT is not applied if you are registered for VAT in another EU member state. Reply with your VAT identification number before payment and we will issue a corrected invoice under the reverse-charge mechanism (Article 196, Council Directive 2006/112/EC).
+
+You can download the PDF version of this receipt here:
+
+https://atelierform.example/invoices/AF-2026-0142.pdf
+
+Thank you for your business.
+
+AtelierForm SARL
+12 Rue des Capucins
+69001 Lyon, France

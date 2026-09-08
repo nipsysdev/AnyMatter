@@ -1,0 +1,52 @@
+X-AnyMatter-Exemplar-Type: transactional
+X-AnyMatter-Exemplar-Source: https://github.com/ActiveCampaign/postmark-templates (templates/plain/receipt/content.txt)
+X-AnyMatter-Exemplar-License: MIT - https://github.com/ActiveCampaign/postmark-templates/blob/master/LICENSE
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: Stripe-style plain receipt (statement descriptor, card last-4, line items, reply-for-help); template text kept, values swapped to fictional Fieldnotes/SaaS amounts.
+From: Fieldnotes Billing <billing@fieldnotes.example>
+To: Nadia Lefevre <nadia@example.net>
+Date: Mon, 2 Mar 2026 09:14:07 +0000
+Subject: Your receipt from Fieldnotes
+Message-ID: <receipt-FN-88214@fieldnotes.example>
+Content-Type: text/plain; charset=UTF-8
+
+This is a receipt for your recent purchase on March 2, 2026. No payment is due with this receipt.
+
+Fieldnotes ( https://fieldnotes.example )
+
+************
+Hi Nadia,
+************
+
+Thanks for using Fieldnotes. This email is the receipt for your purchase. No payment is due.
+
+This purchase will appear as "FIELDNOTES SOFTWARE" on your credit card statement for your Visa card ending in •••• 4242. Need to update your payment information ( https://fieldnotes.example/settings/billing )?
+
+FN-88214
+--------------
+March 2, 2026
+--------
+Description                              Amount
+
+Fieldnotes Pro plan (annual)             $96.00
+
+Additional editor seat                   $12.00
+
+TOTAL                                    $108.00
+
+If you have any questions about this receipt, simply reply to this email or reach out to our support team ( https://fieldnotes.example/support ) for help.
+
+Cheers,
+The Fieldnotes team
+
+Download as PDF ( https://fieldnotes.example/receipts/FN-88214.pdf )
+
+Need a printable copy for your records? You can download a PDF version ( https://fieldnotes.example/receipts/FN-88214.pdf ).
+
+Moved recently? Have a new credit card? You can easily update your billing information ( https://fieldnotes.example/settings/billing ).
+
+Fieldnotes Software Ltd.
+
+402 Harbor Lane, Suite 5
+
+Portland, OR 97209

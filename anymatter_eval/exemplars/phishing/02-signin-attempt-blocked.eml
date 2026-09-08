@@ -1,0 +1,28 @@
+X-AnyMatter-Exemplar-Type: phishing
+X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
+X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: unusual-activity alert (Microsoft-style "sign-in blocked" clone with bloated inline styles, Cyrillic-homoglyph CTA entities kept verbatim, IPFS-hosted link); sender/victim/link hosts moved to *.example, sender and victim fictionalized.
+From: example.org<iola.pennyfeather@brackenmoor-art.example>
+To: dana.wratten@example.org
+Subject: 1  Sign-in attempt was blocked
+Date: Mon, 30 Jun 2025 14:15:16 -0700
+Message-ID: <20250630141516.E5C81C0C19F53D6E@brackenmoor-art.example>
+MIME-Version: 1.0
+Content-Type: text/html
+Content-Transfer-Encoding: 8bit
+
+<!DOCTYPE HTML>
+
+<html><head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+</head>
+<body><span style='color: rgb(0, 0, 0); text-transform: none; text-indent: 0px; letter-spacing: normal; font-family: "Times New Roman"; font-size: medium; font-style: normal; font-weight: 400; word-spacing: 0px; white-space: normal; orphans: 2; widows: 2; font-variant-ligatures: normal; font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;'>Dear dana.wratten@example.org<br></span>
+<br style='color: rgb(0, 0, 0); text-transform: none; text-indent: 0px; letter-spacing: normal; font-family: "Times New Roman"; font-size: medium; font-style: normal; font-weight: 400; word-spacing: 0px; white-space: normal; orphans: 2; widows: 2; font-variant-ligatures: normal; font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;'>
+<span style='color: rgb(0, 0, 0); text-transform: none; text-indent: 0px; letter-spacing: normal; font-family: "Times New Roman"; font-size: medium; font-style: normal; font-weight: 400; word-spacing: 0px; white-space: normal; orphans: 2; widows: 2; font-variant-ligatures: normal; font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;'>
+Someone just used your password to try to sign in to your account.dana.wratten@example.org</span>
+<span style='color: rgb(0, 0, 0); text-transform: none; text-indent: 0px; letter-spacing: normal; font-family: "Times New Roman"; font-size: medium; font-style: normal; font-weight: 400; word-spacing: 0px; white-space: normal; orphans: 2; widows: 2; font-variant-ligatures: normal; font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;'>
+&nbsp;blocked them, but you should check what happened.<br>&nbsp;<table width="209" style="text-indent: 0px;"><tbody><tr>
+<td style='margin: 0px; border: 1px solid rgb(0, 120, 215); width: 163px; height: 30px; text-align: center; color: rgb(255, 255, 255); line-height: 20px; padding-right: 20px; padding-left: 20px; font-family: "Segoe UI Semibold", "Segoe WP Semibold", "Segoe UI", "Segoe WP", Segoe, Tahoma, "Microsoft Sans Serif", Verdana, sans-serif; font-size: 14px; vertical-align: middle; background-color: rgb(0, 120, 215); text-wrap: nowrap;'>
+<a style="color: rgb(255, 255, 255); text-decoration-line: none;" href="https://bafybeiam6cibeyemb7z2eeywmtps7zts7vn3f2sqgxpl2p73vjzqficiqe.ipfs.dweb.example/AutoMail.html#dana.wratten@example.org" target="_blank" rel="noopener noreferrer">&#1057;&#1054;NFIRM N&#1054;W</a></td></tr></tbody></table><p>Your account will be blocked on failure to carry out this above activity</p><p>Email Service<br></p><hr><p></p><p><span style="color: rgb(110, 120, 139);">
+Th&#1110;s &#1077;m&#1072;&#1110;l w&#1072;s s&#1077;nt t&#1086; dana.wratten@example.org</span></p></span></body></html>

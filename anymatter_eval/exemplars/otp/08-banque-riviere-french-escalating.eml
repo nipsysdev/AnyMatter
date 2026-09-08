@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: French bank OTP, space-grouped code, escalating French footer, RFC 2047 encoded From display name and subject
+From: =?UTF-8?Q?Banque_Rivi=C3=A8re?= <noreply@banque-riviere.example>
+To: marc@atelier-nord.example
+Date: Wed, 12 Aug 2026 18:07:41 -0400
+Subject: =?UTF-8?Q?Votre_code_de_s=C3=A9curit=C3=A9?=
+Message-ID: <br-20260812-d90f63@banque-riviere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Votre code de sécurité Banque Rivière :
+
+582 614
+
+Ce code expire dans 10 minutes.
+
+Si vous n'êtes pas à l'origine de cette demande, quelqu'un tente peut-être d'accéder à votre compte — modifiez votre mot de passe immédiatement.

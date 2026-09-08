@@ -1,0 +1,39 @@
+X-AnyMatter-Exemplar-Type: spam
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: modern invoice-zip phish (password-protected archive reference, urgency + late-fee pressure, lookalike sender domain, freemail reply-to); no attachment actually present by design.
+From: "Acme Industrial Supplies - Accounts Receivable" <ar@invoices.acmesupplies.example>
+To: "Northgate Logistics AP" <accounts@northgate-logistics.example>
+Reply-To: billing.dept.7741@example.com
+Subject: Invoice #INV-84721 - Payment Overdue (attached)
+Date: Tue, 08 Sep 2026 10:14:53 +0000
+Message-ID: <INV-84721.7741.20260908@invoices.acmesupplies.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+Dear Accounts Payable,
+
+Kindly find attached our invoice for the August statement, now 14 days
+past due:
+
+    invoice_84721.zip
+
+As the ledger file is password protected for compliance reasons, please
+use the archive password below when opening:
+
+    Inv2026!Q3
+
+We were unable to process your payment in our last reconciliation run.
+To avoid a 2.5% late fee and escalation to our collections department,
+kindly confirm receipt of this message and upload your remittance advice
+through the secure portal referenced in the attachment.
+
+If the attachment does not open on your system, please reply to this
+address immediately and I will resend in an alternate format.
+
+Regards,
+D. Whitcombe
+Accounts Receivable - Acme Industrial Supplies
+Direct: +1 (555) 010-4471

@@ -1,0 +1,36 @@
+X-AnyMatter-Exemplar-Type: calendar
+X-AnyMatter-Exemplar-Source: https://github.com/libical/libical (test-data/incoming.ics, block #I5 METHOD:REPLY PARTSTAT:ACCEPTED)
+X-AnyMatter-Exemplar-License: MPL-2.0 or LGPL-2.1 (dual) - https://github.com/libical/libical/blob/master/LICENSE.txt
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: Attendee accept reply (tiny body, minimal METHOD:REPLY VEVENT with PARTSTAT:ACCEPTED and REQUEST-STATUS); reply block from libical incoming.ics #I5 with fictional values. CRLF throughout including text/calendar.
+From: Priya Nair <priya@northlight.example>
+To: Nadia Lefevre <nadia@northlight.example>
+Date: Wed, 11 Mar 2026 09:03:27 +0000
+Subject: Accepted: Sprint planning
+Message-ID: <reply-accepted-sprint-004@northlight.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nl_invite_04"
+
+--=_nl_invite_04
+Content-Type: text/plain; charset=UTF-8
+
+Priya Nair has accepted "Sprint planning" (Thursday, March 12, 2026, 11:30am to 12:00pm, CET).
+
+See details ( https://calendar.example.com/event?action=VIEW&eid=sprint14 )
+--=_nl_invite_04
+Content-Type: text/calendar; charset=UTF-8; method=REPLY
+
+BEGIN:VCALENDAR
+PRODID:-//Northlight Studio//Calendar 1.0//EN
+METHOD:REPLY
+VERSION:2.0
+BEGIN:VEVENT
+ATTENDEE;PARTSTAT=ACCEPTED;CN=Priya Nair:Mailto:priya@northlight.example
+ORGANIZER:MAILTO:nadia@northlight.example
+UID:20260305-sprint-planning@northlight.example
+SEQUENCE:1
+REQUEST-STATUS:2.0;Success
+DTSTAMP:20260311T090327Z
+END:VEVENT
+END:VCALENDAR
+--=_nl_invite_04--

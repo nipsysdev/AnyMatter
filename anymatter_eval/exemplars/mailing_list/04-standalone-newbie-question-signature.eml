@@ -1,0 +1,43 @@
+X-AnyMatter-Exemplar-Type: mailing_list
+X-AnyMatter-Exemplar-Source: https://lists.apache.org/api/mbox.lua?list=dev@parquet.apache.org&date=2025-06
+X-AnyMatter-Exemplar-License: public ASF mail archive (posts are public correspondence; archive site Apache-2.0) - https://mail-archives.apache.org/
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: standalone subscriber post with proper dash-dash-space signature block (name, affiliation, address); Outlook compose shape, Thread-Topic carries the untagged subject; posters/hosts fictionalized, inline screenshot cid reference dropped
+From: Marta Sequeira <marta.sequeira@vantage.example>
+To: wren-dev@wren.example
+Reply-To: wren-dev@wren.example
+Date: Fri, 20 Jun 2025 01:47:52 +0000
+Subject: [wren-dev] Wren missing from JIRA project list
+Thread-Topic: Wren missing from JIRA project list
+Thread-Index: AQHb4YSnqN9W5ffV90CHx2lpj3edJw==
+Message-ID: <co6pr06mb75370627e4b38b1f432ff641e37ca@outlook.example>
+Accept-Language: en-AU, en-US
+Content-Language: en-AU
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Precedence: list
+List-Id: Wren format development <wren-dev.wren.example>
+List-Post: <mailto:wren-dev@wren.example>
+List-Help: <mailto:wren-dev-request@wren.example?subject=help>
+List-Unsubscribe: <mailto:wren-dev-request@wren.example?subject=unsubscribe>,
+	<https://lists.wren.example/mailman/options/wren-dev>
+List-Archive: <https://lists.wren.example/pipermail/wren-dev/>
+X-Beenthere: wren-dev@wren.example
+X-Mailman-Version: 2.1.39
+
+Hi folks —
+
+A newbie question — when creating a JIRA issue, I couldn't find "Wren" from
+the dropdown project list, shown as "No Matches". I can view the open
+issues from the project, though. I wondered if it's a permission issue?
+
+Cheers,
+Marta
+--
+Marta Sequeira, Vantage Storage
+marta.sequeira@vantage.example
+
+_______________________________________________
+wren-dev mailing list -- wren-dev@wren.example
+To unsubscribe send an email to wren-dev-leave@wren.example
+List archives: https://lists.wren.example/pipermail/wren-dev/
