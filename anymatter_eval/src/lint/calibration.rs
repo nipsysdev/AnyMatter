@@ -277,14 +277,26 @@ fn style(ctx: &Ctx) -> Vec<Finding> {
     findings
 }
 
+/// Style targets calibrate HUMAN mail; automated classes are template
+/// reality (receipts are always "formal, no greeting") and would swamp
+/// the distribution if counted.
+fn personal_emails<'a>(ctx: &'a Ctx<'a>) -> Vec<&'a crate::schema::Email> {
+    ctx.world
+        .emails
+        .iter()
+        .filter(|e| e.class == EmailClass::Personal)
+        .collect()
+}
+
 fn formality_distribution(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let total = ctx.world.emails.len();
+    let corpus = personal_emails(ctx);
+    let total = corpus.len();
     if total == 0 {
         return findings;
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for email in &ctx.world.emails {
+    for email in &corpus {
         *counts
             .entry(email.style_slot.formality.as_str())
             .or_default() += 1;
@@ -295,7 +307,9 @@ fn formality_distribution(ctx: &Ctx) -> Vec<Finding> {
             findings.push(error(
                 "style-formality",
                 format!("style/{formality}"),
-                format!("sampled slots are {actual:.3} {formality}, target {target:.3} (± 0.15)"),
+                format!(
+                    "sampled human-mail slots are {actual:.3} {formality}, target {target:.3} (± 0.15)"
+                ),
             ));
         }
     }
@@ -304,12 +318,13 @@ fn formality_distribution(ctx: &Ctx) -> Vec<Finding> {
 
 fn length_distribution(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let total = ctx.world.emails.len();
+    let corpus = personal_emails(ctx);
+    let total = corpus.len();
     if total == 0 {
         return findings;
     }
     let mut bucket_counts: HashMap<&str, usize> = HashMap::new();
-    for email in &ctx.world.emails {
+    for email in &corpus {
         let (lo, hi) = email.style_slot.length_words;
         let midpoint = (lo + hi) / 2;
         for bucket in ctx.world.style.length_histogram.keys() {

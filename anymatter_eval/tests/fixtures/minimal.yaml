@@ -559,8 +559,8 @@ value_tables:
       - {position: 1, value: "2025-03-27"}
 
 style:
-  length_histogram: {"20-40": 0.30, "40-80": 0.40, "80-150": 0.20, "150-300": 0.10}
-  formality: {casual: 0.35, neutral: 0.30, formal: 0.35}
+  length_histogram: {"20-40": 0.25, "40-80": 0.55, "80-150": 0.15, "150-300": 0.05}
+  formality: {casual: 0.50, neutral: 0.35, formal: 0.15}
   greeting_families: [hi_first, hey, dear_full, none, bonjour]
   signoff_families: [thanks, best, cheers, regards, none, merci]
   typo_rate: 0.05

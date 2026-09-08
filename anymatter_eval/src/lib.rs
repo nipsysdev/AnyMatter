@@ -1,3 +1,4 @@
+pub mod census;
 pub mod lint;
 pub mod schema;
 

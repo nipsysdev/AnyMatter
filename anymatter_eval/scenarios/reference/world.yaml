@@ -402,7 +402,10 @@ matters:
     summary: "Clinic site rebuild; 'RE: Mockups' collides with Kestrel's subject."
     emails:
       - {email: E018, primary: true}
-    threads: [T009]
+      - {email: E019, primary: false}
+      - {email: E020, primary: false}
+      - {email: E021, primary: false}
+    threads: [T009, T010]
 
 threads:
   - id: T001
@@ -468,6 +471,14 @@ threads:
     collides_with: T008
     emails: [E018]
     structure: null
+  - id: T010
+    kind: chain
+    subject_pinned: null
+    collides_with: null
+    emails: [E019, E020, E021]
+    structure:
+      - {email: E020, parent: E019, omit_references: false}
+      - {email: E021, parent: E020, omit_references: false}
 
 emails:
   - id: E001
@@ -726,6 +737,48 @@ emails:
     value_refs: []
     mentions: [O08]
     notes: "Subject-collision singleton ('RE: Mockups'), Lumen 2025 side — must NOT thread with E017."
+  - id: E019
+    thread: T010
+    date: 2025-10-13T09:15:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P11, organization: null, alias: "Nadia Belhaj", address: "nadia@lumenhealth.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [45, 70], formality: neutral, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: [O08]
+    notes: "Lumen launch checklist; opens the 3-email chain."
+  - id: E020
+    thread: T010
+    date: 2025-10-14T11:40:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    to:
+      - {person: P11, organization: null, alias: "Nadia Belhaj", address: "nadia@lumenhealth.example"}
+    language: en
+    style_slot: {length_words: [45, 70], formality: neutral, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Checklist answers; headshot swap promised."
+  - id: E021
+    thread: T010
+    date: 2025-10-16T08:20:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P11, organization: null, alias: "Nadia Belhaj", address: "nadia@lumenhealth.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@northlight.studio"}
+    language: en
+    style_slot: {length_words: [25, 35], formality: neutral, greeting_family: hi_first, signoff_family: none, typo_budget: 0, phone_sent: true}
+    event_refs: []
+    value_refs: []
+    mentions: []
+    notes: "Closes the checklist; confirms the launch target date."
 
 value_tables:
   - thread: T001
@@ -741,8 +794,8 @@ value_tables:
       - {position: 1, value: "32"}
 
 style:
-  length_histogram: {"20-40": 0.30, "40-80": 0.40, "80-150": 0.20, "150-300": 0.10}
-  formality: {casual: 0.40, neutral: 0.35, formal: 0.25}
+  length_histogram: {"20-40": 0.28, "40-80": 0.45, "80-150": 0.17, "150-300": 0.10}
+  formality: {casual: 0.40, neutral: 0.37, formal: 0.23}
   greeting_families: [hi_first, hey, dear_full, none, bonjour]
   signoff_families: [thanks, best, cheers, regards, none, merci, bien_a_vous]
   typo_rate: 0.05

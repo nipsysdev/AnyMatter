@@ -273,8 +273,8 @@ fn email_dates_are_globally_unique() {
 #[test]
 fn style_targets_sum_to_one() {
     let findings = lint_mutated(
-        "formality: {casual: 0.35, neutral: 0.30, formal: 0.35}",
-        "formality: {casual: 0.55, neutral: 0.30, formal: 0.35}",
+        "formality: {casual: 0.50, neutral: 0.35, formal: 0.15}",
+        "formality: {casual: 0.70, neutral: 0.35, formal: 0.15}",
     );
     assert_check(&findings, "style-sum");
 }
@@ -291,7 +291,7 @@ fn slots_must_use_declared_greeting_families() {
 #[test]
 fn sampled_formality_must_track_targets() {
     let findings = lint_mutated(
-        "formality: {casual: 0.35, neutral: 0.30, formal: 0.35}",
+        "formality: {casual: 0.50, neutral: 0.35, formal: 0.15}",
         "formality: {casual: 0.05, neutral: 0.90, formal: 0.05}",
     );
     assert_check(&findings, "style-formality");
