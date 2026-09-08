@@ -1149,23 +1149,16 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         }
         let pid = format!("PER{:02}", persona_index + 1);
         persona_index += 1;
-        let fact = padded_token(
-            &mut slots,
-            "fact",
-            &format!("fact about {}", "this person"),
-            25,
-        );
+        let fact = padded_token(&mut slots, "fact", "fact about this person");
         let sample1 = padded_token(
             &mut slots,
             "sample",
             "first writing sample in this person's voice",
-            130,
         );
         let sample2 = padded_token(
             &mut slots,
             "sample",
             "second writing sample in this person's voice",
-            130,
         );
         person.persona = Some(pid.clone());
         person.aliases[0].emails.clear();
@@ -1790,16 +1783,22 @@ fn slot(slots: &mut Vec<(String, String, String)>, kind: &str, context: &str) ->
     format!("{{{{k:{key}}}}}")
 }
 
-fn padded_token(
-    slots: &mut Vec<(String, String, String)>,
-    kind: &str,
-    context: &str,
-    min_len: usize,
-) -> String {
+/// Minimum placeholder length per padded kind: the bare token would be
+/// too short for the skeleton's own lint gate. Shared with the splice
+/// stage so the padding is replaced together with the token.
+pub(crate) fn padded_min(kind: &str) -> usize {
+    match kind {
+        "fact" => 25,
+        "sample" => 130,
+        _ => 0,
+    }
+}
+
+fn padded_token(slots: &mut Vec<(String, String, String)>, kind: &str, context: &str) -> String {
     let key = format!("{kind}-{}", slots.len());
     slots.push((key.clone(), kind.to_string(), context.to_string()));
     let token = format!("{{{{k:{key}}}}}");
-    let padding = min_len.saturating_sub(token.chars().count());
+    let padding = padded_min(kind).saturating_sub(token.chars().count());
     format!("{token}{}", "-".repeat(padding))
 }
 

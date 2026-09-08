@@ -184,6 +184,20 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         !yaml.contains("{{k:"),
         "no unfilled slot tokens may survive the fill call"
     );
+    for persona in &world.personas {
+        for fact in &persona.facts {
+            assert!(
+                !fact.ends_with('-'),
+                "skeleton padding must not survive the fill: {fact:?}"
+            );
+        }
+        for sample in &persona.writing_samples {
+            assert!(
+                !sample.ends_with('-'),
+                "skeleton padding must not survive the fill: {sample:?}"
+            );
+        }
+    }
     assert!(
         yaml.contains("@freemail.example"),
         "synthesized correspondents live at the personal-mail domain"

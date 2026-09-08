@@ -431,7 +431,7 @@ fn validate_fill(
 fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) -> Result<(), String> {
     let mut yaml = serde_yaml_ng::to_string(&skeleton.world)
         .map_err(|err| format!("skeleton serialize failed: {err}"))?;
-    for (key, _, _) in &skeleton.slots {
+    for (key, kind, _) in &skeleton.slots {
         let token = format!("{{{{k:{key}}}}}");
         let value = values
             .get(key)
@@ -440,7 +440,21 @@ fn splice(skeleton: &mut Skeleton, values: &HashMap<String, String>) -> Result<(
             .replace(['\n', '\r'], " ")
             .replace('"', "'")
             .replace('\'', "''");
-        yaml = yaml.replace(&token, &value);
+        // Padded kinds carry skeleton-era dashes past the token; the
+        // needle includes them so the padding leaves with the token.
+        let min = skeleton::padded_min(kind);
+        let needle = if min > 0 {
+            format!(
+                "{token}{}",
+                "-".repeat(min.saturating_sub(token.chars().count()))
+            )
+        } else {
+            token.clone()
+        };
+        yaml = yaml.replace(&needle, &value);
+        if min > 0 {
+            yaml = yaml.replace(&token, &value);
+        }
     }
     match serde_yaml_ng::from_str::<World>(&yaml) {
         Ok(world) => {
