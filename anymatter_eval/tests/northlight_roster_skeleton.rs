@@ -126,8 +126,7 @@ fn northlight_roster_skeleton_closes_every_axis_and_lints_clean() {
     );
 
     assert!(
-        !world.queries.is_empty()
-            && world.queries.iter().all(|q| q.answer_shape.is_some()),
+        !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
         "axis 8 answer shapes on all queries"
     );
 
