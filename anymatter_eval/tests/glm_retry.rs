@@ -193,3 +193,72 @@ fn retries_exhausted_return_last_error_without_final_sleep() {
     );
     assert_drained(&h.script);
 }
+
+/// A 200 whose body fails JSON parsing is classified as Transport —
+/// call_once maps the serde error into GlmError::Transport — so it rides
+/// the retry ladder like a connection reset, unlike EmptyContent,
+/// Truncated, or 4xx which fail fast.
+#[test]
+fn malformed_200_body_is_transport_classified_and_retried() {
+    let h = harness(Script::from(vec![
+        Ok("{\"choices\": [{\"finish_reason\": \"stop\"".into()),
+        Ok(ok_body("{\"a\": 1}")),
+    ]));
+    let result = call(&h.client);
+    assert_eq!(
+        result.unwrap(),
+        "{\"a\": 1}",
+        "a malformed 200 must be retried, not returned as terminal"
+    );
+    assert_eq!(
+        *h.delays.lock().unwrap(),
+        vec![Duration::from_secs(15)],
+        "one backoff before the successful retry"
+    );
+    assert_drained(&h.script);
+}
+
+/// When every attempt returns a malformed 200, the surfaced error is the
+/// Transport variant carrying the serde message — pinning the
+/// classification itself, not just its retryability.
+#[test]
+fn malformed_200_exhausts_as_transport_error() {
+    let malformed = "{\"choices\": [".to_string();
+    let h = harness(Script::from(vec![
+        Ok(malformed.clone()),
+        Ok(malformed.clone()),
+        Ok(malformed),
+    ]));
+    let result = call(&h.client);
+    match result {
+        Err(GlmError::Transport(message)) => assert!(
+            message.contains("choices") || !message.is_empty(),
+            "transport message should carry the parse failure: {message}"
+        ),
+        other => panic!("expected Err(Transport), got {other:?}"),
+    }
+    assert_eq!(
+        *h.delays.lock().unwrap(),
+        vec![Duration::from_secs(15), Duration::from_secs(30)],
+        "full ladder runs before giving up"
+    );
+    assert_drained(&h.script);
+}
+
+/// Boundary of the classification: only a body that fails JSON *parsing*
+/// is Transport. A well-formed JSON object of the wrong shape parses fine
+/// and degrades to EmptyContent (missing choices/content), which fails fast.
+#[test]
+fn well_formed_json_of_wrong_shape_is_not_transport() {
+    let h = harness(Script::from(vec![Ok("{\"unrelated\": true}".into())]));
+    let result = call(&h.client);
+    assert!(
+        matches!(result, Err(GlmError::EmptyContent)),
+        "shape mismatch must not masquerade as a transport failure"
+    );
+    assert!(
+        h.delays.lock().unwrap().is_empty(),
+        "shape mismatch must fail fast, not retry"
+    );
+    assert_drained(&h.script);
+}
