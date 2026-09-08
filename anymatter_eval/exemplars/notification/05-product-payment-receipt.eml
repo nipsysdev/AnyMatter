@@ -1,0 +1,32 @@
+X-AnyMatter-Exemplar-Type: notification
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: second individual event of a different kind from the same notifications@ sender - payment receipt with tabular facts, real recipient address, no quote and no list headers; teaches same-sender different-shape
+From: Northwind <notifications@northwind.example>
+To: Priya Nair <priya@atelier-nord.example>
+Date: Mon, 16 Jun 2025 06:02:11 +0000
+Subject: We received your payment - invoice INV-20416
+Message-ID: <receipt-inv-20416-20250616@payments.northwind.example>
+Auto-Submitted: auto-generated
+X-Auto-Response-Suppress: All
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hi Priya,
+
+Thanks - your payment went through. Nothing more is owed on this invoice.
+
+  Invoice:    INV-20416
+  Date:       June 16, 2025
+  Amount:     $24.00 USD
+  Method:     Visa ending 4242
+  Plan:       Northwind Team (monthly)
+
+View invoice (PDF): https://northwind.example/invoices/INV-20416.pdf
+Payment history: https://northwind.example/billing/history
+
+Questions about this charge? Reply to this email or write to
+billing@northwind.example.
+
+- The Northwind team

@@ -1,0 +1,38 @@
+X-AnyMatter-Exemplar-Type: spam
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: account-expiry pressure mail (48-hour deadline, "permanent deletion" threat over-explained, generic IT-desk signature, lookalike SSO host with long base64-ish session param).
+From: "IT Service Desk" <no-reply@portal-secure-sso.example>
+To: d.okafor@brightpath.example
+Subject: Action Required: Your account will expire in 48 hours
+Date: Wed, 09 Sep 2026 06:12:44 +0000
+Message-ID: <acct-expiry-48h-20260909@portal-secure-sso.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+Dear User,
+
+Our records indicate that your account has not been validated against the
+new identity platform. Accounts that are not revalidated are removed by the
+automated retention process and CANNOT be recovered afterwards.
+
+Your account: d.okafor@brightpath.example
+Deadline: 48 hours from the timestamp of this message
+Consequence: permanent deletion of mailbox, files, and license
+
+To keep your account active with all current data intact, validate now:
+
+https://portal-secure-sso.example/session/renew?id=U3RvcmFnZS1Mb2dpbi0yMDI1&ref=brightpath.example
+
+The validation takes less than two minutes and must be completed in a
+single session. If the link above expires, you will need to contact the
+service desk in person, as re-issuance is not automatic.
+
+We apologize for any inconvenience this necessary security upgrade may
+cause and thank you in advance for your prompt cooperation.
+
+Kind regards,
+IT Service Desk
+This is an automated message - please do not reply directly to this address.

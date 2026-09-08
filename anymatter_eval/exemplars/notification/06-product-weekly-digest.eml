@@ -1,0 +1,48 @@
+X-AnyMatter-Exemplar-Type: notification
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: weekly digest from the same notifications@ sender - grouped-by-source one-line summaries with counts (3+2+6+1+2 = 14), a single view-all CTA, no full quotes, List-Unsubscribe header; third same-sender different-shape
+From: Northwind <notifications@northwind.example>
+To: Priya Nair <priya@atelier-nord.example>
+Date: Mon, 23 Jun 2025 08:00:04 +0000
+Subject: This week in Northwind - 14 updates
+Message-ID: <digest-2025-w25-priya-3d71@northwind.example>
+Auto-Submitted: auto-generated
+X-Auto-Response-Suppress: All
+Precedence: bulk
+List-Id: Northwind weekly digest <digest.northwind.example>
+List-Unsubscribe: <https://northwind.example/settings/notifications>,
+	<mailto:digest-unsubscribe@northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Here's what happened in Northwind for June 16-22.
+
+Mentions (3)
+- Camille Rousseau mentioned you in "On-call rotation - week of July 7"
+- Marc Tessier mentioned you in "Q3 budget - sign-off thread"
+- Rosalie Lavoie mentioned you in "Failover drill retro"
+
+Assignments (2)
+- Marc Tessier assigned you "Update the failover section of the runbook"
+  (due Jun 27)
+- Camille Rousseau assigned you "Rotate the service credentials" (due Jul 4)
+
+Reviews and comments (6)
+- 4 new comments on "On-call rotation - week of July 7"
+- 2 comments resolved on "Q3 budget - sign-off thread"
+
+Billing (1)
+- Payment of $24.00 received for invoice INV-20416 (Jun 16)
+
+Other (2)
+- Access granted: you can now manage members in the ops workspace
+- Reminder: Northwind will be offline for maintenance on Jun 28,
+  06:00-08:00 UTC
+
+View all notifications: https://northwind.example/notifications?week=2025-w25
+
+--
+You get this digest because weekly summaries are on for your account.
+Turn it off: https://northwind.example/settings/notifications

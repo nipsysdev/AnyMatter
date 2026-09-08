@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: friendly-wrapper subject with recipient first name, 4-digit code, 5-minute expiry, noreply@ sender (no hyphen variant)
+From: Formario <noreply@formario.example>
+To: camille@atelier-nord.example
+Date: Tue, 10 Jul 2026 16:41:58 -0400
+Subject: Let's verify your email, Camille!
+Message-ID: <fm-20260710-8b2d47@formario.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Welcome to Formario! Enter this code to verify your email address.
+
+9174
+
+This code expires in 5 minutes.
+
+If you didn't request this code, you can safely ignore this email.

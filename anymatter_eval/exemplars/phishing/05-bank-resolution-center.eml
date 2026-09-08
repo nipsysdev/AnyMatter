@@ -1,0 +1,19 @@
+X-AnyMatter-Exemplar-Type: phishing
+X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
+X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: bank brand lure (Wells Fargo display name on an unrelated sender domain, "Kindly Take Action Now", bare-bones HTML with green Resolution Center link); sender/link hosts moved to *.example, victim fictionalized.
+From: Wells Fargo Online <sta5@hw.example>
+To: m.osei@example.org
+Subject: IMPORTANT NOTICE From Wells Fargo Bank, Kindly Take Action Now
+Date: Sun, 28 Sep 2025 08:05:12 -0500
+Message-ID: <20250928080512.55752ABA2308E88C@hw.example>
+MIME-Version: 1.0
+Content-Type: text/html;
+	charset="iso-8859-1"
+Content-Transfer-Encoding: 8bit
+
+<HTML><HEAD>
+<META name=GENERATOR content="MSHTML 11.00.9600.18538"></HEAD>
+<body>
+<P>Our Valued Customer,<BR><BR>You Have an Important Notice From Wells Fargo Bank<BR><B><A href="https://verifymyaccount.example/?verify"><FONT color=#008000>Please Go to Resolution Center</FONT></A></B><BR><BR>As this e-mail is an automated message, we can't reply to any e-mails sent by return.<BR>------------------------------------------------------------------------------------------------------------<BR>&copy; 2025 Wells Fargo Bank All rights reserved.</P></BODY></HTML>

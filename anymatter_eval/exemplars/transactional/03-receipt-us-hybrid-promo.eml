@@ -1,0 +1,59 @@
+X-AnyMatter-Exemplar-Type: transactional
+X-AnyMatter-Exemplar-Source: https://github.com/ActiveCampaign/postmark-templates (templates/plain/receipt/content.txt)
+X-AnyMatter-Exemplar-License: MIT - https://github.com/ActiveCampaign/postmark-templates/blob/master/LICENSE
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: US hybrid receipt = receipt block + promo P.S. + ESP footer ("You're receiving this because..."); Postmark receipt template's built-in 10%-off section kept, values fictional, ESP footer added in common US style.
+From: Bright Harbor Outfitters <orders@brightharbor.example>
+To: Priya Nair <priya@example.org>
+Date: Fri, 21 Nov 2025 18:03:51 +0000
+Subject: Your receipt from Bright Harbor Outfitters
+Message-ID: <receipt-BH-10482@brightharbor.example>
+Content-Type: text/plain; charset=UTF-8
+
+This is a receipt for your recent purchase on November 21, 2025. No payment is due with this receipt.
+
+Bright Harbor Outfitters ( https://shop.brightharbor.example )
+
+************
+Hi Priya,
+************
+
+Thanks for shopping with Bright Harbor Outfitters. This email is the receipt for your purchase. No payment is due.
+
+This purchase will appear as "BRIGHT HARBOR" on your credit card statement for your Mastercard ending in •••• 4242.
+
+BH-10482
+--------------
+November 21, 2025
+--------
+Description                              Amount
+
+Ridgeline Tee, M, spruce (x2)           $39.00
+
+Harbor Canvas Tote                      $18.00
+
+Standard shipping                       $6.50
+
+TOTAL                                    $63.50
+
+***************************
+P.S. Save 10% on your next order with code THANKS10
+***************************
+
+Thanks for your support! Use code THANKS10 at checkout by December 31, 2025 for 10% off your next order.
+
+Use this discount now... ( https://shop.brightharbor.example/cart?promo=THANKS10 )
+
+If you have any questions about this receipt, simply reply to this email or reach out to our support team ( https://shop.brightharbor.example/support ) for help.
+
+Cheers,
+The Bright Harbor team
+
+You're receiving this because you made a purchase at Bright Harbor Outfitters ( https://shop.brightharbor.example ).
+Prefer fewer emails? Manage your preferences ( https://shop.brightharbor.example/settings/emails ) or unsubscribe from promos ( https://shop.brightharbor.example/settings/emails/unsubscribe ).
+
+Bright Harbor Outfitters, LLC
+
+118 Shipwright Row
+
+Portland, ME 04101

@@ -1,0 +1,42 @@
+X-AnyMatter-Exemplar-Type: personal
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: inline-quoted reply - interleaved level-0 answers between quoted segments, two quoting levels max (">" and ">>"), References chains two ancestors, accented To display name RFC 2047 encoded
+From: Marc Tanguay <marc@atelier-nord.example>
+To: =?UTF-8?Q?=C3=89tienne_Marchand?= <etienne@atelier-nord.example>
+Date: Tue, 8 Sep 2026 16:33:51 -0400
+Subject: Re: Site build - link handling
+In-Reply-To: <20260907-1520-etienne@atelier-nord.example>
+References: <20260902-1008-marc@atelier-nord.example> <20260907-1520-etienne@atelier-nord.example>
+Message-ID: <20260908-1633-marc@atelier-nord.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Étienne,
+
+Responses inline.
+
+On Mon, Sep 7, 2026 at 15:20, Étienne Marchand wrote:
+> Marc,
+>
+> Down to two open points from your note last week.
+>
+> On Wed, Sep 2, 2026 at 10:08, Marc Tanguay wrote:
+>> If it leaves the site, it opens a new tab — no exceptions.
+>
+> Understood, applied everywhere. The only edge case is the PDF
+> downloads — they are same-origin files, so I left them in the tab.
+
+Same tab is right for the PDFs. Keep it.
+
+>> French pages live under /fr/, same domain.
+>
+> The Fondation asked whether fr.fondation-mercoeur.example would look
+> more official in print. I told them /fr/ is cleaner. Confirm and I
+> will close the point.
+
+/fr/ is final. If they want something print-friendly, give them the
+full URL with the path — not a second host to maintain.
+
+Marc

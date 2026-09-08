@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: 8-digit code, 30-minute validity window, account-security@ sender, plain product-prefixed noun-phrase subject
+From: Fernway Account Security <account-security@fernway.example>
+To: etienne@atelier-nord.example
+Date: Mon, 9 Feb 2026 08:57:33 -0500
+Subject: Fernway verification code
+Message-ID: <fw-20260209-c31a5e@fernway.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Enter this code to finish signing in to Fernway.
+
+50934187
+
+This code is valid for 30 minutes.
+
+If you didn't request this code, you can safely ignore this email.

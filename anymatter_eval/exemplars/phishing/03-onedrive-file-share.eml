@@ -1,0 +1,31 @@
+X-AnyMatter-Exemplar-Type: phishing
+X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
+X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: document-share lure (fake OneDrive notification, "Open File" button to a throwaway site-builder page hidden behind a mail-provider redirect URL with usg token, corrupted rel attribute kept); all hosts moved to *.example, victim fictionalized.
+From: example.org<ajay@kaiadvisors.example>
+To: priya.natarajan@example.org
+Subject: File on OneDrive for your review !!!
+Date: Thu, 06 Mar 2025 12:38:51 +0000
+Message-ID: <20250306123851.3D0FCF5573478606@kaiadvisors.example>
+MIME-Version: 1.0
+Content-Type: text/html;
+	charset="iso-8859-1"
+Content-Transfer-Encoding: 8bit
+
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"
+"http://www.w3.example/TR/html4/loose.dtd">
+
+<HTML><HEAD>
+<META name=GENERATOR content="MSHTML 11.00.9600.20296"></HEAD>
+<body style="MARGIN: 0.5em">
+<P style="FONT-SIZE: small; FONT-FAMILY: Arial, Helvetica, sans-serif; WHITE-SPACE: normal; WORD-SPACING: 0px; TEXT-TRANSFORM: none; FONT-WEIGHT: 400; COLOR: rgb(0,0,0); FONT-STYLE: normal; ORPHANS: 2; WIDOWS: 2; LETTER-SPACING: normal; TEXT-INDENT: 0px; font-variant-ligatures: normal; font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial"><FONT size=4 face="georgia, serif"><FONT color=gray>
+You have received a File on&nbsp;OneDrive for your review.</FONT>&nbsp;</FONT></P>
+<DIV style="BORDER-LEFT-WIDTH: 0px; FONT-SIZE: 15px; FONT-FAMILY: arial, sans-serif; BORDER-RIGHT-WIDTH: 0px; VERTICAL-ALIGN: baseline; WHITE-SPACE: normal; BORDER-BOTTOM-WIDTH: 0px; WORD-SPACING: 0px; TEXT-TRANSFORM: none; FONT-WEIGHT: 400; COLOR: rgb(0,0,0); PADDING-BOTTOM: 0px; FONT-STYLE: normal; PADDING-TOP: 0px; PADDING-LEFT: 0px; MARGIN: 0px; ORPHANS: 2; WIDOWS: 2; LETTER-SPACING: normal; PADDING-RIGHT: 0px; BORDER-TOP-WIDTH: 0px; TEXT-INDENT: 0px; font-variant-ligatures: normal; 
+font-variant-caps: normal; -webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial">
+<table style="WORD-BREAK: normal">
+<TBODY>
+<TR>
+<td style="MIN-WIDTH: 50px; PADDING-BOTTOM: 5px; PADDING-TOP: 5px; PADDING-LEFT: 20px; MARGIN: 0px; PADDING-RIGHT: 20px; BACKGROUND-COLOR: rgb(38,114,236)">
+<A style='BORDER-LEFT-WIDTH: 0px; FONT-SIZE: 14px; FONT-FAMILY: "segoe ui semibold", "segoe ui bold", "segoe ui", "helvetica neue medium", arial, sans-serif; BORDER-RIGHT-WIDTH: 0px; VERTICAL-ALIGN: baseline; BORDER-BOTTOM-WIDTH: 0px; FONT-WEIGHT: 600; COLOR: rgb(255,255,255); PADDING-BOTTOM: 0px; TEXT-ALIGN: center; PADDING-TOP: 0px; PADDING-LEFT: 0px; MARGIN: 0px; PADDING-RIGHT: 0px; BORDER-TOP-WIDTH: 0px; text-decoration-line: none' href="https://aspoiledwife7.wixsite.example/my-site" 
+rel="noopener &#13;&#10;&#13;&#10;&#13;&#10;noreferrer" target=_blank data-saferedirecturl="https://www.google.example/url?q=https://doc-shared-770.webnode.example/contact/&amp;source=gmail&amp;ust=1676535429417000&amp;usg=AOvVaw3kuQyBfMrthlgS9S7c3-D_">Open File</A></TD></TR></TBODY></TABLE></DIV></BODY></HTML>

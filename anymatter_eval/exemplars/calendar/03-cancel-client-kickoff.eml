@@ -1,0 +1,49 @@
+X-AnyMatter-Exemplar-Type: calendar
+X-AnyMatter-Exemplar-Source: https://github.com/libical/libical (test-data/incoming.ics, block #I11 METHOD:CANCEL with STATUS:CANCELLED and COMMENT)
+X-AnyMatter-Exemplar-License: MPL-2.0 or LGPL-2.1 (dual) - https://github.com/libical/libical/blob/master/LICENSE.txt
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: Cancellation (STATUS:CANCELLED, body states the cancel and the reason line lives in COMMENT); cancel block from libical incoming.ics #I11 with fictional values. CRLF throughout including text/calendar.
+From: Nadia Lefevre via Google Calendar <calendar-notification@calendar.example.com>
+To: Marcus Feld <marcus@northlight.example>
+Date: Mon, 16 Mar 2026 10:41:09 +0000
+Subject: Canceled: Client kickoff @ northlight.example
+Message-ID: <cancel-client-kickoff-003@calendar.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nl_invite_03"
+
+--=_nl_invite_03
+Content-Type: text/plain; charset=UTF-8
+
+This event has been canceled.
+
+When: Friday, March 20, 2026, 3:00pm to 4:00pm (CET, UTC+1)
+Where: https://meet.northlight.example/kickoff
+Who: Nadia Lefevre, Marcus Feld, Jules Aron (3)
+Calendar: Marcus Feld
+Organizer: Nadia Lefevre
+Description: Client kickoff canceled - Rive reshuffled their launch dates and asked to move the kickoff to early April. A new invitation will follow once the date is confirmed.
+
+Going? Yes ( https://calendar.example.com/event?action=RESPONSE&eid=kickoff&rst=ACCEPTED ) - No ( https://calendar.example.com/event?action=RESPONSE&eid=kickoff&rst=DECLINED ) - Maybe ( https://calendar.example.com/event?action=RESPONSE&eid=kickoff&rst=TENTATIVE )
+--=_nl_invite_03
+Content-Type: text/calendar; charset=UTF-8; method=CANCEL
+
+BEGIN:VCALENDAR
+PRODID:-//Northlight Studio//Calendar 1.0//EN
+METHOD:CANCEL
+VERSION:2.0
+BEGIN:VEVENT
+ORGANIZER:Mailto:nadia@northlight.example
+ATTENDEE;CUTYPE=INDIVIDUAL;CN=Nadia Lefevre:Mailto:nadia@northlight.example
+ATTENDEE;CUTYPE=INDIVIDUAL;CN=Marcus Feld:Mailto:marcus@northlight.example
+ATTENDEE;CUTYPE=INDIVIDUAL;CN=Jules Aron:Mailto:jules@northlight.example
+COMMENT:Rive reshuffled their launch dates - kickoff moves to early April.
+UID:20260306-client-kickoff@northlight.example
+SEQUENCE:1
+STATUS:CANCELLED
+DTSTAMP:20260316T104109Z
+DTSTART:20260320T140000Z
+DTEND:20260320T150000Z
+SUMMARY:Client kickoff
+END:VEVENT
+END:VCALENDAR
+--=_nl_invite_03--

@@ -1,0 +1,50 @@
+X-AnyMatter-Exemplar-Type: calendar
+X-AnyMatter-Exemplar-Source: https://github.com/collective/icalendar (src/icalendar/tests/events/event_with_recurrence.ics) + https://github.com/libical/libical (test-data/incoming.ics, block #I1)
+X-AnyMatter-Exemplar-License: BSD-3-Clause style (Plone Foundation) - https://github.com/collective/icalendar/blob/main/LICENSE.rst; MPL-2.0 or LGPL-2.1 (dual) - https://github.com/libical/libical/blob/master/LICENSE.txt
+X-AnyMatter-Exemplar-Safe-Usage: anonymized
+X-AnyMatter-Exemplar-Notes: Recurring weekly invitation ("Occurs every Thursday" in When line, RRULE:FREQ=WEEKLY in ICS); DTSTART/DTEND/RRULE line shape from the icalendar recurrence fixture (DAILY adapted to WEEKLY;BYDAY=TH, EXDATEs dropped), attendee scaffold from libical #I1, wrapper hand-written. CRLF throughout including text/calendar.
+From: Nadia Lefevre via Google Calendar <calendar-notification@calendar.example.com>
+To: Jules Aron <jules@northlight.example>
+Date: Tue, 10 Mar 2026 11:20:31 +0000
+Subject: Invitation: Weekly design critique @ northlight.example
+Message-ID: <invite-weekly-critique-006@calendar.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nl_invite_06"
+
+--=_nl_invite_06
+Content-Type: text/plain; charset=UTF-8
+
+When: Occurs every Thursday, 4:00pm to 4:30pm (CET, UTC+1), starting Thursday, March 12, 2026
+Where: Studio kitchen table + https://meet.northlight.example/critique
+Who: Nadia Lefevre, Priya Nair, Jules Aron (3)
+Calendar: Jules Aron
+Organizer: Nadia Lefevre
+Description: Thirty minutes on whatever is on the wall this week - marks, motion tests, copy. Twelve sessions scheduled.
+
+Going? Yes ( https://calendar.example.com/event?action=RESPONSE&eid=critique&rst=ACCEPTED ) - No ( https://calendar.example.com/event?action=RESPONSE&eid=critique&rst=DECLINED ) - Maybe ( https://calendar.example.com/event?action=RESPONSE&eid=critique&rst=TENTATIVE )
+--=_nl_invite_06
+Content-Type: text/calendar; charset=UTF-8; method=REQUEST
+
+BEGIN:VCALENDAR
+PRODID:-//Northlight Studio//Calendar 1.0//EN
+METHOD:REQUEST
+VERSION:2.0
+BEGIN:VEVENT
+ORGANIZER:Mailto:nadia@northlight.example
+ATTENDEE;ROLE=CHAIR;PARTSTAT=ACCEPTED;CN=Nadia Lefevre:Mailto:nadia@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Priya Nair:Mailto:priya@northlight.example
+ATTENDEE;RSVP=TRUE;CUTYPE=INDIVIDUAL;CN=Jules Aron:Mailto:jules@northlight.example
+DTSTAMP:20260310T112031Z
+DTSTART:20260312T150000Z
+DTEND:20260312T153000Z
+RRULE:FREQ=WEEKLY;BYDAY=TH;COUNT=12
+SUMMARY:Weekly design critique
+UID:20260312-weekly-critique@northlight.example
+SEQUENCE:0
+STATUS:CONFIRMED
+DESCRIPTION:Thirty minutes on whatever is on the wall this week - marks\, mo
+ tion tests\, copy.
+LOCATION:Studio kitchen table + https://meet.northlight.example/critique
+END:VEVENT
+END:VCALENDAR
+--=_nl_invite_06--

@@ -1,0 +1,20 @@
+X-AnyMatter-Exemplar-Type: otp
+X-AnyMatter-Exemplar-Source: hand-written
+X-AnyMatter-Exemplar-License: hand-written, project-original
+X-AnyMatter-Exemplar-Safe-Usage: verbatim
+X-AnyMatter-Exemplar-Notes: "one-time passcode" wording with hyphen-grouped code, 15-minute expiry, minimal two-line body
+From: Couriera <no-reply@couriera.example>
+To: priya@atelier-nord.example
+Date: Fri, 4 Sep 2026 11:38:16 -0400
+Subject: Your one-time passcode
+Message-ID: <cr-20260904-6e1b85@couriera.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Your Couriera one-time passcode:
+
+736-204
+
+This code expires in 15 minutes.
+
+If you didn't request this code, you can safely ignore this email.
