@@ -144,6 +144,12 @@ impl<'a> Expander2<'a> {
         let started = Instant::now();
         eprintln!("[1/4] roster (naming call)");
         let roster = self.stage_roster(outline)?;
+        // Saved immediately: a gate failure downstream must still leave
+        // the exact roster on disk to become a regression fixture.
+        std::fs::write(
+            self.out_dir.join("roster.json"),
+            serde_json::to_string_pretty(&roster).unwrap_or_default(),
+        )?;
         eprintln!("[1/4] done in {:.0}s", started.elapsed().as_secs_f64());
 
         eprintln!("[2/4] skeleton synthesis (deterministic)");
@@ -175,10 +181,13 @@ impl<'a> Expander2<'a> {
             .map(|f| format!("{} {}: {}", f.severity.as_str(), f.check, f.message))
             .collect();
         if !errors.is_empty() {
+            if let Ok(yaml) = serde_yaml_ng::to_string(&world) {
+                std::fs::write(self.out_dir.join("world-failed.yaml"), yaml)?;
+            }
             return Err(Expand2Error::Stage {
                 stage: "final-gate",
                 detail: format!(
-                    "skeleton must be lint-clean by construction: {}",
+                    "skeleton must be lint-clean by construction (world-failed.yaml + roster.json saved for a fixture): {}",
                     errors.join(" | ")
                 ),
             });
@@ -188,10 +197,6 @@ impl<'a> Expander2<'a> {
             detail: e.to_string(),
         })?;
         std::fs::write(self.out_dir.join("world.yaml"), yaml)?;
-        std::fs::write(
-            self.out_dir.join("roster.json"),
-            serde_json::to_string_pretty(&roster).unwrap_or_default(),
-        )?;
         eprintln!(
             "[4/4] done: {} emails, {} threads, lint-clean",
             world.emails.len(),

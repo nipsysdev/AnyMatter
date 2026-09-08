@@ -35,6 +35,15 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     }
     let mut person_ids: HashMap<(String, String), String> = HashMap::new();
     let mut collision_groups: HashMap<String, Vec<String>> = HashMap::new();
+    // Collision partners share ONE name slot so the shared display name
+    // (the point of the stress case) cannot diverge at fill time.
+    let mut shared_name_tokens: HashMap<String, String> = HashMap::new();
+    // Initials aliases must be unique across the cast — two different
+    // J. P.s would trip the alias-collision lint.
+    let mut initials_counts: HashMap<String, usize> = HashMap::new();
+    for person in &roster.people {
+        *initials_counts.entry(initials_token(person)).or_default() += 1;
+    }
     for (index, person) in roster.people.iter().enumerate() {
         let id = format!("P{:02}", index + 1);
         let org_id = person
@@ -42,33 +51,52 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
             .as_ref()
             .and_then(|org| org_ids.get(org).cloned());
         let address = person_address(person, org_id.as_deref(), &world, roster);
-        let in_collision = person.collision_with.is_some();
-        let name_token = slot(
-            &mut slots,
-            "person_name",
-            &format!(
-                "person of kind {} (language {})",
-                person.kind, person.language
-            ),
-        );
+        // A collision twin either declares collision_with itself or is
+        // the declared partner's namesake; both sides share the group.
+        let inferred_collision = person.collision_with.is_none()
+            && roster
+                .people
+                .iter()
+                .any(|other| other.name == person.name && other.collision_with.is_some());
+        let in_collision = person.collision_with.is_some() || inferred_collision;
+        let name_token = if in_collision {
+            shared_name_tokens
+                .entry(slug(&person.name))
+                .or_insert_with(|| {
+                    slot(
+                        &mut slots,
+                        "person_name",
+                        &format!(
+                            "display name shared by the collision pair (kind {}, language {})",
+                            person.kind, person.language
+                        ),
+                    )
+                })
+                .clone()
+        } else {
+            slot(
+                &mut slots,
+                "person_name",
+                &format!(
+                    "person of kind {} (language {})",
+                    person.kind, person.language
+                ),
+            )
+        };
         let mut aliases = vec![Alias {
             form: name_token,
             kind: AliasKind::DisplayName,
             emails: Vec::new(),
         }];
-        if !in_collision {
+        let unique_initials = initials_counts.get(&initials_token(person)) == Some(&1);
+        if !in_collision && unique_initials {
             aliases.push(Alias {
                 form: initials_token(person),
                 kind: AliasKind::Initials,
                 emails: Vec::new(),
             });
         }
-        let inferred_collision = person.collision_with.is_none()
-            && roster
-                .people
-                .iter()
-                .any(|other| other.name == person.name && other.collision_with.is_some());
-        if person.collision_with.is_some() || inferred_collision {
+        if in_collision {
             let group = format!("auto-{}", slug(&person.name));
             collision_groups.entry(group).or_default().push(id.clone());
         }
@@ -140,7 +168,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     let staff: Vec<(String, String)> = roster
         .people
         .iter()
-        .filter(|p| p.kind == "studio" && p.name != *owner)
+        .filter(|p| p.kind == "studio" && p.name != *owner && !p.trap)
         .map(|p| {
             (
                 pid(&person_ids, roster, &p.name, "studio").unwrap_or_default(),
@@ -151,7 +179,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
     let primary_client = roster
         .people
         .iter()
-        .find(|p| p.kind == "client")
+        .find(|p| p.kind == "client" && !p.trap)
         .ok_or("roster needs at least one client person")?;
     let primary_client_id = pid(&person_ids, roster, &primary_client.name, "client")
         .ok_or("primary client id missing")?;
@@ -376,7 +404,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
                 let client2 = roster
                     .people
                     .iter()
-                    .find(|p| p.kind == "client" && p.name != primary_client.name)
+                    .find(|p| p.kind == "client" && p.name != primary_client.name && !p.trap)
                     .map(|p| pid(&person_ids, roster, &p.name, "client").unwrap_or_default())
                     .unwrap_or_else(|| staff[0].0.clone());
                 let (sender, to) = if *tag == "collision-a" {
@@ -425,7 +453,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
         let fr_client = roster
             .people
             .iter()
-            .find(|p| p.kind == "client" && p.language == "fr")
+            .find(|p| p.kind == "client" && p.language == "fr" && !p.trap)
             .cloned()
             .unwrap_or_else(|| primary_client.clone());
         let thread_id = format!("T{:03}", threads.len() + 1);

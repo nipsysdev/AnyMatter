@@ -75,3 +75,78 @@ fn studio_roster() -> Roster {
     serde_json::from_str(include_str!("fixtures/studio-roster.json"))
         .expect("roster fixture parses")
 }
+
+/// Live-run shapes the cozy fixture lacks: a trap marked as a client (and
+/// first in the list), and two unrelated people sharing initials. Traps
+/// must never surface as correspondents, and Initials aliases only mint
+/// when unique across the cast.
+#[test]
+fn edge_roster_traps_stay_out_of_mail_and_initials_stay_unique() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-edge.json")).unwrap();
+    let skeleton = synthesize(&roster, "studio-edge").expect("edge skeleton synthesizes");
+    let findings = lint::run(&skeleton.world);
+    let errors: Vec<String> = findings
+        .iter()
+        .filter(|f| f.severity == lint::Severity::Error)
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(errors.is_empty(), "edge skeleton is lint-clean: {errors:?}");
+
+    let trap_ids: Vec<&str> = skeleton
+        .world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.as_str())
+        .collect();
+    assert!(!trap_ids.is_empty(), "fixture carries traps");
+    for email in &skeleton.world.emails {
+        let participants: Vec<Option<&String>> = std::iter::once(&email.sender)
+            .chain(email.to.iter())
+            .map(|p| p.person.as_ref())
+            .collect();
+        for trap in &trap_ids {
+            assert!(
+                !participants.contains(&Some(&trap.to_string())),
+                "trap {} participates in {}",
+                trap,
+                email.id
+            );
+        }
+    }
+
+    let initials: Vec<&str> = skeleton
+        .world
+        .cast
+        .people
+        .iter()
+        .flat_map(|p| p.aliases.iter().map(|a| a.form.as_str()))
+        .filter(|form| *form == "j. p.")
+        .collect();
+    assert!(
+        initials.is_empty(),
+        "colliding initials alias is not minted: {initials:?}"
+    );
+
+    // Collision partners share ONE display-name token pre-fill.
+    let collision_names: Vec<String> = skeleton
+        .world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.collision_group.is_some())
+        .filter_map(|p| {
+            p.aliases
+                .iter()
+                .find(|a| a.kind == anymatter_eval::schema::AliasKind::DisplayName)
+                .map(|a| a.form.clone())
+        })
+        .collect();
+    assert_eq!(collision_names.len(), 2, "one collision pair");
+    assert!(
+        collision_names[0] == collision_names[1],
+        "partners share the same name token: {collision_names:?}"
+    );
+}
