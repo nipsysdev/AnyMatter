@@ -1,0 +1,20 @@
+pub mod census;
+pub mod expand;
+pub mod glm;
+pub mod lint;
+pub mod schema;
+
+use schema::World;
+
+/// Parse a world file from YAML (the authoring format). Strict parsing
+/// (deny_unknown_fields on every struct) makes schema typos lint errors
+/// instead of silent extra keys.
+pub fn parse_world(yaml: &str) -> Result<World, serde_yaml_ng::Error> {
+    serde_yaml_ng::from_str(yaml)
+}
+
+/// Parse a world file from JSON. The schema is format-agnostic; JSON is
+/// the machine-generated path (tools emitting worlds programmatically).
+pub fn parse_world_json(json: &str) -> Result<World, serde_json::Error> {
+    serde_json::from_str(json)
+}

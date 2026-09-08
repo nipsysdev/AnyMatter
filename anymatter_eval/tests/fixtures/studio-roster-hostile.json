@@ -1,0 +1,54 @@
+{
+  "scenario_title": "Northlight Studio v2",
+  "studio_name": "Northlight Studio",
+  "inbox_owner": "Sarah Chen",
+  "people": [
+    {"name": "Sarah Chen", "kind": "studio", "at_org": "Northlight Studio", "language": "en"},
+    {"name": "Devi Rao", "kind": "studio", "at_org": "Northlight Studio", "language": "en"},
+    {"name": "Bob Reyes", "kind": "studio", "at_org": "Northlight Studio", "language": "en"},
+    {"name": "Amelie Lavoie", "kind": "studio", "at_org": "Northlight Studio", "language": "fr"},
+    {"name": "Marc Tremblay", "kind": "client", "at_org": "Halcyon Cafe", "language": "fr"},
+    {"name": "Chantal Dubois", "kind": "client", "at_org": "Fondation Riviere", "language": "fr"},
+    {"name": "Priya Shah", "kind": "client", "at_org": "Kestrel Robotics", "language": "en"},
+    {"name": "Bob Reyes", "kind": "vendor", "at_org": "Meridian Bank", "language": "en", "collision_with": "Bob Reyes"},
+    {"name": "Jean Perron", "kind": "oneoff", "language": "en", "trap": true},
+    {"name": "Dana Whitfield", "kind": "oneoff", "language": "en"},
+    {"name": "Marcus Webb", "kind": "oneoff", "language": "fr"},
+    {"name": "Gerald Boyd", "kind": "oneoff", "language": "en"},
+    {"name": "Noor Haddad", "kind": "oneoff", "language": "en"},
+    {"name": "Leo Berger", "kind": "oneoff", "language": "fr"},
+    {"name": "Marie Ngoyi", "kind": "oneoff", "language": "en"},
+    {"name": "Camille Chen", "kind": "oneoff", "language": "en"},
+    {"name": "Theo Martel", "kind": "oneoff", "language": "fr"},
+    {"name": "Phil Karl", "kind": "oneoff", "language": "en"},
+    {"name": "Coach Marco", "kind": "oneoff", "language": "fr"},
+    {"name": "Julie Arcand", "kind": "oneoff", "language": "fr"}
+  ],
+  "organizations": [
+    {"name": "Northlight Studio", "domain": "northlight.example", "kind": "client"},
+    {"name": "Meridian Bank", "domain": "meridian.example", "kind": "bank"},
+    {"name": "Fieldnotes Weekly", "domain": "fieldnotes.example", "kind": "newsletter"},
+    {"name": "Northbeam", "domain": "northbeam.example", "kind": "saas"},
+    {"name": "Liste Design MTL", "domain": "lists.example", "kind": "list"},
+    {"name": "Ecole Saint-Henri", "domain": "ecole.example", "kind": "school"},
+    {"name": "Halcyon Cafe", "domain": "halcyon.example", "kind": "client"},
+    {"name": "Fondation Riviere", "domain": "fondation.example", "kind": "client"},
+    {"name": "Kestrel Robotics", "domain": "kestrel.example", "kind": "client"},
+    {"name": "Ledgerly", "domain": "ledgerly.example", "kind": "saas"}
+  ],
+  "matters": [
+    {"name": "Halcyon rebrand", "client": "Halcyon Cafe", "people": ["Sarah Chen", "Devi Rao"], "tags": []},
+    {"name": "Fondation annual report", "client": "Fondation Riviere", "people": ["Amelie Lavoie"], "tags": ["french"]},
+    {"name": "Kestrel brand refresh", "client": "Kestrel Robotics", "people": ["Sarah Chen"], "tags": ["revive", "collision"]}
+  ],
+  "events": [
+    {"description": "Ledgerly price rises", "month": "2026-05", "changes": "price"},
+    {"description": "Halcyon kickoff", "month": "2025-02", "changes": "deadline"},
+    {"description": "Archive sealed until the far future", "month": "9999-12", "changes": null},
+    {"description": "Bank moves wire cutoff", "month": "2025-03", "changes": null},
+    {"description": "Fondation report cycle starts", "month": "2025-04", "changes": null},
+    {"description": "Halcyon deadline slips", "month": "2025-03", "changes": "deadline"}
+  ],
+  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post", "dsn", "trio", "esp_receipt", "revive"],
+  "target_emails": 100
+}
