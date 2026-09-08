@@ -1,5 +1,5 @@
 use anymatter_eval::expand2::skeleton::synthesize;
-use anymatter_eval::expand2::Roster;
+use anymatter_eval::expand2::{validate_roster, Roster};
 use anymatter_eval::lint;
 
 /// The v2 contract test: the deterministic skeleton — no model calls —
@@ -290,6 +290,52 @@ fn oversized_target_falls_back_without_panicking() {
         "fallback counts add up"
     );
     let _ = filler;
+}
+
+/// A hostile roster — an out-of-window event month ("9999-12") inside
+/// an unsorted event list — must fail synthesis with a clean error
+/// naming the month, never panic on date-range-edge arithmetic.
+#[test]
+fn hostile_roster_month_fails_cleanly_never_panics() {
+    let roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster-hostile.json"))
+        .expect("hostile roster fixture parses");
+    let err = match synthesize(&roster, "hostile-studio") {
+        Ok(_) => panic!("out-of-window month must be rejected"),
+        Err(detail) => detail,
+    };
+    assert!(
+        err.contains("9999-12") && err.contains("2000-01"),
+        "error names the month and the window: {err}"
+    );
+    let roster_errors = validate_roster(&roster);
+    assert!(
+        roster_errors
+            .iter()
+            .any(|e| e.contains("9999-12") && e.contains("2000-01")),
+        "roster validation flags the month for the retry round: {roster_errors:?}"
+    );
+}
+
+/// The span comes from the calendar extremes of the event months, not
+/// the roster's list order: reversing the events must leave every
+/// minted email date identical.
+#[test]
+fn span_depends_on_month_extremes_not_list_order() {
+    let roster = studio_roster();
+    let mut reversed = roster.clone();
+    reversed.events.reverse();
+    let natural = synthesize(&roster, "studio-v2").expect("natural order synthesizes");
+    let shuffled = synthesize(&reversed, "studio-v2").expect("reversed order synthesizes");
+    let dates = |s: &anymatter_eval::expand2::Skeleton| {
+        let mut all: Vec<String> = s.world.emails.iter().map(|e| e.date.to_rfc3339()).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(
+        dates(&natural),
+        dates(&shuffled),
+        "event list order must not shift the span or any minted date"
+    );
 }
 
 /// The trap query carries the refusal marker: the lookup names the trap,

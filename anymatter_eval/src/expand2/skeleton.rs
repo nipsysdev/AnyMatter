@@ -150,6 +150,12 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<crate::expand2::Skeleto
 
     // ---- timeline ----
     for (index, event) in roster.events.iter().enumerate() {
+        if !event_month_in_window(&event.month) {
+            return Err(format!(
+                "event month {:?} outside 2000-01..=2100-12",
+                event.month
+            ));
+        }
         let day = 1 + (seed.wrapping_add(index as u64) % 27) as u32;
         let date = format!("{}-{:02}", event.month, day)
             .parse::<chrono::NaiveDate>()
@@ -2206,29 +2212,51 @@ fn org_or_person_sender(world: &World, address: &str) -> Participant {
 const MIN_SPAN_MONTHS: u32 = 24;
 
 fn span_from_events(roster: &Roster) -> (chrono::NaiveDate, chrono::NaiveDate) {
-    let months: Vec<&str> = roster.events.iter().map(|e| e.month.as_str()).collect();
+    // Roster events arrive in no guaranteed order; the span needs the
+    // calendar extremes, not the list's first/last entries.
+    let mut months: Vec<chrono::NaiveDate> = roster
+        .events
+        .iter()
+        .filter_map(|e| parse_month_start(&e.month))
+        .collect();
+    months.sort();
     let first = months
         .first()
-        .and_then(|m| parse_month_start(m))
+        .copied()
         .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap());
-    let last = months
-        .last()
-        .and_then(|m| parse_month_start(m))
-        .unwrap_or(first);
-    let end = last + chrono::Months::new(4);
+    let last = months.last().copied().unwrap_or(first);
+    // Saturate at the date range instead of panicking: roster months
+    // outside the window are rejected by validation, but synthesis must
+    // stay panic-free even when called directly with a hostile roster.
+    let end = last
+        .checked_add_months(chrono::Months::new(4))
+        .unwrap_or(chrono::NaiveDate::MAX);
     // Start backs up past the first event when the events themselves
     // span less than the calibrated minimum (one extra day because the
     // lint measures months in 30.44-day units).
-    let floored_start = (end - chrono::Months::new(MIN_SPAN_MONTHS))
-        .pred_opt()
-        .unwrap_or(first.pred_opt().unwrap());
-    let start = first.pred_opt().unwrap().min(floored_start);
+    let floored_start = end
+        .checked_sub_months(chrono::Months::new(MIN_SPAN_MONTHS))
+        .and_then(|day| day.pred_opt())
+        .unwrap_or_else(|| first.pred_opt().unwrap_or(first));
+    let start = first.pred_opt().unwrap_or(first).min(floored_start);
     (start, end)
 }
 
 fn parse_month_start(month: &str) -> Option<chrono::NaiveDate> {
     let (y, m) = month.split_once('-')?;
     chrono::NaiveDate::from_ymd_opt(y.parse().ok()?, m.parse().ok()?, 1)
+}
+
+/// Event months stay inside a plausible calendar window so date
+/// arithmetic never runs at the edge of the representable range.
+pub(super) fn event_month_in_window(month: &str) -> bool {
+    let Some((year, month_num)) = month.split_once('-') else {
+        return false;
+    };
+    match (year.parse::<i32>(), month_num.parse::<u32>()) {
+        (Ok(year), Ok(month_num)) => (2000..=2100).contains(&year) && (1..=12).contains(&month_num),
+        _ => false,
+    }
 }
 
 /// Deterministic date minter: unique instants, thread clusters in matter
@@ -2462,8 +2490,10 @@ fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
     for (slot_index, email_index) in personal.iter().enumerate() {
         let email = &mut emails[*email_index];
         if let Some(&(lo, hi)) = lengths.get(slot_index) {
-            let mid = lo + (hi - lo) / 2;
-            email.style_slot.length_words = (mid.saturating_sub(5), mid + 5);
+            // u64 before the midpoint divide: bucket edges parse from
+            // YAML strings, so extreme values must not wrap u32.
+            let mid = ((u64::from(lo) + u64::from(hi)) / 2) as u32;
+            email.style_slot.length_words = (mid.saturating_sub(5), mid.saturating_add(5));
         }
         if let Some(form) = forms.get(slot_index).cloned() {
             email.style_slot.formality = form;

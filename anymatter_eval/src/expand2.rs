@@ -411,7 +411,7 @@ Write like a human; French slots get French prose."#;
 /// (the context demands the exact name while the census demands a
 /// distinct one). A duplicate name is legal only as a mutual collision
 /// pair; everything else (people, org names, domains) must be distinct.
-fn validate_roster(roster: &Roster) -> Vec<String> {
+pub fn validate_roster(roster: &Roster) -> Vec<String> {
     let mut errors = Vec::new();
     let mut name_owners: HashMap<&str, Vec<&PersonHint>> = HashMap::new();
     for person in &roster.people {
@@ -460,6 +460,14 @@ fn validate_roster(roster: &Roster) -> Vec<String> {
             roster.target_emails
         ));
     }
+    for event in &roster.events {
+        if !skeleton::event_month_in_window(&event.month) {
+            errors.push(format!(
+                "event month {:?} outside 2000-01..=2100-12",
+                event.month
+            ));
+        }
+    }
     // Stress cases need cast features the skeleton cannot invent: a
     // name-collision pair and a mailing-list org come from the roster
     // or the case silently vanishes.
@@ -485,6 +493,13 @@ fn value_valid(key: &str, value: &str) -> bool {
 /// What a repair round tells the model about a rejected value; empty
 /// when the value is acceptable.
 fn deficiency(key: &str, value: &str) -> String {
+    // A value carrying a "{{k:...}}" token would be re-replaced when a
+    // later slot splices, so the repair round must rewrite it as plain
+    // text before anything reaches splice.
+    if value.contains("{{k:") {
+        return "previous answer contained a fill token; write plain text without {{k:...}} markers"
+            .to_string();
+    }
     let kind = key.split('-').next().unwrap_or_default();
     match kind {
         "sample" if value.chars().count() < 120 => {
@@ -560,7 +575,7 @@ fn enforce_unique_local_parts(
     }
 }
 
-fn validate_fill(
+pub fn validate_fill(
     slots: &[(String, String, String)],
     values: &HashMap<String, String>,
 ) -> Vec<String> {
@@ -572,6 +587,13 @@ fn validate_fill(
             errors.push(format!("missing value for {key}"));
             continue;
         };
+        // Splice is a blind token replacement over the whole document:
+        // a value carrying its own "{{k:...}}" token would be clobbered
+        // by a later slot's replacement, so it never reaches splice.
+        if value.contains("{{k:") {
+            errors.push(format!("{key}: value contains a fill token: {value}"));
+            continue;
+        }
         match kind.as_str() {
             "sample" if value.chars().count() < 120 => {
                 errors.push(format!("{key}: sample under 120 chars"))

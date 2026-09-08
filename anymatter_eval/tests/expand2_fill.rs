@@ -21,6 +21,10 @@ struct FakeFillClient {
     /// First response writes an under-length writing sample (the third
     /// observed live class); the repair context must say what was wrong.
     short_sample_first: bool,
+    /// First response embeds a "{{k:...}}" token inside a sample value:
+    /// splice would blindly re-replace it, so the repair round must
+    /// rewrite the value as plain text before anything is spliced.
+    token_value_first: bool,
     /// First response names two distinct people identically (the fourth
     /// observed live class); the repair must force a distinct name.
     duplicate_name_first: bool,
@@ -51,6 +55,7 @@ impl FakeFillClient {
         drop_tail: usize,
         duplicate_address: bool,
         short_sample: bool,
+        token_sample: bool,
         duplicate_name: bool,
         steal_name: bool,
         drop_middle: bool,
@@ -115,6 +120,8 @@ impl FakeFillClient {
                     let base = "Writing sample in this person's voice. ";
                     if short_sample {
                         base.to_string()
+                    } else if token_sample {
+                        format!("{}{} {{{{k:other-slot}}}}", base, "x".repeat(100))
                     } else {
                         format!("{}{}", base, "x".repeat(100))
                     }
@@ -193,6 +200,11 @@ impl GlmClient for FakeFillClient {
                 && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
                     s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
                 });
+            let token_sample = self.token_value_first
+                && user.matches("\"sample\"").count() >= 1
+                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
+                    s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
+                });
             let duplicate = self.duplicate_address_first
                 && user.matches("\"address\"").count() >= 2
                 && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
@@ -206,6 +218,7 @@ impl GlmClient for FakeFillClient {
                 drop,
                 duplicate,
                 short_sample,
+                token_sample,
                 self.duplicate_name_first,
                 steal_name,
                 drop_middle,
@@ -235,6 +248,7 @@ fn chunked_fill_produces_lint_clean_world() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -385,6 +399,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         drop_tail_first: 17,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -448,6 +463,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         drop_tail_first: 0,
         duplicate_address_first: true,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -506,6 +522,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: true,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -564,6 +581,7 @@ fn duplicate_person_names_get_banned_and_repaired() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: true,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -634,6 +652,7 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: true,
         cross_chunk_name_dup: false,
@@ -687,6 +706,7 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: true,
@@ -733,6 +753,7 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -774,6 +795,7 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
         drop_tail_first: 0,
         duplicate_address_first: false,
         short_sample_first: false,
+        token_value_first: false,
         duplicate_name_first: false,
         duplicate_roster_first: false,
         cross_chunk_name_dup: false,
@@ -807,4 +829,91 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
         !sweep_calls.is_empty(),
         "a one-slot sweep call ran after the chunks"
     );
+}
+
+/// Splice is a blind token replacement over the rendered YAML, so a
+/// fill VALUE carrying a "{{k:...}}" token would itself be clobbered by
+/// a later slot's replacement. validate_fill must reject such values
+/// with a message naming the key — rejection is what keeps them from
+/// ever reaching splice.
+#[test]
+fn fill_values_containing_a_token_are_rejected_by_key() {
+    use anymatter_eval::expand2::validate_fill;
+
+    let slots = vec![(
+        "sample-1".to_string(),
+        "sample".to_string(),
+        "writing sample for the persona".to_string(),
+    )];
+    let base = "Northlight's autumn newsletter is drafting the rebrand announcement with two paragraphs of warm, concrete prose due before Friday's print deadline";
+    let mut values = HashMap::new();
+    values.insert(
+        "sample-1".to_string(),
+        format!("{base} {{{{k:other-slot}}}}"),
+    );
+    let errors = validate_fill(&slots, &values);
+    assert_eq!(errors.len(), 1, "exactly the token rejection: {errors:?}");
+    assert!(
+        errors[0].contains("sample-1"),
+        "error names the key: {}",
+        errors[0]
+    );
+    assert!(
+        errors[0].contains("{{k:"),
+        "error names the token class: {}",
+        errors[0]
+    );
+
+    values.insert("sample-1".to_string(), base.to_string());
+    assert!(
+        validate_fill(&slots, &values).is_empty(),
+        "the same sample without the token passes every check"
+    );
+}
+
+/// A model answer embedding a fill token must be rewritten by the
+/// repair round (the deficiency travels in the re-request context), and
+/// the finished world must carry no leftover tokens.
+#[test]
+fn token_bearing_values_get_rewritten_by_the_repair_round() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: false,
+        token_value_first: true,
+        duplicate_name_first: false,
+        duplicate_roster_first: false,
+        cross_chunk_name_dup: false,
+        always_drop: false,
+        drop_middle_last_chunk: false,
+        seen_names: RefCell::new(Vec::new()),
+        middle_dropped: RefCell::new(None),
+    };
+    let out = temp_out_dir("tokenfill");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the token fill test.")
+        .expect("run succeeds via token repair");
+
+    let calls = client.calls.borrow();
+    let repairs: Vec<Vec<(String, String, String)>> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            slots
+        })
+        .collect();
+    assert!(
+        repairs.iter().any(|slots| slots
+            .iter()
+            .any(|(_, kind, ctx)| kind == "sample" && ctx.contains("fill token"))),
+        "a repair round tells the model to drop the fill token"
+    );
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"), "no token survives into the world");
+    assert!(lint::run(&world)
+        .iter()
+        .all(|f| f.severity != lint::Severity::Error));
 }
