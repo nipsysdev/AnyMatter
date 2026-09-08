@@ -74,7 +74,7 @@ struct ThreadSpecs {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct ThreadBatch {
+pub struct ThreadBatch {
     threads: Vec<Thread>,
     emails: Vec<Email>,
     #[serde(default)]
@@ -82,7 +82,7 @@ struct ThreadBatch {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct PlanBatch {
+pub struct PlanBatch {
     threads: Vec<Thread>,
     emails: Vec<Email>,
     #[serde(default)]
@@ -128,7 +128,7 @@ struct PlanOrgWire {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct QueriesAndCoverage {
+pub struct QueriesAndCoverage {
     queries: Vec<Query>,
     coverage: Coverage,
 }
@@ -371,6 +371,15 @@ impl<'a> Expander<'a> {
                     user.push_str(&repair_notes);
                 }
                 let mut batch: ThreadBatch = self.complete_and_parse("thread", &system, &user)?;
+                rewrite_batch_ids(
+                    world,
+                    staged_threads.len(),
+                    staged_emails.len(),
+                    &mut batch.threads,
+                    &mut batch.emails,
+                    &mut batch.value_tables,
+                );
+                ensure_cast_owners(world, &batch.emails);
                 self.fix_participant_cardinality(world, &mut batch.emails);
                 let mut candidate = clone_world(world);
                 candidate.threads.extend(staged_threads.iter().cloned());
@@ -690,7 +699,18 @@ impl<'a> Expander<'a> {
                     );
                     user.push_str(&repair_notes);
                 }
-                let wire: PlanBatch = self.complete_and_parse("emails", &system, &user)?;
+                let mut wire: PlanBatch = self.complete_and_parse("emails", &system, &user)?;
+                rewrite_batch_ids(
+                    world,
+                    0,
+                    0,
+                    &mut wire.threads,
+                    &mut wire.emails,
+                    &mut Vec::new(),
+                );
+                ensure_cast_owners(world, &wire.emails);
+                self.fix_participant_cardinality(world, &mut wire.emails);
+                self.strip_horizon_violations(world, &mut wire.emails);
                 let mut candidate = clone_world(world);
                 merge_cast_additions(&mut candidate, &wire.people, &wire.organizations);
                 candidate.threads.extend(wire.threads.iter().cloned());
@@ -896,27 +916,98 @@ impl<'a> Expander<'a> {
             return Ok(());
         }
         eprintln!("  final gaps batch: {}", gaps.join(" | "));
-        let system = SCHEMA_SPEC.to_string()
-            + "\nReturn {\"threads\": [...], \"emails\": [...], \"people\": [...], \"organizations\": [...]} — singleton emails closing the listed validation gaps EXACTLY: the requested count of automated/newsletter/notification emails each from a DIFFERENT fresh address (new organizations welcome), plus any requested stress-case emails (trio: three emails from ONE address with classes transactional+notification+newsletter; OOO: class automated from a PERSON; list post: personal class with is_mailing_list true, person sender, list address recipient). No ids — code assigns them.";
-        let once_high = gaps
-            .iter()
-            .any(|g| g.starts_with("calibration-senders-once") && g.contains("outside"));
-        let guidance = if once_high {
-            "\nIMPORTANT: send TWO emails from each new sender — no single-email senders."
-        } else {
-            ""
+        // Compute deficits in code and go through the standard batch
+        // pipeline: per-line classes are followed reliably there, unlike
+        // freeform gap prose.
+        let census = Census::of(world, &[]);
+        let cal = &world.meta.calibration;
+        let mut lines: Vec<PlanLine> = Vec::new();
+        let mut fresh: usize = world.cast.people.len() + world.cast.organizations.len() + 100;
+        let mut next_fresh = || {
+            fresh += 1;
+            format!("extra-{fresh}@northlight.example")
         };
-        let user = format!(
-            "Current corpus: {} emails, {} threads. Next ids: E{:03}, T{:03}.\nCast directory:\n{}\n\nGaps to close:\n{}{}\n\nTaken dates (do not reuse): {}",
-            world.emails.len(),
-            world.threads.len(),
-            world.emails.len() + 1,
-            world.threads.len() + 1,
-            self.cast_directory(world),
-            gaps.join("\n"),
-            guidance,
-            world.emails.iter().map(|e| e.date.to_rfc3339()).collect::<Vec<_>>().join(", "),
+        if census.automated_share() > cal.automated_share.max {
+            let k = ((census.automated_share() * census.total as f64
+                - cal.automated_share.max * census.total as f64)
+                / cal.automated_share.max)
+                .ceil() as usize;
+            for _ in 0..k {
+                lines.push(PlanLine {
+                    address: next_fresh(),
+                    class: "personal".to_string(),
+                    count: 1,
+                });
+            }
+        } else if census.automated_share() < cal.automated_share.min {
+            let k = ((cal.automated_share.min * census.total as f64
+                - census.automated_share() * census.total as f64)
+                / (1.0 - cal.automated_share.min))
+                .ceil() as usize;
+            for _ in 0..k {
+                lines.push(PlanLine {
+                    address: next_fresh(),
+                    class: "notification".to_string(),
+                    count: 1,
+                });
+            }
+        }
+        let once_share = census.once_share();
+        if once_share > cal.senders_appearing_once.max {
+            // Promote nothing by generation: convert is not possible here;
+            // ask for two-email senders among any generated lines.
+            for line in lines.iter_mut() {
+                line.count = 2;
+            }
+        } else if once_share < cal.senders_appearing_once.min {
+            let j = ((cal.senders_appearing_once.min * census.distinct_senders as f64
+                - census.once_senders as f64)
+                / (1.0 - cal.senders_appearing_once.min))
+                .ceil() as usize;
+            let personal_lines = lines.iter().filter(|l| l.class == "personal").count();
+            for _ in personal_lines..j.max(personal_lines) {
+                lines.push(PlanLine {
+                    address: next_fresh(),
+                    class: "personal".to_string(),
+                    count: 1,
+                });
+            }
+        }
+        let mut stress_requests: Vec<&str> = Vec::new();
+        for gap in &gaps {
+            if gap.starts_with("coverage-case") {
+                if gap.contains("same_sender_divergent_verbs") {
+                    stress_requests.push(
+                        "one trio: three emails from ONE new notifications@ address with classes transactional, notification, newsletter",
+                    );
+                }
+                if gap.contains("human_ooo_autoreply") {
+                    stress_requests.push(
+                        "one OOO autoreply: class automated, sender is a PERSON from the cast",
+                    );
+                }
+                if gap.contains("human_mailing_list_post") {
+                    stress_requests.push(
+                        "one list post: personal class, is_mailing_list true, person sender, to a list address of an organization",
+                    );
+                }
+            }
+        }
+        if lines.is_empty() && stress_requests.is_empty() {
+            return Ok(());
+        }
+        eprintln!(
+            "  final gaps batch: {} deficit lines, {} stress requests",
+            lines.iter().map(|l| l.count).sum::<u64>(),
+            stress_requests.len()
         );
+        let (mut system, mut user) = self.email_batch_prompt(world, &lines, 99);
+        system.push_str(
+            "\nDELIVER EXACTLY the listed counts and classes. Also deliver these stress-case emails if listed:",
+        );
+        for request in &stress_requests {
+            user.push_str(&format!("\n- {request}"));
+        }
         let Ok(mut wire) = self.complete_and_parse::<PlanBatch>("emails", &system, &user) else {
             return Ok(());
         };
@@ -1187,7 +1278,7 @@ impl<'a> Expander<'a> {
     /// Models occasionally emit booleans or numbers for optional-string
     /// fields; coerce those to null before parsing. Semantic fallout (a
     /// required pinned subject that became null) is caught by the lint.
-    fn sanitize(raw: &str) -> String {
+    pub fn sanitize(raw: &str) -> String {
         let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
             return raw.to_string();
         };
@@ -1227,6 +1318,111 @@ impl<'a> Expander<'a> {
                     if both {
                         if let Some(map) = participant.as_object_mut() {
                             map.remove("person");
+                        }
+                    }
+                }
+            }
+        }
+        // Value-table values are strings; models send numbers.
+        for table in value
+            .get_mut("value_tables")
+            .and_then(|tables| tables.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(positions) = table.get_mut("positions").and_then(|p| p.as_array_mut()) {
+                for point in positions {
+                    let text = point.get("value").and_then(|v| match v {
+                        serde_json::Value::Number(n) => Some(n.to_string()),
+                        serde_json::Value::Bool(b) => Some(b.to_string()),
+                        _ => None,
+                    });
+                    if let Some(text) = text {
+                        if let Some(map) = point.as_object_mut() {
+                            map.insert("value".to_string(), serde_json::Value::String(text));
+                        }
+                    }
+                }
+            }
+        }
+        // Stress-case names get close-but-wrong spellings; fuzzy-match to
+        // the canonical list.
+        const CASES: [&str; 7] = [
+            "esp_receipt_marketing_footer",
+            "same_sender_divergent_verbs",
+            "human_ooo_autoreply",
+            "human_mailing_list_post",
+            "dsn_bounce_wrapper",
+            "same_name_collision",
+            "french_thread",
+        ];
+        for case in value
+            .get_mut("coverage")
+            .and_then(|c| c.get_mut("stress_cases"))
+            .and_then(|cases| cases.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(map) = case.as_object_mut() {
+                if let Some(name) = map.get("case").and_then(|c| c.as_str()) {
+                    let canonical = CASES
+                        .iter()
+                        .find(|&known| levenshtein(name, known) <= 2)
+                        .copied();
+                    if let Some(fixed) = canonical {
+                        map.insert(
+                            "case".to_string(),
+                            serde_json::Value::String(fixed.to_string()),
+                        );
+                    }
+                }
+            }
+        }
+        // Emails missing a thread reference get the first thread in the
+        // same reply (or a placeholder thread) — rewrite renumbers.
+        let first_thread = value
+            .get("threads")
+            .and_then(|t| t.as_array())
+            .and_then(|t| t.first())
+            .and_then(|t| t.get("id"))
+            .and_then(|id| id.as_str())
+            .map(|id| id.to_string());
+        if let Some(emails) = value.get_mut("emails").and_then(|c| c.as_array_mut()) {
+            for email in emails.iter_mut() {
+                if let Some(map) = email.as_object_mut() {
+                    if !map.get("thread").is_some_and(|t| t.is_string()) {
+                        let thread = first_thread.clone().unwrap_or_else(|| "TMP-T0".to_string());
+                        map.insert("thread".to_string(), serde_json::Value::String(thread));
+                    }
+                }
+            }
+        }
+        // Placeholder ids for id-less emails/threads; rewrite_batch_ids
+        // renumbers them deterministically.
+        // Queries sometimes carry commentary fields the strict shape
+        // rejects; keep only the known keys.
+        for query in value
+            .get_mut("queries")
+            .and_then(|queries| queries.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(map) = query.as_object_mut() {
+                map.retain(|key, _| {
+                    ["id", "question", "lookup", "tie_break", "answer_shape"]
+                        .contains(&key.as_str())
+                });
+            }
+        }
+        for (collection, prefix) in [("emails", "TMP-E"), ("threads", "TMP-T")] {
+            if let Some(items) = value.get_mut(collection).and_then(|c| c.as_array_mut()) {
+                for (index, item) in items.iter_mut().enumerate() {
+                    if let Some(map) = item.as_object_mut() {
+                        if !map.get("id").is_some_and(|id| id.is_string()) {
+                            map.insert(
+                                "id".to_string(),
+                                serde_json::Value::String(format!("{prefix}{index}")),
+                            );
                         }
                     }
                 }
@@ -1441,6 +1637,33 @@ fn repair_world(world: &mut World) {
         }))
         .map(|f| f.to_lowercase())
         .collect();
+    for query in world.queries.iter_mut() {
+        if let Some(shape) = &mut query.answer_shape {
+            let projected: Vec<String> = query
+                .lookup
+                .steps
+                .iter()
+                .rev()
+                .find_map(|step| match step {
+                    LookupStep::Project { fields } => Some(
+                        fields
+                            .iter()
+                            .map(|f| match f {
+                                ProjectField::Name => "name".to_string(),
+                                ProjectField::Organization => "organization".to_string(),
+                                ProjectField::Role => "role".to_string(),
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            shape.retain(|key, _| projected.contains(key));
+            if shape.is_empty() {
+                query.answer_shape = None;
+            }
+        }
+    }
     world.queries.retain(|query| {
         query.lookup.steps.iter().all(|step| match step {
             LookupStep::ResolveAlias { form } => known_forms.contains(&form.to_lowercase()),
@@ -1567,6 +1790,135 @@ fn derive_coverage(world: &World) -> Coverage {
     Coverage {
         stress_cases: cases,
     }
+}
+
+/// Ids are code's job, never the model's: rewrite a batch's email and
+/// thread ids deterministically and remap every internal reference
+/// (thread membership, structure edges, collisions, value tables/refs).
+fn rewrite_batch_ids(
+    world: &World,
+    staged_threads: usize,
+    staged_emails: usize,
+    threads: &mut [Thread],
+    emails: &mut [Email],
+    value_tables: &mut [ValueTable],
+) {
+    let mut next_email = world.emails.len() + staged_emails + 1;
+    let email_map: HashMap<String, String> = emails
+        .iter()
+        .map(|email| {
+            let old = email.id.clone();
+            let new = format!("E{next_email:03}");
+            next_email += 1;
+            (old, new)
+        })
+        .collect();
+    let mut next_thread = world.threads.len() + staged_threads + 1;
+    let thread_map: HashMap<String, String> = threads
+        .iter()
+        .map(|thread| {
+            let old = thread.id.clone();
+            let new = format!("T{next_thread:03}");
+            next_thread += 1;
+            (old, new)
+        })
+        .collect();
+    let remap_email = |id: &str| email_map.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let remap_thread = |id: &str| {
+        thread_map
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_string())
+    };
+    for email in emails.iter_mut() {
+        email.id = remap_email(&email.id);
+        email.thread = remap_thread(&email.thread);
+        for value_ref in &mut email.value_refs {
+            value_ref.thread = remap_thread(&value_ref.thread);
+        }
+    }
+    for thread in threads.iter_mut() {
+        thread.id = remap_thread(&thread.id);
+        for member in &mut thread.emails {
+            *member = remap_email(member);
+        }
+        if let Some(structure) = &mut thread.structure {
+            for edge in structure.iter_mut() {
+                edge.email = remap_email(&edge.email);
+                edge.parent = remap_email(&edge.parent);
+            }
+        }
+        if let Some(other) = &mut thread.collides_with {
+            *other = remap_thread(other);
+        }
+    }
+    for table in value_tables.iter_mut() {
+        table.thread = remap_thread(&table.thread);
+    }
+}
+
+/// A participant address with no cast owner gets a person created for it:
+/// the address is the identity; the local part seeds the name.
+fn ensure_cast_owners(world: &mut World, emails: &[Email]) {
+    let mut additions: Vec<PlanPersonWire> = Vec::new();
+    for email in emails {
+        for participant in std::iter::once(&email.sender).chain(email.to.iter()) {
+            let owned = world
+                .cast
+                .people
+                .iter()
+                .any(|p| p.addresses.contains(&participant.address))
+                || world
+                    .cast
+                    .organizations
+                    .iter()
+                    .any(|o| o.addresses.contains(&participant.address));
+            if !owned {
+                let name = participant
+                    .address
+                    .split('@')
+                    .next()
+                    .unwrap_or("contact")
+                    .split(['.', '-', '_'])
+                    .map(capitalize)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                additions.push(PlanPersonWire {
+                    name: Some(name),
+                    addresses: vec![participant.address.clone()],
+                    aliases: Vec::new(),
+                    canonical: None,
+                });
+            }
+        }
+    }
+    merge_cast_additions(world, &additions, &[]);
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Tiny edit distance for fuzzy case-name repair.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prior: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            current[j + 1] = (prior[j + 1] + 1)
+                .min(current[j] + 1)
+                .min(prior[j] + usize::from(ca != cb));
+        }
+        std::mem::swap(&mut prior, &mut current);
+    }
+    prior[b.len()]
 }
 
 fn normalize_cast(world: &mut World) {
