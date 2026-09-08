@@ -2,8 +2,8 @@ X-AnyMatter-Exemplar-Type: spam
 X-AnyMatter-Exemplar-Source: https://spamassassin.apache.org/old/publiccorpus/20030228_spam.tar.bz2
 X-AnyMatter-Exemplar-License: no formal license — research use (SpamAssassin public corpus)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: MLM downline-recruitment spam (guaranteed signups, "next 400 below you" urgency, mailto: CTA, fake exclusion address); addresses moved to *.example, signer renamed.
-From: "Samantha" <sammy.tremain@example.net>
+X-AnyMatter-Exemplar-Notes: MLM downline-recruitment spam (guaranteed signups, "next 400 below you" urgency, mailto: CTA, fake exclusion address); addresses moved to *.example, signer renamed, sender display name fictionalized.
+From: "Marvenna" <sammy.tremain@example.net>
 To: workfromhome-list@lists.example
 Subject: Congratulations on Your 6 New Signups
 Date: Tue, 9 Sep 2025 11:04:26 +0200

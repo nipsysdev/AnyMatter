@@ -2,7 +2,7 @@ X-AnyMatter-Exemplar-Type: spam
 X-AnyMatter-Exemplar-Source: https://spamassassin.apache.org/old/publiccorpus/20030228_spam.tar.bz2
 X-AnyMatter-Exemplar-License: no formal license — research use (SpamAssassin public corpus)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: ALL-CAPS online-pharmacy blast (repeat URL x6, junk subject token "QEEB", fake opt-out footer); sender/victim/URL hosts moved to *.example with path+param shape kept.
+X-AnyMatter-Exemplar-Notes: ALL-CAPS online-pharmacy blast (repeat URL x6, junk subject token "QEEB", fake opt-out footer); sender/victim/URL hosts moved to *.example with path and param values kept verbatim.
 From: viagra_medication1182@martyrs.example
 To: <sam.alderman223@kfta.example>
 Subject: Online Doctors will fill your Viagra Prescription Now!!!                QEEB

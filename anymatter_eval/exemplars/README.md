@@ -49,11 +49,28 @@ prompts or generated output. Allowed domains everywhere (headers and
 bodies): `example.com` / `example.net` / `example.org` and any
 `*.example`, `*.example.com`, `*.test`, `*.invalid`, `*.localhost`.
 
-This is enforced, not aspirational: `tests/exemplars.rs` scans every
-file (addresses, URL hosts including userinfo tricks and the spaced-URL
-phishing tell, bare domain tokens) and pins per-type count floors.
-Provenance header lines are exempt from the scan — they are the
-citation, and they are stripped before prompt use.
+What the machine gate (`tests/exemplars.rs`) enforces: the fictional
+domain allowlist across three scans (address domains, URL hosts with
+userinfo and ports stripped, whitespace tokens shaped like a domain
+with a real TLD), provenance header presence, legal safe-usage modes,
+mode-vs-source coherence (real-corpus sources must be anonymized),
+per-type count floors pinned to the shipped inventory, the
+same-sender notification trio, OTP brevity, and readable transfer
+encodings. Provenance header lines are exempt from the domain scans —
+they are the citation, and they are stripped before prompt use.
+
+What the gate deliberately cannot see, and therefore relies on manual
+review (as done in the 2026-09-08 audit): person names, phone
+numbers, and brand mentions. Two documented blind spots: dotless
+fragments of spaced/broken phishing URLs are skipped on purpose (the
+spaced-URL tell is teaching material), and single-label spaced URLs
+(`https://evil .net/`) are not machine-catchable at all.
+
+Brand policy: real brand words may appear as phishing *lure* text in
+mined exemplars (a bank name in a phish, a document-share lure) —
+they never appear as the named product or company behind legitimate
+mail, and never with real infrastructure. Hand-written exemplars use
+a fictional product universe only.
 
 ## Regeneration notes
 

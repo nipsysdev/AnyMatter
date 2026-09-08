@@ -2,12 +2,12 @@ X-AnyMatter-Exemplar-Type: phishing
 X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
 X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: invoice/quotation payment-adjacent lure (spoofed provider display name, "pending quotations" bait, misspelled lookalike host "webmaill", classic .asp URL with victim in query param, 48-hour restriction threat); all hosts moved to *.example, victim fictionalized.
-From: example.org<office1@anhphongco.example>
+X-AnyMatter-Exemplar-Notes: invoice/quotation payment-adjacent lure (spoofed provider display name, "pending quotations" bait, misspelled lookalike host "webmaill", classic .asp URL with victim in query param, 48-hour restriction threat); all hosts moved to *.example, sender SLD fictionalized, victim fictionalized.
+From: example.org<office1@tanhlongco.example>
 To: tomas.lindqvist@example.org
 Subject: (5) QUOTATIONS 
 Date: Tue, 25 Mar 2025 07:12:51 +0200
-Message-ID: <20250325071251.000FF5A193EDD73D@anhphongco.example>
+Message-ID: <20250325071251.000FF5A193EDD73D@tanhlongco.example>
 MIME-Version: 1.0
 Content-Type: text/html;
 	charset="iso-8859-1"

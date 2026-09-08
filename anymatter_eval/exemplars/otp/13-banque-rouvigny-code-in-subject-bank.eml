@@ -2,16 +2,16 @@ X-AnyMatter-Exemplar-Type: otp
 X-AnyMatter-Exemplar-Source: hand-written
 X-AnyMatter-Exemplar-License: hand-written, project-original
 X-AnyMatter-Exemplar-Safe-Usage: verbatim
-X-AnyMatter-Exemplar-Notes: bank code-in-subject with product prefix ("Meridian: NNNNNN is your code"), plain 6-digit body, calm footer
-From: Meridian <no-reply@meridian.example>
+X-AnyMatter-Exemplar-Notes: bank code-in-subject with product prefix ("Banque Rouvigny: NNNNNN is your code"), plain 6-digit body, calm footer
+From: Banque Rouvigny <no-reply@banque-rouvigny.example>
 To: priya@atelier-nord.example
 Date: Mon, 31 Aug 2026 13:19:45 -0400
-Subject: Meridian: 804352 is your code
-Message-ID: <md-20260831-2c94f7@meridian.example>
+Subject: Banque Rouvigny: 804352 is your code
+Message-ID: <rv-20260831-2c94f7@banque-rouvigny.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 
-Use this code to complete your Meridian sign-in.
+Use this code to complete your Banque Rouvigny sign-in.
 
 804352
 

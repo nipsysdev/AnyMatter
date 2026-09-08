@@ -2,15 +2,15 @@ X-AnyMatter-Exemplar-Type: transactional
 X-AnyMatter-Exemplar-Source: https://github.com/eladnava/mailgen (examples/receipt.js + themes/default/index.txt)
 X-AnyMatter-Exemplar-License: Apache-2.0 - https://github.com/eladnava/mailgen/blob/master/LICENSE
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: EU/VAT invoice-receipt (subtotal, VAT 20%, seller VAT number, reverse-charge note, zero promo per EU style); mailgen intro/table/outro text shape adapted, VAT lines hand-written, values fictional.
+X-AnyMatter-Exemplar-Notes: EU/VAT invoice-receipt (subtotal, VAT 20%, seller VAT number, reverse-charge note, zero promo per EU style); mailgen intro/table/outro text shape adapted, VAT lines hand-written, values fictional, typeface name fictionalized.
 From: AtelierForm SARL <facturation@atelierform.example>
-To: Meridian Works AP <ap@meridianworks.example>
+To: Rowanholme Works AP <ap@rowanholmeworks.example>
 Date: Wed, 14 Jan 2026 16:40:22 +0100
 Subject: Your receipt from AtelierForm - Invoice AF-2026-0142
 Message-ID: <invoice-AF-2026-0142@atelierform.example>
 Content-Type: text/plain; charset=UTF-8
 
-Hello Meridian Works,
+Hello Rowanholme Works,
 
 Your payment for invoice AF-2026-0142 has been received. This email serves as your receipt. No payment is due.
 
@@ -18,7 +18,7 @@ Item                              Description                                   
 
 Brand audit report                Full identity and messaging audit, January     EUR 640.00
 
-Typeface licence, 2 seats         Lyon Display Office licence, perpetual         EUR 160.00
+Typeface licence, 2 seats         Sarizonne Display Office licence, perpetual         EUR 160.00
 
 Subtotal                                                                         EUR 800.00
 

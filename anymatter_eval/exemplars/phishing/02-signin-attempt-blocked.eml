@@ -2,12 +2,12 @@ X-AnyMatter-Exemplar-Type: phishing
 X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
 X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: unusual-activity alert (Microsoft-style "sign-in blocked" clone with bloated inline styles, Cyrillic-homoglyph CTA entities kept verbatim, IPFS-hosted link); sender/victim/link hosts moved to *.example, victim fictionalized.
-From: example.org<clay.burrows@sexton-art.example>
+X-AnyMatter-Exemplar-Notes: unusual-activity alert (Microsoft-style "sign-in blocked" clone with bloated inline styles, Cyrillic-homoglyph CTA entities kept verbatim, IPFS-hosted link); sender/victim/link hosts moved to *.example, sender and victim fictionalized.
+From: example.org<iola.pennyfeather@brackenmoor-art.example>
 To: dana.wratten@example.org
 Subject: 1  Sign-in attempt was blocked
 Date: Mon, 30 Jun 2025 14:15:16 -0700
-Message-ID: <20250630141516.E5C81C0C19F53D6E@sexton-art.example>
+Message-ID: <20250630141516.E5C81C0C19F53D6E@brackenmoor-art.example>
 MIME-Version: 1.0
 Content-Type: text/html
 Content-Transfer-Encoding: 8bit

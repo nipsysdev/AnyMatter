@@ -2,12 +2,12 @@ X-AnyMatter-Exemplar-Type: phishing
 X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
 X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: document-share lure (fake OneDrive notification, "Open File" button to a throwaway site-builder page hidden behind a mail-provider redirect URL with usg token, corrupted rel attribute kept); all hosts moved to *.example, victim fictionalized.
-From: example.org<ajay@kaiadvisors.example>
+X-AnyMatter-Exemplar-Notes: document-share lure (fake OneDrive notification, "Open File" button to a throwaway site-builder page hidden behind a mail-provider redirect URL with usg token, corrupted rel attribute kept); all hosts moved to *.example, sender and victim fictionalized.
+From: example.org<nivrit@kelterrow-advisors.example>
 To: priya.natarajan@example.org
 Subject: File on OneDrive for your review !!!
 Date: Thu, 06 Mar 2025 12:38:51 +0000
-Message-ID: <20250306123851.3D0FCF5573478606@kaiadvisors.example>
+Message-ID: <20250306123851.3D0FCF5573478606@kelterrow-advisors.example>
 MIME-Version: 1.0
 Content-Type: text/html;
 	charset="iso-8859-1"

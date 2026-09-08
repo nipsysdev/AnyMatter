@@ -2,13 +2,13 @@ X-AnyMatter-Exemplar-Type: mailing_list
 X-AnyMatter-Exemplar-Source: https://lists.apache.org/api/mbox.lua?list=dev@parquet.apache.org&date=2025-06
 X-AnyMatter-Exemplar-License: public ASF mail archive (posts are public correspondence; archive site Apache-2.0) - https://mail-archives.apache.org/
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: standalone [DISCUSSION] proposal follow-up with numbered 1/2/3 + a/b/c issue structure and docs/PR links; posters/hosts fictionalized, link hosts rewritten to docs.example / code.example
+X-AnyMatter-Exemplar-Notes: standalone [DISCUSSION] proposal follow-up with numbered 1/2/3 + a/b/c issue structure and docs/PR links; posters/hosts fictionalized, link hosts rewritten to docs.example / code.example, original Gmail Message-ID replaced with a fictional token
 From: Adaeze Obi <adaeze.obi@example.org>
 To: wren-dev@wren.example
 Reply-To: wren-dev@wren.example
 Date: Wed, 25 Jun 2025 12:15:44 -0700
 Subject: [wren-dev] [DISCUSSION] Follow up for INTERVAL type proposal
-Message-ID: <cae3gy9rpvrxmjnenzahl7znk-c8ayegafqktqduqhkjhk7zegq@example.org>
+Message-ID: <cak4hzw8nqfboxsmteyr2vjdp-g7bexql4uorwdynfcpka93sht@example.org>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 Precedence: list

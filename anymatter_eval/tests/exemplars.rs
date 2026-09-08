@@ -10,15 +10,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Floors are pinned to the shipped inventory: any deletion from a
+/// type must be a deliberate decision that updates this table.
 const EXPECTED_TYPES: &[(&str, usize)] = &[
-    ("spam", 7),
-    ("phishing", 5),
-    ("mailing_list", 4),
-    ("transactional", 5),
-    ("calendar", 5),
-    ("notification", 5),
-    ("otp", 10),
-    ("personal", 8),
+    ("spam", 10),
+    ("phishing", 6),
+    ("mailing_list", 5),
+    ("transactional", 6),
+    ("calendar", 6),
+    ("notification", 6),
+    ("otp", 13),
+    ("personal", 12),
 ];
 
 const LEGAL_MODES: &[&str] = &["verbatim", "anonymized", "structure-only"];
@@ -40,7 +42,9 @@ const CORE_HEADERS: &[&str] = &["from", "to", "date", "subject", "message-id"];
 const REAL_TLDS: &[&str] = &[
     "com", "net", "org", "io", "co", "fr", "ca", "de", "eu", "uk", "info", "biz", "xyz", "app",
     "dev", "tv", "cc", "ru", "cn", "nl", "it", "es", "se", "ch", "at", "be", "pl", "au", "jp",
-    "br", "us", "store", "shop", "online", "site", "live", "me",
+    "br", "us", "store", "shop", "online", "site", "live", "me", "ai", "in", "is", "to", "no",
+    "fi", "dk", "pro", "edu", "gov", "ly", "sh", "gg", "cloud", "tech", "link", "zone", "email",
+    "design", "tools",
 ];
 
 struct Exemplar {
@@ -176,13 +180,16 @@ fn split_head_body(content: &str) -> (&str, &str) {
 }
 
 /// The message with provenance header lines (and their folded
-/// continuations) removed. Provenance must quote real upstream URLs
-/// for traceability, but those headers are stripped before prompt
-/// injection — the PII scans police the injectable payload.
+/// continuations) removed from the HEADER BLOCK only. Provenance
+/// must quote real upstream URLs for traceability, but those lines
+/// are stripped before prompt injection — the PII scans police the
+/// injectable payload. Body lines are never exempt, so a body line
+/// posing as a provenance header cannot hide from the scan.
 fn prompt_payload(content: &str) -> String {
+    let (head, body) = split_head_body(content);
     let mut kept = Vec::new();
     let mut skipping = false;
-    for line in content.lines() {
+    for line in head.lines() {
         let is_provenance = line
             .to_ascii_lowercase()
             .starts_with("x-anymatter-exemplar-");
@@ -194,7 +201,7 @@ fn prompt_payload(content: &str) -> String {
         skipping = false;
         kept.push(line);
     }
-    kept.join("\n")
+    format!("{}\n\n{}", kept.join("\n"), body)
 }
 
 fn parse_message(content: &str, path: &Path) -> (BTreeMap<String, String>, String) {
@@ -410,6 +417,29 @@ fn per_type_counts_meet_floors() {
     }
 }
 
+/// Files citing the real-correspondence corpora must declare the
+/// anonymized transformation — a mined source shipping "verbatim"
+/// would leak its originals straight into prompts.
+#[test]
+fn mined_sources_must_be_anonymized() {
+    const MINED_HOSTS: &[&str] = &["monkey.org", "spamassassin", "apache.org"];
+    let problems: Vec<String> = load_all()
+        .iter()
+        .filter_map(|e| {
+            let source = e.headers.get("x-anymatter-exemplar-source")?;
+            let mode = e.headers.get("x-anymatter-exemplar-safe-usage")?;
+            let mined = MINED_HOSTS.iter().any(|h| source.contains(h));
+            (mined && mode != "anonymized").then(|| {
+                format!(
+                    "{}: mined source {source:?} shipped {mode:?}",
+                    e.path.display()
+                )
+            })
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn notification_pack_contains_same_sender_trio() {
     let mut senders: BTreeMap<String, u32> = BTreeMap::new();
@@ -429,7 +459,6 @@ fn otp_bodies_stay_short() {
     let problems: Vec<String> = load_all()
         .iter()
         .filter(|e| e.type_dir == "otp")
-        .filter(|e| !e.content.contains("multipart"))
         .filter_map(|e| {
             let words = e.body.split_whitespace().count();
             (words > 75).then(|| format!("{}: {words} body words", e.path.display()))

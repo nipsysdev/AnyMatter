@@ -3,11 +3,11 @@ X-AnyMatter-Exemplar-Source: https://monkey.org/~jose/phishing/phishing-2023
 X-AnyMatter-Exemplar-License: CC-BY-4.0 (Nazario phishing corpus, https://monkey.org/~jose/phishing/)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
 X-AnyMatter-Exemplar-Notes: plaintext crypto advance-fee lure (fake funded balance, credentials pasted in body, spaced-out URL "paxcoin. net/" tell kept as "paxcoin. example/"); sender/victim fictionalized, To header restored.
-From: Hugo Marsh <h.marsh@anje.example>
+From: Odile Renquist <o.renquist@sorvelha.example>
 To: dana.wratten@example.org
 Subject: Your Bitcoin Balance
 Date: Tue, 11 Mar 2025 01:23:54 +0000
-Message-ID: <cc3183ec39974c8285708cb4126c7adc@anje.example>
+Message-ID: <cc3183ec39974c8285708cb4126c7adc@sorvelha.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset="iso-8859-1"
 Content-Transfer-Encoding: 7bit

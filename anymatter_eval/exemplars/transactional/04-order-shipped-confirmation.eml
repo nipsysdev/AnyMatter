@@ -12,7 +12,7 @@ Content-Type: text/plain; charset=UTF-8
 
 Good news, Nadia — your order is on its way.
 
-Your order has shipped via Meridian Express.
+Your order has shipped via Vosterly Express.
 
 Item                              Description                                    Amount
 
@@ -31,11 +31,11 @@ Nadia Lefevre
 Portland, OR 97204
 United States
 
-Tracking number: ME 4471 8823 0091 62
+Tracking number: VE 4471 8823 0091 62
 
 Track your package:
 
-https://track.meridianexpress.test/track?id=ME44718823009162
+https://track.vosterlyexpress.test/track?id=VE44718823009162
 
 You can check the status of your order and more in your dashboard:
 

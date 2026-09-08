@@ -2,7 +2,7 @@ X-AnyMatter-Exemplar-Type: spam
 X-AnyMatter-Exemplar-Source: https://spamassassin.apache.org/old/publiccorpus/20030228_spam.tar.bz2
 X-AnyMatter-Exemplar-License: no formal license — research use (SpamAssassin public corpus)
 X-AnyMatter-Exemplar-Safe-Usage: anonymized
-X-AnyMatter-Exemplar-Notes: adult-site spam with ASCII-art box, handed-out username/password, FAQ self-justification and fake testimonials; recipient/URL hosts moved to *.example, testimonial names swapped.
+X-AnyMatter-Exemplar-Notes: adult-site spam with ASCII-art box, handed-out username/password, FAQ self-justification and fake testimonials; recipient/URL hosts moved to *.example, testimonial names swapped, original password/aid value 760382 retained (inert bait credential).
 From: Account Services <wsup@playful.example>
 To: walter.brennan@example.net
 Subject: Re: Fw: User Name & Password to Membership To 5 Sites walter.brennan@example.net pviqg
