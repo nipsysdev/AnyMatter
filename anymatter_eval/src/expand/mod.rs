@@ -123,7 +123,7 @@ pub struct Skeleton {
 /// thread topology, traps, value positions — everything structural);
 /// the model only names entities and fills prose strings. The model
 /// physically cannot drift the structure because it never touches it.
-/// Supersedes the staged-batch flow retired in scenarios/law-validation/.
+/// Supersedes a retired staged-batch flow (post-mortem in docs/research/).
 pub struct Expander<'a> {
     client: &'a dyn GlmClient,
     name: String,

@@ -2,9 +2,9 @@
 
 The world file is authored through gated stages. The gates exist because a
 contradiction costs one edit at the outline and forty emails at the corpus.
-The `expand` command (skeleton-by-code, below) is the only expansion path;
-the retired staged-batch flow survives only as the frozen record in
-`scenarios/law-validation/`.
+The `expand` command (skeleton-by-code, below) is the only expansion
+path; the staged-batch flow it superseded is retired (its post-mortem
+lives in docs/research/expander-synthesis.md).
 
 ## Tools
 
