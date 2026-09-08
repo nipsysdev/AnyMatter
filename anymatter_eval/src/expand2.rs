@@ -250,20 +250,31 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Trap people g
 Write like a human; French slots get French prose."#;
         let chunk_total = slots.len().div_ceil(FILL_CHUNK);
         let mut values = HashMap::new();
-        // Local parts the model already spent on an earlier address slot;
-        // a re-request for a banned slot carries them in its context.
+        // Repair rounds carry what went wrong in the slot's context:
+        // banned local parts and per-slot deficiencies.
         let mut banned: HashMap<String, String> = HashMap::new();
+        let mut deficient: HashMap<String, String> = HashMap::new();
         let payload_of = |remaining: &[(String, String, String)],
-                          banned: &HashMap<String, String>| {
+                          banned: &HashMap<String, String>,
+                          deficient: &HashMap<String, String>| {
             let augmented: Vec<(String, String, String)> = remaining
                 .iter()
-                .map(|(key, kind, context)| match banned.get(key) {
-                    Some(used) => (
-                        key.clone(),
-                        kind.clone(),
-                        format!("{context}; must not be {used}"),
-                    ),
-                    None => (key.clone(), kind.clone(), context.clone()),
+                .map(|(key, kind, context)| {
+                    let notes = [banned.get(key), deficient.get(key)];
+                    let suffix: Vec<&str> = notes
+                        .iter()
+                        .filter_map(|note| note.map(|n| if n.is_empty() { "" } else { n.as_str() }))
+                        .filter(|n| !n.is_empty())
+                        .collect();
+                    if suffix.is_empty() {
+                        (key.clone(), kind.clone(), context.clone())
+                    } else {
+                        (
+                            key.clone(),
+                            kind.clone(),
+                            format!("{context}; {}", suffix.join("; ")),
+                        )
+                    }
                 })
                 .collect();
             serde_json::to_string(&augmented).unwrap_or_default()
@@ -280,7 +291,7 @@ Write like a human; French slots get French prose."#;
                     .client
                     .complete_json(
                         system,
-                        &payload_of(&remaining, &banned),
+                        &payload_of(&remaining, &banned, &deficient),
                         FILL_TEMPERATURE,
                         false,
                     )
@@ -289,8 +300,16 @@ Write like a human; French slots get French prose."#;
                     Ok(wire) => {
                         values.extend(wire.values);
                         enforce_unique_local_parts(chunk, &mut values, &mut banned);
-                        remaining.retain(|(key, _, _)| {
-                            !values.get(key).is_some_and(|value| value_valid(key, value))
+                        remaining.retain(|(key, _, _)| match values.get(key) {
+                            Some(value) if value_valid(key, value) => {
+                                deficient.remove(key);
+                                false
+                            }
+                            Some(value) => {
+                                deficient.insert(key.clone(), deficiency(key, value));
+                                true
+                            }
+                            None => true,
                         });
                         if remaining.is_empty() {
                             break;
@@ -348,20 +367,40 @@ fn validate_roster(roster: Roster) -> Roster {
 /// A slot value is acceptable only if present and kind-valid; address
 /// uniqueness is checked across the merged value set at the end.
 fn value_valid(key: &str, value: &str) -> bool {
+    deficiency(key, value).is_empty()
+}
+
+/// What a repair round tells the model about a rejected value; empty
+/// when the value is acceptable.
+fn deficiency(key: &str, value: &str) -> String {
     let kind = key.split('-').next().unwrap_or_default();
     match kind {
-        "sample" => value.chars().count() >= 120,
-        "value_date" => value.parse::<chrono::NaiveDate>().is_ok(),
-        "subject" => value.chars().count() <= 60,
-        "address" => {
-            !value.is_empty()
-                && value.chars().count() <= 32
-                && value
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
+        "sample" if value.chars().count() < 120 => {
+            format!("previous answer was {}/120 characters, write 2-3 full sentences (at least 120 characters)", value.chars().count())
         }
-        _ => !value.trim().is_empty(),
+        "value_date" if value.parse::<chrono::NaiveDate>().is_err() => {
+            format!("previous answer {value:?} was not an ISO date (YYYY-MM-DD)")
+        }
+        "subject" if value.chars().count() > 60 => {
+            format!(
+                "previous answer was {} characters, keep it under 60",
+                value.chars().count()
+            )
+        }
+        "address" if !valid_local_part(value) => {
+            format!("previous answer {value:?} was not a valid local part (lowercase letters, dots, digits, under 32 chars)")
+        }
+        _ if value.trim().is_empty() => "previous answer was empty".to_string(),
+        _ => String::new(),
     }
+}
+
+fn valid_local_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= 32
+        && value
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
 }
 
 /// Drops later address slots whose local part duplicates an earlier
@@ -379,7 +418,7 @@ fn enforce_unique_local_parts(
         }
         if let Some(value) = values.get(key).cloned() {
             if !seen.insert(value.clone()) {
-                banned.insert(key.clone(), value);
+                banned.insert(key.clone(), format!("must not be {value}"));
                 values.remove(key);
             }
         }

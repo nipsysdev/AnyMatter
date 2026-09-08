@@ -18,10 +18,18 @@ struct FakeFillClient {
     /// First response reuses one local part for two address slots (the
     /// second observed live class); the repair must ban and replace it.
     duplicate_address_first: bool,
+    /// First response writes an under-length writing sample (the third
+    /// observed live class); the repair context must say what was wrong.
+    short_sample_first: bool,
 }
 
 impl FakeFillClient {
-    fn fill_payload(user: &str, drop_tail: usize, duplicate_address: bool) -> String {
+    fn fill_payload(
+        user: &str,
+        drop_tail: usize,
+        duplicate_address: bool,
+        short_sample: bool,
+    ) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
         let mut values: HashMap<String, String> = HashMap::new();
@@ -54,11 +62,12 @@ impl FakeFillClient {
                 "summary" => "A matter summary sentence.".to_string(),
                 "note" => "Purpose note for this email.".to_string(),
                 "sample" => {
-                    format!(
-                        "{}{}",
-                        "Writing sample in this person's voice. ",
-                        "x".repeat(100)
-                    )
+                    let base = "Writing sample in this person's voice. ";
+                    if short_sample {
+                        base.to_string()
+                    } else {
+                        format!("{}{}", base, "x".repeat(100))
+                    }
                 }
                 other => panic!("unknown slot kind {other}"),
             };
@@ -96,12 +105,17 @@ impl GlmClient for FakeFillClient {
             // Duplicate on the first payload carrying at least two
             // address slots — correspondent addresses live in the later
             // chunks of the slot list.
+            let short_sample = self.short_sample_first
+                && user.matches("\"sample\"").count() >= 1
+                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
+                    s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
+                });
             let duplicate = self.duplicate_address_first
                 && user.matches("\"address\"").count() >= 2
                 && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
                     s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
                 });
-            Ok(Self::fill_payload(user, drop, duplicate))
+            Ok(Self::fill_payload(user, drop, duplicate, short_sample))
         } else {
             Err(anymatter_eval::glm::GlmError::Transport(
                 "unexpected stage".into(),
@@ -125,6 +139,7 @@ fn fill_call_produces_lint_clean_world_in_two_calls() {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 0,
         duplicate_address_first: false,
+        short_sample_first: false,
     };
     let out = temp_out_dir("fill");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -230,6 +245,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 17,
         duplicate_address_first: false,
+        short_sample_first: false,
     };
     let out = temp_out_dir("repair");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -285,6 +301,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         calls: RefCell::new(Vec::new()),
         drop_tail_first: 0,
         duplicate_address_first: true,
+        short_sample_first: false,
     };
     let out = temp_out_dir("dupaddr");
     let expander = Expander2::new(&client, "studio-v2", &out);
@@ -324,4 +341,48 @@ fn duplicate_local_parts_get_banned_and_repaired() {
     );
     let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
     assert!(!yaml.contains("{{k:"), "every slot filled after repair");
+}
+
+/// The third observed live class: a sample slot fails the 120-char bar
+/// repeatedly because the bare re-request never says what was wrong.
+/// The repair context must carry the deficiency.
+#[test]
+fn short_samples_get_the_deficiency_in_the_repair_context() {
+    let client = FakeFillClient {
+        calls: RefCell::new(Vec::new()),
+        drop_tail_first: 0,
+        duplicate_address_first: false,
+        short_sample_first: true,
+    };
+    let out = temp_out_dir("shortsample");
+    let expander = Expander2::new(&client, "studio-v2", &out);
+    let world = expander
+        .run("Outline for the short sample test.")
+        .expect("run succeeds via deficiency repair");
+
+    let calls = client.calls.borrow();
+    let repairs: Vec<Vec<(String, String, String)>> = calls
+        .iter()
+        .filter(|(s, _)| s.contains("fill prose slots"))
+        .filter_map(|(_, payload)| {
+            let slots: Vec<(String, String, String)> = serde_json::from_str(payload).unwrap();
+            (slots.len() < 50).then_some(slots)
+        })
+        .collect();
+    assert!(
+        repairs.iter().any(|slots| slots
+            .iter()
+            .any(|(_, kind, ctx)| kind == "sample" && ctx.to_lowercase().contains("120"))),
+        "the repair context states the 120-char requirement"
+    );
+    for persona in &world.personas {
+        for sample in &persona.writing_samples {
+            assert!(
+                sample.chars().count() >= 120,
+                "samples meet the bar post-repair"
+            );
+        }
+    }
+    let yaml = std::fs::read_to_string(out.join("world.yaml")).unwrap();
+    assert!(!yaml.contains("{{k:"));
 }
