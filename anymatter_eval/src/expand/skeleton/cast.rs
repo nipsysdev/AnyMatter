@@ -1,5 +1,5 @@
 use super::super::{PersonHint, Roster};
-use super::filler::slot;
+use super::filler::{padded_token, slot};
 use super::slug;
 use crate::schema::*;
 use std::collections::HashMap;
@@ -258,4 +258,50 @@ pub(super) fn expand_cast(
         }
     }
     (person_ids, org_ids, persona_hints)
+}
+
+/// Personas for personal-mail writers: one persona per non-trap person
+/// who sends personal mail. Facts and samples are padded fill slots.
+pub(super) fn mint_personas(
+    world: &mut World,
+    emails: &[Email],
+    persona_hints: &HashMap<String, String>,
+    slots: &mut Vec<(String, String, String)>,
+) {
+    let mut persona_index = 0usize;
+    for person in &mut world.cast.people {
+        let writes_personal = emails.iter().any(|e| {
+            e.sender.person.as_deref() == Some(&person.id) && e.class == EmailClass::Personal
+        });
+        if person.trap || !writes_personal {
+            continue;
+        }
+        // Facts and samples must describe THIS person; the anchored name
+        // keeps the model from writing about whoever shares the chunk.
+        let who = persona_hints
+            .get(&person.id)
+            .cloned()
+            .unwrap_or_else(|| "this person".to_string());
+        let pid = format!("PER{:02}", persona_index + 1);
+        persona_index += 1;
+        let fact = padded_token(slots, "fact", &format!("fact about {who} themself"));
+        let sample1 = padded_token(
+            slots,
+            "sample",
+            &format!("first writing sample in {who}'s own voice"),
+        );
+        let sample2 = padded_token(
+            slots,
+            "sample",
+            &format!("second writing sample in {who}'s own voice"),
+        );
+        person.persona = Some(pid.clone());
+        person.aliases[0].emails.clear();
+        world.personas.push(Persona {
+            id: pid,
+            facts: vec![fact],
+            relationships: Vec::new(),
+            writing_samples: vec![sample1, sample2],
+        });
+    }
 }

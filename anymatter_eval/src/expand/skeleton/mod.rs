@@ -8,14 +8,14 @@ mod filler;
 mod queries;
 mod service_mail;
 
-use cast::{expand_cast, mint_correspondent, pid};
+use cast::{expand_cast, mint_correspondent, mint_personas, pid};
 use enrichment::{
     apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces, crosslink_matters,
     emit_secondary_alias_forms, enrich_calendar_and_otp, mint_reason_cc_notifications,
     mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
-use filler::{assign_chains, padded_token, slot, solve_filler, CensusBase, CALENDAR_CADENCE};
+use filler::{assign_chains, slot, solve_filler, CensusBase, CALENDAR_CADENCE};
 use queries::templated_queries;
 use service_mail::{
     add_purpose_email, register_extra_addresses, spread_purposes, top_up_automated,
@@ -1200,42 +1200,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     }
 
     // ---- personas for personal-mail writers ----
-    let mut persona_index = 0usize;
-    for person in &mut world.cast.people {
-        let writes_personal = emails.iter().any(|e| {
-            e.sender.person.as_deref() == Some(&person.id) && e.class == EmailClass::Personal
-        });
-        if person.trap || !writes_personal {
-            continue;
-        }
-        // Facts and samples must describe THIS person; the anchored name
-        // keeps the model from writing about whoever shares the chunk.
-        let who = persona_hints
-            .get(&person.id)
-            .cloned()
-            .unwrap_or_else(|| "this person".to_string());
-        let pid = format!("PER{:02}", persona_index + 1);
-        persona_index += 1;
-        let fact = padded_token(&mut slots, "fact", &format!("fact about {who} themself"));
-        let sample1 = padded_token(
-            &mut slots,
-            "sample",
-            &format!("first writing sample in {who}'s own voice"),
-        );
-        let sample2 = padded_token(
-            &mut slots,
-            "sample",
-            &format!("second writing sample in {who}'s own voice"),
-        );
-        person.persona = Some(pid.clone());
-        person.aliases[0].emails.clear();
-        world.personas.push(Persona {
-            id: pid,
-            facts: vec![fact],
-            relationships: Vec::new(),
-            writing_samples: vec![sample1, sample2],
-        });
-    }
+    mint_personas(&mut world, &emails, &persona_hints, &mut slots);
 
     // ---- matter linkage (before trap hosts: a trap's host newsletter
     // must never inform a matter, so hosts are picked from newsletters
