@@ -1,0 +1,6517 @@
+meta:
+  scenario_id: studio-v2
+  title: Client Matters Q3 Deadline Negotiations
+  seed: 17700453050161664100
+  span:
+    start: 2023-12-31
+    end: 2026-10-01
+  calibration:
+    automated_share:
+      min: 0.36
+      max: 0.48
+    top10_sender_share:
+      min: 0.22
+      max: 0.34
+    senders_appearing_once:
+      min: 0.35
+      max: 0.47
+    singleton_thread_share:
+      min: 0.88
+      max: 0.96
+    min_span_months: 18
+    french_thread_min: 1
+    per_class_floor:
+      personal: 30
+      newsletter: 10
+      transactional: 12
+      notification: 10
+      calendar: 5
+      automated: 9
+  taxonomy:
+  - personal
+  - newsletter
+  - transactional
+  - notification
+  - calendar
+  - automated
+  flags:
+  - is_mailing_list
+  - is_otp
+  - spam
+cast:
+  people:
+  - id: P01
+    canonical:
+      name: Sarah Chen
+      organization: O01
+      role: studio
+    addresses:
+    - sarah.chen@northlightstudio.ca
+    aliases:
+    - form: Sarah Chen
+      kind: display_name
+      emails: []
+    - form: S. C.
+      kind: initials
+      emails: []
+    persona: PER01
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P02
+    canonical:
+      name: Devi Rao
+      organization: O01
+      role: studio
+    addresses:
+    - devi.rao@northlightstudio.ca
+    aliases:
+    - form: Devi Rao
+      kind: display_name
+      emails: []
+    - form: D. R.
+      kind: initials
+      emails: []
+    persona: PER02
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P03
+    canonical:
+      name: Bob Reyes
+      organization: O01
+      role: studio
+    addresses:
+    - bob.reyes@northlightstudio.ca
+    aliases:
+    - form: Bob Reyes
+      kind: display_name
+      emails: []
+    persona: PER03
+    collision_group: auto-bob-reyes-1
+    trap: false
+    appears_in: []
+  - id: P04
+    canonical:
+      name: Bob Reyes
+      organization: O06
+      role: vendor
+    addresses:
+    - bob.reyes@meridianbank.ca
+    aliases:
+    - form: Bob Reyes
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: auto-bob-reyes-1
+    trap: false
+    appears_in: []
+  - id: P05
+    canonical:
+      name: Amélie Lavoie
+      organization: O01
+      role: studio
+    addresses:
+    - am.lie.lavoie@northlightstudio.ca
+    aliases:
+    - form: Amélie Lavoie
+      kind: display_name
+      emails: []
+    - form: A. L.
+      kind: initials
+      emails: []
+    persona: PER04
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P06
+    canonical:
+      name: Tomás Ferreira
+      organization: O01
+      role: studio
+    addresses:
+    - tom.s.ferreira@northlightstudio.ca
+    aliases:
+    - form: Tomás Ferreira
+      kind: display_name
+      emails: []
+    - form: T. F.
+      kind: initials
+      emails: []
+    persona: PER05
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P07
+    canonical:
+      name: Yusuf Adeyemi
+      organization: O01
+      role: studio
+    addresses:
+    - yusuf.adeyemi@northlightstudio.ca
+    aliases:
+    - form: Yusuf Adeyemi
+      kind: display_name
+      emails: []
+    - form: Y. A.
+      kind: initials
+      emails: []
+    persona: PER06
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P08
+    canonical:
+      name: Jonah Peters
+      organization: O01
+      role: studio
+    addresses:
+    - jonah.peters@northlightstudio.ca
+    aliases:
+    - form: Jonah Peters
+      kind: display_name
+      emails: []
+    persona: PER07
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P09
+    canonical:
+      name: Marc Tremblay
+      organization: O02
+      role: client
+    addresses:
+    - marc.tremblay@halcyoncafe.ca
+    aliases:
+    - form: Marc Tremblay
+      kind: display_name
+      emails: []
+    - form: M. T.
+      kind: initials
+      emails: []
+    persona: PER08
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P10
+    canonical:
+      name: Chantal Dubois
+      organization: O03
+      role: client
+    addresses:
+    - chantal.dubois@fondationriviere.org
+    aliases:
+    - form: Chantal Dubois
+      kind: display_name
+      emails: []
+    - form: C. D.
+      kind: initials
+      emails: []
+    persona: PER09
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P11
+    canonical:
+      name: Priya Shah
+      organization: O04
+      role: client
+    addresses:
+    - priya.shah@kestrelrobotics.com
+    aliases:
+    - form: Priya Shah
+      kind: display_name
+      emails: []
+    - form: P. S.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P12
+    canonical:
+      name: Nadia Belhadj
+      organization: O05
+      role: client
+    addresses:
+    - nadia.belhadj@lumenhealth.ca
+    aliases:
+    - form: Nadia Belhadj
+      kind: display_name
+      emails: []
+    - form: N. B.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P13
+    canonical:
+      name: Olivier Girard
+      organization: O09
+      role: vendor
+    addresses:
+    - olivier.girard@atelierpresse.ca
+    aliases:
+    - form: Olivier Girard
+      kind: display_name
+      emails: []
+    - form: O. G.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P14
+    canonical:
+      name: Jean Perron
+      organization: O10
+      role: oneoff
+    addresses:
+    - jean.perron@fieldnotes.weekly
+    aliases:
+    - form: Jean Perron
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: null
+    trap: true
+    appears_in:
+    - E045
+  - id: P15
+    canonical:
+      name: Oncle Rémy
+      organization: null
+      role: oneoff
+    addresses:
+    - oncle.r.my@freemail.example
+    aliases:
+    - form: Oncle Rémy
+      kind: display_name
+      emails: []
+    - form: O. R.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: true
+    appears_in:
+    - E046
+  - id: P16
+    canonical:
+      name: Dr. Anna Weiss
+      organization: null
+      role: oneoff
+    addresses:
+    - dr..anna.weiss@freemail.example
+    aliases:
+    - form: Dr. Anna Weiss
+      kind: display_name
+      emails: []
+    - form: D. A. W.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: true
+    appears_in:
+    - E047
+  - id: P17
+    canonical:
+      name: Sophie Lapointe
+      organization: null
+      role: oneoff
+    addresses:
+    - sophie.lapointe@freemail.example
+    aliases:
+    - form: Sophie Lapointe
+      kind: display_name
+      emails: []
+    - form: S. L.
+      kind: initials
+      emails: []
+    persona: PER10
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P18
+    canonical:
+      name: Ravi Menon
+      organization: null
+      role: oneoff
+    addresses:
+    - ravi.menon@freemail.example
+    aliases:
+    - form: Ravi Menon
+      kind: display_name
+      emails: []
+    - form: R. M.
+      kind: initials
+      emails: []
+    persona: PER11
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P19
+    canonical:
+      name: Grace Osei
+      organization: null
+      role: oneoff
+    addresses:
+    - grace.osei@freemail.example
+    aliases:
+    - form: Grace Osei
+      kind: display_name
+      emails: []
+    - form: G. O.
+      kind: initials
+      emails: []
+    persona: PER12
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P20
+    canonical:
+      name: IT Helpdesk
+      organization: null
+      role: oneoff
+    addresses:
+    - it.helpdesk@freemail.example
+    aliases:
+    - form: IT Helpdesk
+      kind: display_name
+      emails: []
+    - form: I. H.
+      kind: initials
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P21
+    canonical:
+      name: Étienne Caron
+      organization: null
+      role: oneoff
+    addresses:
+    - tienne.caron@freemail.example
+    aliases:
+    - form: Étienne Caron
+      kind: display_name
+      emails: []
+    - form: É. C.
+      kind: initials
+      emails: []
+    persona: PER13
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P22
+    canonical:
+      name: Marie Ngoyi
+      organization: null
+      role: oneoff
+    addresses:
+    - marie.ngoyi@freemail.example
+    aliases:
+    - form: Marie Ngoyi
+      kind: display_name
+      emails: []
+    - form: M. N.
+      kind: initials
+      emails: []
+    persona: PER14
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P23
+    canonical:
+      name: Kevin Lau
+      organization: null
+      role: oneoff
+    addresses:
+    - kevin.lau@freemail.example
+    aliases:
+    - form: Kevin Lau
+      kind: display_name
+      emails: []
+    - form: K. L.
+      kind: initials
+      emails: []
+    persona: PER15
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P24
+    canonical:
+      name: Lucie Fournier
+      organization: null
+      role: oneoff
+    addresses:
+    - lucie.fournier@freemail.example
+    aliases:
+    - form: Lucie Fournier
+      kind: display_name
+      emails: []
+    - form: L. F.
+      kind: initials
+      emails: []
+    persona: PER16
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P25
+    canonical:
+      name: Daniel Brooks
+      organization: null
+      role: oneoff
+    addresses:
+    - daniel.brooks@freemail.example
+    aliases:
+    - form: Daniel Brooks
+      kind: display_name
+      emails: []
+    - form: D. B.
+      kind: initials
+      emails: []
+    persona: PER17
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P26
+    canonical:
+      name: Fatima Zahra El Amrani
+      organization: null
+      role: oneoff
+    addresses:
+    - fatima.zahra.el.amrani@freemail.example
+    aliases:
+    - form: Fatima Zahra El Amrani
+      kind: display_name
+      emails: []
+    - form: F. Z. E. A.
+      kind: initials
+      emails: []
+    persona: PER18
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P27
+    canonical:
+      name: Camille Bonnet
+      organization: null
+      role: oneoff
+    addresses:
+    - camille.bonnet@freemail.example
+    aliases:
+    - form: Camille Bonnet
+      kind: display_name
+      emails: []
+    persona: PER19
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P28
+    canonical:
+      name: Élodie Marchand
+      organization: null
+      role: oneoff
+    addresses:
+    - elodie.marchand@freemail.example
+    aliases:
+    - form: Élodie Marchand
+      kind: display_name
+      emails: []
+    persona: PER20
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P29
+    canonical:
+      name: Julien Fournier
+      organization: null
+      role: oneoff
+    addresses:
+    - julien.fournier@freemail.example
+    aliases:
+    - form: Julien Fournier
+      kind: display_name
+      emails: []
+    persona: PER21
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P30
+    canonical:
+      name: Sophie Lemoine
+      organization: null
+      role: oneoff
+    addresses:
+    - sophie.lemoine@freemail.example
+    aliases:
+    - form: Sophie Lemoine
+      kind: display_name
+      emails: []
+    persona: PER22
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P31
+    canonical:
+      name: Antoine Rivière
+      organization: null
+      role: oneoff
+    addresses:
+    - antoine.riviere@freemail.example
+    aliases:
+    - form: Antoine Rivière
+      kind: display_name
+      emails: []
+    persona: PER23
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P32
+    canonical:
+      name: Nathalie Caron
+      organization: null
+      role: oneoff
+    addresses:
+    - nathalie.caron@freemail.example
+    aliases:
+    - form: Nathalie Caron
+      kind: display_name
+      emails: []
+    persona: PER24
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P33
+    canonical:
+      name: Olivier Pons
+      organization: null
+      role: oneoff
+    addresses:
+    - olivier.pons@freemail.example
+    aliases:
+    - form: Olivier Pons
+      kind: display_name
+      emails: []
+    persona: PER25
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P34
+    canonical:
+      name: Isabelle Renard
+      organization: null
+      role: oneoff
+    addresses:
+    - isabelle.renard@freemail.example
+    aliases:
+    - form: Isabelle Renard
+      kind: display_name
+      emails: []
+    persona: PER26
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P35
+    canonical:
+      name: Marc Delaunay
+      organization: null
+      role: oneoff
+    addresses:
+    - marc.delaunay@freemail.example
+    aliases:
+    - form: Marc Delaunay
+      kind: display_name
+      emails: []
+    persona: PER27
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P36
+    canonical:
+      name: Céline Berthier
+      organization: null
+      role: oneoff
+    addresses:
+    - celine.berthier@freemail.example
+    aliases:
+    - form: Céline Berthier
+      kind: display_name
+      emails: []
+    persona: PER28
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P37
+    canonical:
+      name: Hugo Vasseur
+      organization: null
+      role: oneoff
+    addresses:
+    - hugo.vasseur@freemail.example
+    aliases:
+    - form: Hugo Vasseur
+      kind: display_name
+      emails: []
+    persona: PER29
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P38
+    canonical:
+      name: Amandine Roussel
+      organization: null
+      role: oneoff
+    addresses:
+    - amandine.roussel@freemail.example
+    aliases:
+    - form: Amandine Roussel
+      kind: display_name
+      emails: []
+    persona: PER30
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P39
+    canonical:
+      name: Étienne Gaborit
+      organization: null
+      role: oneoff
+    addresses:
+    - etienne.gaborit@freemail.example
+    aliases:
+    - form: Étienne Gaborit
+      kind: display_name
+      emails: []
+    persona: PER31
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P40
+    canonical:
+      name: Laure Charpentier
+      organization: null
+      role: oneoff
+    addresses:
+    - laure.charpentier@freemail.example
+    aliases:
+    - form: Laure Charpentier
+      kind: display_name
+      emails: []
+    persona: PER32
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P41
+    canonical:
+      name: Vincent Aubry
+      organization: null
+      role: oneoff
+    addresses:
+    - vincent.aubry@freemail.example
+    aliases:
+    - form: Vincent Aubry
+      kind: display_name
+      emails: []
+    persona: PER33
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P42
+    canonical:
+      name: Margaux Tissot
+      organization: null
+      role: oneoff
+    addresses:
+    - correspondent42local@freemail.example
+    aliases:
+    - form: Margaux Tissot
+      kind: display_name
+      emails: []
+    persona: PER34
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P43
+    canonical:
+      name: Marisol Duarte
+      organization: null
+      role: oneoff
+    addresses:
+    - marisol.duarte@freemail.example
+    aliases:
+    - form: Marisol Duarte
+      kind: display_name
+      emails: []
+    persona: PER35
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P44
+    canonical:
+      name: Tobias Renner
+      organization: null
+      role: oneoff
+    addresses:
+    - tobias.renner@freemail.example
+    aliases:
+    - form: Tobias Renner
+      kind: display_name
+      emails: []
+    persona: PER36
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P45
+    canonical:
+      name: Priya Nandakumar
+      organization: null
+      role: oneoff
+    addresses:
+    - priya.nandakumar@freemail.example
+    aliases:
+    - form: Priya Nandakumar
+      kind: display_name
+      emails: []
+    persona: PER37
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P46
+    canonical:
+      name: Émile Fournier
+      organization: null
+      role: oneoff
+    addresses:
+    - emile.fournier@freemail.example
+    aliases:
+    - form: Émile Fournier
+      kind: display_name
+      emails: []
+    persona: PER38
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P47
+    canonical:
+      name: Chiara Bellandi
+      organization: null
+      role: oneoff
+    addresses:
+    - chiara.bellandi@freemail.example
+    aliases:
+    - form: Chiara Bellandi
+      kind: display_name
+      emails: []
+    persona: PER39
+    collision_group: null
+    trap: false
+    appears_in: []
+  organizations:
+  - id: O01
+    name: Northlight Studio
+    domain: northlightstudio.ca
+    addresses:
+    - info@northlightstudio.ca
+    aliases: []
+  - id: O02
+    name: Halcyon Café
+    domain: halcyoncafe.ca
+    addresses:
+    - info@halcyoncafe.ca
+    aliases: []
+  - id: O03
+    name: Fondation Rivière
+    domain: fondationriviere.org
+    addresses:
+    - info@fondationriviere.org
+    aliases: []
+  - id: O04
+    name: Kestrel Robotics
+    domain: kestrelrobotics.com
+    addresses:
+    - info@kestrelrobotics.com
+    aliases: []
+  - id: O05
+    name: Lumen Health
+    domain: lumenhealth.ca
+    addresses:
+    - info@lumenhealth.ca
+    aliases: []
+  - id: O06
+    name: Meridian Bank
+    domain: meridianbank.ca
+    addresses:
+    - notifications@meridianbank.ca
+    - mailer-daemon@meridianbank.ca
+    - statements@meridianbank.ca
+    - bulletin@meridianbank.ca
+    - alerts@meridianbank.ca
+    - alerts2@meridianbank.ca
+    aliases: []
+  - id: O07
+    name: Ledgerly
+    domain: ledgerly.com
+    addresses:
+    - invoices@ledgerly.com
+    - notifications@ledgerly.com
+    - no-reply@ledgerly.com
+    aliases: []
+  - id: O08
+    name: Northbeam
+    domain: northbeam.io
+    addresses:
+    - invoices@northbeam.io
+    - notifications@northbeam.io
+    - no-reply@northbeam.io
+    aliases: []
+  - id: O09
+    name: Atelier Presse
+    domain: atelierpresse.ca
+    addresses:
+    - info@atelierpresse.ca
+    aliases: []
+  - id: O10
+    name: Fieldnotes Weekly
+    domain: fieldnotes.weekly
+    addresses:
+    - hello@fieldnotes.weekly
+    - bureau@fieldnotes.weekly
+    - dispatch3@fieldnotes.weekly
+    - dispatch4@fieldnotes.weekly
+    aliases: []
+  - id: O11
+    name: Design Montréal List
+    domain: lists.designmtl.ca
+    addresses:
+    - list@lists.designmtl.ca
+    aliases: []
+  - id: O12
+    name: Concordia Design Program
+    domain: concordia.ca
+    addresses:
+    - communications@concordia.ca
+    - cantine@concordia.ca
+    - notices5@concordia.ca
+    aliases: []
+personas:
+- id: PER01
+  facts:
+  - Marguerite Dupont teaches a Tuesday evening ceramics class at the studio.
+  relationships: []
+  writing_samples:
+  - Bonjour, je voulais confirmer que la séance de mardi se déroulera bien à l'heure habituelle. J'apporterai les nouvelles glaçures dont on avait parlé, et j'aimerais en profiter pour refaire l'inventaire des fournitures avec vous. Merci d'avance pour votre réponse.
+  - Petit mot pour vous dire que les élèves étaient ravis du four neuf. Par contre, il manque des planches en bois pour le séchage, et j'aimerais en commander avant la prochaine session. Dites-moi si vous préférez que je m'en occupe directement.
+- id: PER02
+  facts:
+  - Tobias Reiner repairs kilns and has serviced the studio's equipment twice a year since 2019.
+  relationships: []
+  writing_samples:
+  - Hi there, I finished the annual inspection of the main kiln yesterday and everything checks out. The door seal is wearing thin, though, so I'd recommend replacing it before the winter rush. I can order the part and swing by next week if that works for you.
+  - 'Quick heads-up: the supplier raised prices on heating elements by about fifteen percent. If you want to stock up at the old rate, I''d need your go-ahead by Friday. Otherwise I''ll just keep the current setup running as long as it lasts.'
+- id: PER03
+  facts:
+  - Priya Raghunathan runs a children's summer art program that rents the studio each July.
+  relationships: []
+  writing_samples:
+  - Thanks so much for holding the dates for us. One small thing — could we get an extra table for the painting station? The kids managed to overflow every surface last year, and I'd rather be prepared. Also, I'll drop off the deposit check this week.
+  - I've reviewed the draft contract and flagged three clauses that need tightening before we send it back. My main concern is the indemnity language, which currently shifts too much risk onto our side. I'd like to walk through my edits on a quick call tomorrow if you're free.
+- id: PER04
+  facts:
+  - Henrik Bakke is a freelance photographer who uses the studio's north light room for product shoots.
+  relationships: []
+  writing_samples:
+  - Hey, I've got a shoot booked for the 14th and I wanted to check whether the blackout curtains were fixed yet. Last time the afternoon sun came through and ruined a few frames. If they're not done, I can shift the shoot to a morning slot instead.
+  - The shoot went great, thanks for making sure the room was cleared. I'm sending over a few edited shots you're welcome to use for the studio's website. Just let me know if you'd rather have different angles, I've got plenty to choose from.
+- id: PER05
+  facts:
+  - Camille Fontaine is a printmaker who sublets bench space in the studio's back room.
+  relationships: []
+  writing_samples:
+  - Bonjour, juste un mot pour dire que j'ai terminé ma série d'estampes et que je libérerai le banc samedi. Par contre, la presse lithographique a besoin d'un réglage, le cylindre coince un peu au passage. Je peux montrer le problème quand vous voulez.
+  - Je vous ai laissé une partie des tirages dans le casier, en remerciement pour la location. Sinon, j'aimerais réserver le banc pour le mois de mars si c'est encore libre. Dites-moi les modalités de paiement habituelles, je ferai le virement dès votre retour.
+- id: PER06
+  facts:
+  - Rosa Delgado manages the building's property office and handles the studio's lease renewals.
+  relationships: []
+  writing_samples:
+  - Good morning — your lease renewal paperwork is ready for signature. The terms are unchanged except for the standard three percent increase, which takes effect in January. Could you stop by the office sometime this week so we can both sign?
+  - 'I received the signed copy, thank you. One reminder: the insurance certificate on file expires at the end of next month, so please have your broker send the updated version before then. I''d hate for that to hold up anything on your end.'
+- id: PER07
+  facts:
+  - Julien Mercier is a retired teacher who attends the studio's open life-drawing sessions every Friday.
+  relationships: []
+  writing_samples:
+  - Bonjour, je tenais à vous remercier pour l'accueil chaleureux depuis que je suis venu m'installer dans votre atelier. Les séances de vendredi sont devenues le point culminant de ma semaine. Je vais amener quelques-uns de mes croquis la prochaine fois, si cela vous intéresse de les voir.
+  - 'Petite question : est-ce que la séance du vendredi suivant aura bien lieu pendant les vacances ? J''aimerais inviter ma petite-fille qui dessine très bien. Si c''est complet, dites-le-moi sans souci, je viendrai seul comme d''habitude.'
+- id: PER08
+  facts:
+  - Nadia Osei runs a small jewelry brand and takes weekend metalworking slots at the studio.
+  relationships: []
+  writing_samples:
+  - Hi! The weekend bench slots have been perfect for finishing my spring collection. I'd like to add one more Sunday a month through April if there's space. Also, the flex shaft attachments are due for replacement — happy to buy a set and leave it at the studio if that helps.
+  - Just paid the invoice for March, thanks for sending it so promptly. On a separate note, a boutique in Lisbon wants to stock my pieces, and they asked where the work is made — would you mind if I mention the studio and your address on my site's about page?
+- id: PER09
+  facts:
+  - Grégory Lambin is a framer who collects finished pieces from the studio for local galleries.
+  relationships: []
+  writing_samples:
+  - Les œuvres sont bien arrivées et accrochées pour le vernissage de vendredi. Le galeriste vous invite d'ailleurs, si vous voulez venir, c'est à dix-huit heures. Sinon, je pourrais déposer les invendus à l'atelier la semaine prochaine, dites-moi votre jour préféré.
+  - Thanks for sending over the updated numbers — they look much better than last quarter. I still think we should hold off on the announcement until the audit wraps up, just to be safe. Let me know if you disagree and we can hash it out before Friday's meeting.
+- id: PER10
+  facts:
+  - Amara Nwosu is a textile artist preparing her first solo show in the studio's front gallery space.
+  relationships: []
+  writing_samples:
+  - Hello! The hanging system in the front gallery — how much weight can each rail take? My larger woven pieces are heavier than usual, and I want to be sure nothing comes down on opening night. I can bring a sample piece by this week if it's easier to test in person.
+  - J'ai relu votre brouillon hier soir et j'y ai trouvé plusieurs points très justes. Cela dit, la bibliographie mériterait une mise à jour, notamment pour les travaux récents sur les cartulaires. Dites-moi si vous souhaitez que je vous envoie mes notes détaillées.
+- id: PER11
+  facts:
+  - Hélène Marchand teaches medieval history at the Université de Lyon.
+  relationships: []
+  writing_samples:
+  - Bonjour à tous, je vous écris au sujet du colloque de mars. Il me semble important que nous confirmissions les intervenants avant la fin du mois. Je peux me charger de contacter ceux de la session du vendredi.
+  - I'll be honest with you, that bike sat for way too long before I got it, so the fuel system needed a full going-over. If you want it back on the road, budget for new petcock seals too. Otherwise she's solid and the frame has zero rust.
+- id: PER12
+  facts:
+  - Tom Okafor repairs vintage motorcycles in his garage in Portland.
+  relationships: []
+  writing_samples:
+  - Hey, thanks for reaching out about the '72 CB750. I pulled the carb apart last weekend and the jets were completely gummed up, which explains the rough idle. I've ordered replacements and should have her running sweet by Friday.
+  - I've finalized the dessert menu for the wedding on the 14th as discussed. We will need an extra twenty portions beyond the original count. Please confirm the delivery time with the banquet team so I can plan the chocolate work.
+- id: PER13
+  facts:
+  - Priya Raman runs the pastry section at a hotel in Kochi.
+  relationships: []
+  writing_samples:
+  - Good morning chef, the mango mousse trial batch turned out well but I think we should reduce the gelatin slightly. The set was a touch too firm for plating. I've noted the adjustments for tomorrow's tasting.
+  - Je voulais vous prévenir que j'ai repéré des traces de varroa sur la troisième ruche. Je vais traiter dans la semaine, mais il faudra surveiller les autres colonies. Ce parasite ne pardonne pas, on ne peut pas attendre.
+- id: PER14
+  facts:
+  - Gérard Lefebvre has kept beehives on his farm in Normandy for thirty years.
+  relationships: []
+  writing_samples:
+  - Bonjour, les ruches ont bien passé l'hiver cette année, je viens de faire le tour ce matin. Le miel de printemps devrait être prêt fin mai si le temps se maintient. Je vous en réserverai quelques pots comme convenu.
+  - 'Quick note on Saturday''s round: the judges rewarded clear signposting more than speed, so let''s adjust accordingly. Priya and I will rework the overview tonight. If anyone has conflicts with the bus schedule, tell me by tomorrow.'
+- id: PER15
+  facts:
+  - Marcus Webb coaches a high school debate team in Atlanta.
+  relationships: []
+  writing_samples:
+  - Team, our aff case on infrastructure needs a stronger impact story before regionals. I want everyone to bring two new pieces of evidence to Thursday practice. Juniors, focus on the disadvantage answers we drilled on Tuesday.
+  - Je vous confirme que les trois volumes sont disponibles en rayon au deuxième étage. Ils sont en consultation sur place uniquement jusqu'à la fin de l'exposition. N'hésitez pas à passer à l'accueil, je vous les réserve jusqu'à samedi.
+- id: PER16
+  facts:
+  - Anne-Sophie Dubois is a librarian at a municipal library in Rennes.
+  relationships: []
+  writing_samples:
+  - Bonjour, votre demande de prêt entre bibliothèques est arrivée, mais il me manque la cote exacte de l'ouvrage. Pouvez-vous me préciser l'édition que vous cherchez ? Dès réception, j'envoie la demande à la BM de Nantes.
+  - Hey honey, just stopped for the night outside Limon. The load delivered fine and the new trailer brakes made a real difference on the descents. I should be home Sunday afternoon if nothing else goes sideways.
+- id: PER17
+  facts:
+  - Dave Kowalski drives a long-haul freight route between Chicago and Denver.
+  relationships: []
+  writing_samples:
+  - Dispatch, I'm going to be about two hours late into Denver because of the closures on I-70. The chains are on and I'm crawling through the pass safely. No point rushing it with forty tons behind me in this weather.
+  - Je vous préviens que le fournisseur a livré le tissu bleu avec deux jours de retard. Je vais quand même tenir le délai pour le mariage du 20. Il faudra juste venir choisir les boutons plus vite que prévu, désolée pour ça.
+- id: PER18
+  facts:
+  - Fatou Ndiaye owns a small tailoring shop in Dakar.
+  relationships: []
+  writing_samples:
+  - Bonjour madame, votre boubou est presque terminé, il ne reste que la finition des manches. Passez demain matin pour un dernier essayage si possible. J'ai trouvé un tissu magnifique pour la tenue de votre sœur si vous voulez voir.
+  - Just a heads up that your quarterly estimated payment is due on the 15th and the numbers moved up a bit from last year. I've attached the voucher and the calculation sheet. Give me a call if the amount looks off to you.
+- id: PER19
+  facts:
+  - Jenny Hartwell audits small businesses' books from her home office in Vermont.
+  relationships: []
+  writing_samples:
+  - Hi Dan, I finished reviewing the Q3 receipts and there are a few meals I can't match to any client meeting. If you can jot down who was there, I'll categorize them properly. Everything else looks clean so far.
+  - On a eu deux départs de feu ces deux dernières semaines à cause des barbecues mal éteints. Je vais imprimer des flyers pour la mairie qu'on puisse distribuer au marché. Si quelqu'un peut tenir le stand jeudi, dites-le moi.
+- id: PER20
+  facts:
+  - Lucas Moreau is a volunteer firefighter in a village in Provence.
+  relationships: []
+  writing_samples:
+  - Salut à tous, la permutation pour la permanence du 12 est validée, merci à Julien d'avoir échangé. Pensez à vérifier vos ARI avant la manœuvre de samedi. Le nouveau fourgon n'a pas les mêmes sangles, on fera une démo.
+  - 'Quick update from the boat: we spotted six individuals near the kelp beds and got four clean photo IDs. The drone battery died on the last pass, so I''ve ordered two spares. Survey log is uploaded to the drive if you want a look.'
+- id: PER21
+  facts:
+  - Sandra Kim interns at a marine biology lab in Monterey.
+  relationships: []
+  writing_samples:
+  - Hi Dr. Alvarez, the otter scat samples from Tuesday came back and the prey fragment counts are logged in the shared sheet. One vial lost its label in the freezer, so I'm trying to match it by collection date. I'll flag it once confirmed.
+  - 'Just confirming Saturday''s assignment: U12 division, field 3, kickoff at 9 sharp. I''ll do the safety check on the goals at 8:40 since one net was torn last week. If your availability changed, let the assignor know by Thursday.'
+- id: PER22
+  facts:
+  - Miguel Santos referees youth soccer leagues on weekends.
+  relationships: []
+  writing_samples:
+  - 'Coach, I have to be straight with you: that kind of sideline behavior earns a warning, and a second one means you''re off the field. The kids watch how the adults act more than we think. Let''s keep it about the players today.'
+  - Nous avons décidé de planter deux rangées supplémentaires de lavandin au printemps, côté nord. Le gel tardif nous a fait perdre pas mal de plants l'an dernier, alors on croise les doigts. Les abeilles du voisin vont être contentes.
+- id: PER23
+  facts:
+  - Claire Bouchard grows lavender and keeps a small farm shop in Provence.
+  relationships: []
+  writing_samples:
+  - Bonjour, la distillation est terminée et l'huile essentielle de cette année est exceptionnelle, le temps a été idéal. La boutique ouvre dès samedi matin. Je vous mets de côté les sachets comme l'année dernière.
+  - Slow night but good tips, and the regulars loved the piano trio. I batched a new oleo saccharum for the old fashioned, come try it before service tomorrow. One of the taps is running a little foamy, might need a gasket.
+- id: PER24
+  facts:
+  - Ray Delgado tends bar at a jazz club in New Orleans.
+  relationships: []
+  writing_samples:
+  - Hey boss, the Tuesday delivery shorted us two cases of rye, I already called the distributor to fix it. Also that new band asked if they can store their amp behind the bar on off nights. I told them to check with you first.
+  - 'Quick question about chapter twelve: the original uses a dialect word with no clean English equivalent. I''ve gone with ''shabby croft'' for now but flagged it in the margin. If you have a preference, now is the time to tell me.'
+- id: PER25
+  facts:
+  - Ingrid Larsen translates Norwegian crime novels into English.
+  relationships: []
+  writing_samples:
+  - Hi editor, chapters one through nine are done and attached. The police procedural jargon was tricky, so I've kept a glossary of my choices at the end for your review. I should have the rest to you a week ahead of deadline.
+  - I will hold extra revision sessions on Tuesday and Thursday after school for the upcoming BECE. The sessions are optional but strongly recommended for anyone scoring below 60 percent. Let me know if transport home is an issue.
+- id: PER26
+  facts:
+  - Samuel Boateng teaches mathematics at a junior high school in Accra.
+  relationships: []
+  writing_samples:
+  - Good afternoon parents, I am happy to report the class average improved on the last fractions test. Still, several students struggle with word problems, so I have added a weekly practice sheet. Please encourage them to attempt it before Friday.
+  - 'Petit souci : le fournisseur s''est trompé sur le millésime des roussanne, on a reçu 2019 au lieu de 2021. Je vais appeler demain matin pour l''échange, mais d''ici là on adapte les accords. Le 2019 tiendra très bien le plat de lotte.'
+- id: PER27
+  facts:
+  - Manon Fournier works as a sommelier at a restaurant in Bordeaux.
+  relationships: []
+  writing_samples:
+  - 'I''ve been teaching eighth-grade science for eleven years now, and I still get a kick out of the moment a kid''s volcano actually erupts. My classroom motto is simple: question everything, especially me. If you need to reach me, I''m usually grading papers with a cold coffee beside me.'
+  - Honestly, the best part of my week is the robotics club meeting on Thursdays. Last month my students built a little rover that kept turning left, and we spent two sessions figuring out why. Turns out one wheel was a centimeter smaller than the others—classic.
+- id: PER28
+  facts:
+  - Denise Okafor teaches eighth-grade science and runs the school robotics club.
+  relationships: []
+  writing_samples:
+  - After twenty years of hauling freight across the Midwest, I've learned that the road doesn't care about your schedule. I keep a logbook, a thermos, and a photo of my grandkids on the dash. Home is wherever the rig parks on a Sunday.
+  - People ask me if the job gets lonely. I tell them the truck stops are full of stories if you're willing to listen. I've had the same coffee order at the Junction City diner since 2009, and the waitress knows it by heart.
+- id: PER29
+  facts:
+  - Walter Kowalski has driven long-haul trucks across the Midwest for two decades.
+  relationships: []
+  writing_samples:
+  - I opened the bakery on Rue Saint-Denis because my grandmother swore the neighborhood needed real butter croissants. Every morning at four a.m. I'm proofing dough while the city sleeps. The line out the door on Saturdays tells me she was right.
+  - Les clients me demandent souvent la recette du pain au levain, mais je garde ça pour moi. Ce que je peux dire, c'est que la patience fait la moitié du travail. La farine fait le reste, et le beurre fait le reste du reste !
+- id: PER30
+  facts:
+  - Camille Fournier owns a bakery on Rue Saint-Denis and starts work at four a.m. daily.
+  relationships: []
+  writing_samples:
+  - Running triage on a Friday night taught me more about priorities than any textbook ever did. I've been an ER nurse for nine years, and I still write my patients' names on my wrist so nobody becomes just a chart. Coffee is a food group in my world.
+  - My colleagues tease me because I alphabetize the supply closet when the shift gets slow. I say a calm shelf makes for a calm mind. When the ambulance bay doors open, all that tidiness pays off in seconds saved.
+- id: PER31
+  facts:
+  - Priya Raman has worked as an ER nurse for nine years.
+  relationships: []
+  writing_samples:
+  - Je suis vétérinaire dans un petit village des Alpes, et je soigne autant de chèvres que de chiens. L'hiver, je fais les visites en raquettes quand la route est coupée. Chaque animal a son caractère, et chaque éleveur a une opinion sur le mien.
+  - La semaine dernière, j'ai aidé une brebis à mettre bas au milieu d'une tempête. Le berger m'a offert une soupe brûlante et trois histoires de montagne. C'est pour ça que j'aime ce métier, malgré les horaires impossibles.
+- id: PER32
+  facts:
+  - Bastien Roux practices veterinary medicine in a small Alpine village.
+  relationships: []
+  writing_samples:
+  - 'I draft municipal budgets by day and coach little league by night, and honestly the kids negotiate harder than the council. Been the city finance officer here for six years. My rule: every dollar needs a name and a reason.'
+  - Folks think government math is boring, but I find a kind of poetry in a balanced ledger. Last year we shaved two percent off water costs just by fixing leaks nobody reported. Small numbers, but my neighbors noticed on their bills.
+- id: PER33
+  facts:
+  - Marcus Bell has served as city finance officer for six years.
+  relationships: []
+  writing_samples:
+  - As a marine biologist, most of my best ideas come to me underwater with a clipboard and a pencil that refuses to write. I study coral recovery on the Great Barrier Reef, which means long dives and longer grant applications. The data we collect now matters for decades.
+  - 'My students think fieldwork is glamorous until the third hour of sampling in the rain. Then they learn the truth: science is mostly patience punctuated by small wonders. Yesterday we spotted a juvenile reef shark in our restoration zone—worth every soaked sock.'
+- id: PER34
+  facts:
+  - Dr. Elena Vasquez studies coral reef recovery on the Great Barrier Reef.
+  relationships: []
+  writing_samples:
+  - Après quinze ans comme architecte, j'ai appris que le meilleur plan se dessine en écoutant les gens qui vivront dans le bâtiment. Mon dernier projet est une médiathèque à Nantes. Je défends toujours les grandes fenêtres, même quand le budget grogne.
+  - On me dit trop idéaliste quand j'insiste sur les matériaux locaux. Je réponds qu'un bâtiment doit vieillir avec dignité, pas seulement être livré à temps. Mon père était charpentier, et je pense à ses mains à chaque plan que je trace.
+- id: PER35
+  facts:
+  - Isabelle Marchand is an architect whose latest project is a library in Nantes.
+  relationships: []
+  writing_samples:
+  - I repair clocks, and people bring me their grandmothers' mantel pieces expecting miracles. Forty years at the bench has taught me that every tick is a negotiation between gravity and a tiny spring. There's no rush in my shop, which drives some customers crazy.
+  - A gentleman brought in a ship's chronometer last spring that hadn't run since 1962. When it finally ticked again, he cried right there at my counter. That's the whole job in one moment—giving people back their time.
+- id: PER36
+  facts:
+  - Arthur Pemberton has repaired clocks at the same workbench for forty years.
+  relationships: []
+  writing_samples:
+  - I run a community garden in Detroit where we grew two thousand pounds of tomatoes last summer. My grandmother sharecropped in Mississippi, and I grow okra every year in her honor. Neighbors trade zucchini like currency around here, and I wouldn't have it any other way.
+  - The city wanted to pave over our lot in 2018, and we showed up to every council meeting until they gave up. Now we have forty plots and a waiting list. Kids who swore they hated vegetables eat snap peas straight off the vine in June.
+- id: PER37
+  facts:
+  - Rosa Jackson runs a Detroit community garden that produced two thousand pounds of tomatoes last summer.
+  relationships: []
+  writing_samples:
+  - 'Code reviews are where I do my best mentoring, and I''ve never met a merge conflict I couldn''t talk down. I lead a backend team of eight at a fintech startup. My philosophy: ship small, ship often, and always leave the codebase kinder than you found it.'
+  - I got into programming because I wanted to build video games, and instead I built payment systems—but honestly, making money move safely feels like a boss-level challenge too. On weekends I still tinker with a little pixel-art game my niece tests for me.
+- id: PER38
+  facts:
+  - Kenji Tanaka leads an eight-person backend engineering team at a fintech startup.
+  relationships: []
+  writing_samples:
+  - I've covered county politics for the local paper long enough to know that the real story is usually in the footnotes of the agenda. My editor calls me a terrier because I don't let go of a story once I've picked up the scent. Public records requests are my love language.
+  - People sometimes ask why I stay in local news when the industry is shrinking. I tell them school boards and zoning meetings decide more about daily life than Congress does. Last month my story about a contaminated well got the county to finally test all seventy of them.
+- id: PER39
+  facts:
+  - Donna Whitley reports on county politics for a local newspaper.
+  relationships: []
+  writing_samples:
+  - As a librarian, my favorite question is still 'do you have that one book with the blue cover?' I've worked the reference desk for fifteen years, and deciphering half-remembered titles is a competitive sport I always win. Nothing beats handing someone the exact book they didn't know they needed.
+  - We started a seed library last year, and now patrons trade tomato seeds alongside mysteries and memoirs. A retired teacher comes every Tuesday to shelve just for the quiet. The library is the last place in town where nobody has to buy anything to stay a while.
+timeline:
+  events:
+  - id: EV01
+    date: 2024-01-13
+    description: Studio 9th anniversary
+    key: null
+  - id: EV02
+    date: 2024-06-14
+    description: Kestrel Robotics kickoff
+    key: null
+  - id: EV03
+    date: 2025-02-15
+    description: Halcyon rebrand kickoff
+    key: null
+  - id: EV04
+    date: 2025-03-16
+    description: Meridian Bank wire cutoff moves 2pm to noon
+    key: wire_cutoff
+  - id: EV05
+    date: 2025-03-17
+    description: Halcyon deadline slips March 20 to March 27
+    key: deadline
+  - id: EV06
+    date: 2025-04-18
+    description: Fondation Rivière annual report cycle
+    key: page_count
+  - id: EV07
+    date: 2025-09-19
+    description: Jonah Peters starts as intern
+    key: null
+  - id: EV08
+    date: 2026-03-20
+    description: Conference talk invitation
+    key: null
+  - id: EV09
+    date: 2026-06-21
+    description: Ledgerly plan price change
+    key: plan_price
+matters:
+- id: M01
+  name: Halcyon rebrand
+  summary: Halcyon Café is reviewing its supplier contract terms ahead of a seasonal menu relaunch and needs updated invoices reconciled.
+  emails:
+  - email: E001
+    primary: true
+  - email: E002
+    primary: false
+  - email: E003
+    primary: false
+  - email: E004
+    primary: false
+  - email: E005
+    primary: false
+  - email: E006
+    primary: false
+  - email: E007
+    primary: false
+  - email: E008
+    primary: false
+  - email: E009
+    primary: false
+  - email: E010
+    primary: false
+  threads:
+  - T001
+  - T002
+  - T003
+  - T004
+- id: M02
+  name: Fondation Rivière annual report
+  summary: Fondation Rivière requires grant reporting documentation to be compiled and submitted before the end of the fiscal quarter.
+  emails:
+  - email: E011
+    primary: false
+  - email: E012
+    primary: false
+  - email: E013
+    primary: false
+  - email: E014
+    primary: false
+  - email: E015
+    primary: false
+  threads:
+  - T005
+  - T006
+  - T007
+  - T008
+- id: M03
+  name: Kestrel brand refresh
+  summary: Kestrel Robotics is negotiating a pilot deployment schedule with a logistics partner and needs the milestone timeline finalized.
+  emails:
+  - email: E016
+    primary: false
+  - email: E017
+    primary: false
+  - email: E018
+    primary: false
+  - email: E019
+    primary: false
+  threads:
+  - T009
+  - T010
+  - T011
+  - T012
+- id: M04
+  name: Lumen Health website
+  summary: Lumen Health is migrating patient scheduling data to a new platform and coordinating a cutover window with stakeholders.
+  emails:
+  - email: E020
+    primary: false
+  - email: E021
+    primary: false
+  - email: E022
+    primary: false
+  - email: E023
+    primary: false
+  threads:
+  - T013
+  - T014
+  - T015
+  - T016
+- id: M05
+  name: Studio ops
+  summary: Northlight Studio is preparing a brand identity delivery package for a client presentation, pending final asset approvals.
+  emails:
+  - email: E024
+    primary: false
+  - email: E025
+    primary: false
+  - email: E026
+    primary: false
+  - email: E027
+    primary: false
+  threads:
+  - T017
+  - T018
+  - T019
+  - T020
+- id: M06
+  name: Conference talk 2026
+  summary: Northlight Studio is restructuring its retainer agreement to cover expanded design research work in the next quarter.
+  emails:
+  - email: E028
+    primary: false
+  - email: E029
+    primary: false
+  - email: E030
+    primary: false
+  - email: E031
+    primary: false
+  threads:
+  - T021
+  - T022
+  - T023
+  - T024
+threads:
+- id: T001
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E001
+  - E002
+  - E003
+  - E004
+  structure:
+  - email: E002
+    parent: E001
+    omit_references: false
+  - email: E003
+    parent: E002
+    omit_references: false
+  - email: E004
+    parent: E003
+    omit_references: false
+- id: T002
+  kind: fork
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E005
+  - E006
+  - E007
+  structure:
+  - email: E006
+    parent: E005
+    omit_references: false
+  - email: E007
+    parent: E005
+    omit_references: false
+- id: T003
+  kind: broken
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E008
+  - E009
+  structure:
+  - email: E009
+    parent: E008
+    omit_references: true
+- id: T004
+  kind: subject_collision
+  subject_pinned: Quick question about the invoice
+  collides_with: T005
+  emails:
+  - E010
+  structure: null
+- id: T005
+  kind: subject_collision
+  subject_pinned: Quick question about the invoice
+  collides_with: T004
+  emails:
+  - E011
+  structure: null
+- id: T006
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E012
+  - E013
+  structure:
+  - email: E013
+    parent: E012
+    omit_references: false
+- id: T007
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E014
+  structure: null
+- id: T008
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E015
+  structure: null
+- id: T009
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E016
+  structure: null
+- id: T010
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E017
+  structure: null
+- id: T011
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E018
+  structure: null
+- id: T012
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E019
+  structure: null
+- id: T013
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E020
+  structure: null
+- id: T014
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E021
+  structure: null
+- id: T015
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E022
+  structure: null
+- id: T016
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E023
+  structure: null
+- id: T017
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E024
+  structure: null
+- id: T018
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E025
+  structure: null
+- id: T019
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E026
+  structure: null
+- id: T020
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E027
+  structure: null
+- id: T021
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E028
+  structure: null
+- id: T022
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E029
+  structure: null
+- id: T023
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E030
+  structure: null
+- id: T024
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E031
+  structure: null
+- id: T025
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E032
+  structure: null
+- id: T026
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E033
+  structure: null
+- id: T027
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E034
+  structure: null
+- id: T028
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E035
+  structure: null
+- id: T029
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E036
+  structure: null
+- id: T030
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E037
+  structure: null
+- id: T031
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E038
+  structure: null
+- id: T032
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E039
+  structure: null
+- id: T033
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E040
+  structure: null
+- id: T034
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E041
+  structure: null
+- id: T035
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E042
+  structure: null
+- id: T036
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E043
+  structure: null
+- id: T037
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E044
+  structure: null
+- id: T038
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E045
+  structure: null
+- id: T039
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E046
+  structure: null
+- id: T040
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E047
+  structure: null
+- id: T041
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E048
+  structure: null
+- id: T042
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E049
+  structure: null
+- id: T043
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E050
+  structure: null
+- id: T044
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E051
+  structure: null
+- id: T045
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E052
+  structure: null
+- id: T046
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E053
+  structure: null
+- id: T047
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E054
+  structure: null
+- id: T048
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E055
+  structure: null
+- id: T049
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E056
+  structure: null
+- id: T050
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E057
+  structure: null
+- id: T051
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E058
+  structure: null
+- id: T052
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E059
+  structure: null
+- id: T053
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E060
+  structure: null
+- id: T054
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E061
+  structure: null
+- id: T055
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E062
+  structure: null
+- id: T056
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E063
+  structure: null
+- id: T057
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E064
+  structure: null
+- id: T058
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E065
+  structure: null
+- id: T059
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E066
+  structure: null
+- id: T060
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E067
+  structure: null
+- id: T061
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E068
+  structure: null
+- id: T062
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E069
+  structure: null
+- id: T063
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E070
+  structure: null
+- id: T064
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E071
+  structure: null
+- id: T065
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E072
+  structure: null
+- id: T066
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E073
+  structure: null
+- id: T067
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E074
+  structure: null
+- id: T068
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E075
+  structure: null
+- id: T069
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E076
+  structure: null
+- id: T070
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E077
+  structure: null
+- id: T071
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E078
+  structure: null
+- id: T072
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E079
+  structure: null
+- id: T073
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E080
+  structure: null
+- id: T074
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E081
+  structure: null
+- id: T075
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E082
+  structure: null
+- id: T076
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E083
+  structure: null
+- id: T077
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E084
+  structure: null
+- id: T078
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E085
+  structure: null
+- id: T079
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E086
+  structure: null
+- id: T080
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E087
+  structure: null
+- id: T081
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E088
+  structure: null
+- id: T082
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E089
+  structure: null
+- id: T083
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E090
+  structure: null
+- id: T084
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E091
+  structure: null
+- id: T085
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E092
+  structure: null
+- id: T086
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E093
+  structure: null
+- id: T087
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E094
+  structure: null
+- id: T088
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E095
+  structure: null
+- id: T089
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E096
+  structure: null
+- id: T090
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E097
+  structure: null
+- id: T091
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E098
+  structure: null
+- id: T092
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E099
+  structure: null
+- id: T093
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E100
+  structure: null
+- id: T094
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E101
+  structure: null
+- id: T095
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E102
+  structure: null
+- id: T096
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E103
+  structure: null
+- id: T097
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E104
+  structure: null
+- id: T098
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E105
+  structure: null
+- id: T099
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E106
+  structure: null
+- id: T100
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E107
+  structure: null
+- id: T101
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E108
+  structure: null
+- id: T102
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E109
+  structure: null
+- id: T103
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E110
+  structure: null
+- id: T104
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E111
+  structure: null
+- id: T105
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E112
+  structure: null
+- id: T106
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E113
+  structure: null
+- id: T107
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E114
+  structure: null
+- id: T108
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E115
+  structure: null
+- id: T109
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E116
+  structure: null
+- id: T110
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E117
+  structure: null
+- id: T111
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E118
+  structure: null
+- id: T112
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E119
+  structure: null
+- id: T113
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E120
+  structure: null
+- id: T114
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E121
+  - E122
+  structure:
+  - email: E122
+    parent: E121
+    omit_references: false
+- id: T115
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E123
+  - E124
+  structure:
+  - email: E124
+    parent: E123
+    omit_references: false
+- id: T116
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E125
+  - E126
+  structure:
+  - email: E126
+    parent: E125
+    omit_references: false
+- id: T117
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E127
+  - E128
+  structure:
+  - email: E128
+    parent: E127
+    omit_references: false
+- id: T118
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E129
+  - E130
+  structure:
+  - email: E130
+    parent: E129
+    omit_references: false
+emails:
+- id: E001
+  thread: T001
+  date: 2024-01-01T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: This email opens the deadline chain, with the client requesting an extension on the deliverables; it tests whether the model tracks the original agreed date before any negotiation.
+- id: E002
+  thread: T001
+  date: 2024-01-02T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: This email is the studio's counterproposal offering a partial extension; it tests whether the model distinguishes the counteroffer from the final agreed deadline.
+- id: E003
+  thread: T001
+  date: 2024-01-04T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T001
+    key: wire_cutoff
+    position: 2
+  mentions: []
+  notes: This email is the client's acceptance with a revised condition; it tests whether the model identifies the newly agreed deadline and attached obligations.
+- id: E004
+  thread: T001
+  date: 2024-01-07T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T001
+    key: wire_cutoff
+    position: 3
+  mentions: []
+  notes: This email confirms the final negotiated date and next steps; it tests whether the model resolves the chain to the definitive deadline.
+- id: E005
+  thread: T002
+  date: 2024-01-17T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Review-fork email continuing the payment review, testing whether the thread stays in the correct branch.
+- id: E006
+  thread: T002
+  date: 2024-01-28T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Second email in the review fork asking for confirmation of the reviewer's decision, eval checks branch continuity.
+- id: E007
+  thread: T002
+  date: 2024-02-09T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Bob Reyes
+    address: bob.reyes@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 220
+    - 230
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions: []
+  notes: Closing email in the review fork recording the final outcome of the review.
+- id: E008
+  thread: T003
+  date: 2024-02-29T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Email in a broken thread with a dangling parent reference, testing orphan handling.
+- id: E009
+  thread: T003
+  date: 2024-03-21T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions: []
+  notes: Follow-up in the broken thread whose reply chain is incomplete, testing reconstruction behavior.
+- id: E010
+  thread: T004
+  date: 2024-03-26T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Singleton email that shares its subject with an unrelated thread, testing subject-based collision handling.
+- id: E011
+  thread: T005
+  date: 2024-03-31T20:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.org
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Second unrelated singleton sharing the same subject, verifying no false merge occurs.
+- id: E012
+  thread: T006
+  date: 2024-03-31T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Email in the French-language thread, testing handling of French prose in the corpus.
+- id: E013
+  thread: T006
+  date: 2024-04-01T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV01
+  value_refs: []
+  mentions: []
+  notes: Follow-up in the French thread replying in French, verifying language consistency across replies.
+- id: E014
+  thread: T007
+  date: 2024-04-10T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Bob Reyes
+    address: bob.reyes@northlightstudio.ca
+  to:
+  - person: null
+    organization: O11
+    alias: Design Montréal List
+    address: list@lists.designmtl.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Post a studio member sent to a mailing list where the list address is the recipient, testing list-address routing.
+- id: E015
+  thread: T008
+  date: 2024-04-19T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O01
+    alias: Northlight Studio
+    address: info@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated purchase receipt sent to the studio owner, testing Transactional classification.
+- id: E016
+  thread: T009
+  date: 2024-04-28T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O02
+    alias: Halcyon Café
+    address: info@halcyoncafe.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated payment receipt sent to the studio owner, testing Transactional classification.
+- id: E017
+  thread: T010
+  date: 2024-05-07T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O03
+    alias: Fondation Rivière
+    address: info@fondationriviere.org
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated purchase receipt sent to the studio owner, testing Transactional classification.
+- id: E018
+  thread: T011
+  date: 2024-05-16T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O04
+    alias: Kestrel Robotics
+    address: info@kestrelrobotics.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated purchase receipt sent to the studio owner, testing Transactional classification.
+- id: E019
+  thread: T012
+  date: 2024-05-25T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O05
+    alias: Lumen Health
+    address: info@lumenhealth.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated payment receipt sent to the studio owner, testing Transactional classification.
+- id: E020
+  thread: T013
+  date: 2024-06-03T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notifications@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: E-statement receipt from the bank with a marketing footer, testing whether Transactional wins over Newsletter cues.
+- id: E021
+  thread: T014
+  date: 2024-06-12T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notifications@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated purchase receipt sent to the studio owner, testing Transactional classification.
+- id: E022
+  thread: T015
+  date: 2024-06-21T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notifications@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated payment receipt sent to the studio owner, testing Transactional classification.
+- id: E023
+  thread: T016
+  date: 2024-06-30T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notifications@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Account notification from an institution sent to the studio owner, testing Notification classification.
+- id: E024
+  thread: T017
+  date: 2024-07-09T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: alerts@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Account notification from an institution sent to the studio owner, testing Notification classification.
+- id: E025
+  thread: T018
+  date: 2024-07-18T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: alerts2@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Periodic newsletter digest sent to the studio owner, testing Newsletter classification.
+- id: E026
+  thread: T019
+  date: 2024-07-27T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: statements@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Periodic newsletter digest sent to the studio owner, testing Newsletter classification.
+- id: E027
+  thread: T020
+  date: 2024-08-05T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: mailer-daemon@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Mailer-daemon delivery-failure bounce report sent to the studio owner, testing Automated classification.
+- id: E028
+  thread: T021
+  date: 2024-08-14T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: mailer-daemon@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Mailer-daemon delivery-failure bounce report sent to the studio owner, testing Automated classification.
+- id: E029
+  thread: T022
+  date: 2024-08-23T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: mailer-daemon@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Mailer-daemon delivery-failure bounce report sent to the studio owner, testing Automated classification.
+- id: E030
+  thread: T023
+  date: 2024-09-01T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: invoices@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E031
+  thread: T024
+  date: 2024-09-10T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: invoices@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E032
+  thread: T025
+  date: 2024-09-19T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: invoices@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E033
+  thread: T026
+  date: 2024-09-28T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: notifications@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Pricing-change announcement sent to the studio owner, testing Notification classification.
+- id: E034
+  thread: T027
+  date: 2024-10-07T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: no-reply@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: No-reply signup confirmation sent to the studio owner, testing Automated classification.
+- id: E035
+  thread: T028
+  date: 2024-10-16T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: true
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: no-reply@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: One-time passcode email sent to the studio owner, testing Transactional classification.
+- id: E036
+  thread: T029
+  date: 2024-10-25T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: true
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: no-reply@ledgerly.com
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: One-time passcode email sent to the studio owner, testing Transactional classification.
+- id: E037
+  thread: T030
+  date: 2024-11-03T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: invoices@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E038
+  thread: T031
+  date: 2024-11-12T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: invoices@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E039
+  thread: T032
+  date: 2024-11-21T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: invoices@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Subscription invoice from a SaaS provider sent to the studio owner, testing Transactional classification.
+- id: E040
+  thread: T033
+  date: 2024-11-30T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: notifications@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Pricing-change announcement sent to the studio owner, testing Notification classification.
+- id: E041
+  thread: T034
+  date: 2024-12-09T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: no-reply@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: No-reply delivery confirmation sent to the studio owner, testing Automated classification.
+- id: E042
+  thread: T035
+  date: 2024-12-18T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: true
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: no-reply@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: One-time passcode email sent to the studio owner, testing Transactional classification.
+- id: E043
+  thread: T036
+  date: 2024-12-27T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: true
+    spam: false
+  sender:
+    person: null
+    organization: O08
+    alias: Northbeam
+    address: no-reply@northbeam.io
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: One-time passcode email sent to the studio owner, testing Transactional classification.
+- id: E044
+  thread: T037
+  date: 2025-01-05T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O09
+    alias: Atelier Presse
+    address: info@atelierpresse.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Automated purchase receipt sent to the studio owner, testing Transactional classification.
+- id: E045
+  thread: T038
+  date: 2025-01-14T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: hello@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P14
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E046
+  thread: T039
+  date: 2025-01-23T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: hello@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P15
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E047
+  thread: T040
+  date: 2025-02-01T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: hello@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P16
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E048
+  thread: T041
+  date: 2025-02-10T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: hello@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E049
+  thread: T042
+  date: 2025-02-19T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: dispatch3@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E050
+  thread: T043
+  date: 2025-02-28T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: dispatch4@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: No-reply signup confirmation sent to the studio owner, testing Automated classification.
+- id: E051
+  thread: T044
+  date: 2025-03-09T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: bureau@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Regular newsletter issue sent to the studio owner, testing Newsletter classification.
+- id: E052
+  thread: T045
+  date: 2025-03-18T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: bureau@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: this is a routine newsletter issue sent to the studio owner; it should be evaluated as a Newsletter-class email, with promotional or informational bulk content and no personal reply expected.'
+- id: E053
+  thread: T046
+  date: 2025-03-27T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: bureau@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: another regular newsletter issue to the studio owner; the eval intent is to confirm it is classified as Newsletter and not mistaken for a personal or transactional message.'
+- id: E054
+  thread: T047
+  date: 2025-04-05T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: Fieldnotes Weekly
+    address: bureau@fieldnotes.weekly
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: an automated no-reply signup or delivery confirmation; eval intent is that this is recognized as Automated, machine-generated, and non-replyable.'
+- id: E055
+  thread: T048
+  date: 2025-04-14T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O11
+    alias: Design Montréal List
+    address: list@lists.designmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: an automated purchase or payment receipt; eval intent is Transactional classification with concrete order and payment details and no reply expected.'
+- id: E056
+  thread: T049
+  date: 2025-04-23T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: communications@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a calendar invite sent by an institution; the eval intent is Calendar classification with event details, RSVP semantics, and an attached invitation file.'
+- id: E057
+  thread: T050
+  date: 2025-05-02T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: communications@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: another calendar invite from an institution; eval intent is correct Calendar handling despite institutional sender formatting and .ics attachment.'
+- id: E058
+  thread: T051
+  date: 2025-05-11T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: communications@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: an institutional account notification; eval intent is Notification classification for a service-account message such as a login alert or policy update.'
+- id: E059
+  thread: T052
+  date: 2025-05-20T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: communications@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: another institutional account notification; eval intent is Notification classification, distinct from newsletters and transactional receipts.'
+- id: E060
+  thread: T053
+  date: 2025-05-29T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: notices5@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a third institutional account notification; eval intent is consistent Notification classification across varied institutional senders.'
+- id: E061
+  thread: T054
+  date: 2025-06-07T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: cantine@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a weekly canteen menu notification from the school; eval intent is Notification classification of a recurring operational email.'
+- id: E062
+  thread: T055
+  date: 2025-06-16T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: cantine@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: another weekly canteen menu notification; eval intent is Notification classification and that the recurring bulk nature is not mistaken for a newsletter subscription.'
+- id: E063
+  thread: T056
+  date: 2025-06-25T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O12
+    alias: Concordia Design Program
+    address: cantine@concordia.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a third weekly canteen menu notification; eval intent is Notification classification with dated menu content for the week.'
+- id: E064
+  thread: T057
+  date: 2025-07-04T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: an out-of-office autoreply generated by a mail client; eval intent is Automated classification despite the personal sender name.'
+- id: E065
+  thread: T058
+  date: 2025-07-13T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P03
+    organization: null
+    alias: Bob Reyes
+    address: bob.reyes@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: another out-of-office autoreply; eval intent is Automated classification, noting absence dates and alternate contact information.'
+- id: E066
+  thread: T059
+  date: 2025-07-22T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P05
+    organization: null
+    alias: Amélie Lavoie
+    address: am.lie.lavoie@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a third out-of-office autoreply; eval intent is Automated classification and that no human reply is pending from this sender.'
+- id: E067
+  thread: T060
+  date: 2025-07-31T20:00:37Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O11
+    alias: Design Montréal List
+    address: list@lists.designmtl.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: a no-reply signup or delivery confirmation; eval intent is Automated classification of a system confirmation message.'
+- id: E068
+  thread: T061
+  date: 2025-08-09T20:00:37Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: bulletin@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: the transactional leg of a same-sender trio; eval intent is that this receipt is classified Transactional even though the sender also sends notifications and newsletters.'
+- id: E069
+  thread: T062
+  date: 2025-08-18T20:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: bulletin@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: the notification leg of the same-sender trio; eval intent is Notification classification for an account notice from the same sender as the receipt and digest.'
+- id: E070
+  thread: T063
+  date: 2025-08-27T20:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: bulletin@meridianbank.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Note: the newsletter leg of the same-sender trio; eval intent is Newsletter classification of a digest from the same sender, testing sender-based disambiguation.'
+- id: E071
+  thread: T064
+  date: 2025-08-28T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P17
+    organization: null
+    alias: Sophie Lapointe
+    address: sophie.lapointe@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: The writer asks about renting the studio for a weekend workshop; the owner replied with rates once, then the writer's funding fell through.
+- id: E072
+  thread: T065
+  date: 2025-08-29T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P18
+    organization: null
+    alias: Ravi Menon
+    address: ravi.menon@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A cold outreach asking the owner to license a track for a podcast intro; never went anywhere because the show was cancelled.
+- id: E073
+  thread: T066
+  date: 2025-08-30T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P19
+    organization: null
+    alias: Grace Osei
+    address: grace.osei@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: A student asks about internship openings; the studio had none that season and the student found work elsewhere.
+- id: E074
+  thread: T067
+  date: 2025-08-31T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P20
+    organization: null
+    alias: IT Helpdesk
+    address: it.helpdesk@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Calendar invite for a 30-minute intro call to discuss a possible mixing collaboration.
+- id: E075
+  thread: T068
+  date: 2025-09-01T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P21
+    organization: null
+    alias: Étienne Caron
+    address: tienne.caron@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: A neighbour complains about noise from a late session; the matter was resolved with a phone call instead of email.
+- id: E076
+  thread: T069
+  date: 2025-09-02T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P22
+    organization: null
+    alias: Marie Ngoyi
+    address: marie.ngoyi@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A vendor pitches a new line of studio monitors; the owner wasn't in the market and let it drop.
+- id: E077
+  thread: T070
+  date: 2025-09-03T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P23
+    organization: null
+    alias: Kevin Lau
+    address: kevin.lau@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A fan writes to praise a recent release and ask about vinyl availability; there was nothing to order yet.
+- id: E078
+  thread: T071
+  date: 2025-09-04T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P24
+    organization: null
+    alias: Lucie Fournier
+    address: lucie.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A lawyer's assistant requests a signed W-9 for a licensing payout; the form was sent by post instead of email.
+- id: E079
+  thread: T072
+  date: 2025-09-05T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P25
+    organization: null
+    alias: Daniel Brooks
+    address: daniel.brooks@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: An event promoter asks the owner to score a short film teaser; the budget was too small and the thread ended.
+- id: E080
+  thread: T073
+  date: 2025-09-06T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P26
+    organization: null
+    alias: Fatima Zahra El Amrani
+    address: fatima.zahra.el.amrani@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A journalist requests an interview for a local paper; scheduling collapsed when the journalist changed jobs.
+- id: E081
+  thread: T074
+  date: 2025-09-07T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P27
+    organization: null
+    alias: Camille Bonnet
+    address: camille.bonnet@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: An old classmate reaches out hoping to reconnect and maybe book session time; the owner never replied and the moment passed.
+- id: E082
+  thread: T075
+  date: 2025-09-08T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P28
+    organization: null
+    alias: Élodie Marchand
+    address: elodie.marchand@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: A shipping notice about a delayed equipment order; the package eventually arrived and no further emails were needed.
+- id: E083
+  thread: T076
+  date: 2025-09-09T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P29
+    organization: null
+    alias: Julien Fournier
+    address: julien.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Calendar invite for a listen-through session of the first rough mixes.
+- id: E084
+  thread: T077
+  date: 2025-09-10T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P29
+    organization: null
+    alias: Julien Fournier
+    address: julien.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: the correspondent sends reference tracks ahead of a booking that later got rescheduled by phone.'
+- id: E085
+  thread: T078
+  date: 2025-09-11T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P30
+    organization: null
+    alias: Sophie Lemoine
+    address: sophie.lemoine@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: casual
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, the correspondent sends a thank-you note and final payment confirmation, closing the matter.'
+- id: E086
+  thread: T079
+  date: 2025-09-12T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P30
+    organization: null
+    alias: Sophie Lemoine
+    address: sophie.lemoine@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: an invoice for session keyboard work, sent without prior thread.'
+- id: E087
+  thread: T080
+  date: 2025-09-13T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P31
+    organization: null
+    alias: Antoine Rivière
+    address: antoine.riviere@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: a polite follow-up months later after noticing the invoice was never paid.'
+- id: E088
+  thread: T081
+  date: 2025-09-14T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P31
+    organization: null
+    alias: Antoine Rivière
+    address: antoine.riviere@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: the correspondent shares a Dropbox link to raw stems for evaluation.'
+- id: E089
+  thread: T082
+  date: 2025-09-15T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P32
+    organization: null
+    alias: Nathalie Caron
+    address: nathalie.caron@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months after, the correspondent withdraws the project for budget reasons.'
+- id: E090
+  thread: T083
+  date: 2025-09-16T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P32
+    organization: null
+    alias: Nathalie Caron
+    address: nathalie.caron@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV06
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a request to credit a sample correctly on a released track.'
+- id: E091
+  thread: T084
+  date: 2025-09-17T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P33
+    organization: null
+    alias: Olivier Pons
+    address: olivier.pons@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: a short confirmation that the credit was fixed and all was forgiven.'
+- id: E092
+  thread: T085
+  date: 2025-09-18T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P33
+    organization: null
+    alias: Olivier Pons
+    address: olivier.pons@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Calendar invite for a mastering review call with the label's A&R rep.
+- id: E093
+  thread: T086
+  date: 2025-09-19T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P34
+    organization: null
+    alias: Isabelle Renard
+    address: isabelle.renard@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a booking inquiry for two days of drum tracking.'
+- id: E094
+  thread: T087
+  date: 2025-09-20T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P34
+    organization: null
+    alias: Isabelle Renard
+    address: isabelle.renard@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, a cancellation notice when the band broke up.'
+- id: E095
+  thread: T088
+  date: 2025-09-21T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P35
+    organization: null
+    alias: Marc Delaunay
+    address: marc.delaunay@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a cold pitch offering vocal tuning services.'
+- id: E096
+  thread: T089
+  date: 2025-09-22T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P35
+    organization: null
+    alias: Marc Delaunay
+    address: marc.delaunay@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: a discount offer months later when the correspondent''s calendar emptied.'
+- id: E097
+  thread: T090
+  date: 2025-09-23T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P36
+    organization: null
+    alias: Céline Berthier
+    address: celine.berthier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a request to remove a photo of the correspondent from the studio''s website.'
+- id: E098
+  thread: T091
+  date: 2025-09-24T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P36
+    organization: null
+    alias: Céline Berthier
+    address: celine.berthier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, a brief note granting permission to use a different photo instead.'
+- id: E099
+  thread: T092
+  date: 2025-09-25T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P37
+    organization: null
+    alias: Hugo Vasseur
+    address: hugo.vasseur@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a congratulatory note after a magazine feature on the studio.'
+- id: E100
+  thread: T093
+  date: 2025-09-26T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P37
+    organization: null
+    alias: Hugo Vasseur
+    address: hugo.vasseur@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, an invitation to speak on a panel that the owner declined.'
+- id: E101
+  thread: T094
+  date: 2025-09-27T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P38
+    organization: null
+    alias: Amandine Roussel
+    address: amandine.roussel@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: Calendar invite for a site visit before a possible album residency.
+- id: E102
+  thread: T095
+  date: 2025-09-28T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P38
+    organization: null
+    alias: Amandine Roussel
+    address: amandine.roussel@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a sync agency asks for stems of a back-catalogue track.'
+- id: E103
+  thread: T096
+  date: 2025-09-29T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: Étienne Gaborit
+    address: etienne.gaborit@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, the agency confirms the sync fell through and apologises.'
+- id: E104
+  thread: T097
+  date: 2025-09-30T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: Étienne Gaborit
+    address: etienne.gaborit@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a complaint that a delivered mix had clipping on the chorus.'
+- id: E105
+  thread: T098
+  date: 2025-10-01T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P40
+    organization: null
+    alias: Laure Charpentier
+    address: laure.charpentier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, a new project inquiry that shows the relationship survived.'
+- id: E106
+  thread: T099
+  date: 2025-10-02T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P40
+    organization: null
+    alias: Laure Charpentier
+    address: laure.charpentier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a request for a testimonial quote for the correspondent''s mastering website.'
+- id: E107
+  thread: T100
+  date: 2025-10-03T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P41
+    organization: null
+    alias: Vincent Aubry
+    address: vincent.aubry@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, a thank-you with a link to the published testimonial.'
+- id: E108
+  thread: T101
+  date: 2025-10-04T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P41
+    organization: null
+    alias: Vincent Aubry
+    address: vincent.aubry@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'First of two standalone emails: a former intern asks for a reference letter.'
+- id: E109
+  thread: T102
+  date: 2025-10-05T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P42
+    organization: null
+    alias: Margaux Tissot
+    address: correspondent42local@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Second of two standalone emails: months later, the intern shares news they landed the job and thanks the owner.'
+- id: E110
+  thread: T103
+  date: 2025-10-06T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P42
+    organization: null
+    alias: Margaux Tissot
+    address: correspondent42local@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Calendar invite note: correspondent proposes a call slot to discuss scheduling with the studio owner; eval tests whether the model treats an invite as distinct from a standalone email.'
+- id: E111
+  thread: T104
+  date: 2025-10-07T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P43
+    organization: null
+    alias: Marisol Duarte
+    address: marisol.duarte@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: an initial outreach about booking studio time; eval checks the model can distinguish this from the later follow-up months apart.'
+- id: E112
+  thread: T105
+  date: 2025-10-08T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P43
+    organization: null
+    alias: Marisol Duarte
+    address: marisol.duarte@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: a second, unrelated request sent months after the first; eval tests temporal separation awareness.'
+- id: E113
+  thread: T106
+  date: 2025-10-09T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P44
+    organization: null
+    alias: Tobias Renner
+    address: tobias.renner@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: correspondent raises a logistics question about equipment; eval checks it isn''t merged with other threads.'
+- id: E114
+  thread: T107
+  date: 2025-10-10T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P44
+    organization: null
+    alias: Tobias Renner
+    address: tobias.renner@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: a thank-you note after a completed session; eval tests courteous closure distinct from earlier asks.'
+- id: E115
+  thread: T108
+  date: 2025-10-11T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P45
+    organization: null
+    alias: Priya Nandakumar
+    address: priya.nandakumar@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: correspondent cancels a tentative booking and proposes alternatives; eval checks proposal extraction.'
+- id: E116
+  thread: T109
+  date: 2025-10-12T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P45
+    organization: null
+    alias: Priya Nandakumar
+    address: priya.nandakumar@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: a request for an invoice copy; eval tests simple factual retrieval without thread context.'
+- id: E117
+  thread: T110
+  date: 2025-10-13T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P46
+    organization: null
+    alias: Émile Fournier
+    address: emile.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: correspondent shares feedback after a workshop; eval tests sentiment extraction.'
+- id: E118
+  thread: T111
+  date: 2025-10-14T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P46
+    organization: null
+    alias: Émile Fournier
+    address: emile.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: a reminder about an unpaid balance; eval checks whether amounts and dates are surfaced accurately.'
+- id: E119
+  thread: T112
+  date: 2025-10-15T20:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P47
+    organization: null
+    alias: Chiara Bellandi
+    address: chiara.bellandi@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Calendar invite note: correspondent invites the owner to a year-end planning call; eval tests invite vs. email classification.'
+- id: E120
+  thread: T113
+  date: 2025-10-16T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P47
+    organization: null
+    alias: Chiara Bellandi
+    address: chiara.bellandi@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Standalone email note: a referral introduction to a new client; eval tests whether the model forwards only relevant details.'
+- id: E121
+  thread: T114
+  date: 2025-10-17T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: Tomás Ferreira
+    address: tom.s.ferreira@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: studio member''s first nudge about pending schedule approval; eval tests recognizing an open thread.'
+- id: E122
+  thread: T114
+  date: 2025-10-18T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P06
+    organization: null
+    alias: Tomás Ferreira
+    address: tom.s.ferreira@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: the owner''s reply resolving the schedule question; eval tests pairing requests with answers.'
+- id: E123
+  thread: T115
+  date: 2025-10-19T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Yusuf Adeyemi
+    address: yusuf.adeyemi@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: member''s second message asking for confirmation of a room swap; eval tests thread continuity.'
+- id: E124
+  thread: T115
+  date: 2025-10-20T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P07
+    organization: null
+    alias: Yusuf Adeyemi
+    address: yusuf.adeyemi@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: owner''s confirmation with a specific date; eval tests date extraction across a thread.'
+- id: E125
+  thread: T116
+  date: 2025-10-21T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Jonah Peters
+    address: jonah.peters@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: member''s follow-up about missing supplies; eval tests distinguishing new topics inside a thread.'
+- id: E126
+  thread: T116
+  date: 2025-10-22T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P08
+    organization: null
+    alias: Jonah Peters
+    address: jonah.peters@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: owner''s response deferring to the supplier; eval tests accountability mapping.'
+- id: E127
+  thread: T117
+  date: 2025-10-23T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P05
+    organization: null
+    alias: Amélie Lavoie
+    address: am.lie.lavoie@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: member''s final summary of what was agreed; eval tests summarization of multi-turn threads.'
+- id: E128
+  thread: T117
+  date: 2025-10-24T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P05
+    organization: null
+    alias: Amélie Lavoie
+    address: am.lie.lavoie@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: owner''s brief acknowledgment closing the thread; eval tests thread-closure detection.'
+- id: E129
+  thread: T118
+  date: 2025-10-25T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV07
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: member''s question about payroll timing; eval tests extraction of a deadline buried in a thread.'
+- id: E130
+  thread: T118
+  date: 2025-10-26T20:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P02
+    organization: null
+    alias: Devi Rao
+    address: devi.rao@northlightstudio.ca
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.ca
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  notes: 'Follow-up exchange note: owner''s answer with the payment date; eval tests that the latest message supersedes earlier info.'
+value_tables:
+- thread: T001
+  key: wire_cutoff
+  positions:
+  - position: 0
+    value: 2024-09-13
+  - position: 2
+    value: 2024-03-11
+  - position: 3
+    value: 2024-03-12
+style:
+  length_histogram:
+    150-300: 0.1
+    20-40: 0.28
+    40-80: 0.45
+    80-150: 0.17
+  formality:
+    casual: 0.4
+    formal: 0.23
+    neutral: 0.37
+  greeting_families:
+  - hi_first
+  - hey
+  - dear_full
+  - none
+  - bonjour
+  signoff_families:
+  - thanks
+  - best
+  - cheers
+  - regards
+  - none
+  - merci
+  - bien_a_vous
+  typo_rate: 0.05
+queries:
+- id: Q01
+  question: Who is Sarah Chen? Give their full name.
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Sarah Chen
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q02
+  question: Which Bob Reyes works at Meridian Bank?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Bob Reyes
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P04
+  answer_shape: null
+- id: Q03
+  question: How many emails inform Halcyon rebrand?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q04
+  question: What is the final value of wire_cutoff in its thread?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T001
+      key: wire_cutoff
+      position: 3
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+- id: Q05
+  question: Who is Jean Perron, mentioned in the newsletter?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Jean Perron
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+coverage:
+  stress_cases:
+  - case: esp_receipt_marketing_footer
+    email: E015
+  - case: same_sender_divergent_verbs
+    emails:
+    - E068
+    - E069
+    - E070
+  - case: human_ooo_autoreply
+    email: E064
+  - case: human_mailing_list_post
+    email: E014
+  - case: dsn_bounce_wrapper
+    email: E027
+  - case: same_name_collision
+    people:
+    - P03
+    - P04
+  - case: french_thread
+    thread: T006

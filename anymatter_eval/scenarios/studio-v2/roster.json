@@ -1,0 +1,423 @@
+{
+  "scenario_title": "Northlight Studio Inbox",
+  "studio_name": "Northlight Studio",
+  "inbox_owner": "Sarah Chen",
+  "people": [
+    {
+      "name": "Sarah Chen",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Devi Rao",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Bob Reyes",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": "Bob Reyes"
+    },
+    {
+      "name": "Bob Reyes",
+      "kind": "vendor",
+      "at_org": "Meridian Bank",
+      "language": "en",
+      "trap": false,
+      "collision_with": "Bob Reyes"
+    },
+    {
+      "name": "Amélie Lavoie",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Tomás Ferreira",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Yusuf Adeyemi",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Jonah Peters",
+      "kind": "studio",
+      "at_org": "Northlight Studio",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Marc Tremblay",
+      "kind": "client",
+      "at_org": "Halcyon Café",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Chantal Dubois",
+      "kind": "client",
+      "at_org": "Fondation Rivière",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Priya Shah",
+      "kind": "client",
+      "at_org": "Kestrel Robotics",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Nadia Belhadj",
+      "kind": "client",
+      "at_org": "Lumen Health",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Olivier Girard",
+      "kind": "vendor",
+      "at_org": "Atelier Presse",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Jean Perron",
+      "kind": "oneoff",
+      "at_org": "Fieldnotes Weekly",
+      "language": "en",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Oncle Rémy",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Dr. Anna Weiss",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Sophie Lapointe",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Ravi Menon",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Grace Osei",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "IT Helpdesk",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Étienne Caron",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Marie Ngoyi",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Kevin Lau",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Lucie Fournier",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Daniel Brooks",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Fatima Zahra El Amrani",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Northlight Studio",
+      "domain": "northlightstudio.ca",
+      "kind": "client",
+      "language": "en"
+    },
+    {
+      "name": "Halcyon Café",
+      "domain": "halcyoncafe.ca",
+      "kind": "client",
+      "language": "fr"
+    },
+    {
+      "name": "Fondation Rivière",
+      "domain": "fondationriviere.org",
+      "kind": "client",
+      "language": "fr"
+    },
+    {
+      "name": "Kestrel Robotics",
+      "domain": "kestrelrobotics.com",
+      "kind": "client",
+      "language": "en"
+    },
+    {
+      "name": "Lumen Health",
+      "domain": "lumenhealth.ca",
+      "kind": "client",
+      "language": "en"
+    },
+    {
+      "name": "Meridian Bank",
+      "domain": "meridianbank.ca",
+      "kind": "bank",
+      "language": "en"
+    },
+    {
+      "name": "Ledgerly",
+      "domain": "ledgerly.com",
+      "kind": "saas",
+      "language": "en"
+    },
+    {
+      "name": "Northbeam",
+      "domain": "northbeam.io",
+      "kind": "saas",
+      "language": "en"
+    },
+    {
+      "name": "Atelier Presse",
+      "domain": "atelierpresse.ca",
+      "kind": "vendor",
+      "language": "fr"
+    },
+    {
+      "name": "Fieldnotes Weekly",
+      "domain": "fieldnotes.weekly",
+      "kind": "newsletter",
+      "language": "en"
+    },
+    {
+      "name": "Design Montréal List",
+      "domain": "lists.designmtl.ca",
+      "kind": "list",
+      "language": "fr"
+    },
+    {
+      "name": "Concordia Design Program",
+      "domain": "concordia.ca",
+      "kind": "school",
+      "language": "en"
+    }
+  ],
+  "matters": [
+    {
+      "name": "Halcyon rebrand",
+      "client": "Halcyon Café",
+      "people": [
+        "Sarah Chen",
+        "Devi Rao",
+        "Bob Reyes",
+        "Amélie Lavoie",
+        "Marc Tremblay"
+      ],
+      "tags": [
+        "collision"
+      ]
+    },
+    {
+      "name": "Fondation Rivière annual report",
+      "client": "Fondation Rivière",
+      "people": [
+        "Sarah Chen",
+        "Amélie Lavoie",
+        "Chantal Dubois",
+        "Olivier Girard"
+      ],
+      "tags": [
+        "french"
+      ]
+    },
+    {
+      "name": "Kestrel brand refresh",
+      "client": "Kestrel Robotics",
+      "people": [
+        "Sarah Chen",
+        "Yusuf Adeyemi",
+        "Priya Shah"
+      ],
+      "tags": [
+        "revive",
+        "collision"
+      ]
+    },
+    {
+      "name": "Lumen Health website",
+      "client": "Lumen Health",
+      "people": [
+        "Sarah Chen",
+        "Devi Rao",
+        "Nadia Belhadj"
+      ],
+      "tags": [
+        "collision"
+      ]
+    },
+    {
+      "name": "Studio ops",
+      "client": "Northlight Studio",
+      "people": [
+        "Sarah Chen",
+        "Tomás Ferreira",
+        "Amélie Lavoie"
+      ],
+      "tags": []
+    },
+    {
+      "name": "Conference talk 2026",
+      "client": "Northlight Studio",
+      "people": [
+        "Sarah Chen",
+        "Jonah Peters"
+      ],
+      "tags": []
+    }
+  ],
+  "events": [
+    {
+      "description": "Studio 9th anniversary",
+      "month": "2024-01",
+      "changes": null
+    },
+    {
+      "description": "Kestrel Robotics kickoff",
+      "month": "2024-06",
+      "changes": null
+    },
+    {
+      "description": "Halcyon rebrand kickoff",
+      "month": "2025-02",
+      "changes": null
+    },
+    {
+      "description": "Meridian Bank wire cutoff moves 2pm to noon",
+      "month": "2025-03",
+      "changes": "wire_cutoff"
+    },
+    {
+      "description": "Halcyon deadline slips March 20 to March 27",
+      "month": "2025-03",
+      "changes": "deadline"
+    },
+    {
+      "description": "Fondation Rivière annual report cycle",
+      "month": "2025-04",
+      "changes": "page_count"
+    },
+    {
+      "description": "Jonah Peters starts as intern",
+      "month": "2025-09",
+      "changes": null
+    },
+    {
+      "description": "Conference talk invitation",
+      "month": "2026-03",
+      "changes": null
+    },
+    {
+      "description": "Ledgerly plan price change",
+      "month": "2026-06",
+      "changes": "plan_price"
+    }
+  ],
+  "stress": [
+    "chain",
+    "fork",
+    "broken",
+    "collision",
+    "french",
+    "ooo",
+    "list_post",
+    "dsn",
+    "trio",
+    "esp_receipt",
+    "revive"
+  ],
+  "target_emails": 120
+}
