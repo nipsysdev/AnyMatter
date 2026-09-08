@@ -66,7 +66,7 @@ pub(super) fn mint_correspondent(
     id
 }
 
-pub(super) fn initials_token(person: &PersonHint) -> String {
+fn initials_token(person: &PersonHint) -> String {
     let parts: Vec<&str> = person.name.split_whitespace().collect();
     let initials: Vec<String> = parts
         .iter()
@@ -76,7 +76,7 @@ pub(super) fn initials_token(person: &PersonHint) -> String {
     initials.join(" ")
 }
 
-pub(super) fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
+fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
     let local = match kind {
         "bank" => vec!["notifications", "mailer-daemon"],
         "saas" => vec!["invoices", "notifications", "no-reply"],
@@ -88,7 +88,7 @@ pub(super) fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
     local.iter().map(|l| format!("{l}@{domain}")).collect()
 }
 
-pub(super) fn person_address(
+fn person_address(
     person: &PersonHint,
     org_id: Option<&str>,
     world: &World,
@@ -111,4 +111,151 @@ pub(super) fn person_address(
         .map(|o| o.domain.clone())
         .unwrap_or_else(|| "personal.example".to_string());
     format!("{slug_name}@{fallback_domain}")
+}
+
+/// Roster organizations and people become the cast: ids, addresses,
+/// aliases, and collision groups. Returns the person/org id maps and
+/// the persona hints (roster names) the later passes anchor on.
+#[allow(clippy::type_complexity)]
+pub(super) fn expand_cast(
+    roster: &Roster,
+    world: &mut World,
+    slots: &mut Vec<(String, String, String)>,
+) -> (
+    HashMap<(String, String), String>,
+    HashMap<String, String>,
+    HashMap<String, String>,
+) {
+    let mut org_ids: HashMap<String, String> = HashMap::new();
+    for (index, org) in roster.organizations.iter().enumerate() {
+        let id = format!("O{:02}", index + 1);
+        let addresses = org_addresses(&org.kind, &org.domain);
+        world.cast.organizations.push(Organization {
+            id: id.clone(),
+            name: slot(
+                slots,
+                "org_name",
+                &format!(
+                    "organization of kind {} — use the exact name \"{}\"",
+                    org.kind, org.name
+                ),
+            ),
+            domain: org.domain.clone(),
+            addresses,
+            aliases: Vec::new(),
+        });
+        org_ids.insert(org.name.clone(), id);
+    }
+    let mut person_ids: HashMap<(String, String), String> = HashMap::new();
+    let mut persona_hints: HashMap<String, String> = HashMap::new();
+    let mut collision_groups: HashMap<String, Vec<String>> = HashMap::new();
+    // Collision partners share ONE name slot so the shared display name
+    // (the point of the stress case) cannot diverge at fill time.
+    let mut shared_name_tokens: HashMap<String, String> = HashMap::new();
+    // Initials aliases must be unique across the cast — two different
+    // J. P.s would trip the alias-collision lint.
+    let mut initials_counts: HashMap<String, usize> = HashMap::new();
+    for person in &roster.people {
+        *initials_counts.entry(initials_token(person)).or_default() += 1;
+    }
+    for (index, person) in roster.people.iter().enumerate() {
+        let id = format!("P{:02}", index + 1);
+        let org_id = person
+            .at_org
+            .as_ref()
+            .and_then(|org| org_ids.get(org).cloned());
+        let address = person_address(person, org_id.as_deref(), world, roster);
+        // A collision twin either declares collision_with itself or is
+        // the declared partner's namesake; both sides share the group.
+        let inferred_collision = person.collision_with.is_none()
+            && roster
+                .people
+                .iter()
+                .any(|other| other.name == person.name && other.collision_with.is_some());
+        let in_collision = person.collision_with.is_some() || inferred_collision;
+        // The roster call read the outline and named these people; the
+        // fill call never sees the roster, so the slot context carries
+        // the name to use exactly — keeping identities, addresses, and
+        // outline flavor coherent.
+        let name_token = if in_collision {
+            shared_name_tokens
+                .entry(slug(&person.name))
+                .or_insert_with(|| {
+                    slot(
+                        slots,
+                        "person_name",
+                        &format!(
+                            "display name shared by the collision pair — use the exact name \"{}\"",
+                            person.name
+                        ),
+                    )
+                })
+                .clone()
+        } else {
+            slot(
+                slots,
+                "person_name",
+                &format!(
+                    "person of kind {} (language {}) — use the exact name \"{}\"",
+                    person.kind, person.language, person.name
+                ),
+            )
+        };
+        let mut aliases = vec![Alias {
+            form: name_token.clone(),
+            kind: AliasKind::DisplayName,
+            emails: Vec::new(),
+        }];
+        let unique_initials = initials_counts.get(&initials_token(person)) == Some(&1);
+        if !in_collision && unique_initials {
+            aliases.push(Alias {
+                form: initials_token(person),
+                kind: AliasKind::Initials,
+                emails: Vec::new(),
+            });
+        }
+        if in_collision {
+            let group = format!("auto-{}", slug(&person.name));
+            collision_groups.entry(group).or_default().push(id.clone());
+        }
+        world.cast.people.push(Person {
+            id: id.clone(),
+            canonical: Canonical {
+                // Same slot as the display alias: after the fill call
+                // both hold the identical name (traps included).
+                name: name_token.clone(),
+                organization: org_id,
+                role: Some(person.kind.clone()),
+            },
+            addresses: vec![address],
+            aliases,
+            persona: None,
+            collision_group: None,
+            trap: person.trap,
+            appears_in: Vec::new(),
+        });
+        person_ids.insert((person.name.clone(), person.kind.clone()), id.clone());
+        // Persona prose needs to know WHO it describes; roster names are
+        // the anchor (synthesized correspondents register at minting).
+        persona_hints.insert(id, person.name.clone());
+    }
+    // Collision groups need a shared concrete value (empty strings
+    // collide); sorted so group numbering is run-to-run stable.
+    let mut group_values: HashMap<String, String> = HashMap::new();
+    let mut counter = 0;
+    let mut ordered_groups: Vec<&String> = collision_groups.keys().collect();
+    ordered_groups.sort();
+    for group in ordered_groups {
+        counter += 1;
+        group_values.insert(group.clone(), format!("{group}-{counter}"));
+    }
+    for person in &mut world.cast.people {
+        if let Some((group, _)) = collision_groups
+            .iter()
+            .find(|(_, ids)| ids.contains(&person.id))
+        {
+            person.collision_group = group_values.get(group).cloned();
+        }
+    }
+    (person_ids, org_ids, persona_hints)
 }
