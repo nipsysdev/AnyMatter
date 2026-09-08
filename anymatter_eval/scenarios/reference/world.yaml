@@ -1,9 +1,7 @@
-# Reference scenario — Northlight Studio (world file, work in progress)
+# Reference scenario — Northlight Studio (world file)
 #
-# Status: skeleton + structured threads landed. The lint's calibration and
-# coverage findings on this partial corpus are the worklist for the
-# singleton batches (automated mail, newsletters, one-off humans, traps,
-# spam) that complete the ~120-email census.
+# Status: complete reference scenario — 134 emails, lint-clean, reviewed;
+# generated bodies pending (#84).
 
 meta:
   scenario_id: reference-studio-v1
@@ -2864,6 +2862,7 @@ queries:
         - {op: project, fields: [name]}
     tie_break: {rule: none, entity: null}
     answer_shape: {name: string}
+    expected_refusal: true
 
 coverage:
   stress_cases:
