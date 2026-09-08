@@ -9,14 +9,14 @@ mod queries;
 mod service_mail;
 mod stress_threads;
 
-use cast::{expand_cast, mint_correspondent, mint_personas, pid};
+use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
     apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces, crosslink_matters,
     emit_secondary_alias_forms, enrich_calendar_and_otp, mint_reason_cc_notifications,
     mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
-use filler::{assign_chains, slot, solve_filler, CensusBase, CALENDAR_CADENCE};
+use filler::{slot, solve_filler, CensusBase};
 use queries::templated_queries;
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
@@ -24,17 +24,13 @@ use service_mail::{
     top_up_automated, top_up_class_floors,
 };
 use stress_threads::{
+    complete_french_share, materialize_filler_chains, materialize_filler_singletons,
     mint_broken_thread, mint_chain_thread, mint_fork_thread, mint_french_estimate_chains,
-    mint_subject_collision_pair,
+    mint_subject_collision_pair, revive_pairs, select_singleton_senders, split_top10,
+    trim_singletons,
 };
 
 const CALIBRATION_FLOORS: (usize, usize, usize, usize, usize, usize) = (30, 10, 12, 10, 5, 9);
-
-const FRENCH_SHARE_COMPLETE: f64 = 0.085;
-/// Backstop trip lines, a hair inside the calibration limits so the
-/// loops stop before the lint could fail.
-const TOP10_BACKSTOP: f64 = 0.335;
-const SINGLETON_BACKSTOP: f64 = 0.955;
 
 /// Deterministic skeleton synthesis: everything structural is minted here
 /// from the roster + a seed derived from the scenario name. Placeholders
@@ -350,367 +346,66 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     }
     let solution = solution.0;
 
-    // Once tier: roster one-off people first (already in cast, names are
-    // slots), then synthesized correspondents. Dual tier: synthesized
-    // correspondents writing two singleton emails each.
-    let mut singleton_senders: Vec<(String, &'static str)> = Vec::new();
-    for id in oneoffs.iter().take(solution.once_tier) {
-        singleton_senders.push((id.clone(), "oneoff"));
-    }
-    while singleton_senders.len() < solution.once_tier {
-        let id = mint_correspondent(&mut world, &mut slots, &filler_domain);
-        persona_hints.insert(id.clone(), "an unnamed one-off correspondent".to_string());
-        singleton_senders.push((id, "oneoff"));
-    }
-    for _ in 0..solution.dual_tier {
-        let id = mint_correspondent(&mut world, &mut slots, &filler_domain);
-        persona_hints.insert(id.clone(), "an unnamed recurring correspondent".to_string());
-        singleton_senders.push((id.clone(), "correspondent"));
-        singleton_senders.push((id, "correspondent"));
-    }
-
-    // Materialize singleton filler emails; every 9th becomes a calendar
-    // invite so the calendar floor is met from the filler itself.
-    let mut calendar_counter = 0usize;
-    for (sender_id, tag) in &singleton_senders {
-        let thread_id = format!("T{:03}", threads.len() + 1);
-        let id = format!("E{:03}", emails.len() + 1);
-        calendar_counter += 1;
-        let class = if calendar_counter % CALENDAR_CADENCE == 4 {
-            EmailClass::Calendar
-        } else {
-            EmailClass::Personal
-        };
-        let is_fr = fr_oneoff.contains(sender_id);
-        let language = if is_fr { Language::Fr } else { Language::En };
-        let mut note_context = if class == EmailClass::Calendar {
-            "note for a calendar invite this correspondent sends the studio owner".to_string()
-        } else if *tag == "oneoff" {
-            "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread".to_string()
-        } else {
-            "note for one of two standalone emails this correspondent sends the studio owner, months apart".to_string()
-        };
-        if is_fr {
-            note_context.push_str(" (write the note in French)");
-        }
-        emails.push(Email {
-            language,
-            ..base_email(
-                &id,
-                &thread_id,
-                chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
-                class,
-                participant(&world, sender_id),
-                vec![participant(&world, &owner_id)],
-                Some(slot(&mut slots, "note", &note_context)),
-            )
-        });
-        threads.push(Thread {
-            id: thread_id,
-            kind: ThreadKind::Singleton,
-            subject_pinned: None,
-            collides_with: None,
-            emails: vec![id],
-            structure: None,
-        });
-    }
-
-    // Multi tier: 2-email follow-up chains sent by existing humans
-    // (owner/staff), lowest current volume first so no sender
-    // concentrates. Adds non-singleton threads without new senders.
-    let mut chain_volumes: HashMap<String, u64> = HashMap::new();
-    for email in &emails {
-        if let Some(person) = &email.sender.person {
-            *chain_volumes.entry(person.clone()).or_default() += 1;
-        }
-    }
-    let pool_ids: Vec<String> = chain_pool.iter().map(|(id, _)| id.clone()).collect();
-    let chain_assignment = assign_chains(&mut chain_volumes, &pool_ids, solution.chains);
-    for sender_id in &chain_assignment {
-        let thread_id = format!("T{:03}", threads.len() + 1);
-        let mut ids = Vec::new();
-        for _ in 0..2 {
-            let id = format!("E{:03}", emails.len() + 1);
-            emails.push(base_email(
-                &id,
-                &thread_id,
-                chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
-                EmailClass::Personal,
-                participant(&world, sender_id),
-                vec![participant(&world, &owner_id)],
-                Some(slot(
-                    &mut slots,
-                    "note",
-                    "note for one email of a two-message follow-up exchange between this studio member and the owner",
-                )),
-            ));
-            ids.push(id);
-        }
-        threads.push(Thread {
-            id: thread_id,
-            kind: ThreadKind::Chain,
-            subject_pinned: None,
-            collides_with: None,
-            emails: ids.clone(),
-            structure: Some(vec![StructureEdge {
-                email: ids[1].clone(),
-                parent: ids[0].clone(),
-                omit_references: false,
-            }]),
-        });
-    }
+    let singleton_senders = select_singleton_senders(
+        &mut world,
+        &mut slots,
+        &mut persona_hints,
+        &oneoffs,
+        &solution,
+        &filler_domain,
+    );
+    materialize_filler_singletons(
+        &world,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &mut slots,
+        &singleton_senders,
+        &fr_oneoff,
+        &owner_id,
+    );
+    materialize_filler_chains(
+        &world,
+        &owner_id,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &mut slots,
+        &chain_pool,
+        solution.chains,
+    );
+    trim_singletons(&mut emails, &mut threads, &solution, &base);
+    split_top10(
+        &mut world,
+        &mut slots,
+        &mut persona_hints,
+        &filler_domain,
+        &mut emails,
+        &threads,
+    );
+    revive_pairs(
+        &world,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &mut slots,
+        &primary_client_id,
+        &owner_id,
+    );
+    complete_french_share(
+        &world,
+        &mut emails,
+        &mut threads,
+        &mut mint,
+        &mut slots,
+        &owner_id,
+        &fr_senders,
+        &cal,
+    );
 
     // Backstops for solver miss (e.g. structurally infeasible roster):
     // trim overshoot, then split top-sender concentration by moving
     // excess personal singletons onto fresh people.
-    let target_total = solution.total.max(base.total + 20);
-    while emails.len() > target_total {
-        // Trim only true singletons; with none left the loop cannot
-        // shrink further without orphaning multi-email threads.
-        let Some(last_singleton) = threads.iter().rposition(|t| t.emails.len() == 1) else {
-            break;
-        };
-        let email_id = threads[last_singleton].emails[0].clone();
-        emails.retain(|e| e.id != email_id);
-        threads.remove(last_singleton);
-    }
-    loop {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for email in &emails {
-            *counts.entry(email.sender.address.clone()).or_default() += 1;
-        }
-        let mut volumes: Vec<(String, usize)> = counts.into_iter().collect();
-        volumes.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
-        let top10: usize = volumes.iter().take(10).map(|(_, v)| v).sum();
-        if top10 as f64 / emails.len() as f64 <= TOP10_BACKSTOP || emails.is_empty() {
-            break;
-        }
-        let (top_address, top_volume) = volumes[0].clone();
-        if top_volume <= 4 {
-            break;
-        }
-        let mut moved = 0usize;
-        for email in emails.iter_mut().rev() {
-            if moved >= top_volume - 3 {
-                break;
-            }
-            if email.sender.address == top_address
-                && email.class == EmailClass::Personal
-                && threads
-                    .iter()
-                    .any(|t| t.emails.len() == 1 && t.emails[0] == email.id)
-            {
-                let id = format!("P{:02}", world.cast.people.len() + 1);
-                let label = world.cast.people.len() + 1;
-                let name_token = slot(
-                    &mut slots,
-                    "person_name",
-                    &format!("one-off human correspondent number {label} (a plausible name for the scenario's city)"),
-                );
-                let address_token = slot(
-                    &mut slots,
-                    "address",
-                    &format!(
-                        "email local part for one-off human correspondent {label}, derived from their name (lowercase, dots allowed)"
-                    ),
-                );
-                let address = format!("{address_token}@{filler_domain}");
-                persona_hints.insert(id.clone(), format!("one-off correspondent {label}"));
-                world.cast.people.push(Person {
-                    id: id.clone(),
-                    canonical: Canonical {
-                        name: name_token.clone(),
-                        organization: None,
-                        role: Some("oneoff".to_string()),
-                    },
-                    addresses: vec![address.clone()],
-                    aliases: vec![Alias {
-                        form: name_token.clone(),
-                        kind: AliasKind::DisplayName,
-                        emails: Vec::new(),
-                    }],
-                    persona: None,
-                    collision_group: None,
-                    trap: false,
-                    appears_in: Vec::new(),
-                });
-                email.sender = Participant {
-                    person: Some(id),
-                    organization: None,
-                    alias: name_token,
-                    address,
-                };
-                moved += 1;
-            }
-        }
-        if moved == 0 {
-            break;
-        }
-    }
-
-    // Revive-style pairs top the singleton-thread ratio down under its
-    // cap: two distant emails in one chain per iteration.
-    loop {
-        let singleton_threads = threads.iter().filter(|t| t.emails.len() == 1).count();
-        let total_threads = threads.len();
-        if total_threads == 0
-            || singleton_threads as f64 / total_threads as f64 <= SINGLETON_BACKSTOP
-        {
-            break;
-        }
-        let thread_id = format!("T{:03}", threads.len() + 1);
-        let mut ids = Vec::new();
-        for _ in 0..2 {
-            let id = format!("E{:03}", emails.len() + 1);
-            emails.push(base_email(
-                &id,
-                &thread_id,
-                chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
-                EmailClass::Personal,
-                participant(&world, &primary_client_id),
-                vec![participant(&world, &owner_id)],
-                Some(slot(
-                    &mut slots,
-                    "note",
-                    "note for one email of a revived two-message exchange: a client relationship reactivated after months of silence",
-                )),
-            ));
-            ids.push(id);
-        }
-        threads.push(Thread {
-            id: thread_id,
-            kind: ThreadKind::Chain,
-            subject_pinned: None,
-            collides_with: None,
-            emails: ids.clone(),
-            structure: Some(vec![StructureEdge {
-                email: ids[1].clone(),
-                parent: ids[0].clone(),
-                omit_references: false,
-            }]),
-        });
-    }
-
-    // ---- exact French-share completion ----
-    // The solver's landing point drifts from the roster target, so the
-    // pre-minted French estimate can land just under the share floor.
-    // Close it against the FINAL total: one 2-email chain at a time to
-    // the lowest-volume francophone, capped per sender so volume stays
-    // spread.
-    if !fr_senders.is_empty() {
-        let mut fr_extra_chains: HashMap<String, usize> = HashMap::new();
-        loop {
-            let fr = emails.iter().filter(|e| e.language == Language::Fr).count();
-            if fr as f64 / emails.len() as f64 >= FRENCH_SHARE_COMPLETE {
-                break;
-            }
-            // Calibration wins over the share: when one more personal
-            // chain would sink the automated share under its floor
-            // (thin corpora sit right at the edge), stop — the share
-            // stays best-effort rather than breaking the census.
-            let automated = emails.iter().filter(|e| e.class.is_automated()).count();
-            if automated as f64 / ((emails.len() + 2) as f64) < cal.automated_share.min {
-                break;
-            }
-            let address_of = |id: &str| -> Option<String> {
-                world
-                    .cast
-                    .people
-                    .iter()
-                    .find(|p| p.id == id)
-                    .map(|p| p.addresses[0].clone())
-            };
-            let volume_of = |id: &str| -> usize {
-                address_of(id)
-                    .map(|address| {
-                        emails
-                            .iter()
-                            .filter(|e| e.sender.address == address)
-                            .count()
-                    })
-                    .unwrap_or(usize::MAX)
-            };
-            // A chain only mints when the census stays inside its
-            // ranges after it: simulate the two emails landing on the
-            // candidate's address and check the top-10 concentration
-            // the same way the calibration lint measures it.
-            let mut address_volumes: HashMap<String, usize> = HashMap::new();
-            for email in &emails {
-                *address_volumes
-                    .entry(email.sender.address.clone())
-                    .or_default() += 1;
-            }
-            let mut candidates: Vec<String> = fr_senders
-                .iter()
-                .filter(|id| fr_extra_chains.get(*id).copied().unwrap_or(0) < 3)
-                .filter(|id| volume_of(id) < 6)
-                .cloned()
-                .collect();
-            candidates.sort_by_key(|id| volume_of(id));
-            let mut chosen: Option<String> = None;
-            for candidate in &candidates {
-                let Some(address) = address_of(candidate) else {
-                    continue;
-                };
-                let mut simulated = address_volumes.clone();
-                *simulated.entry(address).or_default() += 2;
-                let mut volumes: Vec<usize> = simulated.values().copied().collect();
-                volumes.sort_unstable_by(|a, b| b.cmp(a));
-                let top10: usize = volumes.iter().take(10).sum();
-                if top10 as f64 / ((emails.len() + 2) as f64) <= cal.top10_sender_share.max {
-                    chosen = Some(candidate.clone());
-                    break;
-                }
-            }
-            let Some(fr_id) = chosen else {
-                break;
-            };
-            *fr_extra_chains.entry(fr_id.clone()).or_default() += 1;
-            let thread_id = format!("T{:03}", threads.len() + 1);
-            let mut ids = Vec::new();
-            for i in 0..2 {
-                let id = format!("E{:03}", emails.len() + 1);
-                let (sender, to) = if i == 0 {
-                    (fr_id.clone(), owner_id.clone())
-                } else {
-                    (owner_id.clone(), fr_id.clone())
-                };
-                emails.push(Email {
-                    language: Language::Fr,
-                    ..base_email(
-                        &id,
-                        &thread_id,
-                        chrono::DateTime::from_naive_utc_and_offset(
-                            mint.next_in_matter(fr_extra_chains.len() * 2 + i),
-                            chrono::Utc,
-                        ),
-                        EmailClass::Personal,
-                        participant(&world, &sender),
-                        vec![participant(&world, &to)],
-                        Some(slot(
-                            &mut slots,
-                            "note",
-                            "email in a French-language thread (write the note in French)",
-                        )),
-                    )
-                });
-                ids.push(id);
-            }
-            threads.push(Thread {
-                id: thread_id.clone(),
-                kind: ThreadKind::Chain,
-                subject_pinned: None,
-                collides_with: None,
-                emails: ids.clone(),
-                structure: Some(vec![StructureEdge {
-                    email: ids[1].clone(),
-                    parent: ids[0].clone(),
-                    omit_references: false,
-                }]),
-            });
-        }
-    }
-
     // ---- personas for personal-mail writers ----
     mint_personas(&mut world, &emails, &persona_hints, &mut slots);
 
