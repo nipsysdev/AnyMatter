@@ -1,5 +1,5 @@
 {
-  "scenario_title": "Northlight Studio",
+  "scenario_title": "Northlight Studio — Montréal multi-year inbox",
   "studio_name": "Northlight Studio",
   "inbox_owner": "Sarah Chen",
   "people": [
@@ -84,7 +84,7 @@
       "collision_with": null
     },
     {
-      "name": "Nadia Belzile",
+      "name": "Noor El-Amin",
       "kind": "client",
       "at_org": "Lumen Health",
       "language": "en",
@@ -109,9 +109,9 @@
     },
     {
       "name": "Jean Perron",
-      "kind": "oneoff",
+      "kind": "vendor",
       "at_org": "Fieldnotes Weekly",
-      "language": "en",
+      "language": "fr",
       "trap": true,
       "collision_with": null
     },
@@ -132,15 +132,15 @@
       "collision_with": null
     },
     {
-      "name": "Claire Fontaine",
-      "kind": "oneoff",
-      "at_org": null,
+      "name": "Laurent Bouchard",
+      "kind": "client",
+      "at_org": "Fondation Rivière",
       "language": "fr",
       "trap": false,
       "collision_with": null
     },
     {
-      "name": "Derek Mwangi",
+      "name": "Recruiter Helen Voss",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -148,10 +148,66 @@
       "collision_with": null
     },
     {
-      "name": "Hélène Rousseau",
+      "name": "Marta Kowalski",
       "kind": "oneoff",
-      "at_org": "École des Métiers Graphiques",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Prof. Daniel Achebe",
+      "kind": "oneoff",
+      "at_org": "Concordia Design School",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Ines Fournier",
+      "kind": "oneoff",
+      "at_org": null,
       "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Grace Lim",
+      "kind": "vendor",
+      "at_org": "Ledgerly",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Ravi Menon",
+      "kind": "vendor",
+      "at_org": "Northbeam",
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Élodie Chartrand",
+      "kind": "client",
+      "at_org": "Halcyon Café",
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "System Administrator IT Helpdesk",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": true,
+      "collision_with": null
+    },
+    {
+      "name": "Wes Tanaka",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
       "trap": false,
       "collision_with": null
     }
@@ -201,7 +257,7 @@
     },
     {
       "name": "Northbeam",
-      "domain": "northbeamhq.example",
+      "domain": "northbeam.example",
       "kind": "saas",
       "language": "en"
     },
@@ -213,20 +269,20 @@
     },
     {
       "name": "Fieldnotes Weekly",
-      "domain": "fieldnotes.example",
+      "domain": "fieldnotesweekly.example",
       "kind": "newsletter",
+      "language": "fr"
+    },
+    {
+      "name": "Concordia Design School",
+      "domain": "concordiadesign.example",
+      "kind": "school",
       "language": "en"
     },
     {
       "name": "Design Community List",
-      "domain": "mtldesign.example.org",
+      "domain": "designmtl-list.example",
       "kind": "list",
-      "language": "en"
-    },
-    {
-      "name": "École des Métiers Graphiques",
-      "domain": "emg.example",
-      "kind": "school",
       "language": "fr"
     }
   ],
@@ -238,6 +294,7 @@
         "Sarah Chen",
         "Devi Rao",
         "Bob Reyes",
+        "Marc Tremblay",
         "Amélie Lavoie"
       ]
     },
@@ -245,8 +302,11 @@
       "name": "Fondation Rivière annual report",
       "client": "Fondation Rivière",
       "people": [
+        "Sarah Chen",
         "Amélie Lavoie",
-        "Sarah Chen"
+        "Chantal Dubois",
+        "Laurent Bouchard",
+        "Olivier Girard"
       ]
     },
     {
@@ -254,29 +314,36 @@
       "client": "Kestrel Robotics",
       "people": [
         "Sarah Chen",
-        "Yusuf Adeyemi"
+        "Yusuf Adeyemi",
+        "Priya Shah"
       ]
     },
     {
       "name": "Lumen Health website",
       "client": "Lumen Health",
       "people": [
-        "Devi Rao"
+        "Sarah Chen",
+        "Devi Rao",
+        "Noor El-Amin"
       ]
     },
     {
       "name": "Studio ops",
       "client": "Northlight Studio",
       "people": [
+        "Sarah Chen",
         "Tomás Ferreira",
-        "Sarah Chen"
+        "Bob Reyes",
+        "Grace Lim",
+        "Ravi Menon"
       ]
     },
     {
       "name": "Sarah's conference talk",
       "client": "Northlight Studio",
       "people": [
-        "Sarah Chen"
+        "Sarah Chen",
+        "Wes Tanaka"
       ]
     }
   ],
@@ -287,27 +354,27 @@
       "changes": null
     },
     {
-      "description": "Kestrel kickoff",
+      "description": "Kestrel brand refresh kickoff",
       "month": "2024-06",
       "changes": null
     },
     {
-      "description": "Halcyon kickoff",
+      "description": "Halcyon rebrand kickoff",
       "month": "2025-02",
-      "changes": null
+      "changes": "deadline"
     },
     {
-      "description": "Meridian wire cutoff changed 2pm to noon",
+      "description": "Meridian Bank wire cutoff changes from 2pm to noon",
       "month": "2025-03",
       "changes": "wire_cutoff"
     },
     {
-      "description": "Halcyon deadline slips 20th to 27th",
+      "description": "Halcyon deadline slips from March 20 to March 27",
       "month": "2025-03",
       "changes": "deadline"
     },
     {
-      "description": "Fondation Rivière annual-report cycle",
+      "description": "Fondation Rivière annual report cycle",
       "month": "2025-04",
       "changes": "page_count"
     },
@@ -317,16 +384,24 @@
       "changes": null
     },
     {
-      "description": "Conference invitation",
+      "description": "Conference talk invitation",
       "month": "2026-03",
       "changes": null
     },
     {
       "description": "Ledgerly plan price change",
       "month": "2026-06",
-      "changes": "plan_price"
+      "changes": "price"
     }
   ],
-  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post"],
+  "stress": [
+    "chain",
+    "fork",
+    "broken",
+    "collision",
+    "french",
+    "ooo",
+    "list_post"
+  ],
   "target_emails": 120
 }
