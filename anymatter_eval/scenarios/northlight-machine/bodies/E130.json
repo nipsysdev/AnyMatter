@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Quote request for a small design job",
+    "body": "I came across your work recently and I have a small project in mind, a simple header design for a newsletter I put together for friends. It is nothing elaborate, but I would like it done properly. Could you let me know what you would charge for something like that? No rush on the reply.",
+    "signature": "Regards,\nOlivier Renard"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "[ledgerly] Issue #482 assigned to you: Invoice export fails for February batch",
+    "body": "You have been assigned to issue #482 (Invoice export fails for February batch) by the project tool. You received this notification because you are the assignee. View the issue or change your notification settings at https://ledgerly.example/issues/482. Reply to this email address is not monitored. Ledgerly notifications, invoices@ledgerly.example.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

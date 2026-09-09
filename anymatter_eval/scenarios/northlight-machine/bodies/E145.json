@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Countersigned contract returned",
+    "body": "Just a short note to confirm the contract has been countersigned and returned to you as of this morning. Everything looked in order on our end, so I went ahead without waiting for further review. I kept a copy for my own file, as I always do, the way I keep my notebook of quotes — one never knows when a line will be useful again. If anything appears off on your side once you have had a look, let me know and I will sort it out right away. Otherwise I will consider the paperwork settled and turn my attention to the next thing on the list. Thanks for your patience through the back and forth.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

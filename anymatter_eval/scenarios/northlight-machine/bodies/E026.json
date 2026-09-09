@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "URGENT: Your $500 gift card expires tonight, Sarah!",
+    "body": "Hi Sarah,\n\nThis week's rewards bulletin: you've been selected as a guaranteed winner of a $500 gift card in our exclusive member draw. Act now — this offer expires at midnight tonight and unclaimed prizes are forfeited permanently. Reply immediately to claims@winbig.example to secure your reward before the deadline.\n\nThis is a promotional message from Rewards Desk. You are receiving this because you opted in to partner offers. Unsubscribe anytime by replying with STOP.\n\nBest,\nThe Rewards Desk Team",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

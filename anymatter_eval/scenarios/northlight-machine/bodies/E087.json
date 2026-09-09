@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Account notice: wire transfer cutoff time change effective March 8, 2025",
+    "body": "This is an automated account notice for Sarah Chen. Effective 2024-03-08, the daily wire transfer cutoff at Meridian Bank changes from 2:00 PM to 12:00 PM local time. Wire requests submitted after noon will be processed the next business day. No action is required on your account. Questions? Write to bulletin@meridianbank.example.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "[northlight-ops] Invoice INV-2041 status changed to paid",
+    "body": "Ledgerly event notice: invoice INV-2041 for account ending 4471 was marked paid by Ledgerly automation. Balance updated automatically; no action is required. You are receiving this message because you subscribe to payment events for this workspace. Manage notification preferences or unsubscribe at any time via ledgerly.example/settings/notifications.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Invoice copy request",
+    "body": "Hey Sarah,\n\nI hope things are well on your end. I seem to have misplaced the invoice from our last engagement together, and I need a copy for my records before I close out the quarter's paperwork. Could you resend the PDF at your convenience? No rush today, but sometime this week would be ideal.\n\nCheers,\nJulien",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

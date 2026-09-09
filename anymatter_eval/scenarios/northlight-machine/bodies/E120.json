@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Shipping confirmation from Bob Reyes",
+    "body": "Dear Sarah Chen,\n\nJust passing along a note I received: Bob Reyes confirmed the package shipped and should arrive this week. He included a tracking reference in case you want to follow it. Nothing else was needed on my end, so I'll leave it with you.\n\nRegards,\nÉlodie Garnier",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

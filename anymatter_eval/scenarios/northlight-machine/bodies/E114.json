@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Confirmation of test print delivery",
+    "body": "Dear Sarah Chen,\n\nI sent a set of test prints to the studio last week and would appreciate confirmation that Jonah Peters received them intact. I researched the mill's layout using the historical society's map collection before finalizing the sizing, so I want to be sure the prints arrived as intended.\n\nCheers,\nThibault Caron",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

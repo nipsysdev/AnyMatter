@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your October statement receipt from Meridian Bank",
+    "body": "Hi Sarah,\n\nYour monthly account payment has been processed successfully. The transaction was completed and no further action is required. Your full statement details are available in the attached receipt-2024-10.pdf.\n\nThis is an automated notification. For questions about this transaction, reply to this email or call the number on your statement.\n\nBest,\nMeridian Bank Notifications",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank Bulletin — Your Spring Digest",
+    "body": "Hi Sarah,\n\nWire cutoffs: A reminder that daily wire transfers now close at noon, so submit payments early to avoid delays.\n\nCard updates: Contactless limits have been raised for business debit cards. Log in to activate yours.\n\nSecurity: Enable two-step verification in your settings for stronger account protection.\n\nThanks for banking with Meridian Bank. Questions? Visit meridianbank.example or reply to this bulletin.\n\nUnsubscribe: manage preferences at meridianbank.example/preferences\n\nBest,\nThe Meridian Bank Team",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

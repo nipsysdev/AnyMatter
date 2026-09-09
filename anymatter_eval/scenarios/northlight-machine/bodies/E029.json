@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "[studio-ops] Review requested on item OPS-114",
+    "body": "Review requested: item OPS-114 in studio-ops was submitted for your review. Sarah Chen is listed as reviewer. Open the item in your dashboard to approve or request changes. You are receiving this message because you subscribed to review notifications for this repository. To manage notification settings or unsubscribe, visit your preferences page. Do not reply to this email; replies are not monitored.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

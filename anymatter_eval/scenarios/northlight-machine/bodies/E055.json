@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Northbeam subscription invoice - March 2025",
+    "body": "Hi Sarah,\n\nYour Northbeam subscription invoice for the March 2025 billing period is ready. The amount due is $149.00, charged to your card on file. Please see the attached receipt-2025-03.pdf for the full breakdown.\n\nQuestions about this invoice? Reply to this email or visit northbeam.example/support.\n\nBest,\nNorthbeam Billing\ninvoices@northbeam.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

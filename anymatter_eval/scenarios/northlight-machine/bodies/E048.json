@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly subscription invoice - January 2025",
+    "body": "Hi Sarah,\n\nThis confirms your Ledgerly subscription invoice for the January 2025 billing period, covering 2025-01-01 to 2025-01-31. The amount due is $49.00, charged to your card on file. For the full breakdown, see the attached receipt-2025-01.pdf.\n\nBest,\nThe Ledgerly Billing Team\n\nThis is an automated billing receipt. Questions? Contact us anytime at invoices@ledgerly.example.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

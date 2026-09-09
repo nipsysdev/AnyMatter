@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your November payment receipt from Meridian Bank",
+    "body": "Hi Sarah,\n\nThis confirms your November account payment was processed successfully. The transaction posted on schedule and no further action is required. Your full statement details are in the attached receipt-2024-11.pdf.\n\nBest,\nMeridian Bank Notifications\n\nQuestions? Contact support at notifications@meridianbank.example.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

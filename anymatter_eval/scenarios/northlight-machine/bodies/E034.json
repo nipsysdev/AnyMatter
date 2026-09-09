@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your payment receipt from Halcyon Café",
+    "body": "Hi Sarah,\n\nThis confirms your payment for Halcyon Café catering invoice HC-1042, dated May 14, 2024. The amount of $186.50 was received by credit card, and the invoice is now settled in full. No further payment is due.\n\nBest,\nHalcyon Café · 514-555-0142 · info@halcyoncafe.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

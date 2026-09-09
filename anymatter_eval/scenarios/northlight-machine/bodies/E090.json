@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Wedding invitation printing quote",
+    "body": "Hey Sarah, Chantal Dubois suggested I ask about printing wedding invitations, roughly 120 for 11 September 2025. Could you send a quote?",
+    "signature": "Best,\nMarta"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

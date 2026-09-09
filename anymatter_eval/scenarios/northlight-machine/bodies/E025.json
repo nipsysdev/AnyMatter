@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "URGENT: Unpaid Invoice #48291 - Payment Required Within 48 Hours",
+    "body": "Hi Sarah,\n\nOur records show invoice #48291 remains unpaid and is now past due. Immediate payment is required within 48 hours to avoid a late penalty and suspension of your account. Full details are in the attached invoice_48291.zip - please open it and settle the balance without delay. Direct any billing questions to our reply address as soon as possible.\n\nThis is an automated billing notice. IT Service Desk, Accounts Receivable. To stop receiving payment reminders, reply with the subject line UNSUBSCRIBE.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

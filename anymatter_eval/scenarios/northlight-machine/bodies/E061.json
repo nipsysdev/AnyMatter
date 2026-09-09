@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Northbeam verification code",
+    "body": "Hi Sarah,\n\nUse the one-time code below to verify your identity and finish signing in to your Northbeam account.\n\n2P63AFET\n\nThe code expires in 10 minutes. If you did not request it, please disregard this message or contact support at invoices@northbeam.example.\n\nBest,\nNorthbeam — this is an automated receipt; no reply is needed.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

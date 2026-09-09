@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Delivery failure notification - undelivered-message.eml",
+    "body": "Hi Sarah,\n\nThis notice was generated automatically by the mail system. Delivery to the recipient notifications@meridianbank.example failed permanently: 550 5.1.1 mailbox unavailable. The message will not be retried. A copy of your original submission is attached as undelivered-message.eml for review. This is a system mailbox; no reply is monitored.\n\nBest,\nMeridian Bank automated mailer-daemon",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

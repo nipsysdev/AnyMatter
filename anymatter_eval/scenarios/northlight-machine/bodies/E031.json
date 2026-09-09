@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "[northbeam-ci] Pipeline failed on studio-ops workflow run #4821",
+    "body": "Automated notice from Northbeam: continuous integration run #4821 for the studio-ops workflow completed with status failed on the main branch. The failing stage was deploy-assets, reported at check time by the Northbeam runner. You are receiving this message because you are subscribed to ci_activity notifications for this repository. To manage your notification settings or unsubscribe, visit your Northbeam account preferences page.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

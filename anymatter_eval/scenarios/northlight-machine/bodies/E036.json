@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment received - receipt KBR-2024-0606",
+    "body": "Hi Sarah,\n\nWe confirm receipt of your payment of $1,850.00 on June 20, 2024, for the brand refresh kickoff invoice KBR-2024-0606. The payment was processed successfully by card ending in 4417, and no further balance remains on this invoice.\n\nThis email serves as your official receipt. Reply to this address with any questions.\n\nBest,\nKestrel Robotics Billing, info@kestrelrobotics.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

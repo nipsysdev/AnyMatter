@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Delivery Status Notification: paper catalog request",
+    "body": "Hey — this is an automated notice. Delivery failed: invalid return address. Recipient server rejected prof.daniel.achebe@concordiadesign.example as undeliverable. Your reply about the paper catalog samples could not be delivered. Best,",
+    "signature": "Mailer Daemon"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

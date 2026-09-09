@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Votre nom dans notre échange",
+    "body": "Bonjour Sarah, Tomás Ferreira vous a mentionnée hier dans notre discussion sur les panneaux de fenêtre pour la boulangerie. Je voulais juste confirmer que c'était bien vous. Bien à vous,",
+    "signature": "Marc Tremblay"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

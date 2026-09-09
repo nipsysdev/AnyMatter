@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Quick question about file formats",
+    "body": "Hey Sarah,\n\nQuick one ahead of the new intern's first day on 2025-09-11 — when we hand over working files, do you prefer editable source files, or is a flattened PDF with outlines fine for the handoff? One answer settles it and I will match whatever you have been sending clients.\n\nCheers,\nAnaïs",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

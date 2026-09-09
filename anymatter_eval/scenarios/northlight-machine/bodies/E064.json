@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Fieldnotes Weekly — This Week's Top Story",
+    "body": "Hi Sarah,\n\nThis week's main story: the System Administrator IT Helpdesk shared practical tips on email security awareness, our most-read piece of the week.\n\nAlso inside: a look at rising trends in studio practice and reader letters.\n\nBest,\nThe Fieldnotes Weekly team\nhello@fieldnotesweekly.example\n\nYou received this because you subscribed to Fieldnotes Weekly. Unsubscribe anytime: list@designmtl-list.example?subject=unsubscribe",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

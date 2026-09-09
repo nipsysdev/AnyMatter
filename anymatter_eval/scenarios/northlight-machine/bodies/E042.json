@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank: deposit received on your business account",
+    "body": "Hi Sarah,\n\nThis is an automated notice from Meridian Bank. A deposit of $3,250.00 was credited to your business chequing account (ending 4417) on 2024-06-14 at 09:42 ET. The funds are now available. No action is required. Questions? Contact Meridian Bank at notifications@meridianbank.example.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

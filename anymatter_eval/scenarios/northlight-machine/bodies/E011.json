@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Annual report - quick question",
+    "body": "Hi Sarah,\n\nQuick thing — our accountant Grace Lim asked whether the annual report numbers should come straight from her or from you. Which do you prefer?\n\nThanks,\nChantal",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

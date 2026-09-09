@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Confirming the file delivery",
+    "body": "Hey Sarah,\n\nWriting to confirm the files Noor El-Amin mentioned last week actually landed. The transfer completed without errors, all fourteen documents opened cleanly on my end, and nothing arrived corrupted. Since her note was the only reference I had, I would appreciate your confirmation that the studio received them.\n\nCheers,\nAnaïs Perrin",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

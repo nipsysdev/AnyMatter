@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly subscription invoice — July 2024",
+    "body": "Hi Sarah,\n\nThis is a confirmation that your Ledgerly Pro subscription has been invoiced for the billing period of July 1 to July 31, 2024. The total amount due is $149.00, charged to your Visa ending 4417. No action is needed if your payment details are current.\n\nBest,\nThe Ledgerly Billing Team\n\n—\nReceipt: INV-2024-0781 · Amount: $149.00 · Period: Jul 1–Jul 31, 2024 · Questions? billing@ledgerly.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

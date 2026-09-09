@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Banking details for the upcoming transfer",
+    "body": "I hope you are the right person to ask about this. We are arranging a transfer for an outstanding invoice and the bank is asking for complete account details before it can be processed. Could you send over the account name, institution and transit number, and account number at your convenience? A void cheque or letter from the bank would also work if that is easier on your end. I would rather get this right the first time than deal with a returned payment and the delay that follows. If someone else handles this for you, feel free to forward my note along and I will take it from there. Thanks in advance for the help.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

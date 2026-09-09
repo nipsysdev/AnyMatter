@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Northbeam subscription invoice - April 2025",
+    "body": "Hi Sarah,\n\nThis is your Northbeam subscription invoice for the billing period April 1 to April 30, 2025. The amount due is $149.00, charged automatically to your card on file on April 5, 2025.\n\nBest,\nThe Northbeam Billing Team\n\nThis is an automated receipt. Questions? Reply to this email or contact billing@northbeam.example.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

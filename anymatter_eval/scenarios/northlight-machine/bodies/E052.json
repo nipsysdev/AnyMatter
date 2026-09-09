@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly account is confirmed",
+    "body": "Hi Sarah, your Ledgerly account signup is confirmed and your account is now active. This is an automated message; no reply is needed. If you did not sign up, contact support at support@ledgerly.example. Best, the Ledgerly team. You are receiving this message because you created an account.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

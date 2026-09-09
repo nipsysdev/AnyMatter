@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Northbeam invoice NB-2025-0412 is attached",
+    "body": "Hi Sarah,\n\nYour monthly Northbeam subscription invoice is ready. Invoice number NB-2025-0412 is due on April 10, 2025, and the full statement is attached as receipt-2025-04.pdf. Amounts and line items match your current plan.\n\nBest,\nNorthbeam Billing — invoices@northbeam.example. This is a transactional receipt notice for your records.",
+    "signature": null
+  },
+  "attempts": 3,
+  "flagged": false,
+  "findings": []
+}

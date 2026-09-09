@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your December 2025 account statement receipt",
+    "body": "Hi Sarah,\n\nThis confirms that your December 2025 account fee payment of $25.00 to Meridian Bank was processed successfully on 2025-12-31 from your business chequing account. No further action is required. Your official record of this transaction is attached; please see attached receipt-2025-12.pdf for full details.\n\nBest,\nMeridian Bank",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

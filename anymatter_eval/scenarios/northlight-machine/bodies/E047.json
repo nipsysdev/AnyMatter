@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Delivery failure notification",
+    "body": "Hi Sarah,\n\nThis is an automated delivery-status notice. A message you sent could not be delivered to notifications@meridianbank.example. The remote server returned permanent error 550 5.1.1 (mailbox unavailable). Delivery has been abandoned; no retries remain. The original message is preserved in the attached undelivered-message.eml. Do not reply to this address.\n\nBest,\nmailer-daemon",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

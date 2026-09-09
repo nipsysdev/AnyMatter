@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Weekly canteen menu notification",
+    "body": "This is an automated notice. Meals served in the canteen this week: Monday, roasted vegetable lasagna with side salad; Tuesday, lemon herb chicken with rice; Wednesday, lentil curry with naan; Thursday, fish chowder with crusty bread; Friday, build-your-own grain bowls. Daily vegetarian and vegan options available. Questions: cantine@concordiadesign.example. To stop receiving these notices, reply with the word unsubscribe.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

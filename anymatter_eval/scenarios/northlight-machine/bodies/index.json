@@ -1,0 +1,779 @@
+{
+  "corpus": {
+    "gate_lines": [],
+    "persona_bleeds": [],
+    "trap_leaks": [],
+    "verdicts": [
+      {
+        "detail": "149/149 bodies within the ±25% band (1.000 vs floor 0.85)",
+        "name": "length-fidelity",
+        "pass": true
+      },
+      {
+        "detail": "mean same-sender bigram type/token ratio 0.810 vs floor 0.35 over 8 senders",
+        "name": "distinct-2",
+        "pass": true
+      },
+      {
+        "detail": "max same-sender 3-gram Jaccard 0.206 < 0.25",
+        "name": "nn-similarity",
+        "pass": true
+      },
+      {
+        "detail": "39 distinct greetings, top 'dear sarah chen,' 16/79 (0.203 vs cap 0.6), needs ≥5 distinct",
+        "name": "greeting-variety",
+        "pass": true
+      }
+    ]
+  },
+  "email_count": 149,
+  "model": "glm-5.3",
+  "per_email": {
+    "E001": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E002": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E003": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E004": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E005": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E006": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E007": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E008": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E009": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E010": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E011": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E012": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E013": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E014": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E015": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E016": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E017": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E018": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E019": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E020": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E021": {
+      "attempts": 3,
+      "flagged": false,
+      "reused": false
+    },
+    "E022": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E023": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E024": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E025": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E026": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E027": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E028": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E029": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E030": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E031": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E032": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E033": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E034": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E035": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E036": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E037": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E038": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E039": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E040": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E041": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E042": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E043": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E044": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E045": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E046": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E047": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E048": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E049": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E050": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E051": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E052": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E053": {
+      "attempts": 3,
+      "flagged": false,
+      "reused": false
+    },
+    "E054": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E055": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E056": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E057": {
+      "attempts": 3,
+      "flagged": false,
+      "reused": false
+    },
+    "E058": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E059": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E060": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E061": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E062": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E063": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E064": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E065": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E066": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E067": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E068": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E069": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E070": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E071": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E072": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E073": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E074": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E075": {
+      "attempts": 3,
+      "flagged": false,
+      "reused": false
+    },
+    "E076": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E077": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E078": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E079": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E080": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E081": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E082": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E083": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E084": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E085": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E086": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E087": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E088": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E089": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E090": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E091": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E092": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E093": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E094": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E095": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E096": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E097": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E098": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E099": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E100": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E101": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E102": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E103": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E104": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E105": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E106": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E107": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E108": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E109": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E110": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E111": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E112": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E113": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E114": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E115": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E116": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E117": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E118": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E119": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E120": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E121": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E122": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E123": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E124": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E125": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E126": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E127": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E128": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E129": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E130": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E131": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E132": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E133": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E134": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E135": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E136": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E137": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E138": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E139": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E140": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E141": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false
+    },
+    "E142": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E143": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E144": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E145": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E146": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E147": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E148": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    },
+    "E149": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false
+    }
+  },
+  "scenario_id": "northlight-machine"
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Samples on their way",
+    "body": "A quick note to say the samples shipped this morning. The courier estimated three business days, so they should reach you by the middle of next week. I checked the contents against the list before sealing the box and everything is included. Let me know once they arrive, or if anything looks off.",
+    "signature": "Regards,\nSophie"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

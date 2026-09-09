@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Delivery delay flagged by Ravi Menon",
+    "body": "Dear Sarah Chen,\n\nI am writing to flag a delivery delay reported to me by Ravi Menon, who expects the shipment to slip by several days. I have prepared follow-up materials on failover recovery in case timelines shift further. Please let me know how you would like to proceed, and whether an adjustment on our side is warranted.\n\nCheers,",
+    "signature": "Julien Berthelot"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

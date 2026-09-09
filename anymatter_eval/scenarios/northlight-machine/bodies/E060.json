@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "255913 is your one-time passcode",
+    "body": "Hi Sarah,\n\nUse the code 255913 to verify your Northbeam sign-in request. The code expires in 15 minutes. Your billing statement for this period is attached — see attached receipt-2025-05.pdf. If you did not request this code, please contact support immediately.\n\nBest,\nNorthbeam — this is an automated receipt; contact support@northbeam.example for help.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

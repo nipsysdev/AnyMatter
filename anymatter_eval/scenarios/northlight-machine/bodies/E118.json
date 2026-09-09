@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Mailing address update",
+    "body": "Dear Sarah Chen,\n\nI coordinate grant applications for a community project and need to make sure your letters reach me. My mailing address has changed recently, and I would like to update it in your records. Could you confirm where correspondence should be sent going forward, or let me know whom to contact?\n\nRegards,\nAntoine Leclerc",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "URGENT: Domain Expiration Notice - Action Required Within 48 Hours",
+    "body": "NOTICE: Our records show the domain registration associated with sarah.chen@northlightstudio.example will EXPIRE within 48 hours. Failure to renew immediately will result in permanent loss of the domain and all associated services. Click the secure renewal link below to confirm ownership and process renewal before the deadline. Domain Registry Services - domains@registrar-press.example - To stop receiving these notices, reply with UNSUBSCRIBE.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

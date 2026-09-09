@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly one-time passcode",
+    "body": "Hi Sarah,\n\nUse this one-time passcode to verify your Ledgerly account sign-in.\n\nETJ7NKSX\n\nThe code expires in 10 minutes. If you didn't request it, you can safely ignore this email.\n\nBest,\nThe Ledgerly Team\n\nThis is an automated receipt. Contact support at invoices@ledgerly.example for help.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

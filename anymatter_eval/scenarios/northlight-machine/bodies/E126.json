@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Color proofs for review",
+    "body": "Dear Sarah,\n\nThe color proofs arrived this morning and they look close to what we discussed, though a few tones drift on the darker sheets. Could you have Bob Reyes take a look before we approve anything? His eye for these corrections has saved us before.\n\nRegards,\nVincent",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

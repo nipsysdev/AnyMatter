@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your subscription update is complete",
+    "body": "Hi Sarah,\n\nThis is an automated confirmation that your newsletter subscription preferences have been processed successfully. No further action is needed on your part. This mailbox is not monitored, so please do not reply to this message. To manage your settings, visit your account page or use the unsubscribe link in any issue.\n\nBest,\nFieldnotes Weekly automated dispatch",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Vous avez été mentionnée",
+    "body": "Bonjour Sarah Chen,\n\nYusuf Adeyemi vous a citée hier devant le métier numéro trois, pendant la réparation. Il parle de vous en termes élogieux.\n\nBien à vous,",
+    "signature": "Dr Olivier Girard"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

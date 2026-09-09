@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly subscription invoice",
+    "body": "Hi Sarah,\n\nYour Ledgerly Pro subscription has renewed for the billing period July 1 - September 30, 2024. The amount due is $89.00 CAD, charged to your Visa ending 4482. Your invoice is available in your Ledgerly account.\n\nBest,\nThe Ledgerly Billing Team\n\nYou're receiving this because you have an active subscription. Manage your billing preferences at any time from your account settings.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

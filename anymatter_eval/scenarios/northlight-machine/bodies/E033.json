@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment receipt - Halcyon rebrand deposit",
+    "body": "Hi Sarah,\n\nThis confirms that the September invoice payment has been received and processed successfully. The charge covers the Halcyon rebrand milestone. No further payment is due for this invoice. Please see the attached receipt-2024-09.pdf.\n\nNorthlight Studio billing\ninfo@northlightstudio.example",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

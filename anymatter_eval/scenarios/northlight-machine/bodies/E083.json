@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Out of office",
+    "body": "Hi Sarah,\n\nI'm away from my email and won't be checking messages for a while. This is an automatic reply, so nothing you send will reach me until I'm back at the bench. For anything urgent about the woodshop or the Wednesday classes, please reach me on my studio line. Best,",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

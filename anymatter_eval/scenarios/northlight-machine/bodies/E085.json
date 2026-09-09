@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Your subscription request has been received",
+    "body": "Hi Sarah,\n\nThis is an automated confirmation that we received your request to update your Design Community List membership preferences. The change has been processed successfully, and no further action is needed on your part.\n\nThis mailbox is not monitored. To unsubscribe or manage your settings, visit https://designmtl-list.example/settings.\n\nBest,\nThe Design Community List team",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

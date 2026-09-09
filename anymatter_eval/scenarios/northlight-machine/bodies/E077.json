@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Concordia Design School: guest lecture account updated",
+    "body": "This is an automated notice from Concordia Design School. The account registered to sarah.chen@northlightstudio.example was updated in our guest speaker directory. No action is required. If you did not expect this change, contact communications@concordiadesign.example. To stop receiving these notices, reply with the word stop.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

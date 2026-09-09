@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Account notice: scheduled maintenance completed on your business account",
+    "body": "This is an automated notification for account holder Sarah Chen. Scheduled online maintenance on your business chequing account was completed successfully on January 5, 2024. No action is required. Direct deposits and card transactions were unaffected. To review recent activity, sign in to your Meridian Bank online profile. Questions? Contact our support team at notifications@meridianbank.example or call the number on the back of your card.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

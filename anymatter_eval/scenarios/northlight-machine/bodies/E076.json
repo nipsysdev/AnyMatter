@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Account notice: guest reviewer portal access expires 2025-10-15",
+    "body": "This is an automated notice from Concordia Design School. The guest reviewer account linked to Sarah Chen is scheduled for annual revalidation. Please confirm your details and complete the revalidation form through the portal before 2025-10-15, or access will be suspended automatically. Questions may be directed to communications@concordiadesign.example. No reply to this message is required.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

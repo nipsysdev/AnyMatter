@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "[lumen-health-website] You were mentioned in LUM-112",
+    "body": "You were mentioned in the project lumen-health-website. @sarah.chen was tagged in a comment on ticket LUM-112 (\"Homepage hero revision\") alongside a note requesting your review of the revised layout. View the comment: https://ledgerly.example/lumen-health-website/tickets/LUM-112. You received this notice because you were mentioned in this project.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Confirming our meeting time",
+    "body": "Dear Sarah,\n\nJust a short note to confirm our meeting on 11 September 2025 at 10 in the morning. I have it in my calendar, but I want to be sure the time still works on your end. If anything has changed, just let me know and I will adjust.\n\nRegards,\nMargaux",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

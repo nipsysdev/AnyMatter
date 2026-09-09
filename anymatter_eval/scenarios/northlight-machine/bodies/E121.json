@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Sorry I missed your call",
+    "body": "Dear Sarah Chen,\n\nI'm sorry I missed your call yesterday. I was out dealing with a building issue — the HVAC unit in my unit has been malfunctioning for weeks, and I finally had to meet the repair technician in person with my noise log in hand.\n\nPlease call again whenever suits you, or let me know a good time to reach you.\n\nRegards,\nÉlodie Garnier",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

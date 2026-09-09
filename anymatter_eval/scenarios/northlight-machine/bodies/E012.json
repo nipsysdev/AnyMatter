@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Contact pour le rapport annuel",
+    "body": "Bonjour Sarah, Noor El-Amin m'a écrit ce matin au sujet du rapport annuel. Elle veut qu'on précise le calendrier des prochaines étapes. Je peux répondre dès demain, bien à vous.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

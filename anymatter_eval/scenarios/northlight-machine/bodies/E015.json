@@ -1,0 +1,15 @@
+{
+  "envelope": {
+    "subject": "Re: Votre nom dans notre échange",
+    "body": "Bonjour Marc, oui, c'était bien moi. D'ailleurs, Ravi Menon vous a cité dans son bulletin du 5 janvier 2024. Merci de confirmer,",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "language-fr",
+      "message": "the body of this French email shows 2 French function words (need at least 3); write the body in French"
+    }
+  ]
+}

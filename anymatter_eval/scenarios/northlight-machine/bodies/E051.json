@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Upcoming pricing change to your Ledgerly plan",
+    "body": "Hi Sarah, Ledgerly is updating its subscription pricing. Effective with your next billing cycle, the Pro plan rate increases from $29 to $39 per month. Current terms remain in effect until then, and no action is required. Questions? Contact invoices@ledgerly.example. To opt out of these notices, visit your Ledgerly account settings.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

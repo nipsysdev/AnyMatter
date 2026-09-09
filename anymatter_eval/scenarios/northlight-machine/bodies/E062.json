@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment receipt - May statement",
+    "body": "Hi Sarah,\n\nThis confirms your payment to Atelier Presse for the May print order. Amount received: $1,284.50. Transaction reference: APT-88213. Payment status: completed. Your detailed statement is attached, see attached receipt-2025-05.pdf.\n\nBest,\nAtelier Presse Accounts\ninfo@atelierpresse.example",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": []
+}

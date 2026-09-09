@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment sent",
+    "body": "Dear Sarah Chen,\n\nI am writing to confirm that payment for your invoice was sent on 11 September 2025, shortly after the new intern settled in that same week. Please let me know once it has been received and reconciled on your end. I appreciate your patience throughout, and I remain grateful for the careful work.\n\nCheers,\nThibault Caron",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

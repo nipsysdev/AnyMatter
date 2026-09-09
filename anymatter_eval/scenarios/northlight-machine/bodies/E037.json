@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment receipt - invoice LH-2024-0871",
+    "body": "Hi Sarah,\n\nYour payment for invoice LH-2024-0871 has been received in full. No further amount is due. Please see the attached receipt-2024-10.pdf for your records.\n\nIf anything looks off, simply reply to this email.\n\nBest,\nLumen Health Billing, billing questions: info@lumenhealth.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}

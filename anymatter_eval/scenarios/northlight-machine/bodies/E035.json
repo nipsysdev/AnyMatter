@@ -1,0 +1,10 @@
+{
+  "envelope": {
+    "subject": "Payment receipt - Invoice FR-2024-0913",
+    "body": "Hi Sarah,\n\nThis confirms that your payment for invoice FR-2024-0913 has been received in full. No further amount is due. Payment method: bank transfer. Please see attached receipt-2024-09.pdf for the complete details.\n\nThis email serves as your official receipt. Thank you.\n\nBest,\nFondation Rivière Billing, info@fondationriviere.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": []
+}
