@@ -432,3 +432,329 @@ fn trap_query_is_marked_expected_refusal() {
         .collect();
     assert!(!names.is_empty(), "the refusal query resolves an alias");
 }
+
+/// Sender-volume helper over the final email set, keyed by address.
+fn sender_volumes(world: &anymatter_eval::schema::World) -> std::collections::HashMap<&str, usize> {
+    let mut volumes = std::collections::HashMap::new();
+    for email in &world.emails {
+        *volumes.entry(email.sender.address.as_str()).or_default() += 1;
+    }
+    volumes
+}
+
+/// The francophone completion-candidate set as the world exposes it:
+/// people who send French mail, minus the inbox owner (every French
+/// chain's reply side) and minus one-off correspondents (excluded from
+/// the completion pass by kind).
+fn francophone_candidates(
+    world: &anymatter_eval::schema::World,
+) -> Vec<&anymatter_eval::schema::Person> {
+    let owner_id = world.cast.people.first().map(|p| p.id.as_str());
+    let mut found: Vec<&anymatter_eval::schema::Person> = Vec::new();
+    for email in &world.emails {
+        if email.language != anymatter_eval::schema::Language::Fr {
+            continue;
+        }
+        if let Some(id) = email.sender.person.as_deref() {
+            if Some(id) == owner_id {
+                continue;
+            }
+            if let Some(person) = world.cast.people.iter().find(|p| p.id == id) {
+                if person.canonical.role.as_deref() != Some("oneoff")
+                    && !found.iter().any(|p| p.id == person.id)
+                {
+                    found.push(person);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The French-share completion pass must stop when one more 2-email
+/// chain would sink the automated share under its calibration floor:
+/// calibration errors outrank best-effort shares. The thin roster at
+/// target 46 lands exactly on that edge — 49 automated of 136 total
+/// (0.360, a hair over the 0.36 floor), while 49/138 for the simulated
+/// chain sits below it. The estimate alone mints the 3 French chains
+/// the roster predicts (ceil(46·0.09)=5 emails → 3 threads, under the
+/// 2-per-francophone cap), so zero completion chains may appear.
+#[test]
+fn french_share_completion_stops_at_the_automated_floor() {
+    let mut roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-thin.json")).unwrap();
+    roster.target_emails = 46;
+    let skeleton = synthesize(&roster, "thin-automated-edge").expect("edge roster synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "the early stop keeps the census lint-clean"
+    );
+
+    let total = world.emails.len();
+    let automated = world
+        .emails
+        .iter()
+        .filter(|e| e.class.is_automated())
+        .count();
+    let floor = world.meta.calibration.automated_share.min;
+    assert!(
+        automated as f64 / total as f64 >= floor,
+        "final automated share {}/{} stays at or above the floor {floor}",
+        automated,
+        total
+    );
+    assert!(
+        automated as f64 / ((total + 2) as f64) < floor,
+        "one more personal chain would break the floor: {}/{} < {floor} must hold",
+        automated,
+        total + 2
+    );
+
+    let fr = world
+        .emails
+        .iter()
+        .filter(|e| e.language == anymatter_eval::schema::Language::Fr)
+        .count();
+    assert!(
+        fr as f64 / (total as f64) < 0.085,
+        "French share {fr}/{total} stays best-effort below the 8.5% completion target"
+    );
+    let fr_chains = world
+        .threads
+        .iter()
+        .filter(|t| t.emails.len() == 2)
+        .filter(|t| {
+            t.emails.iter().all(|id| {
+                world
+                    .emails
+                    .iter()
+                    .any(|e| &e.id == id && e.language == anymatter_eval::schema::Language::Fr)
+            })
+        })
+        .count();
+    assert_eq!(
+        fr_chains, 3,
+        "only the 3 estimate chains exist — the completion pass added none"
+    );
+
+    // Attribution: a mintable candidate existed (volume under the
+    // per-sender cap and a passing top-10 simulation), so the automated
+    // floor is what stopped the pass — not exhausted candidates.
+    let volumes = sender_volumes(world);
+    let cap = world.meta.calibration.top10_sender_share.max;
+    let mintable = francophone_candidates(world).iter().any(|person| {
+        let volume = volumes
+            .get(person.addresses[0].as_str())
+            .copied()
+            .unwrap_or(0);
+        if volume >= 6 {
+            return false;
+        }
+        let mut simulated = volumes.clone();
+        *simulated.entry(person.addresses[0].as_str()).or_default() += 2;
+        let mut values: Vec<usize> = simulated.values().copied().collect();
+        values.sort_unstable_by(|a, b| b.cmp(a));
+        let top10: usize = values.iter().take(10).sum();
+        top10 as f64 / ((total + 2) as f64) <= cap
+    });
+    assert!(
+        mintable,
+        "a francophone candidate was available under both caps, so the automated floor stopped the pass"
+    );
+}
+
+/// The French-share completion pass caps each francophone at 3 extra
+/// chains so sender volume stays spread; with a single francophone the
+/// cap can bind before the share reaches its target, leaving the share
+/// best-effort. Sole francophone Priya (a non-staff client, so no OOO
+/// or filler-chain volume): 2 estimate chains + exactly 3 completion
+/// chains, share 10/149 ≈ 6.7% < 8.5%, volume 5 < 6.
+#[test]
+fn french_share_completion_caps_chains_per_francophone() {
+    let mut roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
+    for person in &mut roster.people {
+        person.language = if person.name == "Priya Shah" {
+            "fr".to_string()
+        } else {
+            "en".to_string()
+        };
+    }
+    let skeleton = synthesize(&roster, "studio-sole-francophone").expect("solo roster synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "the capped pass keeps the census lint-clean"
+    );
+
+    let total = world.emails.len();
+    let fr = world
+        .emails
+        .iter()
+        .filter(|e| e.language == anymatter_eval::schema::Language::Fr)
+        .count();
+    let fr_chains = world
+        .threads
+        .iter()
+        .filter(|t| t.emails.len() == 2)
+        .filter(|t| {
+            t.emails.iter().all(|id| {
+                world
+                    .emails
+                    .iter()
+                    .any(|e| &e.id == id && e.language == anymatter_eval::schema::Language::Fr)
+            })
+        })
+        .count();
+    assert_eq!(
+        fr_chains, 5,
+        "2 estimate chains + the per-sender cap of 3 completion chains"
+    );
+    assert!(
+        fr as f64 / (total as f64) < 0.085,
+        "French share {fr}/{total} stays best-effort below the 8.5% completion target"
+    );
+
+    // Attribution: the francophone stayed under the volume cap (5 < 6)
+    // and the automated floor had headroom, so the extra-chain cap was
+    // the filter that emptied the candidate list.
+    let volumes = sender_volumes(world);
+    for person in francophone_candidates(world) {
+        let volume = volumes
+            .get(person.addresses[0].as_str())
+            .copied()
+            .unwrap_or(0);
+        assert!(
+            volume < 6,
+            "francophone {} volume {volume} stayed under the per-sender volume cap",
+            person.id
+        );
+    }
+    let automated = world
+        .emails
+        .iter()
+        .filter(|e| e.class.is_automated())
+        .count();
+    assert!(
+        automated as f64 / (total + 2) as f64 >= world.meta.calibration.automated_share.min,
+        "the automated floor had headroom ({automated}/{}), so it did not stop the pass",
+        total + 2
+    );
+}
+
+/// With no French-speaking person in the cast, the French estimate
+/// falls back to the primary client as the francophone stand-in so
+/// fully-French threads still exist, and the completion pass no-ops
+/// (no francophone candidates exist). At target 100 the estimate wants
+/// max(2, ceil(100·0.09)/2 = 5) = 5 chains but the single fallback
+/// sender caps them at 2: four French emails, share ≈ 2.8% — far under
+/// the completion target, with nothing added.
+#[test]
+fn french_estimate_falls_back_to_the_primary_client_without_francophones() {
+    let mut roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster.json")).unwrap();
+    for person in &mut roster.people {
+        person.language = "en".to_string();
+    }
+    let skeleton = synthesize(&roster, "studio-zero-francophone").expect("roster synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "the fallback keeps the fully-French thread floor lint-clean"
+    );
+
+    let primary_client = world
+        .cast
+        .people
+        .iter()
+        .find(|p| !p.trap && p.canonical.role.as_deref() == Some("client"))
+        .expect("a non-trap client person exists");
+    let fr_emails: Vec<&anymatter_eval::schema::Email> = world
+        .emails
+        .iter()
+        .filter(|e| e.language == anymatter_eval::schema::Language::Fr)
+        .collect();
+    assert_eq!(
+        fr_emails.len(),
+        (world.meta.calibration.french_thread_min * 2) as usize,
+        "exactly two fallback chains over the primary client"
+    );
+    for email in &fr_emails {
+        let involves_client = email.sender.person.as_deref() == Some(primary_client.id.as_str())
+            || email
+                .to
+                .iter()
+                .any(|p| p.person.as_deref() == Some(primary_client.id.as_str()));
+        assert!(
+            involves_client,
+            "French email {} has the primary client as its francophone side",
+            email.id
+        );
+    }
+    let total = world.emails.len();
+    assert!(
+        fr_emails.len() as f64 / (total as f64) < 0.085,
+        "the completion pass no-ops: the share stays far below the 8.5% target"
+    );
+}
+
+/// Reason-cc encoding, deviation side: with a single saas org the
+/// per-address cap (4) is exhausted by the first four reasons, so the
+/// fifth ("push") is silently dropped — the thin fixture has exactly
+/// one saas org. Every minted reason address still carries the
+/// `{reason}@noreply.{saas-domain}` shape and belongs to that org.
+#[test]
+fn reason_cc_single_saas_org_drops_the_fifth_reason_at_the_cap() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("fixtures/studio-roster-thin.json")).unwrap();
+    let skeleton = synthesize(&roster, "thin-studio").expect("thin roster synthesizes");
+    let world = &skeleton.world;
+    let saas_domains: Vec<&str> = roster
+        .organizations
+        .iter()
+        .filter(|o| o.kind == "saas")
+        .map(|o| o.domain.as_str())
+        .collect();
+    assert_eq!(saas_domains.len(), 1, "fixture has a single saas org");
+
+    const REASONS: [&str; 5] = ["mention", "review", "assign", "ci_activity", "push"];
+    let mut seen: Vec<&str> = Vec::new();
+    for email in &world.emails {
+        for cc in &email.cc {
+            let (local, domain) = cc
+                .address
+                .split_once("@noreply.")
+                .unwrap_or_else(|| panic!("cc address {} is not reason-shaped", cc.address));
+            assert!(
+                REASONS.contains(&local),
+                "cc local part {local:?} is one of the five reasons"
+            );
+            assert_eq!(
+                domain, saas_domains[0],
+                "the reason address sits at the saas org's domain"
+            );
+            let org = world
+                .cast
+                .organizations
+                .iter()
+                .find(|o| o.domain == saas_domains[0])
+                .expect("saas org is in the cast");
+            assert_eq!(
+                cc.organization.as_deref(),
+                Some(org.id.as_str()),
+                "the cc participant belongs to the saas org"
+            );
+            assert!(
+                org.addresses.contains(&cc.address),
+                "the org owns its reason address"
+            );
+            seen.push(local);
+        }
+    }
+    assert_eq!(
+        seen,
+        ["mention", "review", "assign", "ci_activity"],
+        "four reasons mint in order; the fifth hits the address cap and is dropped"
+    );
+}
