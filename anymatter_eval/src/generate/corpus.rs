@@ -213,7 +213,8 @@ fn persona_bleeds(
                 continue;
             };
             let body_grams = ngram_set(&tokenize(&envelope.body), BLEED_NGRAM_SIZE);
-            let shared: Vec<String> = body_grams.intersection(&sample_grams).cloned().collect();
+            let mut shared: Vec<String> = body_grams.intersection(&sample_grams).cloned().collect();
+            shared.sort_unstable();
             let clusters = overlapping_phrases(&shared, BLEED_NGRAM_SIZE);
             let lifted = clusters
                 .iter()
@@ -510,4 +511,42 @@ fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
         return 0.0;
     }
     a.intersection(b).count() as f64 / a.union(b).count() as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlapping_phrases;
+
+    fn bridged() -> Vec<String> {
+        vec![
+            "alpha beta gamma delta epsilon".to_string(),
+            "beta gamma delta epsilon zeta".to_string(),
+            "delta epsilon zeta eta theta".to_string(),
+        ]
+    }
+
+    #[test]
+    fn phrase_clustering_is_order_insensitive() {
+        let grams = bridged();
+        let baseline = overlapping_phrases(&grams, 5).len();
+        let mut rotated = grams.clone();
+        rotated.rotate_left(1);
+        let reversed: Vec<String> = grams.iter().rev().cloned().collect();
+        assert_eq!(
+            overlapping_phrases(&rotated, 5).len(),
+            baseline,
+            "HashSet intersection order must not change the verdict"
+        );
+        assert_eq!(overlapping_phrases(&reversed, 5).len(), baseline);
+        assert_eq!(baseline, 1, "a bridged run of windows is one phrase");
+    }
+
+    #[test]
+    fn disjoint_grams_stay_separate_phrases() {
+        let grams = vec![
+            "i want to make sure".to_string(),
+            "the kiln schedule slipped again".to_string(),
+        ];
+        assert_eq!(overlapping_phrases(&grams, 5).len(), 2);
+    }
 }
