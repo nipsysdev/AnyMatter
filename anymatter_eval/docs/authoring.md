@@ -85,7 +85,10 @@ code that handles it. The patch then lands with the test that proves it.
   `M01` matters, `T001` threads, `E001` emails, `EV01` events, `Q01`
   queries) — the lint enforces them.
 - Dates are absolute UTC instants; email dates are globally unique.
-- The same-name collision is the ONLY legal shared alias form, and only
-  under a shared `collision_group`.
+- The same-name collision is the only shared alias form the generator
+  mints today, and only under a shared `collision_group`. The linter
+  also accepts shared-surname forms — a planned second kind (two
+  people sharing a surname alias as an entity-resolution axis); it is
+  reserved, not yet generated.
 - Answer keys are never hand-authored: every query carries a `lookup`
   pipeline executed later against the manifest.
