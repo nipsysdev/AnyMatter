@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Meta {
@@ -50,15 +48,3 @@ pub struct PerClassFloor {
     pub calendar: usize,
     pub automated: usize,
 }
-
-/// Corpus-level style targets. Keyed maps are BTreeMap so the lint can
-/// iterate deterministically.
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct StyleTargets {
-    pub casual: f64,
-    pub neutral: f64,
-    pub formal: f64,
-}
-
-pub type FormalityMap = BTreeMap<String, f64>;

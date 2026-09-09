@@ -296,10 +296,6 @@
         "Bob Reyes",
         "Amélie Lavoie",
         "Marc Tremblay"
-      ],
-      "tags": [
-        "collision",
-        "french"
       ]
     },
     {
@@ -310,9 +306,6 @@
         "Amélie Lavoie",
         "Chantal Dubois",
         "Olivier Girard"
-      ],
-      "tags": [
-        "french"
       ]
     },
     {
@@ -322,9 +315,6 @@
         "Sarah Chen",
         "Yusuf Adeyemi",
         "Priya Shah"
-      ],
-      "tags": [
-        "revive"
       ]
     },
     {
@@ -334,9 +324,6 @@
         "Sarah Chen",
         "Devi Rao",
         "Lumen Health admin"
-      ],
-      "tags": [
-        "collision"
       ]
     },
     {
@@ -346,9 +333,6 @@
         "Sarah Chen",
         "Tomás Ferreira",
         "Bob Reyes"
-      ],
-      "tags": [
-        "collision"
       ]
     },
     {
@@ -356,8 +340,7 @@
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen"
-      ],
-      "tags": []
+      ]
     }
   ],
   "events": [
@@ -407,18 +390,6 @@
       "changes": "ledgerly_price"
     }
   ],
-  "stress": [
-    "chain",
-    "fork",
-    "broken",
-    "collision",
-    "french",
-    "ooo",
-    "list_post",
-    "dsn",
-    "trio",
-    "esp_receipt",
-    "revive"
-  ],
+  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post"],
   "target_emails": 120
 }
