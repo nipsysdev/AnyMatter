@@ -3,6 +3,7 @@ use super::spec::{
     ParticipantRole, SpecCard, META_TERMS,
 };
 use super::stable_hash;
+use super::validate::is_annotation_clause;
 use crate::schema::{
     Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat,
     Participant, Person, Thread, ValueTable, World,
@@ -12,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::NaiveDate;
 
 const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const FR_REGISTER_GUIDANCE: &str = "Match the closing register to the body — 'Bien à vous'/'Cordialement' only with vous; with tu use 'Merci', 'À bientôt', 'Bise' as fits";
 
 fn mint_otp(scenario_id: &str, email_id: &str, format: OtpFormat) -> String {
     let mut h = stable_hash(&[scenario_id, email_id]);
@@ -134,12 +136,15 @@ fn compile_spec_card(
                 .flat_map(|id| entity_surfaces(world, id, false)),
         )
         .collect();
-    let required = required_anchors(index, email, &otp);
+    let required = required_anchors(index, email, &otp, position);
     let own_dates: HashSet<NaiveDate> = anchor_dates(&required)
         .iter()
         .map(|(date, _)| *date)
         .collect();
     let guidance = body_guidance(index, email, &required);
+    let forbidden_aliases =
+        compile_forbidden_aliases(world, email, &aliases, &designated, &sanctioned);
+    let brief = subject_brief(index, email, thread, &forbidden_aliases);
     SpecCard {
         email_id: email.id.clone(),
         thread_id: email.thread.clone(),
@@ -147,18 +152,12 @@ fn compile_spec_card(
         subject_pinned: thread.and_then(|t| t.subject_pinned.clone()),
         cold_shape: is_cold_mail(email),
         newsletter_issue: newsletter_issue(index, email),
-        forbidden_aliases: compile_forbidden_aliases(
-            world,
-            email,
-            &aliases,
-            &designated,
-            &sanctioned,
-        ),
+        forbidden_aliases,
         required,
         forbidden: forbidden_anchors(world, index, email, position, &own_dates),
         otp,
         body_guidance: guidance,
-        subject_brief: subject_brief(email, thread),
+        subject_brief: brief,
         meta_terms: META_TERMS.iter().map(|term| term.to_string()).collect(),
         aliases,
     }
@@ -366,7 +365,12 @@ fn entity_canonical_name(world: &World, entity_id: &str) -> Option<String> {
         .map(|org| org.name.clone())
 }
 
-fn required_anchors(index: &WorldIndex, email: &Email, otp: &Option<OtpDirective>) -> Vec<Anchor> {
+fn required_anchors(
+    index: &WorldIndex,
+    email: &Email,
+    otp: &Option<OtpDirective>,
+    position: usize,
+) -> Vec<Anchor> {
     let mut anchors = Vec::new();
     for value_ref in &email.value_refs {
         if let Some(exact) = applicable_value(
@@ -382,6 +386,7 @@ fn required_anchors(index: &WorldIndex, email: &Email, otp: &Option<OtpDirective
             });
         }
     }
+    anchor_thread_opening_values(index, email, position, &mut anchors);
     for event_id in &email.event_refs {
         if let Some(event) = index.event(event_id) {
             anchors.push(Anchor::EventDate {
@@ -411,6 +416,41 @@ fn required_anchors(index: &WorldIndex, email: &Email, otp: &Option<OtpDirective
     anchors
 }
 
+/// A thread's opening email states every value table's position-0
+/// entry even when its value_refs is empty: without the anchor the
+/// model never learns the value in force from the start and invents
+/// its own dates for it.
+fn anchor_thread_opening_values(
+    index: &WorldIndex,
+    email: &Email,
+    position: usize,
+    anchors: &mut Vec<Anchor>,
+) {
+    if position != 0 {
+        return;
+    }
+    for table in index
+        .value_tables
+        .iter()
+        .filter(|table| table.thread == email.thread)
+    {
+        let already = anchors.iter().any(|anchor| {
+            matches!(anchor, Anchor::Value { key, thread, .. }
+                if *key == table.key && *thread == table.thread)
+        });
+        if already {
+            continue;
+        }
+        if let Some(entry) = table.positions.iter().find(|p| p.position == 0) {
+            anchors.push(Anchor::Value {
+                key: table.key.clone(),
+                thread: table.thread.clone(),
+                exact: entry.value.clone(),
+            });
+        }
+    }
+}
+
 fn forbidden_anchors(
     world: &World,
     index: &WorldIndex,
@@ -435,6 +475,8 @@ fn forbidden_anchors(
         }
     }
     let horizon = email.date.date_naive();
+    // The own-date exemption is sound because timeline_lines horizon-filters
+    // the prompt: the model never sees the colliding event, only the shared date.
     for event in world
         .timeline
         .events
@@ -499,7 +541,8 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
     if email.class == EmailClass::Newsletter {
         if let Some(issue) = newsletter_issue(index, email) {
             lines.push(format!(
-                "This is issue #{issue} of this sender's bulletin; issue numbers increase over time."
+                "This is issue #{issue} of {}'s bulletin; issue numbers increase over time.",
+                publication_name(index, email)
             ));
         }
         lines.push(format!(
@@ -531,8 +574,12 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
                 .to_string(),
         );
     }
-    if notes.contains("ooo") || notes.contains("out of office") || notes.contains("autoreply") {
+    if is_ooo_tone(&notes) {
         lines.push("Auto-reply tone: an out-of-office notice that no human will read.".to_string());
+        lines.push(
+            "State a return date within a few days to two weeks AFTER this email's send date; never a past date, never months out."
+                .to_string(),
+        );
     }
     if is_cold_mail(email) {
         lines.push(
@@ -577,8 +624,18 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
             email.date.date_naive(),
         ));
     }
+    for anchor in required {
+        if let Anchor::EventDate { event_id, date } = anchor {
+            if (email.date.date_naive() - *date).num_days() > 60 {
+                lines.push(format!(
+                    "For {event_id}: reference it in passing; the month and day without the year reads more natural for an old event"
+                ));
+            }
+        }
+    }
     if email.language == Language::Fr {
         lines.push("Write the body in French.".to_string());
+        lines.push(FR_REGISTER_GUIDANCE.to_string());
     }
     lines
 }
@@ -658,25 +715,54 @@ fn is_bounce_tone(email: &Email, notes_lower: &str) -> bool {
         || email.sender.address.starts_with("mailer-daemon")
 }
 
-/// The 1-based issue number of this newsletter among its sender's
-/// newsletter emails, ordered by date then id so ties stay deterministic.
+pub(crate) fn is_ooo_tone(notes_lower: &str) -> bool {
+    notes_lower.contains("ooo")
+        || notes_lower.contains("out of office")
+        || notes_lower.contains("autoreply")
+}
+
+/// The 1-based issue number of this newsletter within its publication:
+/// every address of the sender organization numbers one bulletin, so
+/// two addresses of one org continue a single sequence. Person-sent
+/// bulletins key on the sender address. Ordered by date then id so ties
+/// stay deterministic.
 fn newsletter_issue(index: &WorldIndex, email: &Email) -> Option<usize> {
     if email.class != EmailClass::Newsletter {
         return None;
     }
+    let key = publication_key(email);
     let mut issues: Vec<&Email> = index
         .world
         .emails
         .iter()
-        .filter(|other| {
-            other.class == EmailClass::Newsletter && other.sender.address == email.sender.address
-        })
+        .filter(|other| other.class == EmailClass::Newsletter && publication_key(other) == key)
         .collect();
     issues.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
     issues
         .iter()
         .position(|other| other.id == email.id)
         .map(|position| position + 1)
+}
+
+fn publication_key(email: &Email) -> String {
+    email
+        .sender
+        .organization
+        .clone()
+        .unwrap_or_else(|| email.sender.address.clone())
+}
+
+/// The publication's brand: the sending organization's name, or the
+/// sender's display form for person-sent bulletins.
+fn publication_name(index: &WorldIndex, email: &Email) -> String {
+    match &email.sender.organization {
+        Some(org_id) => index
+            .orgs
+            .get(org_id.as_str())
+            .map(|org| org.name.clone())
+            .unwrap_or_else(|| email.sender.alias.clone()),
+        None => email.sender.alias.clone(),
+    }
 }
 
 /// The sender's own mailing-list address: `-list` inserted before the
@@ -688,19 +774,89 @@ pub(crate) fn own_list_address(address: &str) -> String {
     }
 }
 
-fn subject_brief(email: &Email, thread: Option<&Thread>) -> String {
+/// The subject line's brief: pinned subjects verbatim; automated mail
+/// gets a class-shaped notice brief; human mail keeps its note's
+/// content clause unless the clause is authoring annotation, in which
+/// case the linked matter names the topic instead.
+fn subject_brief(
+    index: &WorldIndex,
+    email: &Email,
+    thread: Option<&Thread>,
+    forbidden: &[ForbiddenAlias],
+) -> String {
     if let Some(pinned) = thread.and_then(|t| t.subject_pinned.as_deref()) {
         return format!("Subject pinned by the world: use EXACTLY \"{pinned}\"");
     }
-    match email
+    if email.class.is_automated() {
+        return automated_subject_brief(index, email);
+    }
+    let clause = email
         .notes
         .as_deref()
         .map(str::trim)
         .filter(|notes| !notes.is_empty())
-    {
-        Some(notes) => first_clause(notes).to_string(),
-        None => default_subject_brief(email.class).to_string(),
+        .map(first_clause);
+    match clause {
+        Some(clause) if !clause.is_empty() && !is_annotation_clause(clause) => clause.to_string(),
+        _ => fallback_subject_brief(index, email, forbidden),
     }
+}
+
+fn automated_subject_brief(index: &WorldIndex, email: &Email) -> String {
+    let notes = email
+        .notes
+        .as_deref()
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    if email.otp.is_some() || email.flags.is_otp {
+        return "a short verification-code notice (subject names the code's purpose)".to_string();
+    }
+    if is_bounce_tone(email, &notes) {
+        return "undeliverable mail notice naming the failed recipient".to_string();
+    }
+    if is_ooo_tone(&notes) {
+        return "out-of-office notice naming the return date".to_string();
+    }
+    match email.class {
+        EmailClass::Newsletter => match newsletter_issue(index, email) {
+            Some(issue) => format!(
+                "issue #{issue} of {}'s bulletin",
+                publication_name(index, email)
+            ),
+            None => format!(
+                "a new issue of {}'s bulletin",
+                publication_name(index, email)
+            ),
+        },
+        EmailClass::Transactional => {
+            "receipt or confirmation naming the concrete thing".to_string()
+        }
+        EmailClass::Notification => "a brief system notice naming the event".to_string(),
+        _ => "a brief automated system notice".to_string(),
+    }
+}
+
+/// The first matter the email informs — the one listing its thread or
+/// linking the email directly — names the topic when the note's clause
+/// is unusable. A matter whose name would quote a forbidden surface is
+/// skipped: the brief rides inside the spec section, and the subject it
+/// seeds must stay legal for this email.
+fn fallback_subject_brief(
+    index: &WorldIndex,
+    email: &Email,
+    forbidden: &[ForbiddenAlias],
+) -> String {
+    index
+        .world
+        .matters
+        .iter()
+        .filter(|matter| {
+            matter.threads.iter().any(|thread| thread == &email.thread)
+                || matter.emails.iter().any(|link| link.email == email.id)
+        })
+        .map(|matter| format!("a short note about {}", matter.name))
+        .find(|brief| !forbidden.iter().any(|f| brief.contains(&f.surface)))
+        .unwrap_or_else(|| "a short personal note".to_string())
 }
 
 /// The content clause of an authoring note: everything after the first
@@ -714,17 +870,6 @@ fn first_clause(notes: &str) -> &str {
         return head.trim();
     }
     notes.trim()
-}
-
-fn default_subject_brief(class: EmailClass) -> &'static str {
-    match class {
-        EmailClass::Personal => "a short personal note",
-        EmailClass::Newsletter => "this week's newsletter issue",
-        EmailClass::Transactional => "transaction confirmation",
-        EmailClass::Notification => "automated account notification",
-        EmailClass::Calendar => "calendar invitation",
-        EmailClass::Automated => "automated system message",
-    }
 }
 
 fn compile_context_pack(

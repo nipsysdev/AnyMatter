@@ -289,6 +289,22 @@ fn envelopes(entries: &[(&str, &str)]) -> BTreeMap<String, BodyEnvelope> {
         .collect()
 }
 
+fn envelopes_with_subjects(entries: &[(&str, &str, &str)]) -> BTreeMap<String, BodyEnvelope> {
+    entries
+        .iter()
+        .map(|(id, subject, body)| {
+            (
+                id.to_string(),
+                BodyEnvelope {
+                    subject: (*subject).to_string(),
+                    body: (*body).to_string(),
+                    signature: None,
+                },
+            )
+        })
+        .collect()
+}
+
 fn diversity_world() -> anymatter_eval::schema::World {
     parse_world(DIVERSITY_WORLD).expect("diversity fixture parses")
 }
@@ -463,57 +479,78 @@ fn nn_similarity_names_the_planted_near_duplicates() {
     );
 }
 
+const OPEN_HI: &str = "Hi Bob,\n\n";
+const OPEN_HELLO: &str = "Hello Sarah,\n\n";
+const OPEN_HEY: &str = "Hey Sarah,\n\n";
+const OPEN_DEAR: &str = "Dear Sarah,\n\n";
+const OPEN_BONJOUR: &str = "Bonjour Sarah,\n\n";
+const OPEN_MORNING: &str = "Morning Sarah,\n\n";
+const OPEN_NONE: &str = "—thanks for the note; here is where things stand.\n\n";
+
+fn greeted(prefix: &str, body: &str) -> String {
+    format!("{prefix}{body}")
+}
+
 #[test]
-fn greeting_variety_counts_families_not_greeting_words() {
+fn greeting_variety_measures_accepted_body_openers_not_world_families() {
     let world = diversity_world();
     let jobs = compile(&world);
-    let envelopes = envelopes(&[
-        ("E01", BODY_A),
-        ("E02", BODY_A2),
-        ("E03", BODY_C),
-        ("E04", BODY_D),
-        ("E05", BODY_BLEED_PLANT),
-        ("E06", BODY_CLEAN_FROM_P02),
-    ]);
-    let report = check(&world, &jobs, &envelopes);
-    let greeting_verdict = verdict(&report, "greeting-variety");
+    assert!(
+        jobs.iter()
+            .all(|job| job.email.style_slot.greeting_family == "hi_first"),
+        "the fixture stamps one world family on every email, so only output can vary"
+    );
 
+    let stamped = envelopes(&[
+        ("E01", &greeted(OPEN_HI, BODY_A)),
+        ("E02", &greeted(OPEN_HI, BODY_A2)),
+        ("E03", &greeted(OPEN_HI, BODY_C)),
+        ("E04", &greeted(OPEN_HI, BODY_D)),
+        ("E05", &greeted(OPEN_HI, BODY_CLEAN_FROM_P02)),
+        ("E06", &greeted(OPEN_HI, BODY_BLEED_PLANT)),
+    ]);
+    let report = check(&world, &jobs, &stamped);
+    let greeting_verdict = verdict(&report, "greeting-variety");
     assert!(!greeting_verdict.pass);
     assert!(
         greeting_verdict.detail.contains("1 distinct")
-            && greeting_verdict.detail.contains("6/6")
-            && greeting_verdict.detail.contains("hi_first 6"),
-        "every fixture email carries the hi_first family: {}",
+            && greeting_verdict.detail.contains("hi 6")
+            && greeting_verdict.detail.contains("6/6"),
+        "six identical openers read as one stamped greeting: {}",
+        greeting_verdict.detail
+    );
+
+    let varied = envelopes(&[
+        ("E01", &greeted(OPEN_HI, BODY_A)),
+        ("E02", &greeted(OPEN_HELLO, BODY_A2)),
+        ("E03", &greeted(OPEN_MORNING, BODY_C)),
+        ("E04", &greeted(OPEN_HEY, BODY_D)),
+        ("E05", &greeted(OPEN_DEAR, BODY_CLEAN_FROM_P02)),
+        ("E06", &greeted(OPEN_BONJOUR, BODY_BLEED_PLANT)),
+    ]);
+    let report = check(&world, &jobs, &varied);
+    let greeting_verdict = verdict(&report, "greeting-variety");
+    assert!(greeting_verdict.pass, "{}", greeting_verdict.detail);
+    assert!(
+        greeting_verdict.detail.contains("6 distinct")
+            && greeting_verdict.detail.contains("bonjour 1")
+            && greeting_verdict.detail.contains("1/6"),
+        "distinct openers count even under one world family: {}",
         greeting_verdict.detail
     );
 }
 
 #[test]
-fn greeting_variety_fails_when_one_family_dominates() {
+fn greeting_variety_fails_when_one_opener_dominates() {
     let world = diversity_world();
-    let mut jobs = compile(&world);
-    for (id, family) in [
-        ("E01", "hi_first"),
-        ("E02", "hi_first"),
-        ("E03", "hi_first"),
-        ("E04", "hi_first"),
-        ("E05", "hey"),
-        ("E06", "dear_full"),
-    ] {
-        jobs.iter_mut()
-            .find(|job| job.spec.email_id == id)
-            .unwrap()
-            .email
-            .style_slot
-            .greeting_family = family.to_string();
-    }
+    let jobs = compile(&world);
     let envelopes = envelopes(&[
-        ("E01", BODY_A),
-        ("E02", BODY_A2),
-        ("E03", BODY_C),
-        ("E04", BODY_D),
-        ("E05", BODY_CLEAN_FROM_P02),
-        ("E06", BODY_BLEED_PLANT),
+        ("E01", &greeted(OPEN_HI, BODY_A)),
+        ("E02", &greeted(OPEN_HI, BODY_A2)),
+        ("E03", &greeted(OPEN_HI, BODY_C)),
+        ("E04", &greeted(OPEN_HI, BODY_D)),
+        ("E05", &greeted(OPEN_HEY, BODY_CLEAN_FROM_P02)),
+        ("E06", &greeted(OPEN_DEAR, BODY_BLEED_PLANT)),
     ]);
     let report = check(&world, &jobs, &envelopes);
     let greeting_verdict = verdict(&report, "greeting-variety");
@@ -521,42 +558,62 @@ fn greeting_variety_fails_when_one_family_dominates() {
     assert!(!greeting_verdict.pass);
     assert!(
         greeting_verdict.detail.contains("4/6") && greeting_verdict.detail.contains("3 distinct"),
-        "distinct wordings do not rescue a dominant family: {}",
+        "a dominant opener fails even beside distinct wordings: {}",
         greeting_verdict.detail
     );
 }
 
 #[test]
-fn greeting_variety_passes_when_families_spread() {
+fn greeting_variety_buckets_no_greeting_openers_of_their_own() {
     let world = diversity_world();
-    let mut jobs = compile(&world);
-    for (id, family) in [
-        ("E01", "hi_first"),
-        ("E02", "hey"),
-        ("E03", "dear_full"),
-        ("E04", "bonjour"),
-        ("E05", "none"),
-        ("E06", "hi_full"),
-    ] {
-        jobs.iter_mut()
-            .find(|job| job.spec.email_id == id)
-            .unwrap()
-            .email
-            .style_slot
-            .greeting_family = family.to_string();
-    }
+    let jobs = compile(&world);
     let envelopes = envelopes(&[
-        ("E01", BODY_A),
-        ("E02", BODY_A2),
-        ("E03", BODY_C),
-        ("E04", BODY_D),
-        ("E05", BODY_CLEAN_FROM_P02),
-        ("E06", BODY_BLEED_PLANT),
+        ("E01", &greeted(OPEN_HI, BODY_A)),
+        ("E02", &greeted(OPEN_HELLO, BODY_A2)),
+        ("E03", &greeted(OPEN_HEY, BODY_C)),
+        ("E04", &greeted(OPEN_DEAR, BODY_D)),
+        ("E05", &greeted(OPEN_BONJOUR, BODY_CLEAN_FROM_P02)),
+        ("E06", &greeted(OPEN_NONE, BODY_BLEED_PLANT)),
     ]);
     let report = check(&world, &jobs, &envelopes);
     let greeting_verdict = verdict(&report, "greeting-variety");
 
     assert!(greeting_verdict.pass, "{}", greeting_verdict.detail);
+    assert!(
+        greeting_verdict.detail.contains("none 1"),
+        "a body with no greeting word is its own bucket: {}",
+        greeting_verdict.detail
+    );
+}
+
+#[test]
+fn greeting_variety_excludes_cold_shape_jobs() {
+    let world = diversity_world();
+    let mut jobs = compile(&world);
+    jobs.iter_mut()
+        .find(|job| job.spec.email_id == "E06")
+        .unwrap()
+        .spec
+        .cold_shape = true;
+    let envelopes = envelopes(&[
+        ("E01", &greeted(OPEN_HI, BODY_A)),
+        ("E02", &greeted(OPEN_HELLO, BODY_A2)),
+        ("E03", &greeted(OPEN_MORNING, BODY_C)),
+        ("E04", &greeted(OPEN_HEY, BODY_D)),
+        ("E05", &greeted(OPEN_DEAR, BODY_CLEAN_FROM_P02)),
+        ("E06", &greeted("Salutations,\n\n", BODY_BLEED_PLANT)),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    let greeting_verdict = verdict(&report, "greeting-variety");
+
+    assert!(greeting_verdict.pass, "{}", greeting_verdict.detail);
+    assert!(
+        !greeting_verdict.detail.contains("salutations")
+            && greeting_verdict.detail.contains("1/5")
+            && greeting_verdict.detail.contains("5 distinct"),
+        "the cold-shape job carries no greeting by design and never counts: {}",
+        greeting_verdict.detail
+    );
 }
 
 #[test]
@@ -626,5 +683,268 @@ fn persona_bleed_ignores_one_common_phrase_but_flags_a_lifted_sentence() {
         1,
         "{:?}",
         report.persona_bleeds
+    );
+}
+
+const ECHO_WORLD: &str = r#"
+meta:
+  scenario_id: echo-fixture
+  title: "Subject echo fixture"
+  seed: 14
+  span: {start: 2025-01-01, end: 2025-02-01}
+  calibration:
+    automated_share: {min: 0.0, max: 1.0}
+    top10_sender_share: {min: 0.0, max: 1.0}
+    senders_appearing_once: {min: 0.0, max: 1.0}
+    singleton_thread_share: {min: 0.0, max: 1.0}
+    min_span_months: 1
+    french_thread_min: 0
+    per_class_floor: {personal: 0, newsletter: 0, transactional: 0, notification: 0, calendar: 0, automated: 0}
+  taxonomy: [personal]
+  flags: []
+cast:
+  people:
+    - id: P01
+      canonical: {name: "Sarah Chen", organization: null, role: "director"}
+      addresses: ["sarah@studio.example"]
+      aliases:
+        - {form: "Sarah Chen", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+    - id: P02
+      canonical: {name: "Marc Tremblay", organization: null, role: "owner"}
+      addresses: ["marc@cafe.example"]
+      aliases:
+        - {form: "Marc Tremblay", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+  organizations: []
+personas: []
+timeline:
+  events: []
+matters: []
+threads:
+  - id: T01
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E01]
+    structure: null
+  - id: T02
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E02]
+    structure: null
+  - id: T03
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E03]
+    structure: null
+  - id: T04
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E04]
+    structure: null
+  - id: T05
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E05]
+    structure: null
+  - id: T06
+    kind: subject_collision
+    subject_pinned: "RE: Meeting"
+    collides_with: T07
+    emails: [E06]
+    structure: null
+  - id: T07
+    kind: subject_collision
+    subject_pinned: "RE: Meeting"
+    collides_with: T06
+    emails: [E07]
+    structure: null
+emails:
+  - id: E01
+    thread: T01
+    date: 2025-01-10T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+  - id: E02
+    thread: T02
+    date: 2025-01-11T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hey, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+  - id: E03
+    thread: T03
+    date: 2025-01-12T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_full, signoff_family: best, typo_budget: 0, phone_sent: false}
+  - id: E04
+    thread: T04
+    date: 2025-01-13T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: dear_full, signoff_family: regards, typo_budget: 0, phone_sent: false}
+  - id: E05
+    thread: T05
+    date: 2025-01-14T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: none, signoff_family: cheers, typo_budget: 0, phone_sent: false}
+  - id: E06
+    thread: T06
+    date: 2025-01-15T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+  - id: E07
+    thread: T07
+    date: 2025-01-16T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hey, signoff_family: best, typo_budget: 0, phone_sent: false}
+value_tables: []
+style:
+  length_histogram: {"40-60": 1.0}
+  formality: {casual: 0.6, neutral: 0.4}
+  greeting_families: [hi_first, hey, hi_full, dear_full, none]
+  signoff_families: [thanks, best, regards, cheers]
+  typo_rate: 0.0
+queries: []
+coverage:
+  stress_cases: []
+"#;
+
+fn echo_world() -> anymatter_eval::schema::World {
+    parse_world(ECHO_WORLD).expect("echo fixture parses")
+}
+
+#[test]
+fn subject_echo_fails_past_two_accepts_and_exempts_pinned_pairs() {
+    let world = echo_world();
+    let jobs = compile(&world);
+    let envelopes = envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "RE: weekly status update", BODY_C),
+        ("E03", "Weekly Status Update", BODY_D),
+        ("E04", "Fwd: weekly status update", BODY_BLEED_PLANT),
+        ("E05", "weekly status update", BODY_CLEAN_FROM_P02),
+        ("E06", "RE: Meeting", BODY_A2),
+        ("E07", "RE: Meeting", BODY_D),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    let echo = verdict(&report, "subject-echo");
+
+    assert!(!echo.pass, "{}", echo.detail);
+    for id in ["E01", "E02", "E03", "E04", "E05"] {
+        assert!(
+            echo.detail.contains(id),
+            "the offender set names {id}: {}",
+            echo.detail
+        );
+    }
+    assert!(
+        echo.detail.contains("weekly status update"),
+        "the detail carries the normalized subject: {}",
+        echo.detail
+    );
+    assert!(
+        !echo.detail.contains("E06") && !echo.detail.contains("E07"),
+        "the pinned subject-collision pair is exempt: {}",
+        echo.detail
+    );
+}
+
+#[test]
+fn subject_echo_passes_at_two_shared_subjects() {
+    let world = echo_world();
+    let jobs = compile(&world);
+    let envelopes = envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "RE: weekly status update", BODY_C),
+        ("E06", "RE: Meeting", BODY_A2),
+        ("E07", "RE: Meeting", BODY_D),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    assert!(
+        verdict(&report, "subject-echo").pass,
+        "two sharers plus the exempt pinned pair stay legal"
+    );
+
+    let envelopes = envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "RE: weekly status update", BODY_C),
+        ("E03", "Weekly Status Update", BODY_D),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    assert!(
+        !verdict(&report, "subject-echo").pass,
+        "the third sharer trips the verdict"
+    );
+}
+
+#[test]
+fn worst_offenders_include_subject_echo_members() {
+    let world = echo_world();
+    let jobs = compile(&world);
+    let envelopes = envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "RE: weekly status update", BODY_C),
+        ("E03", "Weekly Status Update", BODY_D),
+        ("E04", "Fwd: weekly status update", BODY_BLEED_PLANT),
+        ("E05", "weekly status update", BODY_CLEAN_FROM_P02),
+    ]);
+    let offenders = worst_offenders(&world, &jobs, &envelopes, 10);
+    for id in ["E01", "E02", "E03", "E04", "E05"] {
+        assert!(
+            offenders.iter().any(|offender| offender == id),
+            "{id} rides the echo into the offender list: {offenders:?}"
+        );
+    }
+
+    let distinct = envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "Print schedule this week", BODY_C),
+        ("E03", "Palette feedback", BODY_D),
+    ]);
+    assert!(
+        worst_offenders(&world, &jobs, &distinct, 5).is_empty(),
+        "distinct in-band subjects produce no offenders"
     );
 }

@@ -28,7 +28,71 @@ const FRENCH_STOPWORDS: &[&str] = &[
     "bien",
     "oui",
     "non",
+    "un",
+    "une",
+    "des",
+    "du",
+    "de",
+    "et",
+    "en",
+    "dans",
+    "à",
+    "au",
+    "aux",
+    "ce",
+    "cette",
+    "ces",
+    "il",
+    "elle",
+    "pas",
+    "sur",
+    "par",
+    "mais",
+    "ou",
+    "où",
+    "qui",
+    "que",
 ];
+/// Authoring-note vocabulary: class labels (plus the French "pourriel"),
+/// language/ownership words, and eval terms that mark text as generator
+/// bookkeeping rather than content. Shared by the compile-side clause
+/// guard and the subject validator.
+pub(crate) const ANNOTATION_CLASS_LABELS: &[&str] = &[
+    "personal",
+    "newsletter",
+    "transactional",
+    "notification",
+    "calendar",
+    "automated",
+    "spam",
+    "phishing",
+    "pourriel",
+];
+/// Acronym labels: in subjects they only fire uppercase ("bec" is a
+/// French word); inside note clauses they match case-insensitively.
+pub(crate) const ANNOTATION_ACRONYMS: &[&str] = &["otp", "dsn", "bec"];
+pub(crate) const ANNOTATION_LANGUAGE_WORDS: &[&str] = &[
+    "français",
+    "french",
+    "courriel dans un fil",
+    "owner",
+    "propriétaire",
+    "inbox owner",
+];
+pub(crate) const ANNOTATION_EVAL_WORDS: &[&str] = &[
+    "eval",
+    "test",
+    "vérifie",
+    "mirrored",
+    "trap",
+    "stress",
+    "classification",
+];
+/// French stopword share of an English subject above which the subject
+/// reads as French mail mislabeled English.
+const SUBJECT_FRENCH_RATIO_CAP: f64 = 0.25;
+const TU_FORMS: &[&str] = &["tu", "toi", "ton", "ta", "tes", "t'es", "as-tu", "es-tu"];
+const FORMAL_FRENCH_CLOSINGS: &[&str] = &["bien à vous", "cordialement"];
 const SUBJECT_MAX_CHARS: usize = 120;
 /// Word-band tolerance shared with corpus's length floor so the two
 /// agree on what "in band" means.
@@ -45,11 +109,17 @@ pub fn validate_email(job: &EmailJob, envelope: &BodyEnvelope) -> Vec<GenFinding
     forbidden_scan(job, envelope, &mut findings);
     meta_scan(envelope, &mut findings);
     subject_pinned_check(job, envelope, &mut findings);
+    subject_annotation(job, envelope, &mut findings);
+    reply_prefix(job, envelope, &mut findings);
     iso_date_scan(job, envelope, &mut findings);
+    ooo_return_window(job, envelope, &mut findings);
+    stale_notice_date(job, envelope, &mut findings);
     cold_shape_scan(job, envelope, &mut findings);
     newsletter_scan(job, envelope, &mut findings);
     envelope_shape(&job.email, envelope, &mut findings);
     language_check(&job.email, envelope, &mut findings);
+    subject_language(&job.email, envelope, &mut findings);
+    fr_register(&job.email, envelope, &mut findings);
     style_check(&job.email, envelope, &mut findings);
     findings
 }
@@ -85,23 +155,19 @@ fn anchor_presence(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
             }
             Anchor::EventDate { event_id, date } => {
                 let automated = job.email.class.is_automated();
-                let present = if automated {
-                    date_present(&text, *date)
-                } else {
-                    prose_dates(*date)
-                        .iter()
-                        .any(|form| term_present(&text, form, true))
-                };
+                let present = event_date_present(&text, *date, automated);
                 if !present {
                     let message = if automated {
                         format!(
-                            "the date of {event_id} ({date}) never appears; use the ISO form '{date}' or a prose form like '{}'",
-                            prose_dates(*date).first().cloned().unwrap_or_default()
+                            "the date of {event_id} ({date}) never appears; use the ISO form '{date}', a prose form like '{}', or the bare month and day like '{}'",
+                            prose_dates(*date).first().cloned().unwrap_or_default(),
+                            bare_month_day_forms(*date).first().cloned().unwrap_or_default()
                         )
                     } else {
                         format!(
-                            "the date of {event_id} ({date}) never appears; write it as words like '{}' — ISO digits are banned in human prose",
-                            prose_dates(*date).first().cloned().unwrap_or_default()
+                            "the date of {event_id} ({date}) never appears; write it as words like '{}' or '{}', or just the month and day — ISO digits are banned in human prose",
+                            prose_dates(*date).first().cloned().unwrap_or_default(),
+                            bare_month_day_forms(*date).first().cloned().unwrap_or_default()
                         )
                     };
                     findings.push(gen_error(
@@ -225,12 +291,7 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
         match anchor {
             Anchor::Value { key, thread, exact } => {
                 let present = match NaiveDate::parse_from_str(exact, "%Y-%m-%d") {
-                    Ok(date) => {
-                        term_present(&text, exact, true)
-                            || forbidden_date_forms(date)
-                                .iter()
-                                .any(|form| term_present(&text, form, true))
-                    }
+                    Ok(date) => forbidden_date_present(&text, exact, date),
                     Err(_) => term_present(&text, exact, true),
                 };
                 if present {
@@ -245,11 +306,7 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
             }
             Anchor::EventDate { event_id, date } => {
                 let iso = date.to_string();
-                let present = term_present(&text, &iso, true)
-                    || forbidden_date_forms(*date)
-                        .iter()
-                        .any(|form| term_present(&text, form, true));
-                if present {
+                if forbidden_date_present(&text, &iso, *date) {
                     findings.push(gen_error(
                         "forbidden-event-date",
                         format!("{}/{}", job.spec.email_id, event_id),
@@ -262,6 +319,21 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
             _ => {}
         }
     }
+}
+
+/// Whether a date-shaped literal leaks in the text: the exact string
+/// (the ISO form), a year-bearing prose rendering, or a bare month-day
+/// mention. Bare forms match case-sensitively so the modal "may" in
+/// "may 10 percent" never reads as a date; year-bearing forms stay
+/// case-insensitive.
+fn forbidden_date_present(text: &str, exact: &str, date: NaiveDate) -> bool {
+    term_present(text, exact, true)
+        || prose_dates(date)
+            .iter()
+            .any(|form| term_present(text, form, true))
+        || bare_month_day_forms(date)
+            .iter()
+            .any(|form| term_present(text, form, false))
 }
 
 fn meta_scan(envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
@@ -322,16 +394,130 @@ fn subject_pinned_check(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut 
     }
 }
 
-/// Case-insensitive Re:/Fwd: prefix plus its trailing whitespace.
-fn strip_reply_prefix(line: &str) -> Option<&str> {
-    let lower = line.to_lowercase();
+/// Case-insensitive Re:/Fwd: prefix plus its trailing whitespace. The
+/// match runs on the original characters, never on a lowercased copy:
+/// characters that expand under case folding (İ) would otherwise shift
+/// the returned slice.
+pub(crate) fn strip_reply_prefix(line: &str) -> Option<&str> {
     for prefix in ["re:", "fwd:"] {
-        if let Some(tail) = lower.strip_prefix(prefix) {
-            let offset = line.len() - tail.len();
-            return Some(line[offset..].trim_start());
+        let prefix_chars = prefix.chars().count();
+        if line.chars().count() < prefix_chars {
+            continue;
+        }
+        let matches = line
+            .chars()
+            .zip(prefix.chars())
+            .all(|(c, p)| c.eq_ignore_ascii_case(&p));
+        if matches {
+            let consumed: usize = line.chars().take(prefix_chars).map(char::len_utf8).sum();
+            return Some(line[consumed..].trim_start());
         }
     }
     None
+}
+
+/// True when text carries authoring annotation: class labels,
+/// language/ownership words, eval vocabulary, or id-shaped tokens. The
+/// compile-side subject-brief guard runs note clauses through this so a
+/// bookkeeping clause can never become a subject.
+pub(crate) fn is_annotation_clause(clause: &str) -> bool {
+    let folded = clause.to_lowercase();
+    ANNOTATION_CLASS_LABELS
+        .iter()
+        .chain(ANNOTATION_ACRONYMS)
+        .chain(ANNOTATION_LANGUAGE_WORDS)
+        .chain(ANNOTATION_EVAL_WORDS)
+        .any(|word| folded.contains(word))
+        || annotation_id_token(clause).is_some()
+}
+
+/// A word-bounded id-shaped token: thread/matter/org/query ids like
+/// T12, event ids like EV07, persona ids like PER03. Email ids (E01…)
+/// are deliberately excluded — they prefix real authoring notes as
+/// traceability markers, not annotations.
+fn annotation_id_token(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let digit_run = |start: usize| {
+        let mut end = start;
+        while end < chars.len() && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        end
+    };
+    let bounded = |start: usize, end: usize| {
+        (start == 0 || !chars[start - 1].is_alphanumeric())
+            && (end >= chars.len() || !chars[end].is_alphanumeric())
+    };
+    for i in 0..chars.len() {
+        for (prefix, digits_wanted) in [(&['E', 'V'][..], 2usize), (&['P', 'E', 'R'][..], 2)] {
+            if chars[i..].starts_with(prefix) {
+                let start = i + prefix.len();
+                let end = digit_run(start);
+                if end - start == digits_wanted && bounded(i, end) {
+                    return Some(chars[i..end].iter().collect());
+                }
+            }
+        }
+        if "TPOQM".contains(chars[i]) {
+            let end = digit_run(i + 1);
+            let digits = end - (i + 1);
+            if (2..=3).contains(&digits) && bounded(i, end) {
+                return Some(chars[i..end].iter().collect());
+            }
+        }
+    }
+    None
+}
+
+/// The subject must read as mail, not as the authoring note it came
+/// from. Pinned subjects are exempt — the world chose them verbatim.
+fn subject_annotation(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if job.spec.subject_pinned.is_some() {
+        return;
+    }
+    let subject = envelope.subject.trim();
+    let mut flag = |word: &str| {
+        findings.push(gen_error(
+            "subject-annotation",
+            format!("{}/{}", job.spec.email_id, word),
+            format!(
+                "the subject contains '{word}', authoring-note vocabulary; write a subject that names the email's actual content"
+            ),
+        ));
+    };
+    for word in ANNOTATION_CLASS_LABELS
+        .iter()
+        .chain(ANNOTATION_LANGUAGE_WORDS)
+        .chain(ANNOTATION_EVAL_WORDS)
+    {
+        if term_present(subject, word, true) {
+            flag(word);
+        }
+    }
+    for acronym in ANNOTATION_ACRONYMS {
+        let uppercase = acronym.to_uppercase();
+        if term_present(subject, &uppercase, false) {
+            flag(&uppercase);
+        }
+    }
+}
+
+/// A reply continues its thread's subject: an unpinned subject at
+/// position > 0 must carry the Re:/Fwd: prefix a mail client adds.
+fn reply_prefix(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if job.spec.position_in_thread == 0 || job.spec.subject_pinned.is_some() {
+        return;
+    }
+    let subject = envelope.subject.trim();
+    if strip_reply_prefix(subject).is_none() {
+        findings.push(gen_error(
+            "reply-prefix",
+            job.spec.email_id.clone(),
+            format!(
+                "this reply's subject \"{subject}\" carries no Re: (or Fwd:) prefix; continue the thread like a mail client would, e.g. \"Re: {subject}\""
+            ),
+        ));
+    }
 }
 
 fn iso_date_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
@@ -350,30 +536,120 @@ fn iso_date_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Gen
     }
 }
 
-/// Standalone YYYY-MM-DD runs in the text: flanked by non-digits on
-/// both sides, and a real calendar date.
+/// Out-of-office notices name a return date a few days to two weeks
+/// out. Every month-day date in the subject or body must be able to
+/// land inside the 45-day window after the send date: yearless dates
+/// resolve toward the nearest candidate inside it, dated dates sit
+/// where they sit.
+fn ooo_return_window(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let notes = job
+        .email
+        .notes
+        .as_deref()
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    if !compile::is_ooo_tone(&notes) {
+        return;
+    }
+    let send = job.email.date.date_naive();
+    let scan_text = format!("{}\n{}", envelope.subject, envelope.body);
+    for mention in mentioned_dates(&scan_text) {
+        let delta_in_window = |date: NaiveDate| {
+            let delta = (date - send).num_days();
+            (0..=45).contains(&delta)
+        };
+        let lands = match mention.year {
+            Some(year) => NaiveDate::from_ymd_opt(year, mention.month, mention.day)
+                .filter(|date| delta_in_window(*date)),
+            None => nearest_year_candidates(send, mention.month, mention.day)
+                .into_iter()
+                .find(|date| delta_in_window(*date)),
+        };
+        if lands.is_none() {
+            let nearest = nearest_year_date(send, mention.month, mention.day)
+                .map(|date| date.to_string())
+                .unwrap_or_else(|| "no calendar date".to_string());
+            findings.push(gen_error(
+                "ooo-return-window",
+                format!("{}/{}", job.spec.email_id, mention.text),
+                format!(
+                    "this out-of-office notice writes '{}' (nearest reading {}, send date {send}), which cannot land within 45 days after sending; state a return date a few days to two weeks after the send date — never a past date, never months out",
+                    mention.text, nearest
+                ),
+            ));
+        }
+    }
+}
+
+/// System notices carry current dates: for notification and automated
+/// mail only (transactional receipts legitimately cover past periods),
+/// any full-precision date resolving more than 45 days before the
+/// send date is stale. Bare month-years ("September 2024") are
+/// periods, not points, and never parse.
+fn stale_notice_date(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if !matches!(
+        job.email.class,
+        EmailClass::Notification | EmailClass::Automated
+    ) {
+        return;
+    }
+    let send = job.email.date.date_naive();
+    let scan_text = format!("{}\n{}", envelope.subject, envelope.body);
+    for mention in mentioned_dates(&scan_text) {
+        let resolved = match mention.year {
+            Some(year) => NaiveDate::from_ymd_opt(year, mention.month, mention.day),
+            None => nearest_year_date(send, mention.month, mention.day),
+        };
+        let Some(resolved) = resolved else {
+            continue;
+        };
+        let age = (send - resolved).num_days();
+        if age > 45 {
+            findings.push(gen_error(
+                "stale-notice-date",
+                format!("{}/{}", job.spec.email_id, mention.text),
+                format!(
+                    "the notice writes '{}' ({}), {age} days before the send date {send}; system notices name current dates, nothing weeks old",
+                    mention.text, resolved
+                ),
+            ));
+        }
+    }
+}
+
+/// Standalone YYYY-MM-DD runs in the text, deduplicated.
 fn iso_dates_in(text: &str) -> Vec<NaiveDate> {
-    let chars: Vec<char> = text.chars().collect();
+    let mut found: Vec<NaiveDate> = Vec::new();
+    for (_, date) in iso_runs(&text.chars().collect::<Vec<char>>()) {
+        if !found.contains(&date) {
+            found.push(date);
+        }
+    }
+    found
+}
+
+/// Standalone YYYY-MM-DD runs with their literal text. A run is
+/// standalone when the flanking characters are neither alphanumeric
+/// nor a hyphen joining another word character, so identifiers like
+/// INV-2026-03-12 never read as dates. Only real calendar dates
+/// return.
+fn iso_runs(chars: &[char]) -> Vec<(String, NaiveDate)> {
     let is_digit = |c: char| c.is_ascii_digit();
     let digits = |slice: &[char]| slice.iter().all(|c| is_digit(*c));
     let mut found = Vec::new();
     let mut i = 0;
     while i + 10 <= chars.len() {
         let seg = &chars[i..i + 10];
-        let bounded = (i == 0 || !is_digit(chars[i - 1]))
-            && (i + 10 >= chars.len() || !is_digit(chars[i + 10]));
-        if bounded
-            && digits(&seg[0..4])
+        if digits(&seg[0..4])
             && seg[4] == '-'
             && digits(&seg[5..7])
             && seg[7] == '-'
             && digits(&seg[8..10])
+            && iso_flank_bounded(chars, i, i + 10)
         {
             let candidate: String = seg.iter().collect();
             if let Ok(date) = NaiveDate::parse_from_str(&candidate, "%Y-%m-%d") {
-                if !found.contains(&date) {
-                    found.push(date);
-                }
+                found.push((candidate, date));
             }
             i += 10;
         } else {
@@ -381,6 +657,23 @@ fn iso_dates_in(text: &str) -> Vec<NaiveDate> {
         }
     }
     found
+}
+
+/// Flanks of a date run: alphanumeric characters block, and so does a
+/// hyphen that continues into one — the hyphen joins identifiers, it
+/// does not separate words.
+fn iso_flank_bounded(chars: &[char], start: usize, end: usize) -> bool {
+    let mut left = start;
+    while left > 0 && chars[left - 1] == '-' {
+        left -= 1;
+    }
+    let left_ok = left == 0 || !chars[left - 1].is_alphanumeric();
+    let mut right = end;
+    while right < chars.len() && chars[right] == '-' {
+        right += 1;
+    }
+    let right_ok = right >= chars.len() || !chars[right].is_alphanumeric();
+    left_ok && right_ok
 }
 
 fn cold_shape_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
@@ -433,7 +726,7 @@ fn newsletter_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
                 "newsletter-issue",
                 job.spec.email_id.clone(),
                 format!(
-                    "the body never carries this sender's pinned issue number; write \"issue #{issue}\" in the bulletin"
+                    "the body never carries this publication's pinned issue number; write \"issue #{issue}\" in the bulletin"
                 ),
             ));
         }
@@ -602,6 +895,78 @@ fn language_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<Gen
     }
 }
 
+/// The subject's language must match the email's: an English email
+/// whose subject is mostly French function words (or a French email
+/// whose subject has none) betrays a mislabeled generation.
+fn subject_language(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let words = envelope.subject.split_whitespace().count();
+    if words == 0 {
+        return;
+    }
+    let hits: usize = FRENCH_STOPWORDS
+        .iter()
+        .map(|word| occurrences(&envelope.subject, word))
+        .sum();
+    match email.language {
+        Language::En if hits as f64 / words as f64 >= SUBJECT_FRENCH_RATIO_CAP => {
+            findings.push(gen_error(
+                "subject-language",
+                email.id.clone(),
+                format!(
+                    "this English email's subject is {hits}/{words} French function words; write the subject in English"
+                ),
+            ));
+        }
+        Language::Fr if hits == 0 => {
+            findings.push(gen_warn(
+                "subject-language",
+                email.id.clone(),
+                "the subject of this French email carries no French function words; write it in French"
+                    .to_string(),
+            ));
+        }
+        _ => {}
+    }
+}
+
+/// French register coherence: a body that tutoies its reader must not
+/// sign off with a vous-register closing.
+fn fr_register(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if email.language != Language::Fr {
+        return;
+    }
+    let Some(tu_form) = TU_FORMS
+        .iter()
+        .find(|form| term_present(&envelope.body, form, true))
+    else {
+        return;
+    };
+    let last_lines: Vec<&str> = envelope
+        .body
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect();
+    let mut closing_zone = envelope.signature.clone().unwrap_or_default();
+    closing_zone.push('\n');
+    closing_zone.push_str(&last_lines.join("\n"));
+    let folded = closing_zone.to_lowercase();
+    if let Some(closing) = FORMAL_FRENCH_CLOSINGS
+        .iter()
+        .find(|closing| folded.contains(*closing))
+    {
+        findings.push(gen_error(
+            "fr-register",
+            email.id.clone(),
+            format!(
+                "the body tutoies the reader ('{tu_form}') but closes with '{closing}'; match the closing to the register — with tu use 'Merci', 'À bientôt' or 'Bise'"
+            ),
+        ));
+    }
+}
+
 fn style_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
     let (min, max) = email.style_slot.length_words;
     let words = envelope.body.split_whitespace().count();
@@ -675,20 +1040,236 @@ pub fn prose_dates(date: NaiveDate) -> Vec<String> {
     .collect()
 }
 
-/// The shapes a date can leak in beyond the anchor-acceptable forms:
-/// bare month-day mentions that pin the date without a year. Required
-/// anchors never accept these; forbidden scans must catch them.
-pub fn forbidden_date_forms(date: NaiveDate) -> Vec<String> {
+/// The bare month-day shapes that pin a date without a year:
+/// "March 10", "10 March", and the abbreviated months, plus
+/// September's four-letter "Sept". Forbidden scans match these
+/// case-sensitively — the month token capitalized exactly — so the
+/// modal "may" in "may 10 percent" never reads as a date.
+pub fn bare_month_day_forms(date: NaiveDate) -> Vec<String> {
     let month = date.month0() as usize;
     let day = date.day();
-    let mut forms = prose_dates(date);
-    forms.extend([
+    let mut forms = vec![
         format!("{} {day}", ENGLISH_MONTHS[month]),
         format!("{day} {}", ENGLISH_MONTHS[month]),
         format!("{} {day}", ENGLISH_MONTHS_ABBR[month]),
         format!("{day} {}", ENGLISH_MONTHS_ABBR[month]),
-    ]);
+    ];
+    if month == 8 {
+        forms.extend([format!("Sept {day}"), format!("{day} Sept")]);
+    }
     forms
+}
+
+/// Whether an event-date anchor is satisfied. Human classes accept
+/// the prose forms and the bare month-day forms — month and day
+/// without the year reads natural for an old event; automated classes
+/// keep the ISO form as well. English bare forms match
+/// case-sensitively (the modal "may" never satisfies an anchor),
+/// French bare forms case-insensitively as they are lowercase in
+/// prose.
+fn event_date_present(text: &str, date: NaiveDate, automated: bool) -> bool {
+    let mut present = prose_dates(date)
+        .iter()
+        .any(|form| term_present(text, form, true))
+        || french_month_day_forms(date)
+            .iter()
+            .any(|form| term_present(text, form, true))
+        || bare_month_day_forms(date)
+            .iter()
+            .any(|form| term_present(text, form, false));
+    if automated {
+        let iso = date.to_string();
+        present |= term_present(text, &iso, true);
+    }
+    present
+}
+
+/// French bare month-day shapes ("10 mars", "03 septembre"), matched
+/// case-insensitively.
+fn french_month_day_forms(date: NaiveDate) -> Vec<String> {
+    let month = date.month0() as usize;
+    let day = date.day();
+    [day.to_string(), format!("{day:02}")]
+        .into_iter()
+        .map(|rendered| format!("{rendered} {}", FRENCH_MONTHS[month]))
+        .collect()
+}
+
+/// One month-day-precision date found in text: the literal as written
+/// and its parts. `year` is None for bare month-day mentions; bare
+/// month-years ("September 2024") never parse because their number
+/// token is four digits, not a day.
+struct MentionedDate {
+    text: String,
+    month: u32,
+    day: u32,
+    year: Option<i32>,
+}
+
+/// Every date a reader could resolve in the text: ISO runs and prose
+/// month/day sequences in both orders, with or without a year. Bare
+/// English month tokens must be capitalized exactly — sentence-leading
+/// "May 10 percent" stays the residue of a modal verb, not a date.
+fn mentioned_dates(text: &str) -> Vec<MentionedDate> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut mentions: Vec<MentionedDate> = Vec::new();
+    let push = |mention: MentionedDate, mentions: &mut Vec<MentionedDate>| {
+        if !mentions.iter().any(|m| m.text == mention.text) {
+            mentions.push(mention);
+        }
+    };
+
+    for (literal, date) in iso_runs(&chars) {
+        push(
+            MentionedDate {
+                text: literal,
+                month: date.month(),
+                day: date.day(),
+                year: Some(date.year()),
+            },
+            &mut mentions,
+        );
+    }
+
+    let tokens: Vec<(usize, usize)> = runs(&chars, |c| c.is_alphanumeric());
+    let token_at = |index: usize| -> Option<String> {
+        tokens
+            .get(index)
+            .map(|&(start, end)| chars[start..end].iter().collect())
+    };
+    for index in 0..tokens.len() {
+        let Some(token) = token_at(index) else {
+            continue;
+        };
+        let following = |offset: usize| token_at(index + offset);
+        if let Some(month) = month_index(&token) {
+            if let Some(day) = following(1).as_deref().and_then(day_number) {
+                if let Some(year) = following(2).as_deref().and_then(year_number) {
+                    push(
+                        MentionedDate {
+                            text: format!("{token} {day}, {year}"),
+                            month: month as u32 + 1,
+                            day,
+                            year: Some(year),
+                        },
+                        &mut mentions,
+                    );
+                } else if month_ok_yearless(&token, month) {
+                    push(
+                        MentionedDate {
+                            text: format!("{token} {day}"),
+                            month: month as u32 + 1,
+                            day,
+                            year: None,
+                        },
+                        &mut mentions,
+                    );
+                }
+            }
+        } else if let Some(day) = day_number(&token) {
+            if let Some(month_token) = following(1) {
+                if let Some(month) = month_index(&month_token) {
+                    let year_ok = following(2).as_deref().and_then(year_number);
+                    let bare_ok = month_ok_yearless(&month_token, month);
+                    if let Some(year) = year_ok {
+                        push(
+                            MentionedDate {
+                                text: format!("{day} {month_token} {year}"),
+                                month: month as u32 + 1,
+                                day,
+                                year: Some(year),
+                            },
+                            &mut mentions,
+                        );
+                    } else if bare_ok {
+                        push(
+                            MentionedDate {
+                                text: format!("{day} {month_token}"),
+                                month: month as u32 + 1,
+                                day,
+                                year: None,
+                            },
+                            &mut mentions,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    mentions
+}
+
+/// Maximal runs of characters satisfying the predicate, as
+/// (start, end) char indices.
+fn runs(chars: &[char], keep: impl Fn(char) -> bool) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for (index, c) in chars.iter().enumerate() {
+        if keep(*c) {
+            if start.is_none() {
+                start = Some(index);
+            }
+        } else if let Some(begin) = start.take() {
+            spans.push((begin, index));
+        }
+    }
+    if let Some(begin) = start {
+        spans.push((begin, chars.len()));
+    }
+    spans
+}
+
+fn month_index(token: &str) -> Option<usize> {
+    let folded = token.to_lowercase();
+    (0..12).find(|&month| {
+        folded == ENGLISH_MONTHS[month].to_lowercase()
+            || folded == ENGLISH_MONTHS_ABBR[month].to_lowercase()
+            || (month == 8 && folded == "sept")
+            || folded == FRENCH_MONTHS[month]
+    })
+}
+
+/// A bare month token reads as a month only in its natural casing:
+/// English names capitalized exactly, French names lowercase as they
+/// appear in prose. Year-bearing mentions match case-insensitively —
+/// the year settles that the token is a date.
+fn month_ok_yearless(token: &str, month: usize) -> bool {
+    token == ENGLISH_MONTHS[month]
+        || token == ENGLISH_MONTHS_ABBR[month]
+        || (month == 8 && token == "Sept")
+        || token.to_lowercase() == FRENCH_MONTHS[month]
+}
+
+fn day_number(token: &str) -> Option<u32> {
+    if token.len() > 2 || !token.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    token
+        .parse::<u32>()
+        .ok()
+        .filter(|day| (1..=31).contains(day))
+}
+
+fn year_number(token: &str) -> Option<i32> {
+    if token.len() != 4 || !token.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    token.parse::<i32>().ok()
+}
+
+fn nearest_year_candidates(reference: NaiveDate, month: u32, day: u32) -> Vec<NaiveDate> {
+    [reference.year() - 1, reference.year(), reference.year() + 1]
+        .into_iter()
+        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .collect()
+}
+
+/// The candidate date, over the reference's neighboring years, that
+/// lands nearest the reference.
+fn nearest_year_date(reference: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
+    nearest_year_candidates(reference, month, day)
+        .into_iter()
+        .min_by_key(|date| (*date - reference).num_days().abs())
 }
 
 /// A value anchor's presence: non-date literals verbatim; ISO dates as
@@ -706,13 +1287,6 @@ fn value_present(text: &str, exact: &str, automated: bool) -> bool {
     } else {
         prose_hit
     }
-}
-
-fn date_present(text: &str, date: NaiveDate) -> bool {
-    let iso = date.to_string();
-    std::iter::once(iso.as_str())
-        .chain(prose_dates(date).iter().map(String::as_str))
-        .any(|form| term_present(text, form, true))
 }
 
 fn otp_code_present(text: &str, code: &str, format: OtpFormat) -> bool {
@@ -747,16 +1321,23 @@ pub(crate) fn term_present(haystack: &str, needle: &str, fold_case: bool) -> boo
 /// A pinned display may contain a shorter forbidden surface ("Dr
 /// Olivier Girard" contains "Olivier Girard"); blank the pinned forms
 /// first so only standalone uses of a forbidden surface are flagged.
+/// Masking matches case-insensitively but preserves the original
+/// casing of everything it leaves behind — the forbidden scan's bare
+/// month-day forms match case-sensitively.
 fn mask_pinned_displays(job: &EmailJob, text: &str) -> String {
-    let mut chars = folded(text, true);
+    let mut chars: Vec<char> = text.chars().collect();
     for display in job.spec.aliases.iter().map(|d| d.display.as_str()) {
-        let needle = folded(display, true);
+        let needle: Vec<char> = display.chars().collect();
         if needle.is_empty() || chars.len() < needle.len() {
             continue;
         }
         for start in 0..=chars.len() - needle.len() {
             let end = start + needle.len();
-            if chars[start..end] == needle[..] && word_bounded(&chars, start, needle.len()) {
+            let matches = chars[start..end]
+                .iter()
+                .zip(&needle)
+                .all(|(c, n)| c.eq_ignore_ascii_case(n));
+            if matches && word_bounded(&chars, start, needle.len()) {
                 for slot in &mut chars[start..end] {
                     *slot = '□';
                 }
@@ -794,4 +1375,19 @@ fn word_bounded(chars: &[char], start: usize, len: usize) -> bool {
     let end = start + len;
     let after = end >= chars.len() || !chars[end].is_alphanumeric();
     before && after
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_reply_prefix;
+
+    #[test]
+    fn reply_prefix_strips_through_case_folding_expansion() {
+        assert_eq!(strip_reply_prefix("Re: Dİnner plans"), Some("Dİnner plans"));
+        assert_eq!(
+            strip_reply_prefix("FWD: RE: Dİnner plans"),
+            Some("RE: Dİnner plans")
+        );
+        assert_eq!(strip_reply_prefix("Dİnner plans"), None);
+    }
 }

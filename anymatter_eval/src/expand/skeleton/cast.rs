@@ -80,7 +80,10 @@ fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
     let local = match kind {
         "bank" => vec!["notifications", "mailer-daemon"],
         "saas" => vec!["invoices", "notifications", "no-reply"],
-        "newsletter" => vec!["hello"],
+        // news@ is THE publication address — every issue of the
+        // newsletter leaves from it; bureau@ carries signup
+        // confirmations so the publication stream stays pure.
+        "newsletter" => vec!["news", "bureau"],
         "list" => vec!["list"],
         "school" => vec!["communications", "cantine"],
         _ => vec!["info"],

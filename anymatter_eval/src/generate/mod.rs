@@ -15,13 +15,13 @@ pub use prompt::{dossier_for, render, PromptInputs};
 pub use spec::{
     Anchor, BodyEnvelope, EmailJob, ForbiddenReason, OtpDirective, ParticipantRole, Severity,
 };
-pub use validate::{forbidden_date_forms, prose_dates, validate_email};
+pub use validate::{bare_month_day_forms, prose_dates, validate_email};
 
 /// Cache vintage stamped on every body the runner writes; a cached
 /// entry whose vintage differs is regenerated, never reused. Bump
 /// when prompt or validator semantics change so a new generator
 /// never resumes an old generator's bodies.
-pub const GENERATOR_VINTAGE: u64 = 1;
+pub const GENERATOR_VINTAGE: u64 = 2;
 
 /// FNV-1a with the same constants as expand::skeleton::hash_seed; that
 /// fn is pub(super) and not importable here, and DefaultHasher output

@@ -957,15 +957,17 @@ pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
     spread_stranger_voices(world, emails, &greetings, &signoffs);
 }
 
-/// One-off strangers rotate voice families per sender. The exact
-/// allocation hands out families in contiguous blocks, so the singleton
-/// tier — minted as one consecutive run — would all land in the same
-/// block and share a single voice. Rotation spreads each stranger over
-/// the declared families (including the none variants) while keeping
-/// one pair per sender so a stranger's own mail stays voice-consistent.
-/// Only membership is lint-checked (not family distributions), so the
-/// rotation cannot break the style targets; formality and length slots
-/// are untouched.
+/// One-off strangers each draw one (greeting, signoff) voice pair from
+/// a seeded weighted pick: hi-first carries twice any other family's
+/// weight (real-inbox dominance) via exact quotas, and the per-sender
+/// hash decides which quota unit each stranger takes. A re-draw when
+/// the pair would equal the previous (date-ordered) stranger's keeps
+/// consecutive strangers from sharing a voice, and the hash picks have
+/// no stride, so the sequence never shows a period. One pair per
+/// sender keeps a stranger's own mail voice-consistent. Only
+/// membership is lint-checked (not family distributions), so this
+/// cannot break the style targets; formality and length slots are
+/// untouched.
 fn spread_stranger_voices(
     world: &World,
     emails: &mut [Email],
@@ -983,27 +985,107 @@ fn spread_stranger_voices(
                 p.id == person_id && !p.trap && p.canonical.role.as_deref() == Some("oneoff")
             })
         };
-    let mut strangers: Vec<String> = Vec::new();
+    let mut first_mail: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
     for email in emails.iter() {
         if email.class != EmailClass::Personal || email.language == Language::Fr {
             continue;
         }
         if let Some(person_id) = &email.sender.person {
-            if is_stranger(person_id) && !strangers.contains(person_id) {
-                strangers.push(person_id.clone());
+            if is_stranger(person_id) {
+                first_mail
+                    .entry(person_id.clone())
+                    .and_modify(|date| *date = (*date).min(email.date))
+                    .or_insert(email.date);
             }
         }
     }
-    for (index, person_id) in strangers.iter().enumerate() {
-        let greet = greet_pool[index % greet_pool.len()];
-        let sign = sign_pool[(index * 2 + 1) % sign_pool.len()];
+    let mut strangers: Vec<(chrono::DateTime<chrono::Utc>, String)> = first_mail
+        .into_iter()
+        .map(|(id, date)| (date, id))
+        .collect();
+    strangers.sort();
+
+    fn draw<'a>(pool: &[&'a str], remaining: &HashMap<&'a str, usize>, seed: u64) -> &'a str {
+        let total: usize = pool
+            .iter()
+            .map(|item| remaining.get(*item).copied().unwrap_or(0))
+            .sum();
+        if total == 0 {
+            return pool[(seed % pool.len() as u64) as usize];
+        }
+        let mut ticket = (seed % total as u64) as usize;
+        for item in pool {
+            let count = remaining.get(*item).copied().unwrap_or(0);
+            if ticket < count {
+                return item;
+            }
+            ticket -= count;
+        }
+        pool.last().copied().unwrap()
+    }
+    fn quota_left<'a>(pool: &[&'a str], dominant: &str, count: usize) -> HashMap<&'a str, usize> {
+        let weights: Vec<(&'a str, f64)> = pool
+            .iter()
+            .map(|&item| (item, if item == dominant { 2.0 } else { 1.0 }))
+            .collect();
+        let allocated = crate::census::exact_allocation(&weights, count);
+        pool.iter()
+            .map(|&item| (item, allocated.iter().filter(|&&a| a == item).count()))
+            .collect()
+    }
+    let mut greet_left = quota_left(&greet_pool, "hi_first", strangers.len());
+    let mut sign_left = quota_left(&sign_pool, "", strangers.len());
+    let mut previous: Option<(&str, &str)> = None;
+    for person_id in strangers.iter().map(|(_, id)| id) {
+        let mut greet = draw(
+            &greet_pool,
+            &greet_left,
+            hash_seed(&format!("{person_id}-greet")),
+        );
+        let mut sign = draw(
+            &sign_pool,
+            &sign_left,
+            hash_seed(&format!("{person_id}-sign")),
+        );
+        // No two date-consecutive strangers share a voice pair: when
+        // the weighted draw lands on the previous stranger's pair,
+        // re-draw the signoff a few times, then force a differing
+        // greeting (the pools hold at least two families, so a
+        // different pair always exists — even past the quota tail).
+        if previous == Some((greet, sign)) {
+            for attempt in 1..4 {
+                sign = draw(
+                    &sign_pool,
+                    &sign_left,
+                    hash_seed(&format!("{person_id}-sign-{attempt}")),
+                );
+                if previous.is_none_or(|(_, prev)| prev != sign) {
+                    break;
+                }
+            }
+            if previous == Some((greet, sign)) {
+                greet = greet_pool
+                    .iter()
+                    .copied()
+                    .find(|candidate| previous.is_none_or(|(prev, _)| prev != *candidate))
+                    .unwrap_or(greet);
+            }
+        }
+        let chosen = (greet, sign);
+        if let Some(count) = greet_left.get_mut(chosen.0) {
+            *count = count.saturating_sub(1);
+        }
+        if let Some(count) = sign_left.get_mut(chosen.1) {
+            *count = count.saturating_sub(1);
+        }
+        previous = Some(chosen);
         for email in emails.iter_mut() {
             if email.class == EmailClass::Personal
                 && email.language == Language::En
                 && email.sender.person.as_deref() == Some(person_id.as_str())
             {
-                email.style_slot.greeting_family = greet.to_string();
-                email.style_slot.signoff_family = sign.to_string();
+                email.style_slot.greeting_family = chosen.0.to_string();
+                email.style_slot.signoff_family = chosen.1.to_string();
             }
         }
     }
@@ -1042,23 +1124,48 @@ pub(super) fn designate_trap_hosts(world: &mut World, emails: &mut [Email]) {
     }
 }
 
-/// Horizons: safe event refs (only past events, at most one) on
-/// personal mail, chosen deterministically from the email id.
+/// Horizons: safe event refs (only past events) on personal mail. Each
+/// email anchors to at most one event and each event anchors at most
+/// EVENT_ATTACHMENT_CAP emails corpus-wide — with few roster events the
+/// uncapped pass concentrated one dated fact across a third of all
+/// personal mail, and the fill layer must render a referenced event's
+/// date, so the same date kept resurfacing. Earliest-dated emails win
+/// the anchors (deterministic order); the pick rotates into the
+/// date-eligible event list from the email's own seed so attachments
+/// spread across events instead of piling onto the latest one.
+/// Emails past the cap carry no dated fact — plain personal prose.
 pub(super) fn apply_event_horizons(world: &World, emails: &mut [Email]) {
-    for email in emails {
-        if email.class != EmailClass::Personal || !email.event_refs.is_empty() {
-            continue;
-        }
-        if let Some(event) = world
+    const EVENT_ATTACHMENT_CAP: usize = 2;
+    let mut attached: HashMap<String, usize> = HashMap::new();
+    let mut eligible: Vec<usize> = emails
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.class == EmailClass::Personal && e.event_refs.is_empty())
+        .map(|(index, _)| index)
+        .collect();
+    eligible.sort_by_key(|&index| (emails[index].date, emails[index].id.clone()));
+    for index in eligible {
+        let candidates: Vec<&Event> = world
             .timeline
             .events
             .iter()
-            .filter(|ev| ev.date <= email.date.date_naive())
-            .max_by_key(|ev| ev.id.clone())
-        {
-            if hash_seed(&email.id).is_multiple_of(3) {
-                email.event_refs.push(event.id.clone());
-            }
+            .filter(|ev| ev.date <= emails[index].date.date_naive())
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let start = (hash_seed(&emails[index].id) % candidates.len() as u64) as usize;
+        let pick = (0..candidates.len())
+            .map(|offset| (start + offset) % candidates.len())
+            .find(|&ci| {
+                attached
+                    .get(&candidates[ci].id)
+                    .is_none_or(|count| *count < EVENT_ATTACHMENT_CAP)
+            });
+        if let Some(ci) = pick {
+            let event_id = candidates[ci].id.clone();
+            emails[index].event_refs.push(event_id.clone());
+            *attached.entry(event_id).or_default() += 1;
         }
     }
 }

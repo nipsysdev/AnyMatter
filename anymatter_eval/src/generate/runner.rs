@@ -1,10 +1,10 @@
 //! The generation loop: thread-sequential email generation behind a
 //! shared work queue, an on-disk body cache that makes reruns resume,
 //! repair rounds driven by validator findings, a diversity-repair
-//! round that fires only when a corpus verdict fails, and the corpus
-//! pass. One failing email is flagged and the run continues — but a
-//! model endpoint that kills every attempt of enough consecutive
-//! emails aborts the run.
+//! round that fires only when a repairable corpus verdict fails, and
+//! the corpus pass. One failing email is flagged and the run continues
+//! — but a model endpoint that kills every attempt of enough
+//! consecutive emails aborts the run.
 
 use super::compile::compile;
 use super::corpus::{self, CorpusReport};
@@ -23,9 +23,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How many emails the single diversity-repair round regenerates: the
-/// worst same-sender echoes and length misses, kept to a small share of
-/// any real corpus.
+/// worst same-sender echoes, length misses, and shared-subject members,
+/// kept to a small share of any real corpus.
 const DIVERSITY_REPAIR_K: usize = 8;
+
+/// The corpus verdicts a paid diversity round can plausibly repair by
+/// regenerating offenders. Trap leaks, persona bleeds, answer-gate
+/// failures, and distinct-2 drift are integrity or slow-drift signals
+/// the round's prompt does not target — they must not fund spend.
+const REPAIRABLE_VERDICTS: &[&str] = &[
+    "length-fidelity",
+    "nn-similarity",
+    "greeting-variety",
+    "subject-echo",
+];
 
 /// Check id for a failed model call — an endpoint problem, never a
 /// defect in a draft, so it never drives a repair section.
@@ -265,7 +276,11 @@ pub fn run(
     let envelopes = accepted_envelopes(&records);
     let mut corpus = corpus::check(world, &jobs, &envelopes);
     let mut diversity_round = false;
-    if corpus.verdicts.iter().any(|verdict| !verdict.pass) {
+    if corpus
+        .verdicts
+        .iter()
+        .any(|verdict| !verdict.pass && REPAIRABLE_VERDICTS.contains(&verdict.name))
+    {
         diversity_round = true;
         diversity_repair_round(
             world,

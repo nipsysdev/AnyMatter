@@ -5,7 +5,7 @@
 
 use super::compile;
 use super::spec::{BodyEnvelope, EmailJob};
-use super::validate::{term_present, STYLE_TOLERANCE};
+use super::validate::{strip_reply_prefix, term_present, STYLE_TOLERANCE};
 use crate::lookup::answer_key_gate;
 use crate::schema::{EmailClass, Persona, World};
 use std::collections::{BTreeMap, HashSet};
@@ -32,6 +32,9 @@ const BLEED_MIN_SHARED_GRAMS: usize = 2;
 const BLEED_LIFTED_TOKENS: usize = 8;
 const BLEED_NGRAM_SIZE: usize = 5;
 const NN_NGRAM_SIZE: usize = 3;
+/// More than this many accepted emails sharing one normalized subject
+/// reads like one stamped subject line, not a corpus of distinct mail.
+const SUBJECT_ECHO_MAX: usize = 2;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Verdict {
@@ -70,6 +73,7 @@ pub fn check(
             distinct2(jobs, envelopes),
             nn_similarity(jobs, envelopes),
             greeting_variety(jobs, envelopes),
+            subject_echo(world, jobs, envelopes),
         ],
         gate_lines: answer_key_gate(world),
     }
@@ -77,14 +81,20 @@ pub fn check(
 
 /// Top-k emails the diversity-repair round should rewrite: score is the
 /// max same-sender 3-gram Jaccard (the echo the round's prompt targets)
-/// plus a full point for any body outside its ±25% length band. Ties
-/// break by email id so the list is deterministic.
+/// plus a full point each for a body outside its ±25% length band or
+/// membership in a shared-subject echo group. Ties break by email id so
+/// the list is deterministic.
 pub fn worst_offenders(
-    _world: &World,
+    world: &World,
     jobs: &[EmailJob],
     envelopes: &BTreeMap<String, BodyEnvelope>,
     k: usize,
 ) -> Vec<String> {
+    let echo_groups = subject_echo_offenders(world, jobs, envelopes);
+    let echo_members: HashSet<&str> = echo_groups
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().map(String::as_str))
+        .collect();
     let mut scored: Vec<(f64, String)> = Vec::new();
     for job in accepted(jobs, envelopes) {
         let similarity = max_same_sender_jaccard(jobs, envelopes, job);
@@ -93,7 +103,12 @@ pub fn worst_offenders(
         } else {
             1.0
         };
-        let score = similarity + length_miss;
+        let echo_miss = if echo_members.contains(job.spec.email_id.as_str()) {
+            1.0
+        } else {
+            0.0
+        };
+        let score = similarity + length_miss + echo_miss;
         if score > 0.0 {
             scored.push((score, job.spec.email_id.clone()));
         }
@@ -378,17 +393,19 @@ fn nn_similarity(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) 
     }
 }
 
-/// Greeting variety measured on the world's greeting-family ground
-/// truth, not on the words the model happened to pick: five distinct
-/// families with no family stamping more than 60% of personal mail.
+/// Greeting variety measured on the OUTPUT: the opener of each
+/// accepted personal body, not the greeting family the world
+/// assigned. Five distinct openers with none stamping more than 60%
+/// of the corpus; cold-shape jobs carry no greeting by design and
+/// never count.
 fn greeting_variety(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) -> Verdict {
-    let families: Vec<&str> = jobs
-        .iter()
+    let openers: Vec<String> = accepted(jobs, envelopes)
+        .into_iter()
         .filter(|job| job.email.class == EmailClass::Personal)
-        .filter_map(|job| envelopes.get(&job.spec.email_id).map(|_| job))
-        .map(|job| job.email.style_slot.greeting_family.as_str())
+        .filter(|job| !job.spec.cold_shape)
+        .map(|job| body_opener(&envelopes[&job.spec.email_id].body))
         .collect();
-    if families.is_empty() {
+    if openers.is_empty() {
         return Verdict {
             name: "greeting-variety",
             pass: true,
@@ -396,28 +413,129 @@ fn greeting_variety(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope
         };
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for family in &families {
-        *counts.entry(family).or_default() += 1;
+    for opener in &openers {
+        *counts.entry(opener.as_str()).or_default() += 1;
     }
     let counted = counts
         .iter()
-        .map(|(family, count)| format!("{family} {count}"))
+        .map(|(opener, count)| format!("{opener} {count}"))
         .collect::<Vec<_>>()
         .join(", ");
     let (top, top_count) = counts
         .iter()
         .max_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)))
-        .expect("families non-empty");
-    let share = *top_count as f64 / families.len() as f64;
+        .expect("openers non-empty");
+    let share = *top_count as f64 / openers.len() as f64;
     let distinct = counts.len();
     Verdict {
         name: "greeting-variety",
         pass: share <= GREETING_MAX_SHARE && distinct >= GREETING_MIN_DISTINCT,
         detail: format!(
-            "{distinct} distinct greeting families ({counted}), top '{top}' {top_count}/{} ({share:.3} vs cap {GREETING_MAX_SHARE}), needs ≥{GREETING_MIN_DISTINCT} distinct",
-            families.len()
+            "{distinct} distinct greeting openers ({counted}), top '{top}' {top_count}/{} ({share:.3} vs cap {GREETING_MAX_SHARE}), needs ≥{GREETING_MIN_DISTINCT} distinct",
+            openers.len()
         ),
     }
+}
+
+/// The opener of a body: its first non-empty line's leading greeting
+/// word, lowercased. "Good morning" reads as its own opener; a line
+/// that starts with anything else buckets by that word, and a body
+/// with no usable first line has no greeting at all.
+fn body_opener(body: &str) -> String {
+    let Some(first) = body.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return "none".to_string();
+    };
+    let lowered = first.to_lowercase();
+    if starts_with_word(&lowered, "good morning") {
+        return "good morning".to_string();
+    }
+    let opener: String = lowered
+        .chars()
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    if opener.is_empty() {
+        "none".to_string()
+    } else {
+        opener
+    }
+}
+
+fn starts_with_word(line: &str, word: &str) -> bool {
+    match line.strip_prefix(word) {
+        Some(rest) => rest.chars().next().is_none_or(|c| !c.is_alphanumeric()),
+        None => false,
+    }
+}
+
+/// Accepted emails grouped by normalized subject where the group is an
+/// echo (more than SUBJECT_ECHO_MAX members) and the subject is not a
+/// world pin — pinned subjects are deliberate (subject-collision pairs,
+/// fixed-thread subjects) and never count against the corpus.
+fn subject_echo_offenders(
+    world: &World,
+    jobs: &[EmailJob],
+    envelopes: &BTreeMap<String, BodyEnvelope>,
+) -> Vec<(String, Vec<String>)> {
+    let pinned: HashSet<String> = world
+        .threads
+        .iter()
+        .filter_map(|thread| thread.subject_pinned.as_deref())
+        .map(normalize_subject)
+        .collect();
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for job in accepted(jobs, envelopes) {
+        let subject = normalize_subject(&envelopes[&job.spec.email_id].subject);
+        if subject.is_empty() {
+            continue;
+        }
+        groups
+            .entry(subject)
+            .or_default()
+            .push(job.spec.email_id.clone());
+    }
+    groups
+        .into_iter()
+        .filter(|(subject, ids)| ids.len() > SUBJECT_ECHO_MAX && !pinned.contains(subject))
+        .collect()
+}
+
+fn subject_echo(
+    world: &World,
+    jobs: &[EmailJob],
+    envelopes: &BTreeMap<String, BodyEnvelope>,
+) -> Verdict {
+    let offenders = subject_echo_offenders(world, jobs, envelopes);
+    if offenders.is_empty() {
+        return Verdict {
+            name: "subject-echo",
+            pass: true,
+            detail: format!(
+                "no normalized subject shared by more than {SUBJECT_ECHO_MAX} accepted emails"
+            ),
+        };
+    }
+    let detail = offenders
+        .iter()
+        .map(|(subject, ids)| format!("'{subject}' on {}", ids.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Verdict {
+        name: "subject-echo",
+        pass: false,
+        detail: format!(
+            "subjects shared by more than {SUBJECT_ECHO_MAX} accepted emails: {detail}"
+        ),
+    }
+}
+
+/// Strip repeated reply/forward prefixes, trim, and fold case: two
+/// subjects echo when they share this form.
+fn normalize_subject(subject: &str) -> String {
+    let mut rest = subject.trim();
+    while let Some(tail) = strip_reply_prefix(rest) {
+        rest = tail;
+    }
+    rest.trim().to_lowercase()
 }
 
 fn accepted<'a>(

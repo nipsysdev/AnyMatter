@@ -391,6 +391,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         &mut slots,
         &primary_client_id,
         &owner_id,
+        &cal,
     );
     complete_french_share(
         &world,

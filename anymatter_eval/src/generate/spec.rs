@@ -42,8 +42,9 @@ pub struct SpecCard {
     /// no recipient salutation.
     #[serde(default)]
     pub cold_shape: bool,
-    /// 1-based issue number of this newsletter among the sender's
-    /// newsletter emails, ordered by date.
+    /// 1-based issue number of this newsletter within its publication —
+    /// every address of the sender organization numbers one bulletin;
+    /// person-sent bulletins key on the sender address.
     #[serde(default)]
     pub newsletter_issue: Option<usize>,
     pub aliases: Vec<AliasDirective>,
