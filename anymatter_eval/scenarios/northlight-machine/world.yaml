@@ -46,7 +46,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - sarah.chen@northlightstudio.ca
+    - sarah.chen@northlightstudio.example
     aliases:
     - form: Sarah Chen
       kind: display_name
@@ -70,7 +70,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - devi.rao@northlightstudio.ca
+    - devi.rao@northlightstudio.example
     aliases:
     - form: Devi Rao
       kind: display_name
@@ -88,7 +88,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - bob.reyes@northlightstudio.ca
+    - bob.reyes@northlightstudio.example
     aliases:
     - form: Bob Reyes
       kind: display_name
@@ -103,7 +103,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - amelie.lavoie@northlightstudio.ca
+    - amelie.lavoie@northlightstudio.example
     aliases:
     - form: Amélie Lavoie
       kind: display_name
@@ -121,7 +121,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - tom.s.ferreira@northlightstudio.ca
+    - tom.s.ferreira@northlightstudio.example
     aliases:
     - form: Tomás Ferreira
       kind: display_name
@@ -139,7 +139,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - yusuf.adeyemi@northlightstudio.ca
+    - yusuf.adeyemi@northlightstudio.example
     aliases:
     - form: Yusuf Adeyemi
       kind: display_name
@@ -157,7 +157,7 @@ cast:
       organization: O01
       role: studio
     addresses:
-    - jonah.peters@northlightstudio.ca
+    - jonah.peters@northlightstudio.example
     aliases:
     - form: Jonah Peters
       kind: display_name
@@ -172,7 +172,7 @@ cast:
       organization: O02
       role: client
     addresses:
-    - marc.tremblay@halcyoncafe.ca
+    - marc.tremblay@halcyoncafe.example
     aliases:
     - form: Marc Tremblay
       kind: display_name
@@ -196,7 +196,7 @@ cast:
       organization: O03
       role: client
     addresses:
-    - chantal.dubois@fondationriviere.org
+    - chantal.dubois@fondationriviere.example
     aliases:
     - form: Chantal Dubois
       kind: display_name
@@ -216,7 +216,7 @@ cast:
       organization: O04
       role: client
     addresses:
-    - priya.shah@kestrelrobotics.com
+    - priya.shah@kestrelrobotics.example
     aliases:
     - form: Priya Shah
       kind: display_name
@@ -234,7 +234,7 @@ cast:
       organization: O05
       role: client
     addresses:
-    - nadia.belzile@lumenhealth.ca
+    - nadia.belzile@lumenhealth.example
     aliases:
     - form: Nadia Belzile
       kind: display_name
@@ -252,7 +252,7 @@ cast:
       organization: O06
       role: vendor
     addresses:
-    - bob.reyes@meridianbank.ca
+    - bob.reyes@meridianbank.example
     aliases:
     - form: Bob Reyes
       kind: display_name
@@ -267,7 +267,7 @@ cast:
       organization: O09
       role: vendor
     addresses:
-    - olivier.girard@atelierpresse.qc.ca
+    - olivier.girard@atelierpresse.example
     aliases:
     - form: Olivier Girard
       kind: display_name
@@ -289,7 +289,7 @@ cast:
       organization: O10
       role: oneoff
     addresses:
-    - jean.perron@fieldnotes.news
+    - jean.perron@fieldnotes.example
     aliases:
     - form: Jean Perron
       kind: display_name
@@ -379,7 +379,7 @@ cast:
       organization: O12
       role: oneoff
     addresses:
-    - helene.rousseau@emg.qc.ca
+    - helene.rousseau@emg.example
     aliases:
     - form: Hélène Rousseau
       kind: display_name
@@ -922,80 +922,80 @@ cast:
   organizations:
   - id: O01
     name: Northlight Studio
-    domain: northlightstudio.ca
+    domain: northlightstudio.example
     addresses:
-    - info@northlightstudio.ca
+    - info@northlightstudio.example
     aliases: []
   - id: O02
     name: Halcyon Café
-    domain: halcyoncafe.ca
+    domain: halcyoncafe.example
     addresses:
-    - info@halcyoncafe.ca
+    - info@halcyoncafe.example
     aliases: []
   - id: O03
     name: Fondation Rivière
-    domain: fondationriviere.org
+    domain: fondationriviere.example
     addresses:
-    - info@fondationriviere.org
+    - info@fondationriviere.example
     aliases: []
   - id: O04
     name: Kestrel Robotics
-    domain: kestrelrobotics.com
+    domain: kestrelrobotics.example
     addresses:
-    - info@kestrelrobotics.com
+    - info@kestrelrobotics.example
     aliases: []
   - id: O05
     name: Lumen Health
-    domain: lumenhealth.ca
+    domain: lumenhealth.example
     addresses:
-    - info@lumenhealth.ca
+    - info@lumenhealth.example
     aliases: []
   - id: O06
     name: Meridian Bank
-    domain: meridianbank.ca
+    domain: meridianbank.example
     addresses:
-    - notifications@meridianbank.ca
-    - mailer-daemon@meridianbank.ca
-    - statements@meridianbank.ca
-    - bulletin@meridianbank.ca
-    - alerts@meridianbank.ca
-    - alerts2@meridianbank.ca
+    - notifications@meridianbank.example
+    - mailer-daemon@meridianbank.example
+    - statements@meridianbank.example
+    - bulletin@meridianbank.example
+    - alerts@meridianbank.example
+    - alerts2@meridianbank.example
     aliases: []
   - id: O07
     name: Ledgerly
-    domain: ledgerly.io
+    domain: ledgerly.example
     addresses:
-    - invoices@ledgerly.io
-    - notifications@ledgerly.io
-    - no-reply@ledgerly.io
-    - mention@noreply.ledgerly.io
-    - assign@noreply.ledgerly.io
-    - push@noreply.ledgerly.io
+    - invoices@ledgerly.example
+    - notifications@ledgerly.example
+    - no-reply@ledgerly.example
+    - mention@noreply.ledgerly.example
+    - assign@noreply.ledgerly.example
+    - push@noreply.ledgerly.example
     aliases: []
   - id: O08
     name: Northbeam
-    domain: northbeamhq.com
+    domain: northbeamhq.example
     addresses:
-    - invoices@northbeamhq.com
-    - notifications@northbeamhq.com
-    - no-reply@northbeamhq.com
-    - review@noreply.northbeamhq.com
-    - ci_activity@noreply.northbeamhq.com
+    - invoices@northbeamhq.example
+    - notifications@northbeamhq.example
+    - no-reply@northbeamhq.example
+    - review@noreply.northbeamhq.example
+    - ci_activity@noreply.northbeamhq.example
     aliases: []
   - id: O09
     name: Atelier Presse
-    domain: atelierpresse.qc.ca
+    domain: atelierpresse.example
     addresses:
-    - info@atelierpresse.qc.ca
+    - info@atelierpresse.example
     aliases: []
   - id: O10
     name: Fieldnotes Weekly
-    domain: fieldnotes.news
+    domain: fieldnotes.example
     addresses:
-    - hello@fieldnotes.news
-    - bureau@fieldnotes.news
-    - dispatch3@fieldnotes.news
-    - dispatch4@fieldnotes.news
+    - hello@fieldnotes.example
+    - bureau@fieldnotes.example
+    - dispatch3@fieldnotes.example
+    - dispatch4@fieldnotes.example
     aliases: []
   - id: O11
     name: Design Community List
@@ -1005,11 +1005,11 @@ cast:
     aliases: []
   - id: O12
     name: École des Métiers Graphiques
-    domain: emg.qc.ca
+    domain: emg.example
     addresses:
-    - communications@emg.qc.ca
-    - cantine@emg.qc.ca
-    - notices5@emg.qc.ca
+    - communications@emg.example
+    - cantine@emg.example
+    - notices5@emg.example
     aliases: []
 personas:
 - id: PER01
@@ -2483,12 +2483,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   language: en
   style_slot:
     length_words:
@@ -2521,12 +2521,12 @@ emails:
     person: P08
     organization: null
     alias: M. T.
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Satch
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2559,12 +2559,12 @@ emails:
     person: P01
     organization: null
     alias: S. C.
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P08
     organization: null
     alias: Marc Trembley
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   language: en
   style_slot:
     length_words:
@@ -2600,12 +2600,12 @@ emails:
     person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2641,12 +2641,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P02
     organization: null
     alias: Devi Rao
-    address: devi.rao@northlightstudio.ca
+    address: devi.rao@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2679,12 +2679,12 @@ emails:
     person: P02
     organization: null
     alias: Devi Rao
-    address: devi.rao@northlightstudio.ca
+    address: devi.rao@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2717,12 +2717,12 @@ emails:
     person: P03
     organization: null
     alias: Bob Reyes
-    address: bob.reyes@northlightstudio.ca
+    address: bob.reyes@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2756,12 +2756,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   language: en
   style_slot:
     length_words:
@@ -2794,12 +2794,12 @@ emails:
     person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2833,12 +2833,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P02
     organization: null
     alias: Devi Rao
-    address: devi.rao@northlightstudio.ca
+    address: devi.rao@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2871,12 +2871,12 @@ emails:
     person: P09
     organization: null
     alias: Chantal Dubois
-    address: chantal.dubois@fondationriviere.org
+    address: chantal.dubois@fondationriviere.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -2909,12 +2909,12 @@ emails:
     person: P04
     organization: null
     alias: Amélie Lavoie
-    address: amelie.lavoie@northlightstudio.ca
+    address: amelie.lavoie@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -2947,12 +2947,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P04
     organization: null
     alias: Amélie Lavoie
-    address: amelie.lavoie@northlightstudio.ca
+    address: amelie.lavoie@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -2986,12 +2986,12 @@ emails:
     person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3024,12 +3024,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   language: fr
   style_slot:
     length_words:
@@ -3063,12 +3063,12 @@ emails:
     person: P09
     organization: null
     alias: C. D.
-    address: chantal.dubois@fondationriviere.org
+    address: chantal.dubois@fondationriviere.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3102,12 +3102,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P09
     organization: null
     alias: Chantal Dubois
-    address: chantal.dubois@fondationriviere.org
+    address: chantal.dubois@fondationriviere.example
   language: fr
   style_slot:
     length_words:
@@ -3140,12 +3140,12 @@ emails:
     person: P13
     organization: null
     alias: Dr Olivier Girard
-    address: olivier.girard@atelierpresse.qc.ca
+    address: olivier.girard@atelierpresse.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3178,12 +3178,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P13
     organization: null
     alias: Olivier Girard
-    address: olivier.girard@atelierpresse.qc.ca
+    address: olivier.girard@atelierpresse.example
   language: fr
   style_slot:
     length_words:
@@ -3217,12 +3217,12 @@ emails:
     person: P04
     organization: null
     alias: Amélie Lavoie
-    address: amelie.lavoie@northlightstudio.ca
+    address: amelie.lavoie@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3255,12 +3255,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P04
     organization: null
     alias: Amélie Lavoie
-    address: amelie.lavoie@northlightstudio.ca
+    address: amelie.lavoie@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3293,12 +3293,12 @@ emails:
     person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3332,12 +3332,12 @@ emails:
     person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   to:
   - person: P08
     organization: null
     alias: Marc Tremblay
-    address: marc.tremblay@halcyoncafe.ca
+    address: marc.tremblay@halcyoncafe.example
   language: fr
   style_slot:
     length_words:
@@ -3370,7 +3370,7 @@ emails:
     person: P03
     organization: null
     alias: Bob Reyes
-    address: bob.reyes@northlightstudio.ca
+    address: bob.reyes@northlightstudio.example
   to:
   - person: null
     organization: O11
@@ -3414,7 +3414,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3459,7 +3459,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3500,7 +3500,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3532,12 +3532,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: notifications@ledgerly.io
+    address: notifications@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3555,7 +3555,7 @@ emails:
   - person: null
     organization: O07
     alias: Ledgerly
-    address: mention@noreply.ledgerly.io
+    address: mention@noreply.ledgerly.example
   reply_to: null
   attachments: []
   method: null
@@ -3573,12 +3573,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: notifications@northbeamhq.com
+    address: notifications@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3596,7 +3596,7 @@ emails:
   - person: null
     organization: O08
     alias: Northbeam
-    address: review@noreply.northbeamhq.com
+    address: review@noreply.northbeamhq.example
   reply_to: null
   attachments: []
   method: null
@@ -3614,12 +3614,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: notifications@ledgerly.io
+    address: notifications@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3637,7 +3637,7 @@ emails:
   - person: null
     organization: O07
     alias: Ledgerly
-    address: assign@noreply.ledgerly.io
+    address: assign@noreply.ledgerly.example
   reply_to: null
   attachments: []
   method: null
@@ -3655,12 +3655,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: notifications@northbeamhq.com
+    address: notifications@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3678,7 +3678,7 @@ emails:
   - person: null
     organization: O08
     alias: Northbeam
-    address: ci_activity@noreply.northbeamhq.com
+    address: ci_activity@noreply.northbeamhq.example
   reply_to: null
   attachments: []
   method: null
@@ -3696,12 +3696,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: notifications@ledgerly.io
+    address: notifications@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3719,7 +3719,7 @@ emails:
   - person: null
     organization: O07
     alias: Ledgerly
-    address: push@noreply.ledgerly.io
+    address: push@noreply.ledgerly.example
   reply_to: null
   attachments: []
   method: null
@@ -3737,12 +3737,12 @@ emails:
     person: null
     organization: O01
     alias: Northlight Studio
-    address: info@northlightstudio.ca
+    address: info@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3778,12 +3778,12 @@ emails:
     person: null
     organization: O02
     alias: Halcyon Café
-    address: info@halcyoncafe.ca
+    address: info@halcyoncafe.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3815,12 +3815,12 @@ emails:
     person: null
     organization: O03
     alias: Fondation Rivière
-    address: info@fondationriviere.org
+    address: info@fondationriviere.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3856,12 +3856,12 @@ emails:
     person: null
     organization: O04
     alias: Kestrel Robotics
-    address: info@kestrelrobotics.com
+    address: info@kestrelrobotics.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3893,12 +3893,12 @@ emails:
     person: null
     organization: O05
     alias: Lumen Health
-    address: info@lumenhealth.ca
+    address: info@lumenhealth.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3934,12 +3934,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: notifications@meridianbank.ca
+    address: notifications@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -3971,12 +3971,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: notifications@meridianbank.ca
+    address: notifications@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4012,12 +4012,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: notifications@meridianbank.ca
+    address: notifications@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4053,12 +4053,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: notifications@meridianbank.ca
+    address: notifications@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4090,12 +4090,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: alerts@meridianbank.ca
+    address: alerts@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4127,12 +4127,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: alerts2@meridianbank.ca
+    address: alerts2@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4165,12 +4165,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: statements@meridianbank.ca
+    address: statements@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4203,12 +4203,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: mailer-daemon@meridianbank.ca
+    address: mailer-daemon@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4244,12 +4244,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: mailer-daemon@meridianbank.ca
+    address: mailer-daemon@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4285,12 +4285,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: mailer-daemon@meridianbank.ca
+    address: mailer-daemon@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4326,12 +4326,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: invoices@ledgerly.io
+    address: invoices@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4367,12 +4367,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: invoices@ledgerly.io
+    address: invoices@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4404,12 +4404,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: invoices@ledgerly.io
+    address: invoices@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4441,12 +4441,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: notifications@ledgerly.io
+    address: notifications@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4478,12 +4478,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: no-reply@ledgerly.io
+    address: no-reply@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4515,12 +4515,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: no-reply@ledgerly.io
+    address: no-reply@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4558,12 +4558,12 @@ emails:
     person: null
     organization: O07
     alias: Ledgerly
-    address: no-reply@ledgerly.io
+    address: no-reply@ledgerly.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4597,12 +4597,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: invoices@northbeamhq.com
+    address: invoices@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4638,12 +4638,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: invoices@northbeamhq.com
+    address: invoices@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4675,12 +4675,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: invoices@northbeamhq.com
+    address: invoices@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4716,12 +4716,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: notifications@northbeamhq.com
+    address: notifications@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4753,12 +4753,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: no-reply@northbeamhq.com
+    address: no-reply@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4790,12 +4790,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: no-reply@northbeamhq.com
+    address: no-reply@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4833,12 +4833,12 @@ emails:
     person: null
     organization: O08
     alias: Northbeam
-    address: no-reply@northbeamhq.com
+    address: no-reply@northbeamhq.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4872,12 +4872,12 @@ emails:
     person: null
     organization: O09
     alias: Atelier Presse
-    address: info@atelierpresse.qc.ca
+    address: info@atelierpresse.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4913,12 +4913,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: hello@fieldnotes.news
+    address: hello@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4951,12 +4951,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: hello@fieldnotes.news
+    address: hello@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -4988,12 +4988,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: hello@fieldnotes.news
+    address: hello@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5025,12 +5025,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: hello@fieldnotes.news
+    address: hello@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5062,12 +5062,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: dispatch3@fieldnotes.news
+    address: dispatch3@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5099,12 +5099,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: dispatch4@fieldnotes.news
+    address: dispatch4@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5136,12 +5136,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: bureau@fieldnotes.news
+    address: bureau@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5173,12 +5173,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: bureau@fieldnotes.news
+    address: bureau@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5210,12 +5210,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: bureau@fieldnotes.news
+    address: bureau@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5247,12 +5247,12 @@ emails:
     person: null
     organization: O10
     alias: Fieldnotes Weekly
-    address: bureau@fieldnotes.news
+    address: bureau@fieldnotes.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5289,7 +5289,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5325,12 +5325,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: communications@emg.qc.ca
+    address: communications@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5362,12 +5362,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: communications@emg.qc.ca
+    address: communications@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5399,12 +5399,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: communications@emg.qc.ca
+    address: communications@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5436,12 +5436,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: communications@emg.qc.ca
+    address: communications@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5473,12 +5473,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: notices5@emg.qc.ca
+    address: notices5@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5510,12 +5510,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: cantine@emg.qc.ca
+    address: cantine@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5547,12 +5547,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: cantine@emg.qc.ca
+    address: cantine@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5584,12 +5584,12 @@ emails:
     person: null
     organization: O12
     alias: École des Métiers Graphiques
-    address: cantine@emg.qc.ca
+    address: cantine@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5621,12 +5621,12 @@ emails:
     person: P02
     organization: null
     alias: Devi Rao
-    address: devi.rao@northlightstudio.ca
+    address: devi.rao@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5658,12 +5658,12 @@ emails:
     person: P03
     organization: null
     alias: Bob Reyes
-    address: bob.reyes@northlightstudio.ca
+    address: bob.reyes@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5695,12 +5695,12 @@ emails:
     person: P04
     organization: null
     alias: Amélie Lavoie
-    address: amelie.lavoie@northlightstudio.ca
+    address: amelie.lavoie@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5737,7 +5737,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5769,12 +5769,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: bulletin@meridianbank.ca
+    address: bulletin@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5810,12 +5810,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: bulletin@meridianbank.ca
+    address: bulletin@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5847,12 +5847,12 @@ emails:
     person: null
     organization: O06
     alias: Meridian Bank
-    address: bulletin@meridianbank.ca
+    address: bulletin@meridianbank.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5889,7 +5889,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -5928,7 +5928,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -5962,12 +5962,12 @@ emails:
     person: P19
     organization: null
     alias: Hélène Rousseau
-    address: helene.rousseau@emg.qc.ca
+    address: helene.rousseau@emg.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -6004,7 +6004,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6042,7 +6042,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6080,7 +6080,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6117,7 +6117,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6155,7 +6155,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6193,7 +6193,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6231,7 +6231,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6269,7 +6269,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6308,7 +6308,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6346,7 +6346,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6384,7 +6384,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6422,7 +6422,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6460,7 +6460,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6498,7 +6498,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6537,7 +6537,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6574,7 +6574,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6612,7 +6612,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6650,7 +6650,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6688,7 +6688,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6726,7 +6726,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6764,7 +6764,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6802,7 +6802,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6840,7 +6840,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6878,7 +6878,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6916,7 +6916,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6954,7 +6954,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -6992,7 +6992,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7029,7 +7029,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7067,7 +7067,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7105,7 +7105,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7142,7 +7142,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7180,7 +7180,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7219,7 +7219,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7257,7 +7257,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7295,7 +7295,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7333,7 +7333,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7370,7 +7370,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7408,7 +7408,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7447,7 +7447,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7484,7 +7484,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7523,7 +7523,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7562,7 +7562,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7599,7 +7599,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7637,7 +7637,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7675,7 +7675,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7712,7 +7712,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7750,7 +7750,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7789,7 +7789,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7826,7 +7826,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7864,7 +7864,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7903,7 +7903,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7940,7 +7940,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -7978,7 +7978,7 @@ emails:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -8012,12 +8012,12 @@ emails:
     person: P05
     organization: null
     alias: Tomás Ferreira
-    address: tom.s.ferreira@northlightstudio.ca
+    address: tom.s.ferreira@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -8049,12 +8049,12 @@ emails:
     person: P05
     organization: null
     alias: Tomás Ferreira
-    address: tom.s.ferreira@northlightstudio.ca
+    address: tom.s.ferreira@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -8087,12 +8087,12 @@ emails:
     person: P06
     organization: null
     alias: Yusuf Adeyemi
-    address: yusuf.adeyemi@northlightstudio.ca
+    address: yusuf.adeyemi@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:
@@ -8126,12 +8126,12 @@ emails:
     person: P06
     organization: null
     alias: Yusuf Adeyemi
-    address: yusuf.adeyemi@northlightstudio.ca
+    address: yusuf.adeyemi@northlightstudio.example
   to:
   - person: P01
     organization: null
     alias: Sarah Chen
-    address: sarah.chen@northlightstudio.ca
+    address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
     length_words:

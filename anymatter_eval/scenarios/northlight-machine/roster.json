@@ -159,61 +159,61 @@
   "organizations": [
     {
       "name": "Northlight Studio",
-      "domain": "northlightstudio.ca",
+      "domain": "northlightstudio.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Halcyon Café",
-      "domain": "halcyoncafe.ca",
+      "domain": "halcyoncafe.example",
       "kind": "client",
       "language": "fr"
     },
     {
       "name": "Fondation Rivière",
-      "domain": "fondationriviere.org",
+      "domain": "fondationriviere.example",
       "kind": "client",
       "language": "fr"
     },
     {
       "name": "Kestrel Robotics",
-      "domain": "kestrelrobotics.com",
+      "domain": "kestrelrobotics.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Lumen Health",
-      "domain": "lumenhealth.ca",
+      "domain": "lumenhealth.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Meridian Bank",
-      "domain": "meridianbank.ca",
+      "domain": "meridianbank.example",
       "kind": "bank",
       "language": "en"
     },
     {
       "name": "Ledgerly",
-      "domain": "ledgerly.io",
+      "domain": "ledgerly.example",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Northbeam",
-      "domain": "northbeamhq.com",
+      "domain": "northbeamhq.example",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Atelier Presse",
-      "domain": "atelierpresse.qc.ca",
+      "domain": "atelierpresse.example",
       "kind": "vendor",
       "language": "fr"
     },
     {
       "name": "Fieldnotes Weekly",
-      "domain": "fieldnotes.news",
+      "domain": "fieldnotes.example",
       "kind": "newsletter",
       "language": "en"
     },
@@ -225,7 +225,7 @@
     },
     {
       "name": "École des Métiers Graphiques",
-      "domain": "emg.qc.ca",
+      "domain": "emg.example",
       "kind": "school",
       "language": "fr"
     }

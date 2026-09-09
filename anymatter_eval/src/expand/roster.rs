@@ -80,9 +80,9 @@ impl<'a> Expander<'a> {
     pub(super) fn stage_roster(&self, outline: &str) -> Result<Roster, ExpandError> {
         let system = r#"You turn a fictional email-universe outline into a NAMING roster. You name entities; you never invent structure. Return JSON only:
 
-{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post"], "target_emails": int}
+{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str ending in ".example" (e.g. northlightstudio.example — reserved TLD only, never .com/.ca/.io), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post"], "target_emails": int}
 
-Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person has a DISTINCT name; every organization gets a DISTINCT domain and a distinct name (the studio and its clients never share a domain). Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
+Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person has a DISTINCT name; every organization gets a DISTINCT domain and a distinct name (the studio and its clients never share a domain). Every organization domain ends in ".example" or ".test" — reserved TLDs only, so the synthetic world can never collide with a real registration. Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
         let user = format!("Outline:\n{outline}");
         let mut last = String::new();
         for _ in 0..3 {
@@ -110,6 +110,23 @@ Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person 
             detail: format!("never valid after retries: {last}"),
         })
     }
+}
+
+/// A domain the model may draw: RFC 2606/6761 reserved space, which
+/// can never be registered, mirroring the exemplar pack's allowlist.
+fn reserved_domain(domain: &str) -> bool {
+    let d = domain.trim().to_ascii_lowercase();
+    d.ends_with(".example")
+        || d.ends_with(".test")
+        || d.ends_with(".invalid")
+        || d == "example.com"
+        || d == "example.net"
+        || d == "example.org"
+        || d == "example.edu"
+        || d.ends_with(".example.com")
+        || d.ends_with(".example.net")
+        || d.ends_with(".example.org")
+        || d.ends_with(".example.edu")
 }
 
 /// Roster sanity: the naming call owns uniqueness, so duplicate names
@@ -152,6 +169,14 @@ pub fn validate_roster(roster: &Roster) -> Vec<String> {
         }
         if !domains.insert(org.domain.as_str()) {
             errors.push(format!("duplicate domain {:?}", org.domain));
+        }
+        if !reserved_domain(&org.domain) {
+            errors.push(format!(
+                "org {:?} domain {:?} is not reserved — synthetic worlds use .example/.test \
+                 suffixes (or example.com/net/org) so they can never collide with a real \
+                 registration",
+                org.name, org.domain
+            ));
         }
     }
     if !roster.people.iter().any(|p| p.name == roster.inbox_owner) {
