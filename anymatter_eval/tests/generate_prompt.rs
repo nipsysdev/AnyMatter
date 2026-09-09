@@ -426,7 +426,7 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
     let rendered = render(&inputs);
     assert!(
         rendered.user.contains(
-            "Subject: Subject pinned by the world: use EXACTLY \"Quick question about the layout\""
+            "Subject: Subject pinned by the world: use EXACTLY \"Planning meeting Thursday\""
         ),
         "{}",
         rendered.user
