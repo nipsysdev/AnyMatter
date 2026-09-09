@@ -15,8 +15,10 @@ pub struct Roster {
     pub organizations: Vec<OrgHint>,
     pub matters: Vec<MatterHint>,
     pub events: Vec<EventHint>,
-    /// Closed set: chain, fork, broken, collision, french, ooo, list_post,
-    /// dsn, trio, esp_receipt, revive.
+    /// Closed set: chain, fork, broken, collision, french, ooo,
+    /// list_post. `chain` is required; the calibration-dependent
+    /// structures (dsn bounces, spam trio, esp receipts, revive
+    /// pairs) mint unconditionally and carry no tag.
     #[serde(default)]
     pub stress: Vec<String>,
     pub target_emails: u32,
@@ -58,9 +60,6 @@ pub struct MatterHint {
     /// Person NAMES involved from the studio side.
     #[serde(default)]
     pub people: Vec<String>,
-    /// Closed set: french, revive, collision.
-    #[serde(default)]
-    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -81,7 +80,7 @@ impl<'a> Expander<'a> {
     pub(super) fn stage_roster(&self, outline: &str) -> Result<Roster, ExpandError> {
         let system = r#"You turn a fictional email-universe outline into a NAMING roster. You name entities; you never invent structure. Return JSON only:
 
-{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names], "tags": subset of ["french","revive","collision"]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","dsn","trio","esp_receipt","revive"], "target_emails": int}
+{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str (like example.ca), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post"], "target_emails": int}
 
 Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person has a DISTINCT name; every organization gets a DISTINCT domain and a distinct name (the studio and its clients never share a domain). Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
         let user = format!("Outline:\n{outline}");
@@ -174,6 +173,35 @@ pub fn validate_roster(roster: &Roster) -> Vec<String> {
                 event.month
             ));
         }
+    }
+    // The closed set is enforced: unknown tags mean the wire contract
+    // and the generator disagree, which fails loudly here instead of
+    // silently at the richness floor.
+    const LEGAL_STRESS: &[&str] = &[
+        "chain",
+        "fork",
+        "broken",
+        "collision",
+        "french",
+        "ooo",
+        "list_post",
+    ];
+    if let Some(unknown) = roster
+        .stress
+        .iter()
+        .find(|s| !LEGAL_STRESS.contains(&s.as_str()))
+    {
+        errors.push(format!(
+            "unknown stress tag {unknown:?} — legal set: {}",
+            LEGAL_STRESS.join(", ")
+        ));
+    }
+    if !roster.stress.iter().any(|s| s == "chain") {
+        errors.push(
+            "stress 'chain' is required — value-history queries read chain-minted value \
+             tables (authoring.md: stress switches)"
+                .to_string(),
+        );
     }
     // Stress cases need cast features the skeleton cannot invent: a
     // name-collision pair and a mailing-list org come from the roster

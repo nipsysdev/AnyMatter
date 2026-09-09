@@ -353,6 +353,38 @@ fn hostile_roster_month_fails_cleanly_never_panics() {
     );
 }
 
+/// The stress closed set is enforced at the door: a tag outside the
+/// legal set fails validation loudly instead of being silently
+/// ignored as a placebo switch.
+#[test]
+fn unknown_stress_tag_is_rejected_at_validation() {
+    let mut roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json"))
+        .expect("studio roster fixture parses");
+    roster.stress.push("dsn".to_string());
+    let errors = validate_roster(&roster);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("unknown stress tag") && e.contains("dsn")),
+        "unknown tag fails with the legal set: {errors:?}"
+    );
+}
+
+/// A roster without the chain tag cannot pass: the value-history
+/// queries read chain-minted value tables, so a chain-less world
+/// would only fail its own richness floor after generation.
+#[test]
+fn chain_less_roster_is_rejected_at_validation() {
+    let mut roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json"))
+        .expect("studio roster fixture parses");
+    roster.stress.retain(|s| s != "chain");
+    let errors = validate_roster(&roster);
+    assert!(
+        errors.iter().any(|e| e.contains("'chain' is required")),
+        "chain-less roster names the value-table dependency: {errors:?}"
+    );
+}
+
 /// The span comes from the calendar extremes of the event months, not
 /// the roster's list order: reversing the events must leave every
 /// minted email date identical.
