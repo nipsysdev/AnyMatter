@@ -264,7 +264,9 @@ fn value_at_unknown_table_errors() {
 }
 
 #[test]
-fn value_at_gap_position_has_no_value() {
+fn value_at_gap_position_yields_the_applicable_value() {
+    // A table entry applies from its position until the next change:
+    // position 1 sits in the position-0 entry's range.
     let mut world = minimal();
     world.value_tables.push(ValueTable {
         thread: "T002".to_owned(),
@@ -276,6 +278,33 @@ fn value_at_gap_position_has_no_value() {
             },
             TableEntry {
                 position: 2,
+                value: "700".to_owned(),
+            },
+        ],
+    });
+    let at = |position: usize| LookupStep::ValueAt {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+        position,
+    };
+    assert_eq!(run(&world, vec![at(1)]), Ok(Value::Str("500".into())));
+    // Beyond the last entry it stays in force.
+    assert_eq!(run(&world, vec![at(5)]), Ok(Value::Str("700".into())));
+}
+
+#[test]
+fn value_at_before_every_entry_errors() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 2,
+                value: "500".to_owned(),
+            },
+            TableEntry {
+                position: 4,
                 value: "700".to_owned(),
             },
         ],

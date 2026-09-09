@@ -237,7 +237,7 @@
   [
     "note-47",
     "note",
-    "email in the deadline chain; this email informs two matters: it also moves Sarah's conference talk forward; the prose also brings up Atelier Presse (a vendor)"
+    "email in the deadline chain; this email informs two matters: it also moves Sarah's conference talk forward — reference Sarah's conference talk only as context the sender already has, never its future dates or outcomes; the prose also brings up Atelier Presse (a vendor)"
   ],
   [
     "note-48",
@@ -387,7 +387,7 @@
   [
     "note-77",
     "note",
-    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner); this email informs two matters: it also moves Halcyon rebrand forward"
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner); this email informs two matters: it also moves Halcyon rebrand forward — reference Halcyon rebrand only as context the sender already has, never its future dates or outcomes"
   ],
   [
     "note-78",
@@ -587,12 +587,12 @@
   [
     "note-117",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner)"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-08-31 (timeline event EV10)"
   ],
   [
     "note-118",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner)"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-16 (timeline event EV11)"
   ],
   [
     "note-119",
@@ -982,7 +982,7 @@
   [
     "note-196",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner (write the note in French); the prose also discusses Halcyon Café (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL)"
+    "note for a calendar invite this correspondent sends the studio owner (write the note in French); the prose also discusses Halcyon Café (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-01-22 (timeline event EV12)"
   ],
   [
     "note-197",
@@ -1027,7 +1027,7 @@
   [
     "note-205",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also references Grace Lim (a vendor contact)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also references Grace Lim (a vendor contact); this invitation schedules a meeting on 2026-01-28 (timeline event EV13)"
   ],
   [
     "note-206",
@@ -1072,7 +1072,7 @@
   [
     "note-214",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Lumen Health (a client organization)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Lumen Health (a client organization); this invitation schedules a meeting on 2026-02-10 (timeline event EV14)"
   ],
   [
     "note-215",
@@ -1117,7 +1117,7 @@
   [
     "note-223",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Devi Rao (a studio colleague) by name"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Devi Rao (a studio colleague) by name; this invitation schedules a meeting on 2026-02-12 (timeline event EV15)"
   ],
   [
     "note-224",
@@ -1162,7 +1162,7 @@
   [
     "note-232",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also references Olivier Girard (a vendor contact)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also references Olivier Girard (a vendor contact); this invitation schedules a meeting on 2026-02-25 (timeline event EV16)"
   ],
   [
     "note-233",
@@ -1207,7 +1207,7 @@
   [
     "note-241",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Kestrel Robotics (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Kestrel Robotics (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-03-08 (timeline event EV17)"
   ],
   [
     "note-242",
@@ -1945,7 +1945,47 @@
     "the formal titled form of Olivier Girard for official correspondence: their exact name prefixed with one professional title such as \"Me \", \"Dr \", or \"Mme \""
   ],
   [
-    "question-389",
+    "note-389",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV10: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-390",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV11: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-391",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV12: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-392",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV13: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-393",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV14: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-394",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV15: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-395",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV16: what it is about and who takes part; no date)"
+  ],
+  [
+    "note-396",
+    "note",
+    "one short sentence describing the meeting itself (timeline event EV17: what it is about and who takes part; no date)"
+  ],
+  [
+    "question-397",
     "question",
     "a question in French asking who Amélie Lavoie is, in the exact pattern \"Qui est Amélie Lavoie ? Donnez son nom et son organisation.\""
   ]

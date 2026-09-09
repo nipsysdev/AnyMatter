@@ -131,7 +131,7 @@ fn compile_spec_card(
             email
                 .mentions
                 .iter()
-                .flat_map(|id| surface_forms(world, id)),
+                .flat_map(|id| entity_surfaces(world, id, false)),
         )
         .collect();
     let required = required_anchors(index, email, &otp);
@@ -267,7 +267,7 @@ fn compile_forbidden_aliases(
                 p.collision_group.as_deref() == Some(group.as_str()) && p.id != person.id
             })
         {
-            for surface in surface_forms(world, &twin.id) {
+            for surface in entity_surfaces(world, &twin.id, false) {
                 push(surface, &twin.id, ForbiddenReason::CollisionTwin);
             }
         }
@@ -277,7 +277,7 @@ fn compile_forbidden_aliases(
         if designated.contains(person.id.as_str()) {
             continue;
         }
-        for surface in surface_forms(world, &person.id) {
+        for surface in entity_surfaces(world, &person.id, false) {
             push(surface, &person.id, ForbiddenReason::TrapNotDesignated);
         }
     }
@@ -290,7 +290,7 @@ fn compile_forbidden_aliases(
         .chain(world.cast.organizations.iter().map(|o| o.id.as_str()))
         .filter(|id| !designated.contains(id))
     {
-        for surface in surface_forms(world, entity_id) {
+        for surface in entity_surfaces(world, entity_id, false) {
             push(surface, entity_id, ForbiddenReason::CastLeakage);
         }
     }
@@ -308,10 +308,11 @@ fn aliases_of<'a>(world: &'a World, entity_id: &str) -> &'a [Alias] {
 }
 
 /// Every surface form the cast declares for an entity: its alias forms
-/// plus the canonical/person or organization name, deduplicated in
-/// declaration order. The lint treats exactly these as the entity's
-/// legal participant forms.
-pub(crate) fn surface_forms(world: &World, entity_id: &str) -> Vec<String> {
+/// plus the canonical/person or organization name, optionally the
+/// addresses, deduplicated in declaration order. The single derivation
+/// shared by the spec-card validators, corpus trap scans, and lookup
+/// alias resolution, so all of them agree on what a surface is.
+pub(crate) fn entity_surfaces(world: &World, entity_id: &str, with_addresses: bool) -> Vec<String> {
     let mut forms: Vec<String> = aliases_of(world, entity_id)
         .iter()
         .map(|alias| alias.form.clone())
@@ -321,7 +322,24 @@ pub(crate) fn surface_forms(world: &World, entity_id: &str) -> Vec<String> {
             forms.push(name);
         }
     }
+    if with_addresses {
+        for address in entity_addresses(world, entity_id) {
+            if !forms.contains(address) {
+                forms.push(address.to_owned());
+            }
+        }
+    }
     forms
+}
+
+fn entity_addresses<'a>(world: &'a World, entity_id: &str) -> &'a [String] {
+    if let Some(person) = world.cast.people.iter().find(|p| p.id == entity_id) {
+        return &person.addresses;
+    }
+    if let Some(org) = world.cast.organizations.iter().find(|o| o.id == entity_id) {
+        return &org.addresses;
+    }
+    &[]
 }
 
 fn forms_with_designation(world: &World, entity_id: &str, email_id: &str) -> Vec<(String, bool)> {
@@ -386,7 +404,7 @@ fn required_anchors(index: &WorldIndex, email: &Email, otp: &Option<OtpDirective
         if index.entity_name(entity_id).is_some() {
             anchors.push(Anchor::Mention {
                 entity_id: entity_id.clone(),
-                accepted_forms: surface_forms(index.world, entity_id),
+                accepted_forms: entity_surfaces(index.world, entity_id, false),
             });
         }
     }

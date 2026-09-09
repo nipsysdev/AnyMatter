@@ -267,7 +267,9 @@ pub(super) fn crosslink_matters(
             extend_note(
                 email,
                 slots,
-                &format!("this email informs two matters: it also moves {other} forward"),
+                &format!(
+                    "this email informs two matters: it also moves {other} forward — reference {other} only as context the sender already has, never its future dates or outcomes"
+                ),
             );
         }
     }
@@ -709,10 +711,18 @@ pub(super) fn emit_secondary_alias_forms(
 
 /// Calendar mail gets its iCalendar method (every 5th is a
 /// cancellation, forced to at least one) and OTP mail gets its code
-/// shape; both append the render contract to the fill note.
+/// shape; both append the render contract to the fill note. Every
+/// calendar email then mints its own dedicated timeline event, dated
+/// after the email, and references it — an invite always speaks about
+/// the meeting it schedules, never about whatever past events happen to
+/// be visible. Cancels get their own event too (the meeting slot being
+/// called off): same-thread pairing is structurally awkward in this
+/// mint order because methods are only assigned over the final email
+/// set, after matter linkage has already pinned thread membership.
 pub(super) fn enrich_calendar_and_otp(
+    world: &mut World,
     emails: &mut [Email],
-    slots: &mut [(String, String, String)],
+    slots: &mut Vec<(String, String, String)>,
 ) {
     let mut calendar_seen = 0usize;
     let mut otp_seen = 0usize;
@@ -777,18 +787,85 @@ pub(super) fn enrich_calendar_and_otp(
             email.method = Some(CalendarMethod::Cancel);
         }
     }
+    mint_calendar_events(world, emails, slots);
+}
+
+/// One dedicated future-dated timeline event per calendar email: the
+/// meeting the invite schedules (or the cancel calls off), dated
+/// 1..=10 days after the email from the id-derived seed, continuing the
+/// roster's EV id sequence. The description is a fill slot — roster
+/// events get their descriptions from the roster call, minted events
+/// from the fill call.
+fn mint_calendar_events(
+    world: &mut World,
+    emails: &mut [Email],
+    slots: &mut Vec<(String, String, String)>,
+) {
+    let mut next_index = world.timeline.events.len() + 1;
+    for email in emails.iter_mut() {
+        if email.class != EmailClass::Calendar {
+            continue;
+        }
+        let seed = hash_seed(&email.id);
+        let date = email.date.date_naive() + chrono::Duration::days(1 + (seed % 10) as i64);
+        let event_id = format!("EV{next_index:02}");
+        next_index += 1;
+        let description = slot(
+            slots,
+            "note",
+            &format!(
+                "one short sentence describing the meeting itself (timeline event {event_id}: what it is about and who takes part; no date)"
+            ),
+        );
+        world.timeline.events.push(Event {
+            id: event_id.clone(),
+            date,
+            description,
+            key: None,
+        });
+        email.event_refs.push(event_id.clone());
+        let claim = if email.method == Some(CalendarMethod::Cancel) {
+            format!(
+                "this cancellation calls off the meeting that was scheduled for {date} (timeline event {event_id})"
+            )
+        } else {
+            format!("this invitation schedules a meeting on {date} (timeline event {event_id})")
+        };
+        extend_note(email, slots, &claim);
+    }
 }
 
 /// Content-bearing attachments over the final set: transactional
-/// receipts carry a PDF, DSN bounces wrap the returned original.
-pub(super) fn attach_receipts_and_bounces(emails: &mut [Email]) {
+/// receipts carry a PDF named after the sending org (four vendors must
+/// never share one anonymous receipt name), DSN bounces wrap the
+/// returned original. OTP mail is skipped entirely — a passcode email
+/// never carries an attachment.
+pub(super) fn attach_receipts_and_bounces(world: &World, emails: &mut [Email]) {
     for email in emails.iter_mut() {
         let seed = hash_seed(&email.id);
         match email.class {
-            EmailClass::Transactional if seed.is_multiple_of(2) => {
+            EmailClass::Transactional if !email.flags.is_otp && seed.is_multiple_of(2) => {
                 let month = email.date.format("%Y-%m");
+                let sender_label = world
+                    .cast
+                    .organizations
+                    .iter()
+                    .find(|o| Some(&o.id) == email.sender.organization.as_ref())
+                    .map(|o| o.domain.split('.').next().unwrap_or_default().to_string())
+                    .unwrap_or_else(|| {
+                        email
+                            .sender
+                            .address
+                            .split('@')
+                            .next()
+                            .unwrap_or_default()
+                            .split('.')
+                            .next()
+                            .unwrap_or_default()
+                            .to_string()
+                    });
                 email.attachments.push(Attachment {
-                    filename: format!("receipt-{month}.pdf"),
+                    filename: format!("{sender_label}-receipt-{month}.pdf"),
                     mime: "application/pdf".to_string(),
                     size_kb: 40 + (seed % 180) as u32,
                     suspicious: false,
@@ -874,6 +951,59 @@ pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
             }
             if let Some(sign) = sign_alloc.get(slot_index).cloned() {
                 email.style_slot.signoff_family = sign;
+            }
+        }
+    }
+    spread_stranger_voices(world, emails, &greetings, &signoffs);
+}
+
+/// One-off strangers rotate voice families per sender. The exact
+/// allocation hands out families in contiguous blocks, so the singleton
+/// tier — minted as one consecutive run — would all land in the same
+/// block and share a single voice. Rotation spreads each stranger over
+/// the declared families (including the none variants) while keeping
+/// one pair per sender so a stranger's own mail stays voice-consistent.
+/// Only membership is lint-checked (not family distributions), so the
+/// rotation cannot break the style targets; formality and length slots
+/// are untouched.
+fn spread_stranger_voices(
+    world: &World,
+    emails: &mut [Email],
+    greetings: &[(String, f64)],
+    signoffs: &[(String, f64)],
+) {
+    let greet_pool: Vec<&str> = greetings.iter().map(|(g, _)| g.as_str()).collect();
+    let sign_pool: Vec<&str> = signoffs.iter().map(|(s, _)| s.as_str()).collect();
+    if greet_pool.len() < 2 || sign_pool.len() < 2 {
+        return;
+    }
+    let is_stranger =
+        |person_id: &str| {
+            world.cast.people.iter().any(|p| {
+                p.id == person_id && !p.trap && p.canonical.role.as_deref() == Some("oneoff")
+            })
+        };
+    let mut strangers: Vec<String> = Vec::new();
+    for email in emails.iter() {
+        if email.class != EmailClass::Personal || email.language == Language::Fr {
+            continue;
+        }
+        if let Some(person_id) = &email.sender.person {
+            if is_stranger(person_id) && !strangers.contains(person_id) {
+                strangers.push(person_id.clone());
+            }
+        }
+    }
+    for (index, person_id) in strangers.iter().enumerate() {
+        let greet = greet_pool[index % greet_pool.len()];
+        let sign = sign_pool[(index * 2 + 1) % sign_pool.len()];
+        for email in emails.iter_mut() {
+            if email.class == EmailClass::Personal
+                && email.language == Language::En
+                && email.sender.person.as_deref() == Some(person_id.as_str())
+            {
+                email.style_slot.greeting_family = greet.to_string();
+                email.style_slot.signoff_family = sign.to_string();
             }
         }
     }

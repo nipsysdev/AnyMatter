@@ -777,3 +777,197 @@ fn reason_cc_single_saas_org_drops_the_fifth_reason_at_the_cap() {
         "four reasons mint in order; the fifth hits the address cap and is dropped"
     );
 }
+
+/// Calendar mail owns its timeline: every calendar email — request or
+/// cancel — carries at least one event_ref dated after the email (the
+/// meeting it schedules or calls off), so generation can never reach
+/// for a stale past event when writing an invite. The future-event
+/// exemption is calendar-only: every other class still obeys the
+/// knowledge horizon.
+#[test]
+fn calendar_mail_references_own_future_events() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let calendars: Vec<_> = world
+        .emails
+        .iter()
+        .filter(|e| e.class == anymatter_eval::schema::EmailClass::Calendar)
+        .collect();
+    assert!(calendars.len() >= 5, "fixture has calendar mail");
+    assert!(
+        calendars
+            .iter()
+            .any(|e| e.method == Some(anymatter_eval::schema::CalendarMethod::Cancel)),
+        "the every-5th cancel mix survives the event minting"
+    );
+    for email in &calendars {
+        assert!(
+            !email.event_refs.is_empty(),
+            "calendar email {} carries an event_ref",
+            email.id
+        );
+        let own_future = world
+            .timeline
+            .events
+            .iter()
+            .any(|ev| email.event_refs.contains(&ev.id) && ev.date > email.date.date_naive());
+        assert!(
+            own_future,
+            "calendar email {} references its own future-dated event",
+            email.id
+        );
+    }
+    for email in world
+        .emails
+        .iter()
+        .filter(|e| e.class != anymatter_eval::schema::EmailClass::Calendar)
+    {
+        for event_id in &email.event_refs {
+            let event = world
+                .timeline
+                .events
+                .iter()
+                .find(|ev| &ev.id == event_id)
+                .expect("event_ref resolves");
+            assert!(
+                event.date <= email.date.date_naive(),
+                "non-calendar {} references event {} dated later",
+                email.id,
+                event_id
+            );
+        }
+    }
+}
+
+/// No OTP mail on earth attaches a billing receipt: the attachment
+/// mint skips is_otp email entirely.
+#[test]
+fn otp_mail_carries_no_attachments() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    for email in &skeleton.world.emails {
+        if email.flags.is_otp {
+            assert!(
+                email.attachments.is_empty(),
+                "otp email {} carries attachments: {:?}",
+                email.id,
+                email.attachments
+            );
+        }
+    }
+}
+
+/// Receipt filenames carry the sending org's prefix: the name is
+/// `{org-domain-label}-receipt-YYYY-MM.pdf`, so unrelated vendors never
+/// share one anonymous receipt filename. Bare `receipt-YYYY-MM.pdf` is
+/// gone entirely.
+#[test]
+fn receipt_filenames_carry_the_sender_prefix() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let mut prefixed = 0usize;
+    for email in &world.emails {
+        for attachment in &email.attachments {
+            if !attachment.filename.contains("-receipt-") {
+                continue;
+            }
+            assert!(
+                !attachment.filename.starts_with("receipt-"),
+                "receipt filename {} carries no sender prefix",
+                attachment.filename
+            );
+            if let Some(org_id) = &email.sender.organization {
+                let label = world
+                    .cast
+                    .organizations
+                    .iter()
+                    .find(|o| &o.id == org_id)
+                    .map(|o| o.domain.split('.').next().unwrap_or_default())
+                    .expect("org resolves");
+                assert!(
+                    attachment
+                        .filename
+                        .starts_with(&format!("{label}-receipt-")),
+                    "org-sent receipt {} starts with the org's domain label {label}",
+                    attachment.filename
+                );
+            }
+            prefixed += 1;
+        }
+    }
+    assert!(
+        prefixed >= 3,
+        "the corpus mints multiple prefixed receipts ({prefixed})"
+    );
+}
+
+/// One-off strangers spread across the declared voice families: no
+/// single greeting family holds more than 60% of stranger-sent English
+/// personal mail, distinct strangers get distinct voice pairs, and one
+/// stranger's own mail stays voice-consistent.
+#[test]
+fn oneoff_strangers_spread_voice_families() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let role_of = |person_id: &str| {
+        world
+            .cast
+            .people
+            .iter()
+            .find(|p| p.id == person_id)
+            .map(|p| (p.canonical.role.as_deref(), p.trap))
+    };
+    let mut per_family: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut per_sender: std::collections::HashMap<&str, (String, String)> =
+        std::collections::HashMap::new();
+    let mut stranger_mail = 0usize;
+    for email in &world.emails {
+        if email.class != anymatter_eval::schema::EmailClass::Personal
+            || email.language != anymatter_eval::schema::Language::En
+        {
+            continue;
+        }
+        let Some(person_id) = &email.sender.person else {
+            continue;
+        };
+        if role_of(person_id) != Some((Some("oneoff"), false)) {
+            continue;
+        }
+        stranger_mail += 1;
+        *per_family
+            .entry(email.style_slot.greeting_family.clone())
+            .or_default() += 1;
+        let pair = (
+            email.style_slot.greeting_family.clone(),
+            email.style_slot.signoff_family.clone(),
+        );
+        match per_sender.get(person_id.as_str()) {
+            Some(seen) => assert_eq!(
+                seen, &pair,
+                "stranger {person_id} keeps one voice across their mail"
+            ),
+            None => {
+                per_sender.insert(person_id, pair);
+            }
+        }
+    }
+    assert!(
+        stranger_mail >= 8,
+        "fixture yields enough stranger mail to judge spread ({stranger_mail})"
+    );
+    for (family, count) in &per_family {
+        assert!(
+            *count as f64 / stranger_mail as f64 <= 0.60,
+            "greeting family {family} holds {count}/{stranger_mail} of stranger mail"
+        );
+    }
+    let distinct_pairs: std::collections::HashSet<_> = per_sender.values().collect();
+    assert!(
+        distinct_pairs.len() >= 3,
+        "strangers use at least 3 distinct voice pairs: {:?}",
+        distinct_pairs
+    );
+}

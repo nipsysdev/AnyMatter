@@ -157,10 +157,7 @@ fn trap_leaks(
                 continue;
             };
             let text = whole_text(envelope);
-            let surfaces = compile::surface_forms(world, &person.id)
-                .into_iter()
-                .chain(person.addresses.iter().cloned());
-            for surface in surfaces {
+            for surface in compile::entity_surfaces(world, &person.id, true) {
                 if term_present(&text, &surface, true) {
                     leaks.push(format!(
                         "{} leaks trap surface '{}' of {}",

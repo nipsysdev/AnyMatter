@@ -1455,6 +1455,38 @@ timeline:
     date: 2026-06-13
     description: Ledgerly plan price change
     key: price
+  - id: EV10
+    date: 2025-08-31
+    description: '{{k:note-389}}'
+    key: null
+  - id: EV11
+    date: 2025-09-16
+    description: '{{k:note-390}}'
+    key: null
+  - id: EV12
+    date: 2026-01-22
+    description: '{{k:note-391}}'
+    key: null
+  - id: EV13
+    date: 2026-01-28
+    description: '{{k:note-392}}'
+    key: null
+  - id: EV14
+    date: 2026-02-10
+    description: '{{k:note-393}}'
+    key: null
+  - id: EV15
+    date: 2026-02-12
+    description: '{{k:note-394}}'
+    key: null
+  - id: EV16
+    date: 2026-02-25
+    description: '{{k:note-395}}'
+    key: null
+  - id: EV17
+    date: 2026-03-08
+    description: '{{k:note-396}}'
+    key: null
 matters:
 - id: M01
   name: Halcyon rebrand
@@ -3877,7 +3909,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-09.pdf
+  - filename: northlightstudio-receipt-2024-09.pdf
     mime: application/pdf
     size_kb: 52
     suspicious: false
@@ -3955,7 +3987,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-09.pdf
+  - filename: fondationriviere-receipt-2024-09.pdf
     mime: application/pdf
     size_kb: 50
     suspicious: false
@@ -4033,7 +4065,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-10.pdf
+  - filename: lumenhealth-receipt-2024-10.pdf
     mime: application/pdf
     size_kb: 48
     suspicious: false
@@ -4111,7 +4143,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-10.pdf
+  - filename: meridianbank-receipt-2024-10.pdf
     mime: application/pdf
     size_kb: 46
     suspicious: false
@@ -4152,7 +4184,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-11.pdf
+  - filename: meridianbank-receipt-2024-11.pdf
     mime: application/pdf
     size_kb: 42
     suspicious: false
@@ -4466,7 +4498,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-01.pdf
+  - filename: ledgerly-receipt-2025-01.pdf
     mime: application/pdf
     size_kb: 50
     suspicious: false
@@ -4654,11 +4686,7 @@ emails:
   mentions: []
   cc: []
   reply_to: null
-  attachments:
-  - filename: receipt-2025-03.pdf
-    mime: application/pdf
-    size_kb: 90
-    suspicious: false
+  attachments: []
   method: null
   otp:
     format: digits6
@@ -4737,7 +4765,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-03.pdf
+  - filename: northbeam-receipt-2025-03.pdf
     mime: application/pdf
     size_kb: 92
     suspicious: false
@@ -4815,7 +4843,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-04.pdf
+  - filename: northbeam-receipt-2025-04.pdf
     mime: application/pdf
     size_kb: 94
     suspicious: false
@@ -4929,11 +4957,7 @@ emails:
   mentions: []
   cc: []
   reply_to: null
-  attachments:
-  - filename: receipt-2025-05.pdf
-    mime: application/pdf
-    size_kb: 128
-    suspicious: false
+  attachments: []
   method: null
   otp:
     format: digits6
@@ -5012,7 +5036,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-05.pdf
+  - filename: atelierpresse-receipt-2025-05.pdf
     mime: application/pdf
     size_kb: 130
     suspicious: false
@@ -5419,7 +5443,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV10
   value_refs: []
   mentions: []
   cc: []
@@ -5456,7 +5481,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV11
   value_refs: []
   mentions: []
   cc: []
@@ -5906,7 +5932,7 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-12.pdf
+  - filename: meridianbank-receipt-2025-12.pdf
     mime: application/pdf
     size_kb: 160
     suspicious: false
@@ -6011,7 +6037,7 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
+    greeting_family: hi_first
     signoff_family: best
     typo_budget: 0
     phone_sent: false
@@ -6051,7 +6077,7 @@ emails:
     - 35
     formality: casual
     greeting_family: hey
-    signoff_family: best
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6089,8 +6115,8 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: dear_full
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6130,7 +6156,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV12
   value_refs: []
   mentions:
   - O02
@@ -6164,8 +6191,8 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: none
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6202,8 +6229,8 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: hi_first
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6277,8 +6304,8 @@ emails:
     - 55
     - 65
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: dear_full
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6315,8 +6342,8 @@ emails:
     - 55
     - 65
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: none
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6353,7 +6380,7 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
+    greeting_family: hi_first
     signoff_family: cheers
     typo_budget: 0
     phone_sent: false
@@ -6392,7 +6419,7 @@ emails:
     - 65
     formality: formal
     greeting_family: hey
-    signoff_family: cheers
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6430,8 +6457,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: dear_full
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6472,7 +6499,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV13
   value_refs: []
   mentions:
   - P22
@@ -6506,8 +6534,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6544,8 +6572,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6582,8 +6610,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6620,8 +6648,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6696,7 +6724,7 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
+    greeting_family: hey
     signoff_family: cheers
     typo_budget: 0
     phone_sent: false
@@ -6735,7 +6763,7 @@ emails:
     - 65
     formality: formal
     greeting_family: dear_full
-    signoff_family: cheers
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6773,7 +6801,7 @@ emails:
     - 65
     formality: formal
     greeting_family: dear_full
-    signoff_family: cheers
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6814,7 +6842,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV14
   value_refs: []
   mentions:
   - O05
@@ -6848,8 +6877,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
+    greeting_family: none
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6886,8 +6915,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -6924,8 +6953,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -6962,8 +6991,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
+    greeting_family: hey
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7000,8 +7029,8 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
+    greeting_family: hey
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -7039,7 +7068,7 @@ emails:
     - 65
     formality: formal
     greeting_family: dear_full
-    signoff_family: regards
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7077,7 +7106,7 @@ emails:
     - 65
     formality: formal
     greeting_family: dear_full
-    signoff_family: regards
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7114,8 +7143,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: none
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7155,7 +7184,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV15
   value_refs: []
   mentions:
   - P02
@@ -7189,8 +7219,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: hi_first
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7227,8 +7257,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: hi_first
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7264,7 +7294,7 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
+    greeting_family: hey
     signoff_family: regards
     typo_budget: 0
     phone_sent: false
@@ -7302,7 +7332,7 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
+    greeting_family: hey
     signoff_family: regards
     typo_budget: 0
     phone_sent: false
@@ -7342,7 +7372,7 @@ emails:
     - 65
     formality: neutral
     greeting_family: dear_full
-    signoff_family: regards
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -7380,7 +7410,7 @@ emails:
     - 65
     formality: neutral
     greeting_family: dear_full
-    signoff_family: regards
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7417,8 +7447,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: none
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7455,8 +7485,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: none
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7496,7 +7526,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV16
   value_refs: []
   mentions:
   - P13
@@ -7530,8 +7561,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    greeting_family: hi_first
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -7569,8 +7600,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: none
-    signoff_family: regards
+    greeting_family: hey
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7606,8 +7637,8 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: none
-    signoff_family: regards
+    greeting_family: hey
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -7645,7 +7676,7 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: none
+    greeting_family: dear_full
     signoff_family: regards
     typo_budget: 0
     phone_sent: false
@@ -7684,7 +7715,7 @@ emails:
     - 55
     - 65
     formality: neutral
-    greeting_family: none
+    greeting_family: dear_full
     signoff_family: regards
     typo_budget: 0
     phone_sent: false
@@ -7722,7 +7753,7 @@ emails:
     - 65
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7760,7 +7791,7 @@ emails:
     - 65
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7797,8 +7828,8 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
-    signoff_family: none
+    greeting_family: hi_first
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7838,7 +7869,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV17
   value_refs: []
   mentions:
   - O04
@@ -7872,7 +7904,7 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
+    greeting_family: hey
     signoff_family: none
     typo_budget: 0
     phone_sent: false
@@ -7911,7 +7943,7 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
+    greeting_family: hey
     signoff_family: none
     typo_budget: 0
     phone_sent: false
@@ -7948,8 +7980,8 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
-    signoff_family: none
+    greeting_family: dear_full
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7986,8 +8018,8 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
-    signoff_family: none
+    greeting_family: dear_full
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -8026,7 +8058,7 @@ emails:
     - 120
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -8063,7 +8095,7 @@ emails:
     - 120
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -8100,8 +8132,8 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
-    signoff_family: none
+    greeting_family: hi_first
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs:
@@ -8139,8 +8171,8 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
-    signoff_family: none
+    greeting_family: hi_first
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -8456,7 +8488,7 @@ queries:
     value: string
   expected_refusal: false
 - id: Q09
-  question: '{{k:question-389}}'
+  question: '{{k:question-397}}'
   lookup:
     steps:
     - op: resolve_alias

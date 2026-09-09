@@ -458,11 +458,13 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     );
 
     // ---- structured calendar/otp ground truth + content-bearing
-    // attachments, minted over the final email set ----
-    enrich_calendar_and_otp(&mut emails, &mut slots);
-    attach_receipts_and_bounces(&mut emails);
-
+    // attachments, minted over the final email set. Event horizons run
+    // first: personal mail anchors to roster events only, before the
+    // calendar pass mints meeting events that only calendar mail may
+    // reference ----
     apply_event_horizons(&world, &mut emails);
+    enrich_calendar_and_otp(&mut world, &mut emails, &mut slots);
+    attach_receipts_and_bounces(&world, &mut emails);
 
     // ---- style slots (exact allocation over personal mail) ----
     apply_style_slots(&mut world, &mut emails);

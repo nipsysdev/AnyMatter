@@ -25,20 +25,18 @@ pub struct Views {
 impl Views {
     pub fn from_world(world: &World) -> Self {
         let mut alias_index: HashMap<String, Vec<String>> = HashMap::new();
-        for person in &world.cast.people {
-            for surface in person_surfaces(person) {
+        for entity_id in world
+            .cast
+            .people
+            .iter()
+            .map(|person| person.id.as_str())
+            .chain(world.cast.organizations.iter().map(|org| org.id.as_str()))
+        {
+            for surface in crate::generate::compile::entity_surfaces(world, entity_id, true) {
                 alias_index
-                    .entry(surface.to_owned())
+                    .entry(surface)
                     .or_default()
-                    .push(person.id.clone());
-            }
-        }
-        for org in &world.cast.organizations {
-            for surface in org_surfaces(org) {
-                alias_index
-                    .entry(surface.to_owned())
-                    .or_default()
-                    .push(org.id.clone());
+                    .push(entity_id.to_owned());
             }
         }
         Views {
@@ -82,22 +80,6 @@ impl Views {
             alias_index,
         }
     }
-}
-
-/// Distinct alias surfaces of a person: alias forms, canonical name, and
-/// addresses (one entity pushes its id once per distinct form).
-fn person_surfaces(person: &Person) -> HashSet<&str> {
-    let mut surfaces: HashSet<&str> = person.aliases.iter().map(|a| a.form.as_str()).collect();
-    surfaces.insert(person.canonical.name.as_str());
-    surfaces.extend(person.addresses.iter().map(String::as_str));
-    surfaces
-}
-
-fn org_surfaces(org: &Organization) -> HashSet<&str> {
-    let mut surfaces: HashSet<&str> = org.aliases.iter().map(|a| a.form.as_str()).collect();
-    surfaces.insert(org.name.as_str());
-    surfaces.extend(org.addresses.iter().map(String::as_str));
-    surfaces
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +307,10 @@ fn threads_of_matter(views: &Views, matter_id: &str) -> Result<Value, LookupErro
     Ok(Value::List(out))
 }
 
+/// Same range semantics as the compiler's `applicable_value`: the entry
+/// with the greatest position at or before the queried one (a value
+/// applies from its position until the next change). Only a query
+/// preceding every entry has no value.
 fn value_at(views: &Views, thread: &str, key: &str, position: usize) -> Result<Value, LookupError> {
     let table = views
         .value_tables
@@ -336,7 +322,7 @@ fn value_at(views: &Views, thread: &str, key: &str, position: usize) -> Result<V
     table
         .positions
         .iter()
-        .find(|entry| entry.position == position)
+        .rfind(|entry| entry.position <= position)
         .map(|entry| Value::Str(entry.value.clone()))
         .ok_or_else(|| LookupError::NoValueAt {
             thread: thread.to_owned(),
