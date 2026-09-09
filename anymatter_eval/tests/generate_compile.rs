@@ -2761,3 +2761,42 @@ fn generator_vintage_is_bumped_past_the_first_generator() {
         "cached vintage-1 bodies must regenerate"
     );
 }
+
+#[test]
+fn bare_month_day_with_a_different_year_qualifier_is_not_a_leak() {
+    let jobs = northlight();
+    let e096 = jobs.iter().find(|j| j.spec.email_id == "E096").unwrap();
+    let envelope = BodyEnvelope {
+        subject: "Website accessibility audit proposal".into(),
+        body: "Things got hectic around the studio after that wire cutoff change on 8 March 2025, so no rush at all.".into(),
+        signature: None,
+    };
+    assert!(
+        !validate_email(e096, &envelope)
+            .iter()
+            .any(|f| f.check == "forbidden-event-date"),
+        "8 March 2025 is a legal past reference, not a leak of 2026-03-08"
+    );
+    let relative = BodyEnvelope {
+        subject: "Website accessibility audit proposal".into(),
+        body: "Our internal timelines shifted after the banking changes on 8 March last year, so we are keen to engage.".into(),
+        signature: None,
+    };
+    assert!(
+        !validate_email(e096, &relative)
+            .iter()
+            .any(|f| f.check == "forbidden-event-date"),
+        "'8 March last year' resolves to 2025 against a 2026 send date"
+    );
+    let same_year = BodyEnvelope {
+        subject: "Website accessibility audit proposal".into(),
+        body: "Let us target the retrospective on 8 March.".into(),
+        signature: None,
+    };
+    assert!(
+        validate_email(e096, &same_year)
+            .iter()
+            .any(|f| f.check == "forbidden-event-date"),
+        "a bare month-day with no differing qualifier still leaks the post-horizon date"
+    );
+}

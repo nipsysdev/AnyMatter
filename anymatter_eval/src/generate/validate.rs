@@ -266,6 +266,7 @@ fn placement_word(placement: OtpPlacement) -> &'static str {
 
 fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
     let text = mask_pinned_displays(job, &whole_text(envelope));
+    let send = job.email.date.date_naive();
     for forbidden in &job.spec.forbidden_aliases {
         if term_present(&text, &forbidden.surface, true) {
             let required = job
@@ -291,7 +292,7 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
         match anchor {
             Anchor::Value { key, thread, exact } => {
                 let present = match NaiveDate::parse_from_str(exact, "%Y-%m-%d") {
-                    Ok(date) => forbidden_date_present(&text, exact, date),
+                    Ok(date) => forbidden_date_present(&text, exact, date, send),
                     Err(_) => term_present(&text, exact, true),
                 };
                 if present {
@@ -306,7 +307,7 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
             }
             Anchor::EventDate { event_id, date } => {
                 let iso = date.to_string();
-                if forbidden_date_present(&text, &iso, *date) {
+                if forbidden_date_present(&text, &iso, *date, send) {
                     findings.push(gen_error(
                         "forbidden-event-date",
                         format!("{}/{}", job.spec.email_id, event_id),
@@ -325,15 +326,74 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
 /// (the ISO form), a year-bearing prose rendering, or a bare month-day
 /// mention. Bare forms match case-sensitively so the modal "may" in
 /// "may 10 percent" never reads as a date; year-bearing forms stay
-/// case-insensitive.
-fn forbidden_date_present(text: &str, exact: &str, date: NaiveDate) -> bool {
-    term_present(text, exact, true)
-        || prose_dates(date)
-            .iter()
-            .any(|form| term_present(text, form, true))
-        || bare_month_day_forms(date)
-            .iter()
-            .any(|form| term_present(text, form, false))
+/// case-insensitive. A bare month-day followed by a DIFFERENT year —
+/// explicit ("8 March 2025") or relative ("8 March last year" against
+/// the send date) — is a legal past reference, not a leak of this date.
+fn forbidden_date_present(text: &str, exact: &str, date: NaiveDate, send: NaiveDate) -> bool {
+    if term_present(text, exact, true) {
+        return true;
+    }
+    if prose_dates(date)
+        .iter()
+        .any(|form| term_present(text, form, true))
+    {
+        return true;
+    }
+    bare_month_day_forms(date)
+        .iter()
+        .any(|form| bare_form_leaks(text, form, date, send))
+}
+
+/// A bare month-day hit leaks only when nothing after it pins the
+/// mention to a different year.
+fn bare_form_leaks(text: &str, form: &str, date: NaiveDate, send: NaiveDate) -> bool {
+    let hay: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = form.chars().collect();
+    if needle.is_empty() || hay.len() < needle.len() {
+        return false;
+    }
+    (0..=hay.len() - needle.len())
+        .filter(|start| {
+            hay[*start..*start + needle.len()] == needle[..]
+                && word_bounded(&hay, *start, needle.len())
+                && year_after_mentions(&hay[*start + needle.len()..], date, send)
+        })
+        .count()
+        > 0
+}
+
+/// Scan up to two tokens after a bare month-day for a year qualifier.
+/// An explicit year differing from the target's, or "last/next year"
+/// resolving (against the send date) to a differing year, clears the
+/// hit; the target year itself, and no qualifier at all, keep it.
+fn year_after_mentions(tail: &[char], date: NaiveDate, send: NaiveDate) -> bool {
+    let tail: String = tail.iter().collect();
+    let tokens: Vec<String> = tail
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|token| !token.is_empty())
+        .take(3)
+        .map(|token| {
+            token
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string()
+        })
+        .collect();
+    for token in tokens.iter().take(2) {
+        if let Ok(year) = token.parse::<i32>() {
+            if (1000..=9999).contains(&year) {
+                return year == date.year();
+            }
+        }
+        if token == "last" || token == "next" {
+            let relative = if token == "last" {
+                send.year() - 1
+            } else {
+                send.year() + 1
+            };
+            return relative == date.year();
+        }
+    }
+    true
 }
 
 fn meta_scan(envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
