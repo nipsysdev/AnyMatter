@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Follow-up on outstanding invoice",
+    "body": "Hi Sarah,\n\nI am writing to follow up on an invoice that appears to have been delayed in processing. It was routed through your vendor contact, Bob Reyes, and I have not yet received confirmation of payment.\n\nCould you kindly check on its status at your earliest convenience? I would appreciate any update you can provide.\n\nBest regards,\nCamille Berthier",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

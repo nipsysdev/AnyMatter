@@ -14,8 +14,33 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         findings.extend(email_attachments(email));
         findings.extend(email_method(email));
         findings.extend(email_otp(email));
+        findings.extend(email_thread_backref(ctx, email));
     }
     findings
+}
+
+/// The reverse membership direction: an email declaring a thread must be
+/// listed in that thread. Without this check the compiler silently
+/// anchors such emails at position 0, producing wrong thread state.
+fn email_thread_backref(ctx: &Ctx, email: &crate::schema::Email) -> Vec<Finding> {
+    let Some(thread) = ctx.threads.get(email.thread.as_str()).copied() else {
+        return vec![error(
+            "thread-membership",
+            format!("{}/{}", email.id, email.thread),
+            format!("{} declares unknown thread {}", email.id, email.thread),
+        )];
+    };
+    if thread.emails.iter().any(|id| id == &email.id) {
+        return Vec::new();
+    }
+    vec![error(
+        "thread-membership",
+        format!("{}/{}", email.thread, email.id),
+        format!(
+            "{} declares thread {} but is not listed in its emails",
+            email.id, email.thread
+        ),
+    )]
 }
 
 /// Calendar mail must declare its iCalendar METHOD and nothing else may

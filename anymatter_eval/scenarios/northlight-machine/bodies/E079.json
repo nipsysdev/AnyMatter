@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Cantine: anniversary lunch service - automatic notice",
+    "body": "This is an automated notice from the cantine system. The special anniversary lunch service has been scheduled and your pre-order selection is now being processed. No action is required unless you wish to modify your selection before the ordering window closes. This mailbox is not monitored; replies are not read. To change your order, use the cantine portal or contact communications@edsmtl.example.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

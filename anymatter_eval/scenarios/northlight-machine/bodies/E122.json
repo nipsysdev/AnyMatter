@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Billing statements cleared up",
+    "body": "Hey Sarah,\n\nJust a quick note to confirm we finally sorted out the inconsistency in the Kestrel Robotics billing statements. The figures now line up across all the months in question, and the corrected copies are attached for your records. Nothing else needs your attention on this one.\n\nCheers,\nChloé",
+    "signature": "Chloé Vasseur"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

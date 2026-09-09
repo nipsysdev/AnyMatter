@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Registration confirmed - 2025 Alumni Networking Evening",
+    "body": "This is an automated notice from École de Design de Montréal. Your registration for the 2025 Alumni Networking Evening has been received and confirmed. A reminder with venue details will follow before the event. If you did not register, or if your details need updating, contact communications@edsmtl.example. Please do not reply to this message.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

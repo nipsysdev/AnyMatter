@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Northbeam system notice: Studio anniversary review completed",
+    "body": "Northbeam automated notification for Sarah Chen: the scheduled review tied to the Studio anniversary event has been completed successfully. No action is required at this time. All records associated with this event are now up to date in your account. To view details or adjust notification preferences, sign in to your Northbeam account. You are receiving this message because you are the designated account contact. Do not reply to this email.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

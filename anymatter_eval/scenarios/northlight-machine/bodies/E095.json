@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Product demo video inquiry",
+    "body": "Hey Sarah,\n\nI'm Priya Raman, reaching out on behalf of Kestrel Robotics. Since the brand refresh kickoff back on 6 June 2024, we've been considering a product demo video. Could you share availability and a rough scope?\n\nRegards,\nPriya Raman",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Payment confirmed - receipt for Invoice NB-4482 (April 2025)",
+    "body": "Hi Sarah,\n\nYour payment for Invoice NB-4482, covering your April 2025 subscription, has been processed and your account now shows a zero balance. Please see attached northbeam-receipt-2025-04.pdf for the full breakdown, and keep it for your records.\n\nBest,\nNorthbeam Billing\nQuestions? Contact invoices@northbeam.example. This is an automated receipt; no reply is needed.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

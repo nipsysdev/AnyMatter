@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Charte graphique Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nDepuis le lancement du relooking du 7 février, j'imagine que le dossier Fondation Rivière avance aussi. Auriez-vous une charte graphique à me partager pour un futur billet ?\n\nBien à vous,\nGrégoire",
+    "signature": "Grégoire Lambert"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
+}

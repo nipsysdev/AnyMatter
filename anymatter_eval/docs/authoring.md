@@ -19,6 +19,8 @@ Three subcommands:
   analysis tool; not part of the expansion path.
 - `cargo run -- expand <outline.md> --name <id> [--out <dir>]` — outline to
   world file (below).
+- `cargo run -- generate <world.yaml> [--dry-run] [--out <dir>]
+  [--concurrency N]` — world file to generated email bodies (below).
 
 ## The expand flow
 
@@ -55,6 +57,41 @@ Three subcommands:
 **Gate: human review of the world file.** The linter proves internal
 consistency, not interestingness: the author confirms the world is worth
 100+ emails before content generation (#84) freezes anything.
+
+## Content generation
+
+`generate` turns a reviewed world file into email bodies, one LLM call
+per email. The model never sees structure decisions: each call gets a
+self-contained spec card (exact participant forms, required and
+forbidden literals, minted OTP codes, style slot), a world-derived
+context pack (cast directory, visible timeline, thread state from the
+world file — never from generated prose), the sender's persona dossier
+only, and one provenance-stripped exemplar for grounding.
+
+- **Dry-run** (`--dry-run`) renders every prompt under `<out>/prompts/`
+  with zero API calls. Review these before spending the one-shot
+  generation budget.
+- **The run** generates one email per call (GLM 5.3, thinking off,
+  temp 0.9), parallel across threads; a thread's emails run in order so
+  each reply sees its parent verbatim. Failing drafts are repaired with
+  the named defect quoted back (max 3 attempts), then flagged for human
+  attention — the run never aborts on one email. Bodies land in
+  `<out>/bodies/E###.json` as they finish, so an interrupted run
+  resumes from disk; delete a body file to force regeneration.
+- **After the loop** the corpus pass checks trap containment, persona
+  bleed, and diversity floors (length fidelity, distinct-2, same-sender
+  near-duplicates, greeting variety), regenerates the worst offenders
+  once with their nearest neighbors as negative examples, and runs the
+  answer-key gate (every query lookup must resolve). Exit 0 only when
+  nothing is flagged and every floor passes. Where a fact can be
+  paraphrased past string matching (the French thread is the known
+  case), the email is flagged rather than machine-judged; an entailment
+  fallback exists as a deliberate future addition if the flag queue
+  gets noisy.
+- **Freezing is a human decision**: bodies are generated exactly once,
+  reviewed, then committed together with the scenario. The harness
+  never calls GLM afterwards; the RFC 5322/mbox formatting and the
+  manifest are deterministic downstream layers.
 
 ## Stress switches
 

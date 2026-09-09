@@ -44,10 +44,18 @@ pub(super) fn spread_purposes(
         .collect();
     let mut load: HashMap<String, usize> = HashMap::new();
     let mut spills: usize = 0;
-    for (address, _, _, _) in purposes.iter_mut() {
+    for (address, class, _, _) in purposes.iter_mut() {
         let Some((org_id, domain, kind)) = org_of_address.get(address.as_str()).cloned() else {
             continue;
         };
+        // Publication coherence beats the address cap: newsletter
+        // issues stay on the canonical publication address no matter
+        // how many pile up (a real bulletin never rotates sender
+        // addresses), and the top-10 census lint still guards overall
+        // concentration.
+        if *class == EmailClass::Newsletter {
+            continue;
+        }
         let count = load.entry(address.clone()).or_insert(0);
         *count += 1;
         if *count <= ORG_ADDRESS_CAP {
@@ -122,7 +130,14 @@ pub(super) fn top_up_class_floors(
             .find(|o| o.domain == org.domain)
             .map(|o| o.id.clone());
         let Some(org_id) = org_id else { continue };
-        let address = format!("{}@{}", spill_local(org_kind), org.domain);
+        // Newsletter deficits land on the canonical publication address
+        // (news@) so the top-up never fragments the publication across
+        // a second sender address.
+        let address = if class == EmailClass::Newsletter {
+            format!("news@{}", org.domain)
+        } else {
+            format!("{}@{}", spill_local(org_kind), org.domain)
+        };
         if !extra_addresses
             .iter()
             .any(|(id, a)| id == &org_id && a == &address)
@@ -160,10 +175,14 @@ pub(super) fn top_up_automated(
     roster_orgs: &[OrgHint],
     extra_addresses: &mut Vec<(String, String)>,
 ) {
+    // The mix carries no newsletter leg: fresh top-up addresses must
+    // never carry issues of a publication (that would fragment its
+    // sender identity), and the automated share counts all machine
+    // classes equally, so transactional/notification legs fill in.
     let mix: [(EmailClass, &str, &str, &str); 3] = [
         (EmailClass::Transactional, "saas", "receipt", "billing"),
         (EmailClass::Notification, "school", "notice", "updates"),
-        (EmailClass::Newsletter, "newsletter", "issue", "dispatch"),
+        (EmailClass::Transactional, "bank", "esp", "statements"),
     ];
     let taken: std::collections::HashSet<String> = purposes
         .iter()
@@ -367,20 +386,24 @@ pub(super) fn build_org_purposes(
                         "notice",
                     ));
                 }
-                purposes.push((
-                    notifications.clone(),
-                    EmailClass::Newsletter,
-                    Flags::default(),
-                    "digest",
-                ));
-                let statements = format!("statements@{}", org_ref.domain);
-                extra_addresses.push((id.clone(), statements.clone()));
-                purposes.push((
-                    statements,
-                    EmailClass::Newsletter,
-                    Flags::default(),
-                    "digest",
-                ));
+                // The bank's newsletter-shaped digests speak from the
+                // same bulletin@ address as the divergent-verbs trio:
+                // one publication, one address.
+                let bulletin = format!("bulletin@{}", org_ref.domain);
+                if !extra_addresses
+                    .iter()
+                    .any(|(owner, a)| owner == id && a == &bulletin)
+                {
+                    extra_addresses.push((id.clone(), bulletin.clone()));
+                }
+                for _ in 0..2 {
+                    purposes.push((
+                        bulletin.clone(),
+                        EmailClass::Newsletter,
+                        Flags::default(),
+                        "digest",
+                    ));
+                }
                 let daemon = org_ref.addresses.last().unwrap().clone();
                 for _ in 0..3 {
                     purposes.push((
@@ -428,10 +451,14 @@ pub(super) fn build_org_purposes(
                 }
             }
             "newsletter" => {
-                let hello = org_ref.addresses[0].clone();
+                // One publication, one address: every issue leaves from
+                // news@ — multiple sender addresses fragment the
+                // publication's identity (issue numbering, branding).
+                // Signup confirmations come from the bureau desk.
+                let news = org_ref.addresses[0].clone();
                 for _ in 0..5 {
                     purposes.push((
-                        hello.clone(),
+                        news.clone(),
                         EmailClass::Newsletter,
                         Flags {
                             is_mailing_list: true,
@@ -440,25 +467,23 @@ pub(super) fn build_org_purposes(
                         "issue",
                     ));
                 }
-                purposes.push((
-                    hello.clone(),
-                    EmailClass::Automated,
-                    Flags::default(),
-                    "confirm",
-                ));
-                // Overflow issues land on a second newsletter so no single
-                // address carries the whole class floor.
-                let second = format!("bureau@{}", org_ref.domain);
-                extra_addresses.push((id.clone(), second.clone()));
                 for _ in 0..3 {
                     purposes.push((
-                        second.clone(),
+                        news.clone(),
                         EmailClass::Newsletter,
                         Flags::default(),
                         "issue",
                     ));
                 }
-                purposes.push((second, EmailClass::Automated, Flags::default(), "confirm"));
+                let bureau = org_ref.addresses[1].clone();
+                for _ in 0..2 {
+                    purposes.push((
+                        bureau.clone(),
+                        EmailClass::Automated,
+                        Flags::default(),
+                        "confirm",
+                    ));
+                }
             }
             "school" => {
                 let comms = org_ref.addresses[0].clone();

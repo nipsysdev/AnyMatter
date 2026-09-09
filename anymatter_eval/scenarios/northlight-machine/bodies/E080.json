@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Cantine system notice: weekly service update",
+    "body": "This is an automated notice from the cantine service. The weekly ordering cycle has been updated and your account, Sarah Chen, is registered as active for the current term. Daily service runs from 11:30 to 13:30 in the main hall. Menu details are posted each Monday morning. Questions: cantine@edsmtl.example. To stop receiving these notices, reply with the word STOP.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

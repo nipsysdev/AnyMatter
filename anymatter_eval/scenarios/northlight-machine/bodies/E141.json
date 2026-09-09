@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Request for a revised quote",
+    "body": "Hi Sarah — quick one before it slips my mind entirely. We need Olivier Girard to send us an updated quote for the next order, since the scope changed a bit after our last exchange and the numbers on file no longer match what we actually need. Could you reach out to him directly, or forward me his latest contact details so I can? Either works. I'd rather sort this out this week than let it drift into next month, and you know how slowly these things move once they stall. Thanks!",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

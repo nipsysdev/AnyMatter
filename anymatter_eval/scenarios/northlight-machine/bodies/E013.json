@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Re: rapport annuel Fondation Rivière",
+    "body": "Bonjour Amélie,\n\nTomás Ferreira a cité ton nom hier en réunion : le format bilingue s'appliquera aussi au rapport de la Fondation Rivière. Garde donc ta mise en page telle quelle.\n\nMerci,\nSarah",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
+}

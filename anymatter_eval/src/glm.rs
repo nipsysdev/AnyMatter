@@ -2,8 +2,9 @@ use std::time::Duration;
 
 /// What the expander needs from a model: one structured completion.
 /// The trait exists so tests run against a canned fake — no real model
-/// in any test.
-pub trait GlmClient {
+/// in any test. Send + Sync so the runner can share one client across
+/// worker threads.
+pub trait GlmClient: Send + Sync {
     fn complete_json(
         &self,
         system: &str,
@@ -30,7 +31,7 @@ pub enum GlmError {
 /// One POST to the chat-completions endpoint, returning the raw response
 /// body. The seam exists so the retry ladder runs in tests against a
 /// scripted transport — no real HTTP in any test.
-pub trait Transport {
+pub trait Transport: Send + Sync {
     fn request(&self, body: &serde_json::Value) -> Result<String, GlmError>;
 }
 
@@ -63,7 +64,7 @@ impl Transport for UreqTransport {
 
 /// Pause between retry attempts; injectable so tests can record backoff
 /// instead of really sleeping.
-pub trait Sleeper {
+pub trait Sleeper: Send + Sync {
     fn sleep(&self, duration: Duration);
 }
 
@@ -87,6 +88,10 @@ const ENDPOINT: &str = "https://api.z.ai/api/coding/paas/v4/chat/completions";
 const MAX_ATTEMPTS: u32 = 3;
 
 impl ZaiClient {
+    /// The one place the served model name lives; request bodies and
+    /// the generation index must never disagree about it.
+    pub const MODEL: &str = "glm-5.3";
+
     pub fn from_env() -> Result<Self, GlmError> {
         let api_key = [
             "AM_EVAL_GLM_KEY",
@@ -105,7 +110,7 @@ impl ZaiClient {
                 api_key,
             }),
             sleeper: Box::new(ThreadSleeper),
-            model: "glm-5.3".to_string(),
+            model: Self::MODEL.to_string(),
         })
     }
 
@@ -113,7 +118,7 @@ impl ZaiClient {
         ZaiClient {
             transport,
             sleeper,
-            model: "glm-5.3".to_string(),
+            model: Self::MODEL.to_string(),
         }
     }
 

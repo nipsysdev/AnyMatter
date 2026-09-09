@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Payment receipt — Ledgerly subscription invoice INV-2214",
+    "body": "Hi Sarah,\n\nThis confirms that your payment of $49.00 for Ledgerly subscription invoice INV-2214 was received on January 31, 2025. The invoice is now marked paid, and no further payment is due. A PDF copy is available from your Ledgerly billing portal.\n\nIf anything looks off, simply reply to this email and our team will help.\n\nBest,\nThe Ledgerly Billing Team\n\nYou are receiving this because you have a Ledgerly account. Manage your email preferences at ledgerly.example/settings/emails.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

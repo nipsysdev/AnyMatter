@@ -555,6 +555,21 @@ fn thread_email_lists_must_match_declared_threads() {
 }
 
 #[test]
+fn emails_must_be_listed_back_by_their_declared_thread() {
+    // Reverse direction: E005 keeps declaring T002 but T002's list drops
+    // it. The leftover structure edge fires its own coverage finding;
+    // only the membership error is asserted.
+    let findings = lint_mutated(
+        "    emails: [E003, E004, E005]\n",
+        "    emails: [E003, E004]\n",
+    );
+    assert_check(&findings, "thread-membership");
+    assert!(findings
+        .iter()
+        .any(|f| f.check == "thread-membership" && f.message.contains("declares thread T002")));
+}
+
+#[test]
 fn structure_parents_must_precede_their_children() {
     // A self-parent edge: the parent's date can never be before the
     // child's own date.
@@ -776,4 +791,44 @@ fn personal_mail_participants_without_a_persona_warn() {
     assert!(findings
         .iter()
         .any(|f| f.check == "persona-coverage" && f.severity == lint::Severity::Warn));
+}
+
+#[test]
+fn surface_forms_nested_inside_other_entities_are_errors() {
+    // "Marc" (new nickname on P04) word-bound-nests inside P02's
+    // canonical "Marc Tremblay": masking would hide the leak the
+    // forbidden-alias scan exists to catch.
+    let findings = lint_mutated(
+        "        - {form: \"Bob Reyes\", kind: display_name, emails: []}\n      persona: PER04",
+        "        - {form: \"Bob Reyes\", kind: display_name, emails: []}\n        - {form: \"Marc\", kind: nickname, emails: []}\n      persona: PER04",
+    );
+    assert_check(&findings, "surface-nesting");
+    assert!(findings.iter().any(|f| f.check == "surface-nesting"
+        && f.message.contains("'Marc'")
+        && f.message.contains("'Marc Tremblay'")));
+}
+
+#[test]
+fn shared_first_names_without_surface_nesting_stay_clean() {
+    // P03 renamed "Sarah Chenberg": "Sarah Chen" (P01) shares the first
+    // name but the flank after "Chen" is alphanumeric, so the
+    // word-boundary rule must not flag it.
+    let findings = lint_mutated(
+        "canonical: {name: \"Devi Rao\", organization: O01, role: \"Designer\"}",
+        "canonical: {name: \"Sarah Chenberg\", organization: O01, role: \"Designer\"}",
+    );
+    assert!(
+        !findings.iter().any(|f| f.check == "surface-nesting"),
+        "unexpected findings: {findings:#?}"
+    );
+}
+
+#[test]
+fn collision_twins_sharing_an_identical_form_stay_clean() {
+    // P04/P05 legally share the exact form "Bob Reyes"; equality is not
+    // containment.
+    let world = parse_world(MINIMAL).expect("minimal fixture must parse");
+    assert!(!lint::run(&world)
+        .iter()
+        .any(|f| f.check == "surface-nesting"));
 }

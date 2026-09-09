@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly invoice payment has been received",
+    "body": "Hi Sarah,\n\nThis confirms that your payment for invoice INV-2214, covering your Ledgerly subscription for the current billing period, was received and processed successfully. No further action is needed on your part.\n\nBest,\nThe Ledgerly Billing Team\n\nQuestions about this receipt? Reply to this email or write to invoices@ledgerly.example.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

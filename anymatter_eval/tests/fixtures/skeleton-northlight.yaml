@@ -56,7 +56,7 @@ cast:
       kind: initials
       emails:
       - E003
-    - form: '{{k:nickname-386}}'
+    - form: '{{k:nickname-388}}'
       kind: nickname
       emails:
       - E002
@@ -168,6 +168,21 @@ cast:
     appears_in: []
   - id: P08
     canonical:
+      name: '{{k:person_name-15}}'
+      organization: O06
+      role: vendor
+    addresses:
+    - bob.reyes@meridianbank.example
+    aliases:
+    - form: '{{k:person_name-15}}'
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: auto-bob-reyes-1
+    trap: false
+    appears_in: []
+  - id: P09
+    canonical:
       name: '{{k:person_name-20}}'
       organization: O02
       role: client
@@ -182,7 +197,7 @@ cast:
       kind: initials
       emails:
       - E002
-    - form: '{{k:typo-387}}'
+    - form: '{{k:typo-389}}'
       kind: typo
       emails:
       - E003
@@ -190,7 +205,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P09
+  - id: P10
     canonical:
       name: '{{k:person_name-21}}'
       organization: O03
@@ -210,7 +225,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P10
+  - id: P11
     canonical:
       name: '{{k:person_name-22}}'
       organization: O04
@@ -228,37 +243,22 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P11
+  - id: P12
     canonical:
       name: '{{k:person_name-23}}'
       organization: O05
       role: client
     addresses:
-    - noor.el.amin@lumenhealth.example
+    - noor.haddad@lumenhealth.example
     aliases:
     - form: '{{k:person_name-23}}'
       kind: display_name
       emails: []
-    - form: N. E.
+    - form: N. H.
       kind: initials
       emails: []
     persona: null
     collision_group: null
-    trap: false
-    appears_in: []
-  - id: P12
-    canonical:
-      name: '{{k:person_name-15}}'
-      organization: O06
-      role: vendor
-    addresses:
-    - bob.reyes@meridianbank.example
-    aliases:
-    - form: '{{k:person_name-15}}'
-      kind: display_name
-      emails: []
-    persona: null
-    collision_group: auto-bob-reyes-1
     trap: false
     appears_in: []
   - id: P13
@@ -275,7 +275,7 @@ cast:
     - form: O. G.
       kind: initials
       emails: []
-    - form: '{{k:formal-388}}'
+    - form: '{{k:formal-390}}'
       kind: formal
       emails:
       - E018
@@ -287,7 +287,7 @@ cast:
     canonical:
       name: '{{k:person_name-25}}'
       organization: O10
-      role: vendor
+      role: oneoff
     addresses:
     - jean.perron@fieldnotesweekly.example
     aliases:
@@ -305,12 +305,12 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - dr.anna.weiss@freemail.example
+    - oncle.remy@freemail.example
     aliases:
     - form: '{{k:person_name-26}}'
       kind: display_name
       emails: []
-    - form: D. A. W.
+    - form: O. R.
       kind: initials
       emails: []
     persona: null
@@ -324,12 +324,12 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - oncle.remy@freemail.example
+    - dr.anna.weiss@freemail.example
     aliases:
     - form: '{{k:person_name-27}}'
       kind: display_name
       emails: []
-    - form: O. R.
+    - form: D. A. W.
       kind: initials
       emails: []
     persona: null
@@ -340,15 +340,15 @@ cast:
   - id: P17
     canonical:
       name: '{{k:person_name-28}}'
-      organization: O03
-      role: client
+      organization: null
+      role: oneoff
     addresses:
-    - laurent.bouchard@fondationriviere.example
+    - isabelle.fournier@freemail.example
     aliases:
     - form: '{{k:person_name-28}}'
       kind: display_name
       emails: []
-    - form: L. B.
+    - form: I. F.
       kind: initials
       emails: []
     persona: PER10
@@ -361,12 +361,12 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - recruiter.helen.voss@freemail.example
+    - gregoire.lambert@freemail.example
     aliases:
     - form: '{{k:person_name-29}}'
       kind: display_name
       emails: []
-    - form: R. H. V.
+    - form: G. L.
       kind: initials
       emails: []
     persona: PER11
@@ -379,12 +379,12 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - marta.kowalski@freemail.example
+    - rachel.owens@freemail.example
     aliases:
     - form: '{{k:person_name-30}}'
       kind: display_name
       emails: []
-    - form: M. K.
+    - form: R. O.
       kind: initials
       emails: []
     persona: PER12
@@ -394,18 +394,18 @@ cast:
   - id: P20
     canonical:
       name: '{{k:person_name-31}}'
-      organization: O11
+      organization: null
       role: oneoff
     addresses:
-    - prof.daniel.achebe@concordiadesign.example
+    - daniel.mbeki@freemail.example
     aliases:
     - form: '{{k:person_name-31}}'
       kind: display_name
       emails: []
-    - form: P. D. A.
+    - form: D. M.
       kind: initials
       emails: []
-    persona: PER13
+    persona: null
     collision_group: null
     trap: false
     appears_in: []
@@ -415,69 +415,69 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - ines.fournier@freemail.example
+    - lena.kowalski@freemail.example
     aliases:
     - form: '{{k:person_name-32}}'
       kind: display_name
       emails: []
-    - form: I. F.
+    - form: L. K.
       kind: initials
       emails: []
-    persona: null
+    persona: PER13
     collision_group: null
     trap: false
     appears_in: []
   - id: P22
     canonical:
       name: '{{k:person_name-33}}'
-      organization: O07
-      role: vendor
+      organization: null
+      role: oneoff
     addresses:
-    - grace.lim@ledgerly.example
+    - hugo.tremblay@freemail.example
     aliases:
     - form: '{{k:person_name-33}}'
       kind: display_name
       emails: []
-    - form: G. L.
+    - form: H. T.
       kind: initials
       emails: []
-    persona: null
+    persona: PER14
     collision_group: null
     trap: false
     appears_in: []
   - id: P23
     canonical:
       name: '{{k:person_name-34}}'
-      organization: O08
-      role: vendor
+      organization: null
+      role: oneoff
     addresses:
-    - ravi.menon@northbeam.example
+    - priya.raman@freemail.example
     aliases:
     - form: '{{k:person_name-34}}'
       kind: display_name
       emails: []
-    - form: R. M.
+    - form: P. R.
       kind: initials
       emails: []
-    persona: null
+    persona: PER15
     collision_group: null
     trap: false
     appears_in: []
   - id: P24
     canonical:
       name: '{{k:person_name-35}}'
-      organization: O02
-      role: client
+      organization: null
+      role: oneoff
     addresses:
-    - elodie.chartrand@halcyoncafe.example
+    - claudia.bergstrom@freemail.example
     aliases:
     - form: '{{k:person_name-35}}'
       kind: display_name
       emails: []
-    - form: É. C.
+    - form: C. B.
       kind: initials
       emails: []
-    persona: PER14
+    persona: PER16
     collision_group: null
     trap: false
     appears_in: []
@@ -487,12 +487,12 @@ cast:
       organization: null
       role: oneoff
     addresses:
-    - system.administrator.it.helpdesk@freemail.example
+    - it.helpdesk@freemail.example
     aliases:
     - form: '{{k:person_name-36}}'
       kind: display_name
       emails: []
-    - form: S. A. I. H.
+    - form: I. H.
       kind: initials
       emails: []
     persona: null
@@ -501,24 +501,6 @@ cast:
     appears_in:
     - E064
   - id: P26
-    canonical:
-      name: '{{k:person_name-37}}'
-      organization: null
-      role: oneoff
-    addresses:
-    - wes.tanaka@freemail.example
-    aliases:
-    - form: '{{k:person_name-37}}'
-      kind: display_name
-      emails: []
-    - form: W. T.
-      kind: initials
-      emails: []
-    persona: PER15
-    collision_group: null
-    trap: false
-    appears_in: []
-  - id: P27
     canonical:
       name: IT Service Desk
       organization: null
@@ -534,7 +516,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P28
+  - id: P27
     canonical:
       name: Rewards Desk
       organization: null
@@ -550,7 +532,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P29
+  - id: P28
     canonical:
       name: Domain Registry Services
       organization: null
@@ -566,453 +548,453 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
-  - id: P30
+  - id: P29
     canonical:
-      name: '{{k:person_name-133}}'
+      name: '{{k:person_name-132}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-134}}@freemail.example'
+    - '{{k:address-133}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-133}}'
-      kind: display_name
-      emails: []
-    persona: PER16
-    collision_group: null
-    trap: false
-    appears_in: []
-  - id: P31
-    canonical:
-      name: '{{k:person_name-135}}'
-      organization: null
-      role: oneoff
-    addresses:
-    - '{{k:address-136}}@freemail.example'
-    aliases:
-    - form: '{{k:person_name-135}}'
+    - form: '{{k:person_name-132}}'
       kind: display_name
       emails: []
     persona: PER17
     collision_group: null
     trap: false
     appears_in: []
-  - id: P32
+  - id: P30
     canonical:
-      name: '{{k:person_name-137}}'
+      name: '{{k:person_name-134}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-138}}@freemail.example'
+    - '{{k:address-135}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-137}}'
+    - form: '{{k:person_name-134}}'
       kind: display_name
       emails: []
     persona: PER18
     collision_group: null
     trap: false
     appears_in: []
-  - id: P33
+  - id: P31
     canonical:
-      name: '{{k:person_name-139}}'
+      name: '{{k:person_name-136}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-140}}@freemail.example'
+    - '{{k:address-137}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-139}}'
+    - form: '{{k:person_name-136}}'
       kind: display_name
       emails: []
     persona: PER19
     collision_group: null
     trap: false
     appears_in: []
-  - id: P34
+  - id: P32
     canonical:
-      name: '{{k:person_name-141}}'
+      name: '{{k:person_name-138}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-142}}@freemail.example'
+    - '{{k:address-139}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-141}}'
+    - form: '{{k:person_name-138}}'
       kind: display_name
       emails: []
     persona: PER20
     collision_group: null
     trap: false
     appears_in: []
-  - id: P35
+  - id: P33
     canonical:
-      name: '{{k:person_name-143}}'
+      name: '{{k:person_name-140}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-144}}@freemail.example'
+    - '{{k:address-141}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-143}}'
-      kind: display_name
-      emails: []
-    persona: PER21
-    collision_group: null
-    trap: false
-    appears_in: []
-  - id: P36
-    canonical:
-      name: '{{k:person_name-145}}'
-      organization: null
-      role: oneoff
-    addresses:
-    - '{{k:address-146}}@freemail.example'
-    aliases:
-    - form: '{{k:person_name-145}}'
-      kind: display_name
-      emails: []
-    persona: PER22
-    collision_group: null
-    trap: false
-    appears_in: []
-  - id: P37
-    canonical:
-      name: '{{k:person_name-147}}'
-      organization: null
-      role: oneoff
-    addresses:
-    - '{{k:address-148}}@freemail.example'
-    aliases:
-    - form: '{{k:person_name-147}}'
+    - form: '{{k:person_name-140}}'
       kind: display_name
       emails: []
     persona: null
     collision_group: null
     trap: false
     appears_in: []
-  - id: P38
+  - id: P34
     canonical:
-      name: '{{k:person_name-149}}'
+      name: '{{k:person_name-142}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-150}}@freemail.example'
+    - '{{k:address-143}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-149}}'
+    - form: '{{k:person_name-142}}'
+      kind: display_name
+      emails: []
+    persona: PER21
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P35
+    canonical:
+      name: '{{k:person_name-144}}'
+      organization: null
+      role: oneoff
+    addresses:
+    - '{{k:address-145}}@freemail.example'
+    aliases:
+    - form: '{{k:person_name-144}}'
+      kind: display_name
+      emails: []
+    persona: PER22
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P36
+    canonical:
+      name: '{{k:person_name-146}}'
+      organization: null
+      role: oneoff
+    addresses:
+    - '{{k:address-147}}@freemail.example'
+    aliases:
+    - form: '{{k:person_name-146}}'
       kind: display_name
       emails: []
     persona: PER23
     collision_group: null
     trap: false
     appears_in: []
-  - id: P39
+  - id: P37
     canonical:
-      name: '{{k:person_name-151}}'
+      name: '{{k:person_name-148}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-152}}@freemail.example'
+    - '{{k:address-149}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-151}}'
+    - form: '{{k:person_name-148}}'
       kind: display_name
       emails: []
     persona: PER24
     collision_group: null
     trap: false
     appears_in: []
-  - id: P40
+  - id: P38
     canonical:
-      name: '{{k:person_name-153}}'
+      name: '{{k:person_name-150}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-154}}@freemail.example'
+    - '{{k:address-151}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-153}}'
+    - form: '{{k:person_name-150}}'
       kind: display_name
       emails: []
     persona: PER25
     collision_group: null
     trap: false
     appears_in: []
-  - id: P41
+  - id: P39
     canonical:
-      name: '{{k:person_name-155}}'
+      name: '{{k:person_name-152}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-156}}@freemail.example'
+    - '{{k:address-153}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-155}}'
+    - form: '{{k:person_name-152}}'
       kind: display_name
       emails: []
     persona: PER26
     collision_group: null
     trap: false
     appears_in: []
-  - id: P42
+  - id: P40
     canonical:
-      name: '{{k:person_name-157}}'
+      name: '{{k:person_name-154}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-158}}@freemail.example'
+    - '{{k:address-155}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-157}}'
+    - form: '{{k:person_name-154}}'
       kind: display_name
       emails: []
     persona: PER27
     collision_group: null
     trap: false
     appears_in: []
-  - id: P43
+  - id: P41
     canonical:
-      name: '{{k:person_name-159}}'
+      name: '{{k:person_name-156}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-160}}@freemail.example'
+    - '{{k:address-157}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-159}}'
+    - form: '{{k:person_name-156}}'
       kind: display_name
       emails: []
     persona: PER28
     collision_group: null
     trap: false
     appears_in: []
-  - id: P44
+  - id: P42
     canonical:
-      name: '{{k:person_name-161}}'
+      name: '{{k:person_name-158}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-162}}@freemail.example'
+    - '{{k:address-159}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-161}}'
+    - form: '{{k:person_name-158}}'
       kind: display_name
       emails: []
     persona: PER29
     collision_group: null
     trap: false
     appears_in: []
-  - id: P45
+  - id: P43
     canonical:
-      name: '{{k:person_name-163}}'
+      name: '{{k:person_name-160}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-164}}@freemail.example'
+    - '{{k:address-161}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-163}}'
+    - form: '{{k:person_name-160}}'
       kind: display_name
       emails: []
     persona: PER30
     collision_group: null
     trap: false
     appears_in: []
-  - id: P46
+  - id: P44
     canonical:
-      name: '{{k:person_name-165}}'
+      name: '{{k:person_name-162}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-166}}@freemail.example'
+    - '{{k:address-163}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-165}}'
+    - form: '{{k:person_name-162}}'
       kind: display_name
       emails: []
     persona: PER31
     collision_group: null
     trap: false
     appears_in: []
-  - id: P47
+  - id: P45
     canonical:
-      name: '{{k:person_name-167}}'
+      name: '{{k:person_name-164}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-168}}@freemail.example'
+    - '{{k:address-165}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-167}}'
+    - form: '{{k:person_name-164}}'
       kind: display_name
       emails: []
     persona: PER32
     collision_group: null
     trap: false
     appears_in: []
-  - id: P48
+  - id: P46
     canonical:
-      name: '{{k:person_name-169}}'
+      name: '{{k:person_name-166}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-170}}@freemail.example'
+    - '{{k:address-167}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-169}}'
+    - form: '{{k:person_name-166}}'
       kind: display_name
       emails: []
     persona: PER33
     collision_group: null
     trap: false
     appears_in: []
-  - id: P49
+  - id: P47
     canonical:
-      name: '{{k:person_name-171}}'
+      name: '{{k:person_name-168}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-172}}@freemail.example'
+    - '{{k:address-169}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-171}}'
+    - form: '{{k:person_name-168}}'
       kind: display_name
       emails: []
     persona: PER34
     collision_group: null
     trap: false
     appears_in: []
-  - id: P50
+  - id: P48
     canonical:
-      name: '{{k:person_name-173}}'
+      name: '{{k:person_name-170}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-174}}@freemail.example'
+    - '{{k:address-171}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-173}}'
+    - form: '{{k:person_name-170}}'
       kind: display_name
       emails: []
     persona: PER35
     collision_group: null
     trap: false
     appears_in: []
-  - id: P51
+  - id: P49
     canonical:
-      name: '{{k:person_name-175}}'
+      name: '{{k:person_name-172}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-176}}@freemail.example'
+    - '{{k:address-173}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-175}}'
+    - form: '{{k:person_name-172}}'
       kind: display_name
       emails: []
     persona: PER36
     collision_group: null
     trap: false
     appears_in: []
-  - id: P52
+  - id: P50
     canonical:
-      name: '{{k:person_name-177}}'
+      name: '{{k:person_name-174}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-178}}@freemail.example'
+    - '{{k:address-175}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-177}}'
+    - form: '{{k:person_name-174}}'
       kind: display_name
       emails: []
     persona: PER37
     collision_group: null
     trap: false
     appears_in: []
-  - id: P53
+  - id: P51
     canonical:
-      name: '{{k:person_name-179}}'
+      name: '{{k:person_name-176}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-180}}@freemail.example'
+    - '{{k:address-177}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-179}}'
+    - form: '{{k:person_name-176}}'
       kind: display_name
       emails: []
     persona: PER38
     collision_group: null
     trap: false
     appears_in: []
-  - id: P54
+  - id: P52
     canonical:
-      name: '{{k:person_name-181}}'
+      name: '{{k:person_name-178}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-182}}@freemail.example'
+    - '{{k:address-179}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-181}}'
+    - form: '{{k:person_name-178}}'
       kind: display_name
       emails: []
     persona: PER39
     collision_group: null
     trap: false
     appears_in: []
-  - id: P55
+  - id: P53
     canonical:
-      name: '{{k:person_name-183}}'
+      name: '{{k:person_name-180}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-184}}@freemail.example'
+    - '{{k:address-181}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-183}}'
+    - form: '{{k:person_name-180}}'
       kind: display_name
       emails: []
     persona: PER40
     collision_group: null
     trap: false
     appears_in: []
-  - id: P56
+  - id: P54
     canonical:
-      name: '{{k:person_name-185}}'
+      name: '{{k:person_name-182}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-186}}@freemail.example'
+    - '{{k:address-183}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-185}}'
+    - form: '{{k:person_name-182}}'
       kind: display_name
       emails: []
     persona: PER41
     collision_group: null
     trap: false
     appears_in: []
-  - id: P57
+  - id: P55
     canonical:
-      name: '{{k:person_name-187}}'
+      name: '{{k:person_name-184}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-188}}@freemail.example'
+    - '{{k:address-185}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-187}}'
+    - form: '{{k:person_name-184}}'
       kind: display_name
       emails: []
     persona: PER42
     collision_group: null
     trap: false
     appears_in: []
-  - id: P58
+  - id: P56
     canonical:
-      name: '{{k:person_name-189}}'
+      name: '{{k:person_name-186}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-190}}@freemail.example'
+    - '{{k:address-187}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-189}}'
+    - form: '{{k:person_name-186}}'
       kind: display_name
       emails: []
     persona: PER43
     collision_group: null
     trap: false
     appears_in: []
-  - id: P59
+  - id: P57
     canonical:
-      name: '{{k:person_name-191}}'
+      name: '{{k:person_name-188}}'
       organization: null
       role: oneoff
     addresses:
-    - '{{k:address-192}}@freemail.example'
+    - '{{k:address-189}}@freemail.example'
     aliases:
-    - form: '{{k:person_name-191}}'
+    - form: '{{k:person_name-188}}'
       kind: display_name
       emails: []
     persona: PER44
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P58
+    canonical:
+      name: '{{k:person_name-251}}'
+      organization: null
+      role: oneoff
+    addresses:
+    - '{{k:address-252}}@freemail.example'
+    aliases:
+    - form: '{{k:person_name-251}}'
+      kind: display_name
+      emails: []
+    persona: PER45
     collision_group: null
     trap: false
     appears_in: []
@@ -1053,10 +1035,8 @@ cast:
     addresses:
     - notifications@meridianbank.example
     - mailer-daemon@meridianbank.example
-    - statements@meridianbank.example
     - bulletin@meridianbank.example
     - alerts@meridianbank.example
-    - alerts2@meridianbank.example
     aliases: []
   - id: O07
     name: '{{k:org_name-7}}'
@@ -1089,334 +1069,339 @@ cast:
     name: '{{k:org_name-10}}'
     domain: fieldnotesweekly.example
     addresses:
-    - hello@fieldnotesweekly.example
+    - news@fieldnotesweekly.example
     - bureau@fieldnotesweekly.example
-    - dispatch3@fieldnotesweekly.example
-    - dispatch4@fieldnotesweekly.example
     aliases: []
   - id: O11
     name: '{{k:org_name-11}}'
-    domain: concordiadesign.example
+    domain: edsmtl.example
     addresses:
-    - communications@concordiadesign.example
-    - cantine@concordiadesign.example
-    - notices5@concordiadesign.example
+    - communications@edsmtl.example
+    - cantine@edsmtl.example
+    - notices2@edsmtl.example
     aliases: []
   - id: O12
     name: '{{k:org_name-12}}'
-    domain: designmtl-list.example
+    domain: designmtl.example
     addresses:
-    - list@designmtl-list.example
+    - list@designmtl.example
     aliases: []
 personas:
 - id: PER01
   facts:
-  - '{{k:fact-254}}-----------'
+  - '{{k:fact-253}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-254}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-255}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-256}}------------------------------------------------------------------------------------------------------------------'
 - id: PER02
   facts:
-  - '{{k:fact-257}}-----------'
+  - '{{k:fact-256}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-257}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-258}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-259}}------------------------------------------------------------------------------------------------------------------'
 - id: PER03
   facts:
-  - '{{k:fact-260}}-----------'
+  - '{{k:fact-259}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-260}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-261}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-262}}------------------------------------------------------------------------------------------------------------------'
 - id: PER04
   facts:
-  - '{{k:fact-263}}-----------'
+  - '{{k:fact-262}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-263}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-264}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-265}}------------------------------------------------------------------------------------------------------------------'
 - id: PER05
   facts:
-  - '{{k:fact-266}}-----------'
+  - '{{k:fact-265}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-266}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-267}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-268}}------------------------------------------------------------------------------------------------------------------'
 - id: PER06
   facts:
-  - '{{k:fact-269}}-----------'
+  - '{{k:fact-268}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-269}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-270}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-271}}------------------------------------------------------------------------------------------------------------------'
 - id: PER07
   facts:
-  - '{{k:fact-272}}-----------'
+  - '{{k:fact-271}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-272}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-273}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-274}}------------------------------------------------------------------------------------------------------------------'
 - id: PER08
   facts:
-  - '{{k:fact-275}}-----------'
+  - '{{k:fact-274}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-275}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-276}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-277}}------------------------------------------------------------------------------------------------------------------'
 - id: PER09
   facts:
-  - '{{k:fact-278}}-----------'
+  - '{{k:fact-277}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-278}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-279}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-280}}------------------------------------------------------------------------------------------------------------------'
 - id: PER10
   facts:
-  - '{{k:fact-281}}-----------'
+  - '{{k:fact-280}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-281}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-282}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-283}}------------------------------------------------------------------------------------------------------------------'
 - id: PER11
   facts:
-  - '{{k:fact-284}}-----------'
+  - '{{k:fact-283}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-284}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-285}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-286}}------------------------------------------------------------------------------------------------------------------'
 - id: PER12
   facts:
-  - '{{k:fact-287}}-----------'
+  - '{{k:fact-286}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-287}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-288}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-289}}------------------------------------------------------------------------------------------------------------------'
 - id: PER13
   facts:
-  - '{{k:fact-290}}-----------'
+  - '{{k:fact-289}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-290}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-291}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-292}}------------------------------------------------------------------------------------------------------------------'
 - id: PER14
   facts:
-  - '{{k:fact-293}}-----------'
+  - '{{k:fact-292}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-293}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-294}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-295}}------------------------------------------------------------------------------------------------------------------'
 - id: PER15
   facts:
-  - '{{k:fact-296}}-----------'
+  - '{{k:fact-295}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-296}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-297}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-298}}------------------------------------------------------------------------------------------------------------------'
 - id: PER16
   facts:
-  - '{{k:fact-299}}-----------'
+  - '{{k:fact-298}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-299}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-300}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-301}}------------------------------------------------------------------------------------------------------------------'
 - id: PER17
   facts:
-  - '{{k:fact-302}}-----------'
+  - '{{k:fact-301}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-302}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-303}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-304}}------------------------------------------------------------------------------------------------------------------'
 - id: PER18
   facts:
-  - '{{k:fact-305}}-----------'
+  - '{{k:fact-304}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-305}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-306}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-307}}------------------------------------------------------------------------------------------------------------------'
 - id: PER19
   facts:
-  - '{{k:fact-308}}-----------'
+  - '{{k:fact-307}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-308}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-309}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-310}}------------------------------------------------------------------------------------------------------------------'
 - id: PER20
   facts:
-  - '{{k:fact-311}}-----------'
+  - '{{k:fact-310}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-311}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-312}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-313}}------------------------------------------------------------------------------------------------------------------'
 - id: PER21
   facts:
-  - '{{k:fact-314}}-----------'
+  - '{{k:fact-313}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-314}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-315}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-316}}------------------------------------------------------------------------------------------------------------------'
 - id: PER22
   facts:
-  - '{{k:fact-317}}-----------'
+  - '{{k:fact-316}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-317}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-318}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-319}}------------------------------------------------------------------------------------------------------------------'
 - id: PER23
   facts:
-  - '{{k:fact-320}}-----------'
+  - '{{k:fact-319}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-320}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-321}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-322}}------------------------------------------------------------------------------------------------------------------'
 - id: PER24
   facts:
-  - '{{k:fact-323}}-----------'
+  - '{{k:fact-322}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-323}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-324}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-325}}------------------------------------------------------------------------------------------------------------------'
 - id: PER25
   facts:
-  - '{{k:fact-326}}-----------'
+  - '{{k:fact-325}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-326}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-327}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-328}}------------------------------------------------------------------------------------------------------------------'
 - id: PER26
   facts:
-  - '{{k:fact-329}}-----------'
+  - '{{k:fact-328}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-329}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-330}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-331}}------------------------------------------------------------------------------------------------------------------'
 - id: PER27
   facts:
-  - '{{k:fact-332}}-----------'
+  - '{{k:fact-331}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-332}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-333}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-334}}------------------------------------------------------------------------------------------------------------------'
 - id: PER28
   facts:
-  - '{{k:fact-335}}-----------'
+  - '{{k:fact-334}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-335}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-336}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-337}}------------------------------------------------------------------------------------------------------------------'
 - id: PER29
   facts:
-  - '{{k:fact-338}}-----------'
+  - '{{k:fact-337}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-338}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-339}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-340}}------------------------------------------------------------------------------------------------------------------'
 - id: PER30
   facts:
-  - '{{k:fact-341}}-----------'
+  - '{{k:fact-340}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-341}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-342}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-343}}------------------------------------------------------------------------------------------------------------------'
 - id: PER31
   facts:
-  - '{{k:fact-344}}-----------'
+  - '{{k:fact-343}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-344}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-345}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-346}}------------------------------------------------------------------------------------------------------------------'
 - id: PER32
   facts:
-  - '{{k:fact-347}}-----------'
+  - '{{k:fact-346}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-347}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-348}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-349}}------------------------------------------------------------------------------------------------------------------'
 - id: PER33
   facts:
-  - '{{k:fact-350}}-----------'
+  - '{{k:fact-349}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-350}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-351}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-352}}------------------------------------------------------------------------------------------------------------------'
 - id: PER34
   facts:
-  - '{{k:fact-353}}-----------'
+  - '{{k:fact-352}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-353}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-354}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-355}}------------------------------------------------------------------------------------------------------------------'
 - id: PER35
   facts:
-  - '{{k:fact-356}}-----------'
+  - '{{k:fact-355}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-356}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-357}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-358}}------------------------------------------------------------------------------------------------------------------'
 - id: PER36
   facts:
-  - '{{k:fact-359}}-----------'
+  - '{{k:fact-358}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-359}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-360}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-361}}------------------------------------------------------------------------------------------------------------------'
 - id: PER37
   facts:
-  - '{{k:fact-362}}-----------'
+  - '{{k:fact-361}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-362}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-363}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-364}}------------------------------------------------------------------------------------------------------------------'
 - id: PER38
   facts:
-  - '{{k:fact-365}}-----------'
+  - '{{k:fact-364}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-365}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-366}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-367}}------------------------------------------------------------------------------------------------------------------'
 - id: PER39
   facts:
-  - '{{k:fact-368}}-----------'
+  - '{{k:fact-367}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-368}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-369}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-370}}------------------------------------------------------------------------------------------------------------------'
 - id: PER40
   facts:
-  - '{{k:fact-371}}-----------'
+  - '{{k:fact-370}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-371}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-372}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-373}}------------------------------------------------------------------------------------------------------------------'
 - id: PER41
   facts:
-  - '{{k:fact-374}}-----------'
+  - '{{k:fact-373}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-374}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-375}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-376}}------------------------------------------------------------------------------------------------------------------'
 - id: PER42
   facts:
-  - '{{k:fact-377}}-----------'
+  - '{{k:fact-376}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-377}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-378}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-379}}------------------------------------------------------------------------------------------------------------------'
 - id: PER43
   facts:
-  - '{{k:fact-380}}-----------'
+  - '{{k:fact-379}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-380}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-381}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-382}}------------------------------------------------------------------------------------------------------------------'
 - id: PER44
   facts:
-  - '{{k:fact-383}}-----------'
+  - '{{k:fact-382}}-----------'
   relationships: []
   writing_samples:
+  - '{{k:sample-383}}------------------------------------------------------------------------------------------------------------------'
   - '{{k:sample-384}}------------------------------------------------------------------------------------------------------------------'
-  - '{{k:sample-385}}------------------------------------------------------------------------------------------------------------------'
+- id: PER45
+  facts:
+  - '{{k:fact-385}}-----------'
+  relationships: []
+  writing_samples:
+  - '{{k:sample-386}}------------------------------------------------------------------------------------------------------------------'
+  - '{{k:sample-387}}------------------------------------------------------------------------------------------------------------------'
 timeline:
   events:
   - id: EV01
@@ -1425,12 +1410,12 @@ timeline:
     key: null
   - id: EV02
     date: 2024-06-06
-    description: Kestrel brand refresh kickoff
+    description: Kestrel Robotics brand refresh kickoff
     key: null
   - id: EV03
     date: 2025-02-07
-    description: Halcyon rebrand kickoff
-    key: deadline
+    description: Halcyon Café rebrand kickoff
+    key: null
   - id: EV04
     date: 2025-03-08
     description: Meridian Bank wire cutoff changes from 2pm to noon
@@ -1455,10 +1440,42 @@ timeline:
     date: 2026-06-13
     description: Ledgerly plan price change
     key: price
+  - id: EV10
+    date: 2025-08-31
+    description: '{{k:note-391}}'
+    key: null
+  - id: EV11
+    date: 2025-09-16
+    description: '{{k:note-392}}'
+    key: null
+  - id: EV12
+    date: 2026-01-22
+    description: '{{k:note-393}}'
+    key: null
+  - id: EV13
+    date: 2026-01-28
+    description: '{{k:note-394}}'
+    key: null
+  - id: EV14
+    date: 2026-02-10
+    description: '{{k:note-395}}'
+    key: null
+  - id: EV15
+    date: 2026-02-12
+    description: '{{k:note-396}}'
+    key: null
+  - id: EV16
+    date: 2026-02-25
+    description: '{{k:note-397}}'
+    key: null
+  - id: EV17
+    date: 2026-03-08
+    description: '{{k:note-398}}'
+    key: null
 matters:
 - id: M01
   name: Halcyon rebrand
-  summary: '{{k:summary-38}}'
+  summary: '{{k:summary-37}}'
   emails:
   - email: E001
     primary: true
@@ -1489,7 +1506,7 @@ matters:
   - T004
 - id: M02
   name: Fondation Rivière annual report
-  summary: '{{k:summary-39}}'
+  summary: '{{k:summary-38}}'
   emails:
   - email: E011
     primary: false
@@ -1512,7 +1529,7 @@ matters:
   - T008
 - id: M03
   name: Kestrel brand refresh
-  summary: '{{k:summary-40}}'
+  summary: '{{k:summary-39}}'
   emails:
   - email: E018
     primary: false
@@ -1535,7 +1552,7 @@ matters:
   - T012
 - id: M04
   name: Lumen Health website
-  summary: '{{k:summary-41}}'
+  summary: '{{k:summary-40}}'
   emails:
   - email: E025
     primary: false
@@ -1552,7 +1569,7 @@ matters:
   - T016
 - id: M05
   name: Studio ops
-  summary: '{{k:summary-42}}'
+  summary: '{{k:summary-41}}'
   emails:
   - email: E029
     primary: false
@@ -1569,7 +1586,7 @@ matters:
   - T020
 - id: M06
   name: Sarah's conference talk
-  summary: '{{k:summary-43}}'
+  summary: '{{k:summary-42}}'
   emails:
   - email: E033
     primary: false
@@ -1634,14 +1651,14 @@ threads:
     omit_references: true
 - id: T004
   kind: subject_collision
-  subject_pinned: '{{k:subject-53}}'
+  subject_pinned: '{{k:subject-52}}'
   collides_with: T005
   emails:
   - E010
   structure: null
 - id: T005
   kind: subject_collision
-  subject_pinned: '{{k:subject-53}}'
+  subject_pinned: '{{k:subject-52}}'
   collides_with: T004
   emails:
   - E011
@@ -2603,7 +2620,7 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P08
+  - person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -2626,7 +2643,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-44}}'
+  notes: '{{k:note-43}}'
 - id: E002
   thread: T001
   date: 2024-01-01T00:00:00Z
@@ -2636,14 +2653,14 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P08
+    person: P09
     organization: null
     alias: M. T.
     address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
-    alias: '{{k:nickname-386}}'
+    alias: '{{k:nickname-388}}'
     address: sarah.chen@northlightstudio.example
   language: en
   style_slot:
@@ -2664,7 +2681,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-45}}'
+  notes: '{{k:note-44}}'
 - id: E003
   thread: T001
   date: 2024-01-03T00:00:00Z
@@ -2679,9 +2696,9 @@ emails:
     alias: S. C.
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P08
+  - person: P09
     organization: null
-    alias: '{{k:typo-387}}'
+    alias: '{{k:typo-389}}'
     address: marc.tremblay@halcyoncafe.example
   language: en
   style_slot:
@@ -2696,16 +2713,16 @@ emails:
   event_refs: []
   value_refs:
   - thread: T001
-    key: deadline
+    key: wire_cutoff
     position: 2
   mentions:
-  - P12
+  - P08
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-46}}'
+  notes: '{{k:note-45}}'
 - id: E004
   thread: T001
   date: 2024-01-06T00:00:00Z
@@ -2715,7 +2732,7 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P08
+    person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -2734,10 +2751,11 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV01
   value_refs:
   - thread: T001
-    key: deadline
+    key: wire_cutoff
     position: 3
   mentions:
   - O09
@@ -2746,7 +2764,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-47}}'
+  notes: '{{k:note-46}}'
 - id: E005
   thread: T002
   date: 2024-01-16T18:00:00Z
@@ -2775,16 +2793,17 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV01
   value_refs: []
   mentions:
-  - P09
+  - P10
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-48}}'
+  notes: '{{k:note-47}}'
 - id: E006
   thread: T002
   date: 2024-01-27T18:00:00Z
@@ -2822,7 +2841,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-49}}'
+  notes: '{{k:note-48}}'
 - id: E007
   thread: T002
   date: 2024-02-08T18:00:00Z
@@ -2851,8 +2870,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
   - P13
@@ -2861,7 +2879,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-50}}'
+  notes: '{{k:note-49}}'
 - id: E008
   thread: T003
   date: 2024-02-28T18:00:00Z
@@ -2876,7 +2894,7 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P08
+  - person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -2893,13 +2911,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P10
+  - P11
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-51}}'
+  notes: '{{k:note-50}}'
 - id: E009
   thread: T003
   date: 2024-03-20T18:00:00Z
@@ -2909,7 +2927,7 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P08
+    person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -2928,8 +2946,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
   - O03
@@ -2938,7 +2955,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-52}}'
+  notes: '{{k:note-51}}'
 - id: E010
   thread: T004
   date: 2024-03-25T18:00:00Z
@@ -2948,10 +2965,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P01
+    person: P58
     organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
+    alias: '{{k:person_name-251}}'
+    address: '{{k:address-252}}@freemail.example'
   to:
   - person: P02
     organization: null
@@ -2963,8 +2980,8 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hi_first
-    signoff_family: thanks
+    greeting_family: dear_full
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -2976,7 +2993,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-54}}'
+  notes: '{{k:note-53}}'
 - id: E011
   thread: T005
   date: 2024-03-30T18:00:00Z
@@ -2986,7 +3003,7 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P09
+    person: P10
     organization: null
     alias: '{{k:person_name-21}}'
     address: chantal.dubois@fondationriviere.example
@@ -3008,13 +3025,14 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P22
+  - P12
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-55}}'
+  notes: '{{k:note-54}}'
 - id: E012
   thread: T006
   date: 2024-03-30T18:00:37Z
@@ -3046,13 +3064,14 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P11
+  - O04
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-56}}'
+  notes: '{{k:note-55}}'
 - id: E013
   thread: T006
   date: 2024-03-31T18:00:37Z
@@ -3081,17 +3100,17 @@ emails:
     signoff_family: merci
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
-  - O04
+  - P05
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-57}}'
+  notes: '{{k:note-56}}'
 - id: E014
   thread: T007
   date: 2024-04-02T18:00:37Z
@@ -3101,7 +3120,7 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P08
+    person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -3123,13 +3142,14 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P05
+  - O05
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-58}}'
+  notes: '{{k:note-57}}'
 - id: E015
   thread: T007
   date: 2024-04-05T18:00:37Z
@@ -3144,7 +3164,7 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P08
+  - person: P09
     organization: null
     alias: '{{k:person_name-20}}'
     address: marc.tremblay@halcyoncafe.example
@@ -3158,17 +3178,17 @@ emails:
     signoff_family: merci
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
-  - P23
+  - P06
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-59}}'
+  notes: '{{k:note-58}}'
 - id: E016
   thread: T008
   date: 2024-04-09T18:00:37Z
@@ -3178,7 +3198,7 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P09
+    person: P10
     organization: null
     alias: C. D.
     address: chantal.dubois@fondationriviere.example
@@ -3197,17 +3217,17 @@ emails:
     signoff_family: bien_a_vous
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
-  - P17
+  - P07
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-60}}'
+  notes: '{{k:note-59}}'
 - id: E017
   thread: T008
   date: 2024-04-14T18:00:37Z
@@ -3222,7 +3242,7 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P09
+  - person: P10
     organization: null
     alias: '{{k:person_name-21}}'
     address: chantal.dubois@fondationriviere.example
@@ -3239,13 +3259,14 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - O05
+  - P09
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-61}}'
+  notes: '{{k:note-60}}'
 - id: E018
   thread: T009
   date: 2024-04-20T18:00:37Z
@@ -3257,7 +3278,7 @@ emails:
   sender:
     person: P13
     organization: null
-    alias: '{{k:formal-388}}'
+    alias: '{{k:formal-390}}'
     address: olivier.girard@atelierpresse.example
   to:
   - person: P01
@@ -3277,13 +3298,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P06
+  - O01
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-62}}'
+  notes: '{{k:note-61}}'
 - id: E019
   thread: T009
   date: 2024-04-27T18:00:37Z
@@ -3312,17 +3333,16 @@ emails:
     signoff_family: merci
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
-  - P24
+  - P02
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-63}}'
+  notes: '{{k:note-62}}'
 - id: E020
   thread: T010
   date: 2024-05-05T18:00:37Z
@@ -3332,10 +3352,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P17
+    person: P04
     organization: null
-    alias: '{{k:person_name-28}}'
-    address: laurent.bouchard@fondationriviere.example
+    alias: '{{k:person_name-16}}'
+    address: amelie.lavoie@northlightstudio.example
   to:
   - person: P01
     organization: null
@@ -3354,13 +3374,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P07
+  - P08
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-64}}'
+  notes: '{{k:note-63}}'
 - id: E021
   thread: T010
   date: 2024-05-14T18:00:37Z
@@ -3375,10 +3395,10 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P17
+  - person: P04
     organization: null
-    alias: '{{k:person_name-28}}'
-    address: laurent.bouchard@fondationriviere.example
+    alias: '{{k:person_name-16}}'
+    address: amelie.lavoie@northlightstudio.example
   language: fr
   style_slot:
     length_words:
@@ -3392,13 +3412,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P08
+  - O09
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-65}}'
+  notes: '{{k:note-64}}'
 - id: E022
   thread: T011
   date: 2024-05-24T18:00:37Z
@@ -3408,10 +3428,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P24
+    person: P09
     organization: null
-    alias: '{{k:person_name-35}}'
-    address: elodie.chartrand@halcyoncafe.example
+    alias: '{{k:person_name-20}}'
+    address: marc.tremblay@halcyoncafe.example
   to:
   - person: P01
     organization: null
@@ -3427,17 +3447,16 @@ emails:
     signoff_family: bien_a_vous
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV01
+  event_refs: []
   value_refs: []
   mentions:
-  - O01
+  - P10
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-66}}'
+  notes: '{{k:note-65}}'
 - id: E023
   thread: T011
   date: 2024-06-04T18:00:37Z
@@ -3452,10 +3471,10 @@ emails:
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
   to:
-  - person: P24
+  - person: P09
     organization: null
-    alias: '{{k:person_name-35}}'
-    address: elodie.chartrand@halcyoncafe.example
+    alias: '{{k:person_name-20}}'
+    address: marc.tremblay@halcyoncafe.example
   language: fr
   style_slot:
     length_words:
@@ -3469,13 +3488,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P02
+  - O02
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-67}}'
+  notes: '{{k:note-66}}'
 - id: E024
   thread: T012
   date: 2024-06-13T18:00:37Z
@@ -3493,7 +3512,7 @@ emails:
   - person: null
     organization: O12
     alias: '{{k:org_name-12}}'
-    address: list@designmtl-list.example
+    address: list@designmtl.example
   language: en
   style_slot:
     length_words:
@@ -3508,13 +3527,13 @@ emails:
   - EV02
   value_refs: []
   mentions:
-  - P12
+  - P13
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-68}}'
+  notes: '{{k:note-67}}'
 - id: E025
   thread: T013
   date: 2024-06-22T18:00:37Z
@@ -3524,7 +3543,7 @@ emails:
     is_otp: false
     spam: true
   sender:
-    person: P27
+    person: P26
     organization: null
     alias: IT Service Desk
     address: invoice.desk@freemail.example
@@ -3545,10 +3564,11 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O05
   cc: []
   reply_to:
-    person: P27
+    person: P26
     organization: null
     alias: IT Service Desk
     address: billing.questions@freemail.example
@@ -3559,7 +3579,7 @@ emails:
     suspicious: true
   method: null
   otp: null
-  notes: '{{k:note-69}}'
+  notes: '{{k:note-68}}'
 - id: E026
   thread: T014
   date: 2024-07-01T18:00:37Z
@@ -3569,7 +3589,7 @@ emails:
     is_otp: false
     spam: true
   sender:
-    person: P28
+    person: P27
     organization: null
     alias: Rewards Desk
     address: promotions@winbig.example
@@ -3590,17 +3610,18 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O05
   cc: []
   reply_to:
-    person: P28
+    person: P27
     organization: null
     alias: Rewards Desk
     address: claims@winbig.example
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-70}}'
+  notes: '{{k:note-69}}'
 - id: E027
   thread: T015
   date: 2024-07-10T18:00:37Z
@@ -3610,7 +3631,7 @@ emails:
     is_otp: false
     spam: true
   sender:
-    person: P29
+    person: P28
     organization: null
     alias: Domain Registry Services
     address: domains@registrar-press.example
@@ -3631,13 +3652,14 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O05
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-71}}'
+  notes: '{{k:note-70}}'
 - id: E028
   thread: T016
   date: 2024-07-19T18:00:37Z
@@ -3668,7 +3690,8 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O05
   cc:
   - person: null
     organization: O07
@@ -3678,7 +3701,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-72}}'
+  notes: '{{k:note-71}}'
 - id: E029
   thread: T017
   date: 2024-07-28T18:00:37Z
@@ -3719,7 +3742,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-73}}'
+  notes: '{{k:note-72}}'
 - id: E030
   thread: T018
   date: 2024-08-06T18:00:37Z
@@ -3760,7 +3783,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-74}}'
+  notes: '{{k:note-73}}'
 - id: E031
   thread: T019
   date: 2024-08-15T18:00:37Z
@@ -3801,7 +3824,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-75}}'
+  notes: '{{k:note-74}}'
 - id: E032
   thread: T020
   date: 2024-08-24T18:00:37Z
@@ -3842,7 +3865,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-76}}'
+  notes: '{{k:note-75}}'
 - id: E033
   thread: T021
   date: 2024-09-02T18:00:37Z
@@ -3877,13 +3900,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-09.pdf
+  - filename: northlightstudio-receipt-2024-09.pdf
     mime: application/pdf
     size_kb: 52
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-77}}'
+  notes: '{{k:note-76}}'
 - id: E034
   thread: T022
   date: 2024-09-11T18:00:37Z
@@ -3920,7 +3943,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-78}}'
+  notes: '{{k:note-77}}'
 - id: E035
   thread: T023
   date: 2024-09-20T18:00:37Z
@@ -3955,13 +3978,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-09.pdf
+  - filename: fondationriviere-receipt-2024-09.pdf
     mime: application/pdf
     size_kb: 50
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-79}}'
+  notes: '{{k:note-78}}'
 - id: E036
   thread: T024
   date: 2024-09-29T18:00:37Z
@@ -3998,7 +4021,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-80}}'
+  notes: '{{k:note-79}}'
 - id: E037
   thread: T025
   date: 2024-10-08T18:00:37Z
@@ -4033,13 +4056,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-10.pdf
+  - filename: lumenhealth-receipt-2024-10.pdf
     mime: application/pdf
     size_kb: 48
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-81}}'
+  notes: '{{k:note-80}}'
 - id: E038
   thread: T026
   date: 2024-10-17T18:00:37Z
@@ -4076,7 +4099,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-82}}'
+  notes: '{{k:note-81}}'
 - id: E039
   thread: T027
   date: 2024-10-26T18:00:37Z
@@ -4111,13 +4134,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-10.pdf
+  - filename: meridianbank-receipt-2024-10.pdf
     mime: application/pdf
     size_kb: 46
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-83}}'
+  notes: '{{k:note-82}}'
 - id: E040
   thread: T028
   date: 2024-11-04T18:00:37Z
@@ -4152,13 +4175,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2024-11.pdf
+  - filename: meridianbank-receipt-2024-11.pdf
     mime: application/pdf
     size_kb: 42
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-84}}'
+  notes: '{{k:note-83}}'
 - id: E041
   thread: T029
   date: 2024-11-13T18:00:37Z
@@ -4195,7 +4218,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-85}}'
+  notes: '{{k:note-84}}'
 - id: E042
   thread: T030
   date: 2024-11-22T18:00:37Z
@@ -4232,7 +4255,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-86}}'
+  notes: '{{k:note-85}}'
 - id: E043
   thread: T031
   date: 2024-12-01T18:00:37Z
@@ -4245,7 +4268,7 @@ emails:
     person: null
     organization: O06
     alias: '{{k:org_name-6}}'
-    address: alerts2@meridianbank.example
+    address: bulletin@meridianbank.example
   to:
   - person: P01
     organization: null
@@ -4270,7 +4293,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-87}}'
+  notes: '{{k:note-86}}'
 - id: E044
   thread: T032
   date: 2024-12-10T18:00:37Z
@@ -4283,7 +4306,7 @@ emails:
     person: null
     organization: O06
     alias: '{{k:org_name-6}}'
-    address: statements@meridianbank.example
+    address: bulletin@meridianbank.example
   to:
   - person: P01
     organization: null
@@ -4308,7 +4331,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-88}}'
+  notes: '{{k:note-87}}'
 - id: E045
   thread: T033
   date: 2024-12-19T18:00:37Z
@@ -4349,7 +4372,7 @@ emails:
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-89}}'
+  notes: '{{k:note-88}}'
 - id: E046
   thread: T034
   date: 2024-12-28T18:00:37Z
@@ -4390,7 +4413,7 @@ emails:
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-90}}'
+  notes: '{{k:note-89}}'
 - id: E047
   thread: T035
   date: 2025-01-06T18:00:37Z
@@ -4431,7 +4454,7 @@ emails:
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-91}}'
+  notes: '{{k:note-90}}'
 - id: E048
   thread: T036
   date: 2025-01-15T18:00:37Z
@@ -4466,13 +4489,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-01.pdf
+  - filename: ledgerly-receipt-2025-01.pdf
     mime: application/pdf
     size_kb: 50
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-92}}'
+  notes: '{{k:note-91}}'
 - id: E049
   thread: T037
   date: 2025-01-24T18:00:37Z
@@ -4509,7 +4532,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-93}}'
+  notes: '{{k:note-92}}'
 - id: E050
   thread: T038
   date: 2025-02-02T18:00:37Z
@@ -4546,7 +4569,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-94}}'
+  notes: '{{k:note-93}}'
 - id: E051
   thread: T039
   date: 2025-02-11T18:00:37Z
@@ -4583,7 +4606,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-95}}'
+  notes: '{{k:note-94}}'
 - id: E052
   thread: T040
   date: 2025-02-20T18:00:37Z
@@ -4620,7 +4643,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-96}}'
+  notes: '{{k:note-95}}'
 - id: E053
   thread: T041
   date: 2025-03-01T18:00:37Z
@@ -4654,16 +4677,12 @@ emails:
   mentions: []
   cc: []
   reply_to: null
-  attachments:
-  - filename: receipt-2025-03.pdf
-    mime: application/pdf
-    size_kb: 90
-    suspicious: false
+  attachments: []
   method: null
   otp:
     format: digits6
     placement: subject
-  notes: '{{k:note-97}}'
+  notes: '{{k:note-96}}'
 - id: E054
   thread: T042
   date: 2025-03-10T18:00:37Z
@@ -4702,7 +4721,7 @@ emails:
   otp:
     format: alnum8
     placement: body
-  notes: '{{k:note-98}}'
+  notes: '{{k:note-97}}'
 - id: E055
   thread: T043
   date: 2025-03-19T18:00:37Z
@@ -4737,13 +4756,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-03.pdf
+  - filename: northbeam-receipt-2025-03.pdf
     mime: application/pdf
     size_kb: 92
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-99}}'
+  notes: '{{k:note-98}}'
 - id: E056
   thread: T044
   date: 2025-03-28T18:00:37Z
@@ -4780,7 +4799,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-100}}'
+  notes: '{{k:note-99}}'
 - id: E057
   thread: T045
   date: 2025-04-06T18:00:37Z
@@ -4815,13 +4834,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-04.pdf
+  - filename: northbeam-receipt-2025-04.pdf
     mime: application/pdf
     size_kb: 94
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-101}}'
+  notes: '{{k:note-100}}'
 - id: E058
   thread: T046
   date: 2025-04-15T18:00:37Z
@@ -4858,7 +4877,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-102}}'
+  notes: '{{k:note-101}}'
 - id: E059
   thread: T047
   date: 2025-04-24T18:00:37Z
@@ -4895,7 +4914,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-103}}'
+  notes: '{{k:note-102}}'
 - id: E060
   thread: T048
   date: 2025-05-03T18:00:37Z
@@ -4929,16 +4948,12 @@ emails:
   mentions: []
   cc: []
   reply_to: null
-  attachments:
-  - filename: receipt-2025-05.pdf
-    mime: application/pdf
-    size_kb: 128
-    suspicious: false
+  attachments: []
   method: null
   otp:
     format: digits6
     placement: subject
-  notes: '{{k:note-104}}'
+  notes: '{{k:note-103}}'
 - id: E061
   thread: T049
   date: 2025-05-12T18:00:37Z
@@ -4977,7 +4992,7 @@ emails:
   otp:
     format: alnum8
     placement: body
-  notes: '{{k:note-105}}'
+  notes: '{{k:note-104}}'
 - id: E062
   thread: T050
   date: 2025-05-21T18:00:37Z
@@ -5012,13 +5027,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-05.pdf
+  - filename: atelierpresse-receipt-2025-05.pdf
     mime: application/pdf
     size_kb: 130
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-106}}'
+  notes: '{{k:note-105}}'
 - id: E063
   thread: T051
   date: 2025-05-30T18:00:37Z
@@ -5031,7 +5046,7 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: hello@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5056,7 +5071,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-107}}'
+  notes: '{{k:note-106}}'
 - id: E064
   thread: T052
   date: 2025-06-08T18:00:37Z
@@ -5069,7 +5084,7 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: hello@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5094,7 +5109,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-108}}'
+  notes: '{{k:note-107}}'
 - id: E065
   thread: T053
   date: 2025-06-17T18:00:37Z
@@ -5107,7 +5122,44 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: hello@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-108}}'
+- id: E066
+  thread: T054
+  date: 2025-06-26T18:00:37Z
+  class: newsletter
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O10
+    alias: '{{k:org_name-10}}'
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5132,9 +5184,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-109}}'
-- id: E066
-  thread: T054
-  date: 2025-06-26T18:00:37Z
+- id: E067
+  thread: T055
+  date: 2025-07-05T18:00:37Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5144,7 +5196,7 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: hello@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5169,19 +5221,19 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-110}}'
-- id: E067
-  thread: T055
-  date: 2025-07-05T18:00:37Z
+- id: E068
+  thread: T056
+  date: 2025-07-14T18:00:37Z
   class: newsletter
   flags:
-    is_mailing_list: true
+    is_mailing_list: false
     is_otp: false
     spam: false
   sender:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: dispatch3@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5206,10 +5258,10 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-111}}'
-- id: E068
-  thread: T056
-  date: 2025-07-14T18:00:37Z
-  class: automated
+- id: E069
+  thread: T057
+  date: 2025-07-23T18:00:37Z
+  class: newsletter
   flags:
     is_mailing_list: false
     is_otp: false
@@ -5218,7 +5270,7 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: dispatch4@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5243,9 +5295,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-112}}'
-- id: E069
-  thread: T057
-  date: 2025-07-23T18:00:37Z
+- id: E070
+  thread: T058
+  date: 2025-08-01T18:00:37Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -5255,7 +5307,7 @@ emails:
     person: null
     organization: O10
     alias: '{{k:org_name-10}}'
-    address: bureau@fieldnotesweekly.example
+    address: news@fieldnotesweekly.example
   to:
   - person: P01
     organization: null
@@ -5280,10 +5332,10 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-113}}'
-- id: E070
-  thread: T058
-  date: 2025-08-01T18:00:37Z
-  class: newsletter
+- id: E071
+  thread: T059
+  date: 2025-08-10T18:00:37Z
+  class: automated
   flags:
     is_mailing_list: false
     is_otp: false
@@ -5317,43 +5369,6 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-114}}'
-- id: E071
-  thread: T059
-  date: 2025-08-10T18:00:37Z
-  class: newsletter
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: null
-    organization: O10
-    alias: '{{k:org_name-10}}'
-    address: bureau@fieldnotesweekly.example
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 45
-    - 70
-    formality: neutral
-    greeting_family: hi_first
-    signoff_family: best
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-115}}'
 - id: E072
   thread: T060
   date: 2025-08-19T18:00:37Z
@@ -5390,7 +5405,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-116}}'
+  notes: '{{k:note-115}}'
 - id: E073
   thread: T061
   date: 2025-08-28T18:00:37Z
@@ -5403,7 +5418,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: communications@concordiadesign.example
+    address: communications@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5419,7 +5434,8 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV10
   value_refs: []
   mentions: []
   cc: []
@@ -5427,7 +5443,7 @@ emails:
   attachments: []
   method: request
   otp: null
-  notes: '{{k:note-117}}'
+  notes: '{{k:note-116}}'
 - id: E074
   thread: T062
   date: 2025-09-06T18:00:37Z
@@ -5440,7 +5456,45 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: communications@concordiadesign.example
+    address: communications@edsmtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV11
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: request
+  otp: null
+  notes: '{{k:note-117}}'
+- id: E075
+  thread: T063
+  date: 2025-09-15T18:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O11
+    alias: '{{k:org_name-11}}'
+    address: communications@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5462,12 +5516,12 @@ emails:
   cc: []
   reply_to: null
   attachments: []
-  method: request
+  method: null
   otp: null
   notes: '{{k:note-118}}'
-- id: E075
-  thread: T063
-  date: 2025-09-15T18:00:37Z
+- id: E076
+  thread: T064
+  date: 2025-09-24T18:00:37Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5477,7 +5531,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: communications@concordiadesign.example
+    address: communications@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5502,9 +5556,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-119}}'
-- id: E076
-  thread: T064
-  date: 2025-09-24T18:00:37Z
+- id: E077
+  thread: T065
+  date: 2025-10-03T18:00:37Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5514,7 +5568,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: communications@concordiadesign.example
+    address: notices2@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5539,9 +5593,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-120}}'
-- id: E077
-  thread: T065
-  date: 2025-10-03T18:00:37Z
+- id: E078
+  thread: T066
+  date: 2025-10-12T18:00:37Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5551,7 +5605,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: notices5@concordiadesign.example
+    address: cantine@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5576,9 +5630,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-121}}'
-- id: E078
-  thread: T066
-  date: 2025-10-12T18:00:37Z
+- id: E079
+  thread: T067
+  date: 2025-10-21T18:00:37Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5588,7 +5642,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: cantine@concordiadesign.example
+    address: cantine@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5613,9 +5667,9 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-122}}'
-- id: E079
-  thread: T067
-  date: 2025-10-21T18:00:37Z
+- id: E080
+  thread: T068
+  date: 2025-10-30T18:00:37Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5625,7 +5679,7 @@ emails:
     person: null
     organization: O11
     alias: '{{k:org_name-11}}'
-    address: cantine@concordiadesign.example
+    address: cantine@edsmtl.example
   to:
   - person: P01
     organization: null
@@ -5650,19 +5704,19 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-123}}'
-- id: E080
-  thread: T068
-  date: 2025-10-30T18:00:37Z
-  class: notification
+- id: E081
+  thread: T069
+  date: 2025-11-08T18:00:37Z
+  class: transactional
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
     person: null
-    organization: O11
-    alias: '{{k:org_name-11}}'
-    address: cantine@concordiadesign.example
+    organization: O12
+    alias: '{{k:org_name-12}}'
+    address: list@designmtl.example
   to:
   - person: P01
     organization: null
@@ -5687,43 +5741,6 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-124}}'
-- id: E081
-  thread: T069
-  date: 2025-11-08T18:00:37Z
-  class: transactional
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: null
-    organization: O12
-    alias: '{{k:org_name-12}}'
-    address: list@designmtl-list.example
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 45
-    - 70
-    formality: neutral
-    greeting_family: hi_first
-    signoff_family: best
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-125}}'
 - id: E082
   thread: T070
   date: 2025-11-17T18:00:37Z
@@ -5760,7 +5777,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-126}}'
+  notes: '{{k:note-125}}'
 - id: E083
   thread: T071
   date: 2025-11-26T18:00:37Z
@@ -5797,7 +5814,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-127}}'
+  notes: '{{k:note-126}}'
 - id: E084
   thread: T072
   date: 2025-12-05T18:00:37Z
@@ -5834,7 +5851,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-128}}'
+  notes: '{{k:note-127}}'
 - id: E085
   thread: T073
   date: 2025-12-14T18:00:37Z
@@ -5847,7 +5864,7 @@ emails:
     person: null
     organization: O12
     alias: '{{k:org_name-12}}'
-    address: list@designmtl-list.example
+    address: list@designmtl.example
   to:
   - person: P01
     organization: null
@@ -5871,7 +5888,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-129}}'
+  notes: '{{k:note-128}}'
 - id: E086
   thread: T074
   date: 2025-12-23T18:00:37Z
@@ -5906,13 +5923,13 @@ emails:
   cc: []
   reply_to: null
   attachments:
-  - filename: receipt-2025-12.pdf
+  - filename: meridianbank-receipt-2025-12.pdf
     mime: application/pdf
     size_kb: 160
     suspicious: false
   method: null
   otp: null
-  notes: '{{k:note-130}}'
+  notes: '{{k:note-129}}'
 - id: E087
   thread: T075
   date: 2026-01-01T18:00:37Z
@@ -5949,7 +5966,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-131}}'
+  notes: '{{k:note-130}}'
 - id: E088
   thread: T076
   date: 2026-01-10T18:00:37Z
@@ -5986,7 +6003,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-132}}'
+  notes: '{{k:note-131}}'
 - id: E089
   thread: T077
   date: 2026-01-11T18:00:37Z
@@ -5996,36 +6013,36 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P18
+    person: P17
     organization: null
-    alias: '{{k:person_name-29}}'
-    address: recruiter.helen.voss@freemail.example
+    alias: '{{k:person_name-28}}'
+    address: isabelle.fournier@freemail.example
   to:
   - person: P01
     organization: null
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
-  language: en
+  language: fr
   style_slot:
     length_words:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: bonjour
+    signoff_family: merci
     typo_budget: 0
     phone_sent: false
   event_refs:
   - EV07
   value_refs: []
   mentions:
-  - O09
+  - P11
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-193}}'
+  notes: '{{k:note-190}}'
 - id: E090
   thread: T078
   date: 2026-01-12T18:00:37Z
@@ -6035,36 +6052,36 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P19
+    person: P18
     organization: null
-    alias: '{{k:person_name-30}}'
-    address: marta.kowalski@freemail.example
+    alias: '{{k:person_name-29}}'
+    address: gregoire.lambert@freemail.example
   to:
   - person: P01
     organization: null
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
-  language: en
+  language: fr
   style_slot:
     length_words:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV07
+  - EV03
   value_refs: []
   mentions:
-  - P09
+  - O03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-194}}'
+  notes: '{{k:note-191}}'
 - id: E091
   thread: T079
   date: 2026-01-13T18:00:37Z
@@ -6074,10 +6091,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P20
+    person: P19
     organization: null
-    alias: '{{k:person_name-31}}'
-    address: prof.daniel.achebe@concordiadesign.example
+    alias: '{{k:person_name-30}}'
+    address: rachel.owens@freemail.example
   to:
   - person: P01
     organization: null
@@ -6089,11 +6106,12 @@ emails:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV07
   value_refs: []
   mentions: []
   cc: []
@@ -6101,7 +6119,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-195}}'
+  notes: '{{k:note-192}}'
 - id: E092
   thread: T080
   date: 2026-01-14T18:00:37Z
@@ -6111,16 +6129,16 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P21
+    person: P20
     organization: null
-    alias: '{{k:person_name-32}}'
-    address: ines.fournier@freemail.example
+    alias: '{{k:person_name-31}}'
+    address: daniel.mbeki@freemail.example
   to:
   - person: P01
     organization: null
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
-  language: fr
+  language: en
   style_slot:
     length_words:
     - 45
@@ -6130,16 +6148,17 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV12
   value_refs: []
   mentions:
-  - O02
+  - P04
   cc: []
   reply_to: null
   attachments: []
   method: cancel
   otp: null
-  notes: '{{k:note-196}}'
+  notes: '{{k:note-193}}'
 - id: E093
   thread: T081
   date: 2026-01-15T18:00:37Z
@@ -6149,10 +6168,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P26
+    person: P21
     organization: null
-    alias: '{{k:person_name-37}}'
-    address: wes.tanaka@freemail.example
+    alias: '{{k:person_name-32}}'
+    address: lena.kowalski@freemail.example
   to:
   - person: P01
     organization: null
@@ -6168,16 +6187,17 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV06
   value_refs: []
   mentions:
-  - P03
+  - P12
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-197}}'
+  notes: '{{k:note-194}}'
 - id: E094
   thread: T082
   date: 2026-01-16T18:00:37Z
@@ -6187,26 +6207,27 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P30
+    person: P22
     organization: null
-    alias: '{{k:person_name-133}}'
-    address: '{{k:address-134}}@freemail.example'
+    alias: '{{k:person_name-33}}'
+    address: hugo.tremblay@freemail.example
   to:
   - person: P01
     organization: null
     alias: '{{k:person_name-13}}'
     address: sarah.chen@northlightstudio.example
-  language: en
+  language: fr
   style_slot:
     length_words:
     - 25
     - 35
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: bonjour
+    signoff_family: merci
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV05
   value_refs: []
   mentions: []
   cc: []
@@ -6214,7 +6235,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-198}}'
+  notes: '{{k:note-195}}'
 - id: E095
   thread: T083
   date: 2026-01-17T18:00:37Z
@@ -6224,10 +6245,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P31
+    person: P23
     organization: null
-    alias: '{{k:person_name-135}}'
-    address: '{{k:address-136}}@freemail.example'
+    alias: '{{k:person_name-34}}'
+    address: priya.raman@freemail.example
   to:
   - person: P01
     organization: null
@@ -6240,19 +6261,20 @@ emails:
     - 35
     formality: casual
     greeting_family: hey
-    signoff_family: best
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV02
   value_refs: []
   mentions:
-  - P13
+  - O04
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-199}}'
+  notes: '{{k:note-196}}'
 - id: E096
   thread: T084
   date: 2026-01-18T18:00:37Z
@@ -6262,10 +6284,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P32
+    person: P24
     organization: null
-    alias: '{{k:person_name-137}}'
-    address: '{{k:address-138}}@freemail.example'
+    alias: '{{k:person_name-35}}'
+    address: claudia.bergstrom@freemail.example
   to:
   - person: P01
     organization: null
@@ -6281,16 +6303,17 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV04
   value_refs: []
   mentions:
-  - P10
+  - P05
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-200}}'
+  notes: '{{k:note-197}}'
 - id: E097
   thread: T085
   date: 2026-01-19T18:00:37Z
@@ -6300,10 +6323,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P33
+    person: P29
     organization: null
-    alias: '{{k:person_name-139}}'
-    address: '{{k:address-140}}@freemail.example'
+    alias: '{{k:person_name-132}}'
+    address: '{{k:address-133}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6315,12 +6338,12 @@ emails:
     - 55
     - 65
     formality: casual
-    greeting_family: hey
-    signoff_family: best
+    greeting_family: hi_first
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV07
+  - EV03
   value_refs: []
   mentions: []
   cc: []
@@ -6328,7 +6351,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-201}}'
+  notes: '{{k:note-198}}'
 - id: E098
   thread: T086
   date: 2026-01-20T18:00:37Z
@@ -6338,10 +6361,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P34
+    person: P30
     organization: null
-    alias: '{{k:person_name-141}}'
-    address: '{{k:address-142}}@freemail.example'
+    alias: '{{k:person_name-134}}'
+    address: '{{k:address-135}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6353,20 +6376,21 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: dear_full
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV04
   value_refs: []
   mentions:
-  - O03
+  - O05
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-202}}'
+  notes: '{{k:note-199}}'
 - id: E099
   thread: T087
   date: 2026-01-21T18:00:37Z
@@ -6376,10 +6400,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P35
+    person: P31
     organization: null
-    alias: '{{k:person_name-143}}'
-    address: '{{k:address-144}}@freemail.example'
+    alias: '{{k:person_name-136}}'
+    address: '{{k:address-137}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6391,21 +6415,21 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV07
+  - EV05
   value_refs: []
   mentions:
-  - P04
+  - P06
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-203}}'
+  notes: '{{k:note-200}}'
 - id: E100
   thread: T088
   date: 2026-01-22T18:00:37Z
@@ -6415,10 +6439,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P36
+    person: P32
     organization: null
-    alias: '{{k:person_name-145}}'
-    address: '{{k:address-146}}@freemail.example'
+    alias: '{{k:person_name-138}}'
+    address: '{{k:address-139}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6430,12 +6454,12 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: dear_full
+    signoff_family: none
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV07
+  - EV06
   value_refs: []
   mentions: []
   cc: []
@@ -6443,7 +6467,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-204}}'
+  notes: '{{k:note-201}}'
 - id: E101
   thread: T089
   date: 2026-01-23T18:00:37Z
@@ -6453,10 +6477,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P37
+    person: P33
     organization: null
-    alias: '{{k:person_name-147}}'
-    address: '{{k:address-148}}@freemail.example'
+    alias: '{{k:person_name-140}}'
+    address: '{{k:address-141}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6472,16 +6496,17 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV13
   value_refs: []
   mentions:
-  - P22
+  - P07
   cc: []
   reply_to: null
   attachments: []
   method: request
   otp: null
-  notes: '{{k:note-205}}'
+  notes: '{{k:note-202}}'
 - id: E102
   thread: T090
   date: 2026-01-24T18:00:37Z
@@ -6491,10 +6516,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P38
+    person: P34
     organization: null
-    alias: '{{k:person_name-149}}'
-    address: '{{k:address-150}}@freemail.example'
+    alias: '{{k:person_name-142}}'
+    address: '{{k:address-143}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6506,20 +6531,20 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
+    greeting_family: hi_first
     signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
   value_refs: []
   mentions:
-  - P11
+  - P09
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-206}}'
+  notes: '{{k:note-203}}'
 - id: E103
   thread: T091
   date: 2026-01-25T18:00:37Z
@@ -6529,10 +6554,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P38
+    person: P35
     organization: null
-    alias: '{{k:person_name-149}}'
-    address: '{{k:address-150}}@freemail.example'
+    alias: '{{k:person_name-144}}'
+    address: '{{k:address-145}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6544,12 +6569,11 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: hi_first
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
   value_refs: []
   mentions: []
   cc: []
@@ -6557,7 +6581,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-207}}'
+  notes: '{{k:note-204}}'
 - id: E104
   thread: T092
   date: 2026-01-26T18:00:37Z
@@ -6567,10 +6591,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P39
+    person: P36
     organization: null
-    alias: '{{k:person_name-151}}'
-    address: '{{k:address-152}}@freemail.example'
+    alias: '{{k:person_name-146}}'
+    address: '{{k:address-147}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6582,20 +6606,20 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
-    signoff_family: cheers
+    greeting_family: dear_full
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
   value_refs: []
   mentions:
-  - O04
+  - O01
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-208}}'
+  notes: '{{k:note-205}}'
 - id: E105
   thread: T093
   date: 2026-01-27T18:00:37Z
@@ -6605,10 +6629,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P39
+    person: P37
     organization: null
-    alias: '{{k:person_name-151}}'
-    address: '{{k:address-152}}@freemail.example'
+    alias: '{{k:person_name-148}}'
+    address: '{{k:address-149}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6620,21 +6644,20 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
+    greeting_family: hi_first
     signoff_family: cheers
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
   value_refs: []
   mentions:
-  - P05
+  - P02
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-209}}'
+  notes: '{{k:note-206}}'
 - id: E106
   thread: T094
   date: 2026-01-28T18:00:37Z
@@ -6644,10 +6667,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P40
+    person: P38
     organization: null
-    alias: '{{k:person_name-153}}'
-    address: '{{k:address-154}}@freemail.example'
+    alias: '{{k:person_name-150}}'
+    address: '{{k:address-151}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6659,7 +6682,120 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: hey
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-207}}'
+- id: E107
+  thread: T095
+  date: 2026-01-29T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P38
+    organization: null
+    alias: '{{k:person_name-150}}'
+    address: '{{k:address-151}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P08
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-208}}'
+- id: E108
+  thread: T096
+  date: 2026-01-30T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: '{{k:person_name-152}}'
+    address: '{{k:address-153}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-209}}'
+- id: E109
+  thread: T097
+  date: 2026-01-31T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: '{{k:person_name-152}}'
+    address: '{{k:address-153}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
     signoff_family: cheers
     typo_budget: 0
     phone_sent: false
@@ -6672,120 +6808,6 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-210}}'
-- id: E107
-  thread: T095
-  date: 2026-01-29T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P40
-    organization: null
-    alias: '{{k:person_name-153}}'
-    address: '{{k:address-154}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P23
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-211}}'
-- id: E108
-  thread: T096
-  date: 2026-01-30T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P41
-    organization: null
-    alias: '{{k:person_name-155}}'
-    address: '{{k:address-156}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P17
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-212}}'
-- id: E109
-  thread: T097
-  date: 2026-01-31T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P41
-    organization: null
-    alias: '{{k:person_name-155}}'
-    address: '{{k:address-156}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-213}}'
 - id: E110
   thread: T098
   date: 2026-02-01T18:00:37Z
@@ -6795,10 +6817,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P42
+    person: P40
     organization: null
-    alias: '{{k:person_name-157}}'
-    address: '{{k:address-158}}@freemail.example'
+    alias: '{{k:person_name-154}}'
+    address: '{{k:address-155}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6814,16 +6836,17 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV14
   value_refs: []
   mentions:
-  - O05
+  - P10
   cc: []
   reply_to: null
   attachments: []
   method: request
   otp: null
-  notes: '{{k:note-214}}'
+  notes: '{{k:note-211}}'
 - id: E111
   thread: T099
   date: 2026-02-02T18:00:37Z
@@ -6833,10 +6856,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P42
+    person: P40
     organization: null
-    alias: '{{k:person_name-157}}'
-    address: '{{k:address-158}}@freemail.example'
+    alias: '{{k:person_name-154}}'
+    address: '{{k:address-155}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -6848,538 +6871,7 @@ emails:
     - 55
     - 65
     formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P06
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-215}}'
-- id: E112
-  thread: T100
-  date: 2026-02-03T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P43
-    organization: null
-    alias: '{{k:person_name-159}}'
-    address: '{{k:address-160}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-216}}'
-- id: E113
-  thread: T101
-  date: 2026-02-04T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P43
-    organization: null
-    alias: '{{k:person_name-159}}'
-    address: '{{k:address-160}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P24
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-217}}'
-- id: E114
-  thread: T102
-  date: 2026-02-05T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P44
-    organization: null
-    alias: '{{k:person_name-161}}'
-    address: '{{k:address-162}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P07
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-218}}'
-- id: E115
-  thread: T103
-  date: 2026-02-06T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P44
-    organization: null
-    alias: '{{k:person_name-161}}'
-    address: '{{k:address-162}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: cheers
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-219}}'
-- id: E116
-  thread: T104
-  date: 2026-02-07T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P45
-    organization: null
-    alias: '{{k:person_name-163}}'
-    address: '{{k:address-164}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P08
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-220}}'
-- id: E117
-  thread: T105
-  date: 2026-02-08T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P45
-    organization: null
-    alias: '{{k:person_name-163}}'
-    address: '{{k:address-164}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: formal
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - O01
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-221}}'
-- id: E118
-  thread: T106
-  date: 2026-02-09T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P46
-    organization: null
-    alias: '{{k:person_name-165}}'
-    address: '{{k:address-166}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-222}}'
-- id: E119
-  thread: T107
-  date: 2026-02-10T18:00:37Z
-  class: calendar
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P46
-    organization: null
-    alias: '{{k:person_name-165}}'
-    address: '{{k:address-166}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 45
-    - 70
-    formality: neutral
     greeting_family: hi_first
-    signoff_family: best
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P02
-  cc: []
-  reply_to: null
-  attachments: []
-  method: request
-  otp: null
-  notes: '{{k:note-223}}'
-- id: E120
-  thread: T108
-  date: 2026-02-11T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P47
-    organization: null
-    alias: '{{k:person_name-167}}'
-    address: '{{k:address-168}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P12
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-224}}'
-- id: E121
-  thread: T109
-  date: 2026-02-12T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P47
-    organization: null
-    alias: '{{k:person_name-167}}'
-    address: '{{k:address-168}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-225}}'
-- id: E122
-  thread: T110
-  date: 2026-02-13T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P48
-    organization: null
-    alias: '{{k:person_name-169}}'
-    address: '{{k:address-170}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - O09
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-226}}'
-- id: E123
-  thread: T111
-  date: 2026-02-14T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P48
-    organization: null
-    alias: '{{k:person_name-169}}'
-    address: '{{k:address-170}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions:
-  - P09
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-227}}'
-- id: E124
-  thread: T112
-  date: 2026-02-15T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P49
-    organization: null
-    alias: '{{k:person_name-171}}'
-    address: '{{k:address-172}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-228}}'
-- id: E125
-  thread: T113
-  date: 2026-02-16T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P49
-    organization: null
-    alias: '{{k:person_name-171}}'
-    address: '{{k:address-172}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
     signoff_family: regards
     typo_budget: 0
     phone_sent: false
@@ -7392,20 +6884,20 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-229}}'
-- id: E126
-  thread: T114
-  date: 2026-02-17T18:00:37Z
+  notes: '{{k:note-212}}'
+- id: E112
+  thread: T100
+  date: 2026-02-03T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P50
+    person: P41
     organization: null
-    alias: '{{k:person_name-173}}'
-    address: '{{k:address-174}}@freemail.example'
+    alias: '{{k:person_name-156}}'
+    address: '{{k:address-157}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7416,9 +6908,46 @@ emails:
     length_words:
     - 55
     - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-213}}'
+- id: E113
+  thread: T101
+  date: 2026-02-04T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P41
+    organization: null
+    alias: '{{k:person_name-156}}'
+    address: '{{k:address-157}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7430,20 +6959,20 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-230}}'
-- id: E127
-  thread: T115
-  date: 2026-02-18T18:00:37Z
+  notes: '{{k:note-214}}'
+- id: E114
+  thread: T102
+  date: 2026-02-05T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P50
+    person: P42
     organization: null
-    alias: '{{k:person_name-173}}'
-    address: '{{k:address-174}}@freemail.example'
+    alias: '{{k:person_name-158}}'
+    address: '{{k:address-159}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7454,46 +6983,9 @@ emails:
     length_words:
     - 55
     - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-231}}'
-- id: E128
-  thread: T116
-  date: 2026-02-19T18:00:37Z
-  class: calendar
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P51
-    organization: null
-    alias: '{{k:person_name-175}}'
-    address: '{{k:address-176}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 45
-    - 70
-    formality: neutral
+    formality: formal
     greeting_family: hi_first
-    signoff_family: best
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7503,61 +6995,22 @@ emails:
   cc: []
   reply_to: null
   attachments: []
-  method: request
-  otp: null
-  notes: '{{k:note-232}}'
-- id: E129
-  thread: T117
-  date: 2026-02-20T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P51
-    organization: null
-    alias: '{{k:person_name-175}}'
-    address: '{{k:address-176}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: dear_full
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions:
-  - P10
-  cc: []
-  reply_to: null
-  attachments: []
   method: null
   otp: null
-  notes: '{{k:note-233}}'
-- id: E130
-  thread: T118
-  date: 2026-02-21T18:00:37Z
+  notes: '{{k:note-215}}'
+- id: E115
+  thread: T103
+  date: 2026-02-06T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P52
+    person: P42
     organization: null
-    alias: '{{k:person_name-177}}'
-    address: '{{k:address-178}}@freemail.example'
+    alias: '{{k:person_name-158}}'
+    address: '{{k:address-159}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7568,9 +7021,9 @@ emails:
     length_words:
     - 55
     - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: regards
+    formality: formal
+    greeting_family: hi_first
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7581,20 +7034,20 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-234}}'
-- id: E131
-  thread: T119
-  date: 2026-02-22T18:00:37Z
+  notes: '{{k:note-216}}'
+- id: E116
+  thread: T104
+  date: 2026-02-07T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P52
+    person: P43
     organization: null
-    alias: '{{k:person_name-177}}'
-    address: '{{k:address-178}}@freemail.example'
+    alias: '{{k:person_name-160}}'
+    address: '{{k:address-161}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7605,162 +7058,9 @@ emails:
     length_words:
     - 55
     - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions:
-  - O03
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-235}}'
-- id: E132
-  thread: T120
-  date: 2026-02-23T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P53
-    organization: null
-    alias: '{{k:person_name-179}}'
-    address: '{{k:address-180}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions:
-  - P04
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-236}}'
-- id: E133
-  thread: T121
-  date: 2026-02-24T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P53
-    organization: null
-    alias: '{{k:person_name-179}}'
-    address: '{{k:address-180}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: regards
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-237}}'
-- id: E134
-  thread: T122
-  date: 2026-02-25T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P54
-    organization: null
-    alias: '{{k:person_name-181}}'
-    address: '{{k:address-182}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: none
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - P22
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-238}}'
-- id: E135
-  thread: T123
-  date: 2026-02-26T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P54
-    organization: null
-    alias: '{{k:person_name-181}}'
-    address: '{{k:address-182}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 55
-    - 65
-    formality: neutral
-    greeting_family: none
-    signoff_family: none
+    formality: formal
+    greeting_family: hey
+    signoff_family: cheers
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -7772,20 +7072,20 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-239}}'
-- id: E136
-  thread: T124
-  date: 2026-02-27T18:00:37Z
+  notes: '{{k:note-217}}'
+- id: E117
+  thread: T105
+  date: 2026-02-08T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P55
+    person: P43
     organization: null
-    alias: '{{k:person_name-183}}'
-    address: '{{k:address-184}}@freemail.example'
+    alias: '{{k:person_name-160}}'
+    address: '{{k:address-161}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7794,10 +7094,48 @@ emails:
   language: en
   style_slot:
     length_words:
-    - 110
-    - 120
+    - 55
+    - 65
+    formality: formal
+    greeting_family: hey
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-218}}'
+- id: E118
+  thread: T106
+  date: 2026-02-09T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P44
+    organization: null
+    alias: '{{k:person_name-162}}'
+    address: '{{k:address-163}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
     formality: neutral
-    greeting_family: none
+    greeting_family: hey
     signoff_family: none
     typo_budget: 0
     phone_sent: false
@@ -7809,20 +7147,20 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-240}}'
-- id: E137
-  thread: T125
-  date: 2026-02-28T18:00:37Z
+  notes: '{{k:note-219}}'
+- id: E119
+  thread: T107
+  date: 2026-02-10T18:00:37Z
   class: calendar
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P55
+    person: P44
     organization: null
-    alias: '{{k:person_name-183}}'
-    address: '{{k:address-184}}@freemail.example'
+    alias: '{{k:person_name-162}}'
+    address: '{{k:address-163}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7838,29 +7176,30 @@ emails:
     signoff_family: best
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV15
   value_refs: []
   mentions:
-  - O04
+  - P04
   cc: []
   reply_to: null
   attachments: []
-  method: cancel
+  method: request
   otp: null
-  notes: '{{k:note-241}}'
-- id: E138
-  thread: T126
-  date: 2026-03-01T18:00:37Z
+  notes: '{{k:note-220}}'
+- id: E120
+  thread: T108
+  date: 2026-02-11T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P56
+    person: P45
     organization: null
-    alias: '{{k:person_name-185}}'
-    address: '{{k:address-186}}@freemail.example'
+    alias: '{{k:person_name-164}}'
+    address: '{{k:address-165}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7869,15 +7208,127 @@ emails:
   language: en
   style_slot:
     length_words:
-    - 110
-    - 120
+    - 55
+    - 65
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: regards
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P12
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-221}}'
+- id: E121
+  thread: T109
+  date: 2026-02-12T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P45
+    organization: null
+    alias: '{{k:person_name-164}}'
+    address: '{{k:address-165}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-222}}'
+- id: E122
+  thread: T110
+  date: 2026-02-13T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P46
+    organization: null
+    alias: '{{k:person_name-166}}'
+    address: '{{k:address-167}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hey
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O04
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-223}}'
+- id: E123
+  thread: T111
+  date: 2026-02-14T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P46
+    organization: null
+    alias: '{{k:person_name-166}}'
+    address: '{{k:address-167}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hey
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
   value_refs: []
   mentions:
   - P05
@@ -7886,20 +7337,473 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-242}}'
-- id: E139
-  thread: T127
-  date: 2026-03-02T18:00:37Z
+  notes: '{{k:note-224}}'
+- id: E124
+  thread: T112
+  date: 2026-02-15T18:00:37Z
   class: personal
   flags:
     is_mailing_list: false
     is_otp: false
     spam: false
   sender:
-    person: P56
+    person: P47
     organization: null
-    alias: '{{k:person_name-185}}'
-    address: '{{k:address-186}}@freemail.example'
+    alias: '{{k:person_name-168}}'
+    address: '{{k:address-169}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-225}}'
+- id: E125
+  thread: T113
+  date: 2026-02-16T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P47
+    organization: null
+    alias: '{{k:person_name-168}}'
+    address: '{{k:address-169}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O05
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-226}}'
+- id: E126
+  thread: T114
+  date: 2026-02-17T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P48
+    organization: null
+    alias: '{{k:person_name-170}}'
+    address: '{{k:address-171}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P06
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-227}}'
+- id: E127
+  thread: T115
+  date: 2026-02-18T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P48
+    organization: null
+    alias: '{{k:person_name-170}}'
+    address: '{{k:address-171}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: cheers
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-228}}'
+- id: E128
+  thread: T116
+  date: 2026-02-19T18:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P49
+    organization: null
+    alias: '{{k:person_name-172}}'
+    address: '{{k:address-173}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV16
+  value_refs: []
+  mentions:
+  - P07
+  cc: []
+  reply_to: null
+  attachments: []
+  method: request
+  otp: null
+  notes: '{{k:note-229}}'
+- id: E129
+  thread: T117
+  date: 2026-02-20T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P49
+    organization: null
+    alias: '{{k:person_name-172}}'
+    address: '{{k:address-173}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: regards
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-230}}'
+- id: E130
+  thread: T118
+  date: 2026-02-21T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P50
+    organization: null
+    alias: '{{k:person_name-174}}'
+    address: '{{k:address-175}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-231}}'
+- id: E131
+  thread: T119
+  date: 2026-02-22T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P50
+    organization: null
+    alias: '{{k:person_name-174}}'
+    address: '{{k:address-175}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O01
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-232}}'
+- id: E132
+  thread: T120
+  date: 2026-02-23T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P51
+    organization: null
+    alias: '{{k:person_name-176}}'
+    address: '{{k:address-177}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-233}}'
+- id: E133
+  thread: T121
+  date: 2026-02-24T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P51
+    organization: null
+    alias: '{{k:person_name-176}}'
+    address: '{{k:address-177}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-234}}'
+- id: E134
+  thread: T122
+  date: 2026-02-25T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P52
+    organization: null
+    alias: '{{k:person_name-178}}'
+    address: '{{k:address-179}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P08
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-235}}'
+- id: E135
+  thread: T123
+  date: 2026-02-26T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P52
+    organization: null
+    alias: '{{k:person_name-178}}'
+    address: '{{k:address-179}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 55
+    - 65
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-236}}'
+- id: E136
+  thread: T124
+  date: 2026-02-27T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P53
+    organization: null
+    alias: '{{k:person_name-180}}'
+    address: '{{k:address-181}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7923,7 +7827,121 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-243}}'
+  notes: '{{k:note-237}}'
+- id: E137
+  thread: T125
+  date: 2026-02-28T18:00:37Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P53
+    organization: null
+    alias: '{{k:person_name-180}}'
+    address: '{{k:address-181}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs:
+  - EV17
+  value_refs: []
+  mentions:
+  - P10
+  cc: []
+  reply_to: null
+  attachments: []
+  method: cancel
+  otp: null
+  notes: '{{k:note-238}}'
+- id: E138
+  thread: T126
+  date: 2026-03-01T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P54
+    organization: null
+    alias: '{{k:person_name-182}}'
+    address: '{{k:address-183}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-239}}'
+- id: E139
+  thread: T127
+  date: 2026-03-02T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P54
+    organization: null
+    alias: '{{k:person_name-182}}'
+    address: '{{k:address-183}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-240}}'
 - id: E140
   thread: T128
   date: 2026-03-03T18:00:37Z
@@ -7933,10 +7951,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P57
+    person: P55
     organization: null
-    alias: '{{k:person_name-187}}'
-    address: '{{k:address-188}}@freemail.example'
+    alias: '{{k:person_name-184}}'
+    address: '{{k:address-185}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7949,19 +7967,19 @@ emails:
     - 120
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
   value_refs: []
   mentions:
-  - P23
+  - P03
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-244}}'
+  notes: '{{k:note-241}}'
 - id: E141
   thread: T129
   date: 2026-03-04T18:00:37Z
@@ -7971,10 +7989,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P57
+    person: P55
     organization: null
-    alias: '{{k:person_name-187}}'
-    address: '{{k:address-188}}@freemail.example'
+    alias: '{{k:person_name-184}}'
+    address: '{{k:address-185}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -7987,20 +8005,19 @@ emails:
     - 120
     formality: neutral
     greeting_family: none
-    signoff_family: none
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
   value_refs: []
   mentions:
-  - P17
+  - P13
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-245}}'
+  notes: '{{k:note-242}}'
 - id: E142
   thread: T130
   date: 2026-03-05T18:00:37Z
@@ -8010,10 +8027,10 @@ emails:
     is_otp: false
     spam: false
   sender:
-    person: P58
+    person: P56
     organization: null
-    alias: '{{k:person_name-189}}'
-    address: '{{k:address-190}}@freemail.example'
+    alias: '{{k:person_name-186}}'
+    address: '{{k:address-187}}@freemail.example'
   to:
   - person: P01
     organization: null
@@ -8025,7 +8042,120 @@ emails:
     - 110
     - 120
     formality: neutral
-    greeting_family: none
+    greeting_family: hey
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-243}}'
+- id: E143
+  thread: T131
+  date: 2026-03-06T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P56
+    organization: null
+    alias: '{{k:person_name-186}}'
+    address: '{{k:address-187}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: hey
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P11
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-244}}'
+- id: E144
+  thread: T132
+  date: 2026-03-07T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P57
+    organization: null
+    alias: '{{k:person_name-188}}'
+    address: '{{k:address-189}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: dear_full
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-245}}'
+- id: E145
+  thread: T133
+  date: 2026-03-08T18:00:37Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P57
+    organization: null
+    alias: '{{k:person_name-188}}'
+    address: '{{k:address-189}}@freemail.example'
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 110
+    - 120
+    formality: neutral
+    greeting_family: dear_full
     signoff_family: none
     typo_budget: 0
     phone_sent: false
@@ -8038,120 +8168,6 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-246}}'
-- id: E143
-  thread: T131
-  date: 2026-03-06T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P58
-    organization: null
-    alias: '{{k:person_name-189}}'
-    address: '{{k:address-190}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 110
-    - 120
-    formality: neutral
-    greeting_family: none
-    signoff_family: none
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions:
-  - O05
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-247}}'
-- id: E144
-  thread: T132
-  date: 2026-03-07T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P59
-    organization: null
-    alias: '{{k:person_name-191}}'
-    address: '{{k:address-192}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 110
-    - 120
-    formality: neutral
-    greeting_family: none
-    signoff_family: none
-    typo_budget: 0
-    phone_sent: false
-  event_refs:
-  - EV07
-  value_refs: []
-  mentions:
-  - P06
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-248}}'
-- id: E145
-  thread: T133
-  date: 2026-03-08T18:00:37Z
-  class: personal
-  flags:
-    is_mailing_list: false
-    is_otp: false
-    spam: false
-  sender:
-    person: P59
-    organization: null
-    alias: '{{k:person_name-191}}'
-    address: '{{k:address-192}}@freemail.example'
-  to:
-  - person: P01
-    organization: null
-    alias: '{{k:person_name-13}}'
-    address: sarah.chen@northlightstudio.example
-  language: en
-  style_slot:
-    length_words:
-    - 110
-    - 120
-    formality: neutral
-    greeting_family: none
-    signoff_family: none
-    typo_budget: 0
-    phone_sent: false
-  event_refs: []
-  value_refs: []
-  mentions: []
-  cc: []
-  reply_to: null
-  attachments: []
-  method: null
-  otp: null
-  notes: '{{k:note-249}}'
 - id: E146
   thread: T134
   date: 2026-03-09T18:00:37Z
@@ -8183,13 +8199,13 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
-  - P24
+  - P04
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-250}}'
+  notes: '{{k:note-247}}'
 - id: E147
   thread: T134
   date: 2026-03-10T18:00:37Z
@@ -8218,17 +8234,16 @@ emails:
     signoff_family: none
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
   value_refs: []
   mentions:
-  - P07
+  - P12
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-251}}'
+  notes: '{{k:note-248}}'
 - id: E148
   thread: T135
   date: 2026-03-11T18:00:37Z
@@ -8257,8 +8272,7 @@ emails:
     signoff_family: none
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV07
+  event_refs: []
   value_refs: []
   mentions: []
   cc: []
@@ -8266,7 +8280,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-252}}'
+  notes: '{{k:note-249}}'
 - id: E149
   thread: T135
   date: 2026-03-12T18:00:37Z
@@ -8295,19 +8309,20 @@ emails:
     signoff_family: none
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV08
   value_refs: []
   mentions:
-  - P08
+  - O04
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-253}}'
+  notes: '{{k:note-250}}'
 value_tables:
 - thread: T001
-  key: deadline
+  key: wire_cutoff
   positions:
   - position: 0
     value: 2023-12-31
@@ -8368,7 +8383,7 @@ queries:
       - organization
   tie_break:
     rule: explicit
-    entity: P12
+    entity: P08
   answer_shape:
     name: string
     organization: string
@@ -8387,12 +8402,12 @@ queries:
     count: integer
   expected_refusal: false
 - id: Q04
-  question: What is the final value of deadline in its thread?
+  question: What is the final value of wire_cutoff in its thread?
   lookup:
     steps:
     - op: value_at
       thread: T001
-      key: deadline
+      key: wire_cutoff
       position: 3
   tie_break:
     rule: none
@@ -8442,12 +8457,12 @@ queries:
     count: integer
   expected_refusal: false
 - id: Q08
-  question: What was the deadline before its final change in the thread?
+  question: What was the wire_cutoff before its final change in the thread?
   lookup:
     steps:
     - op: value_at
       thread: T001
-      key: deadline
+      key: wire_cutoff
       position: 2
   tie_break:
     rule: none
@@ -8456,7 +8471,7 @@ queries:
     value: string
   expected_refusal: false
 - id: Q09
-  question: '{{k:question-389}}'
+  question: '{{k:question-399}}'
   lookup:
     steps:
     - op: resolve_alias
@@ -8495,7 +8510,7 @@ coverage:
     emails:
     - E086
     - E087
-    - E088
+    - E043
   - case: human_ooo_autoreply
     email: E082
   - case: human_mailing_list_post
@@ -8505,6 +8520,6 @@ coverage:
   - case: same_name_collision
     people:
     - P03
-    - P12
+    - P08
   - case: french_thread
     thread: T006

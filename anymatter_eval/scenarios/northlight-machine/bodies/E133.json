@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Duplicate software license charges - refund request",
+    "body": "While reviewing our recent statements, I noticed our account was charged twice for the same license renewal in January. The two charges are identical in amount and reference the same order number. Could you please confirm the duplicate and process a refund to the original payment method?",
+    "signature": "Thanks,\nCamille Bouchard"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

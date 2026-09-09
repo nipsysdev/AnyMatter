@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your Northbeam verification code is 255913",
+    "body": "Use verification code 255913 to confirm your Northbeam account sign-in. The code is valid for 10 minutes from the time this message was sent. Do not share it with anyone. If you did not request this code, no action is required; the code will expire on its own and your account remains secure. This is an automated delivery notice from Northbeam; replies to this address are not monitored.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

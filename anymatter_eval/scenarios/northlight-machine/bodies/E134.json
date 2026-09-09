@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Following up on delivery dates",
+    "body": "Hi Sarah,\n\nFollowing up on the delivery dates Bob Reyes promised for the outstanding items. We were told everything would ship by now, and I'd rather sort the schedule out this week than chase it later. Could you confirm the timeline, or point me to whoever is tracking it?\n\nThanks,\nAurélie",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

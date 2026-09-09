@@ -12,8 +12,8 @@ mod stress_threads;
 use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
     apply_event_horizons, apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces,
-    crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms, enrich_calendar_and_otp,
-    mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
+    complete_matter_mentions, crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms,
+    enrich_calendar_and_otp, mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
@@ -391,6 +391,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
         &mut slots,
         &primary_client_id,
         &owner_id,
+        &cal,
     );
     complete_french_share(
         &world,
@@ -440,6 +441,14 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // per-category fill notes ----
     assign_positive_mentions(roster, &person_ids, &org_ids, &mut emails, &mut slots);
 
+    // ---- matter-name mention completion: linked emails name whatever
+    // cast surface a matter name carries, so the ground truth (and the
+    // generate layer's designation) must record it — unambiguous,
+    // non-trap surfaces only. Runs after positive mentions so their
+    // eligibility window (mentions still empty) is untouched, and
+    // before queries mint ----
+    complete_matter_mentions(roster, &person_ids, &org_ids, &world, &mut emails);
+
     // ---- alias pins for the owner and the client core: the pinned
     // surface forms (canonical + initials) mark exactly which emails
     // must carry them verbatim ----
@@ -458,11 +467,13 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     );
 
     // ---- structured calendar/otp ground truth + content-bearing
-    // attachments, minted over the final email set ----
-    enrich_calendar_and_otp(&mut emails, &mut slots);
-    attach_receipts_and_bounces(&mut emails);
-
+    // attachments, minted over the final email set. Event horizons run
+    // first: personal mail anchors to roster events only, before the
+    // calendar pass mints meeting events that only calendar mail may
+    // reference ----
     apply_event_horizons(&world, &mut emails);
+    enrich_calendar_and_otp(&mut world, &mut emails, &mut slots);
+    attach_receipts_and_bounces(&world, &mut emails);
 
     // ---- style slots (exact allocation over personal mail) ----
     apply_style_slots(&mut world, &mut emails);

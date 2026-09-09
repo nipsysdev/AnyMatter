@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Payment received - Receipt for October 2024 invoice",
+    "body": "Hi Sarah,\n\nThis confirms that your payment for the October 2024 invoice has been received in full. No further amount is due. Please see the attached lumenhealth-receipt-2024-10.pdf for your records.\n\nIf anything looks off, reply to this email and we will review it.\n\nBest,\nLumen Health Billing, info@lumenhealth.example",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}
