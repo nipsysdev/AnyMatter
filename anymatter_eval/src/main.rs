@@ -65,7 +65,9 @@ fn parse_generate_args(args: &[String]) -> Result<GenerateArgs, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dry-run" => parsed.dry_run = true,
-            "--out" => parsed.out_dir = args.next().cloned(),
+            "--out" => {
+                parsed.out_dir = Some(args.next().cloned().ok_or("--out needs a directory path")?)
+            }
             "--concurrency" => {
                 parsed.concurrency = Some(
                     args.next()
@@ -81,14 +83,17 @@ fn parse_generate_args(args: &[String]) -> Result<GenerateArgs, String> {
                 )
             }
             "--temperature" => {
-                parsed.temperature = Some(
-                    args.next()
-                        .and_then(|value| value.parse::<f64>().ok())
-                        .ok_or("--temperature needs a number")?,
-                )
+                let value = args
+                    .next()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .ok_or("--temperature needs a number between 0.0 and 2.0")?;
+                if !value.is_finite() || !(0.0..=2.0).contains(&value) {
+                    return Err("--temperature needs a number between 0.0 and 2.0".to_string());
+                }
+                parsed.temperature = Some(value);
             }
             path if !path.starts_with("--") => parsed.world_path = Some(path.to_string()),
-            _ => {}
+            other => return Err(format!("unknown flag {other}")),
         }
     }
     Ok(parsed)
@@ -184,6 +189,27 @@ fn print_generate_summary(report: &RunReport) {
             println!("  {cause}");
         }
     }
+    let warned: Vec<&str> = report
+        .per_email
+        .iter()
+        .filter(|(_, summary)| summary.warns > 0)
+        .map(|(email_id, _)| email_id.as_str())
+        .collect();
+    if !warned.is_empty() {
+        println!(
+            "{} emails carry warnings: {}",
+            warned.len(),
+            warned.join(", ")
+        );
+    }
+    println!(
+        "diversity repair round: {}",
+        if report.diversity_round {
+            "ran"
+        } else {
+            "skipped (no failing corpus verdict)"
+        }
+    );
     println!("corpus:");
     for verdict in &report.corpus.verdicts {
         println!(
@@ -209,7 +235,7 @@ fn write_generate_index(world: &World, out_dir: &Path, report: &RunReport) -> bo
     let index = serde_json::json!({
         "scenario_id": world.meta.scenario_id,
         "email_count": report.per_email.len(),
-        "model": "glm-5.3",
+        "model": ZaiClient::MODEL,
         "per_email": report.per_email,
         "corpus": report.corpus,
     });
@@ -221,7 +247,8 @@ fn write_generate_index(world: &World, out_dir: &Path, report: &RunReport) -> bo
             return false;
         }
     };
-    if let Err(err) = std::fs::write(&path, json) {
+    let temp = path.with_file_name(format!("index.json.tmp-{}", std::process::id()));
+    if let Err(err) = std::fs::write(&temp, &json).and_then(|()| std::fs::rename(&temp, &path)) {
         eprintln!("error: cannot write {}: {err}", path.display());
         return false;
     }

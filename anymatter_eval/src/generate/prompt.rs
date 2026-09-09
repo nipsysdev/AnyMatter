@@ -26,6 +26,7 @@ Hard rules:
 - Include every Required fact. Where a literal is quoted, write it exactly as quoted.
 - Never mention anything on the Forbidden list: no future values, no dates past this email.
 - Write dates exactly as given — the ISO form or the prose form shown.
+- Write dates inside prose as words (\"12 March 2026\", \"12 mars 2026\" in French) — never as 2026-03-12 — unless the email is machine-generated (then the format given wins).
 - Match the style slot: length band, formality, greeting and sign-off family, typo budget, phone-sent.
 - Write the body as plain prose a person would type. No markdown and no bullet-point scaffolding unless the spec asks for a footer or a table.
 - Write in the email's language. When the spec says French, write the whole email in French.

@@ -34,6 +34,18 @@ pub struct SpecCard {
     pub email_id: String,
     pub thread_id: String,
     pub position_in_thread: usize,
+    /// The exact subject line the world pins for this thread; the
+    /// generated subject must reproduce it verbatim.
+    #[serde(default)]
+    pub subject_pinned: Option<String>,
+    /// Machine-toned mail (OTP, bounce/DSN): no greeting, no signoff,
+    /// no recipient salutation.
+    #[serde(default)]
+    pub cold_shape: bool,
+    /// 1-based issue number of this newsletter among the sender's
+    /// newsletter emails, ordered by date.
+    #[serde(default)]
+    pub newsletter_issue: Option<usize>,
     pub aliases: Vec<AliasDirective>,
     pub forbidden_aliases: Vec<ForbiddenAlias>,
     pub required: Vec<Anchor>,

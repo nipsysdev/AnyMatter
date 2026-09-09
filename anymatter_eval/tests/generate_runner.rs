@@ -1,11 +1,15 @@
 //! Contract for the generation runner: thread-sequential generation
 //! behind the worker pool, the repair ladder, exhaustion flagging,
-//! cache resume, and reply prompts quoting their parent verbatim — all
-//! against a scripted fake client. No test touches the network or
-//! reads an API key.
+//! cache resume keyed by generator vintage, model-call retries and
+//! their circuit breaker, the diversity round's corpus gate, and
+//! reply prompts quoting their parent verbatim — all against a
+//! scripted fake client. No test touches the network or reads an
+//! API key.
 
-use anymatter_eval::generate::runner::{run, CachedBody, RunnerConfig};
-use anymatter_eval::generate::{compile, validate_email, BodyEnvelope, Severity};
+use anymatter_eval::generate::runner::{run, CachedBody, RunError, RunnerConfig};
+use anymatter_eval::generate::{
+    compile, validate_email, BodyEnvelope, Severity, GENERATOR_VINTAGE,
+};
 use anymatter_eval::glm::{GlmClient, GlmError};
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::World;
@@ -141,7 +145,7 @@ emails:
     to:
       - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
     language: en
-    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
     notes: "E02 schedule confirmation"
   - id: E03
     thread: T02
@@ -152,7 +156,7 @@ emails:
     to:
       - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
     language: en
-    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: morning_name, signoff_family: best, typo_budget: 0, phone_sent: false}
     notes: "E03 palette progress"
   - id: E04
     thread: T03
@@ -185,7 +189,7 @@ emails:
     to:
       - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
     language: en
-    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: good_morning, signoff_family: best, typo_budget: 0, phone_sent: false}
     notes: "E06 paper stock"
 value_tables: []
 style:
@@ -208,6 +212,18 @@ const E06_BODY: &str = "Good morning Sarah,\n\nOmar Haddad at the print shop her
 
 const E04_BAD_BODY: &str = "Hey there,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
 const E05_BAD_BODY: &str = "Dear friend,\n\nThe three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. Bob Reyes dropped by the workshop and says the mounting hardware suits the studio walls. I can deliver everything on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
+
+const E01_LEAK_BODY: &str = "Hi Marc,\n\nBob Reyes asked me to pass along his thanks for making time on Monday. The kickoff gave us everything we need to start the rebrand work, and the first mark explorations will reach you this week before we plan the signage visit together at the studio.";
+const E03_SHORT_BODY: &str = "Morning Sarah,\n\nSwatches arrive Tuesday.";
+const E06_SHORT_BODY: &str = "Good morning Sarah,\n\nDone.";
+const E06_LEAK_BODY: &str = "Good morning Sarah,\n\nBob Reyes stopped by the shop this morning and asked about the stationery order, so the paper samples you wanted will wait until he collects his own delivery from us later this week before anything else moves at the studio.";
+
+fn http_401() -> GlmError {
+    GlmError::Http {
+        status: 401,
+        body: "bad key".to_string(),
+    }
+}
 
 const GOOD: &[(&str, &str, &str, &str)] = &[
     (
@@ -382,6 +398,7 @@ fn happy_path_generates_every_body_and_passes_the_corpus() {
     assert!(report.corpus.ok(), "{:?}", report.corpus);
     assert!(report.ok());
     assert_eq!(fake.calls(), 6, "one call per email, no diversity round");
+    assert!(!report.diversity_round);
     assert_eq!(report.attempts_histogram.get(&1), Some(&6));
 
     let jobs = compile(&world);
@@ -537,14 +554,17 @@ fn exhaustion_flags_the_email_and_the_run_continues() {
 }
 
 #[test]
-fn a_transport_failure_consumes_an_attempt_then_recovers() {
+fn a_model_call_failure_retries_the_identical_prompt() {
     let world = runner_world();
     let fake = Arc::new(FakeClient::new());
     fake.script_all_good();
     fake.script(
         "E03 palette progress",
         vec![
-            Reply::Err(GlmError::Transport("connection reset".to_string())),
+            Reply::Err(GlmError::Http {
+                status: 401,
+                body: "bad key".to_string(),
+            }),
             Reply::Ok(envelope_json(
                 "Palette update for Sarah Chen",
                 E03_BODY,
@@ -552,7 +572,7 @@ fn a_transport_failure_consumes_an_attempt_then_recovers() {
             )),
         ],
     );
-    let out = temp_out("transport");
+    let out = temp_out("model-call");
     let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
 
     assert!(report.ok());
@@ -562,9 +582,11 @@ fn a_transport_failure_consumes_an_attempt_then_recovers() {
     let prompts = fake.prompts_for("E03 palette progress");
     assert_eq!(prompts.len(), 2);
     assert!(
-        prompts[1].contains("[transport]"),
-        "the retry prompt carries the synthetic cause"
+        prompts[0] == prompts[1],
+        "a model-call failure is retried with the same prompt, no repair section"
     );
+    assert!(!prompts[1].contains("## Problems with your previous draft"));
+    assert!(!prompts[1].contains("[model-call]"));
 }
 
 #[test]
@@ -587,6 +609,7 @@ fn a_valid_cache_entry_is_reused_without_a_client_call() {
         attempts: 1,
         flagged: false,
         findings: vec![],
+        vintage: GENERATOR_VINTAGE,
     })
     .unwrap();
     std::fs::write(out.join("bodies/E06.json"), preseeded).expect("preseed cache");
@@ -603,4 +626,561 @@ fn a_valid_cache_entry_is_reused_without_a_client_call() {
         *body,
         "the cache entry is untouched"
     );
+}
+
+const BREAKER_WORLD: &str = r#"
+meta:
+  scenario_id: breaker-fixture
+  title: "Breaker fixture"
+  seed: 3
+  span: {start: 2025-01-01, end: 2025-02-01}
+  calibration:
+    automated_share: {min: 0.0, max: 1.0}
+    top10_sender_share: {min: 0.0, max: 1.0}
+    senders_appearing_once: {min: 0.0, max: 1.0}
+    singleton_thread_share: {min: 0.0, max: 1.0}
+    min_span_months: 1
+    french_thread_min: 0
+    per_class_floor: {personal: 0, newsletter: 0, transactional: 0, notification: 0, calendar: 0, automated: 0}
+  taxonomy: [personal]
+  flags: []
+cast:
+  people:
+    - id: P01
+      canonical: {name: "Sarah Chen", organization: null, role: "director"}
+      addresses: ["sarah@studio.example"]
+      aliases:
+        - {form: "Sarah Chen", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+    - id: P02
+      canonical: {name: "Marc Tremblay", organization: null, role: "owner"}
+      addresses: ["marc@cafe.example"]
+      aliases:
+        - {form: "Marc Tremblay", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+  organizations: []
+personas: []
+timeline:
+  events: []
+matters: []
+threads:
+  - id: T01
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E01]
+    structure: null
+  - id: T02
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E02]
+    structure: null
+  - id: T03
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E03]
+    structure: null
+  - id: T04
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E04]
+    structure: null
+  - id: T05
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E05]
+    structure: null
+  - id: T06
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E06]
+    structure: null
+  - id: T07
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E07]
+    structure: null
+  - id: T08
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E08]
+    structure: null
+  - id: T09
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E09]
+    structure: null
+emails:
+  - id: E01
+    thread: T01
+    date: 2025-01-02T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E01 breaker"
+  - id: E02
+    thread: T02
+    date: 2025-01-03T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E02 breaker"
+  - id: E03
+    thread: T03
+    date: 2025-01-04T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E03 breaker"
+  - id: E04
+    thread: T04
+    date: 2025-01-05T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E04 breaker"
+  - id: E05
+    thread: T05
+    date: 2025-01-06T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E05 breaker"
+  - id: E06
+    thread: T06
+    date: 2025-01-07T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E06 breaker"
+  - id: E07
+    thread: T07
+    date: 2025-01-08T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E07 breaker"
+  - id: E08
+    thread: T08
+    date: 2025-01-09T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E08 breaker"
+  - id: E09
+    thread: T09
+    date: 2025-01-10T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E09 breaker"
+value_tables: []
+style:
+  length_histogram: {"40-60": 1.0}
+  formality: {casual: 1.0}
+  greeting_families: [hi_first]
+  signoff_families: [best]
+  typo_rate: 0.0
+queries: []
+coverage:
+  stress_cases: []
+"#;
+
+fn breaker_world() -> World {
+    parse_world(BREAKER_WORLD).expect("breaker fixture parses")
+}
+
+#[test]
+fn eight_consecutive_model_dead_emails_abort_the_run() {
+    let world = breaker_world();
+    let fake = Arc::new(FakeClient::new());
+    for key in [
+        "E01 breaker",
+        "E02 breaker",
+        "E03 breaker",
+        "E04 breaker",
+        "E05 breaker",
+        "E06 breaker",
+        "E07 breaker",
+        "E08 breaker",
+        "E09 breaker",
+    ] {
+        fake.script(
+            key,
+            vec![
+                Reply::Err(http_401()),
+                Reply::Err(http_401()),
+                Reply::Err(http_401()),
+            ],
+        );
+    }
+    let out = temp_out("breaker");
+    let config = RunnerConfig {
+        concurrency: 1,
+        ..RunnerConfig::default()
+    };
+    let error = match run(&world, &out, fake.clone(), &config) {
+        Err(error) => error,
+        Ok(_) => panic!("expected the run to abort"),
+    };
+
+    match error {
+        RunError::ModelEndpoint(message) => {
+            assert!(message.contains("401"), "names the last error: {message}");
+        }
+        other => panic!("expected ModelEndpoint, got {other:?}"),
+    }
+    assert_eq!(
+        fake.calls(),
+        24,
+        "8 dead emails x 3 attempts; the 9th never starts"
+    );
+}
+
+#[test]
+fn the_model_circuit_resets_on_an_accepted_email() {
+    let world = breaker_world();
+    let fake = Arc::new(FakeClient::new());
+    for key in [
+        "E01 breaker",
+        "E02 breaker",
+        "E03 breaker",
+        "E04 breaker",
+        "E05 breaker",
+        "E06 breaker",
+        "E07 breaker",
+        "E09 breaker",
+    ] {
+        fake.script(
+            key,
+            vec![
+                Reply::Err(http_401()),
+                Reply::Err(http_401()),
+                Reply::Err(http_401()),
+            ],
+        );
+    }
+    fake.script(
+        "E08 breaker",
+        vec![Reply::Ok(envelope_json(
+            "E08 breaker",
+            E02_BODY,
+            Some("Marc Tremblay"),
+        ))],
+    );
+    let out = temp_out("breaker-reset");
+    let config = RunnerConfig {
+        concurrency: 1,
+        ..RunnerConfig::default()
+    };
+    let report = run(&world, &out, fake.clone(), &config).expect("run completes");
+
+    assert_eq!(report.flagged.len(), 8);
+    assert_eq!(
+        fake.calls(),
+        25,
+        "7 dead, one accepted (reset), one more dead: never 8 consecutive"
+    );
+}
+
+#[test]
+fn a_fully_cached_passing_corpus_makes_zero_client_calls_and_skips_diversity() {
+    let world = runner_world();
+    let warm = Arc::new(FakeClient::new());
+    warm.script_all_good();
+    let out = temp_out("cached-rerun");
+    run(&world, &out, warm.clone(), &RunnerConfig::default()).expect("first run");
+
+    let cold = Arc::new(FakeClient::new());
+    let report = run(&world, &out, cold.clone(), &RunnerConfig::default()).expect("rerun");
+
+    assert_eq!(cold.calls(), 0, "a green cached corpus needs no calls");
+    assert_eq!(report.reused, 6);
+    assert_eq!(report.generated, 0);
+    assert!(!report.diversity_round);
+    assert!(report.ok(), "{:?}", report.corpus);
+}
+
+#[test]
+fn a_failing_length_verdict_triggers_the_diversity_round() {
+    let world = runner_world();
+    let fake = Arc::new(FakeClient::new());
+    fake.script_all_good();
+    fake.script(
+        "E06 paper stock",
+        vec![
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_SHORT_BODY,
+                Some("Omar Haddad"),
+            )),
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_BODY,
+                Some("Omar Haddad"),
+            )),
+        ],
+    );
+    let out = temp_out("diversity-run");
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert!(report.diversity_round, "{:?}", report.corpus);
+    assert_eq!(
+        fake.calls(),
+        7,
+        "six emails plus one diversity regeneration"
+    );
+    assert!(report.ok(), "{:?}", report.corpus);
+    let cached = read_cache(&out, "E06");
+    assert_eq!(cached.attempts, 2);
+    assert_eq!(cached.envelope.body, E06_BODY);
+    assert!(cached.findings.is_empty());
+    assert_eq!(report.per_email.get("E06").expect("E06 summary").warns, 0);
+}
+
+#[test]
+fn a_flagged_diversity_replacement_keeps_the_cached_entry() {
+    let world = runner_world();
+    let fake = Arc::new(FakeClient::new());
+    fake.script_all_good();
+    fake.script(
+        "E06 paper stock",
+        vec![
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_SHORT_BODY,
+                Some("Omar Haddad"),
+            )),
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_LEAK_BODY,
+                Some("Omar Haddad"),
+            )),
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_LEAK_BODY,
+                Some("Omar Haddad"),
+            )),
+            Reply::Ok(envelope_json(
+                "Paper samples for Sarah Chen",
+                E06_LEAK_BODY,
+                Some("Omar Haddad"),
+            )),
+        ],
+    );
+    let out = temp_out("diversity-flagged");
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert!(report.diversity_round);
+    assert_eq!(
+        fake.calls(),
+        9,
+        "six emails plus three failed diversity attempts"
+    );
+    let cached = read_cache(&out, "E06");
+    assert_eq!(
+        cached.attempts, 1,
+        "no attempt churn when the old envelope is kept"
+    );
+    assert_eq!(cached.envelope.body, E06_SHORT_BODY);
+    assert!(!cached.flagged);
+    assert!(!report.ok(), "the length verdict still fails");
+}
+
+#[test]
+fn a_vintage_mismatch_regenerates_the_cached_body() {
+    let world = runner_world();
+    let fake = Arc::new(FakeClient::new());
+    fake.script_all_good();
+    let out = temp_out("vintage");
+    std::fs::create_dir_all(out.join("bodies")).expect("bodies dir");
+    let preseeded = serde_json::to_string_pretty(&CachedBody {
+        envelope: BodyEnvelope {
+            subject: "Paper samples for Sarah Chen".to_string(),
+            body: E06_BODY.to_string(),
+            signature: Some("Omar Haddad".to_string()),
+        },
+        attempts: 1,
+        flagged: false,
+        findings: vec![],
+        vintage: 0,
+    })
+    .unwrap();
+    std::fs::write(out.join("bodies/E06.json"), preseeded).expect("preseed cache");
+
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert_eq!(report.reused, 0, "a vintage-0 cache is treated as absent");
+    assert_eq!(fake.calls(), 6);
+    assert_eq!(fake.prompts_for("E06 paper stock").len(), 1);
+    assert_eq!(read_cache(&out, "E06").vintage, GENERATOR_VINTAGE);
+}
+
+#[test]
+fn a_flagged_parent_is_not_quoted_in_the_child_prompt() {
+    let world = runner_world();
+    let fake = Arc::new(FakeClient::new());
+    fake.script_all_good();
+    fake.script(
+        "E01 kickoff thanks",
+        vec![
+            Reply::Ok(envelope_json(
+                "Kickoff follow-up for Marc Tremblay",
+                E01_LEAK_BODY,
+                Some("Sarah Chen"),
+            )),
+            Reply::Ok(envelope_json(
+                "Kickoff follow-up for Marc Tremblay",
+                E01_LEAK_BODY,
+                Some("Sarah Chen"),
+            )),
+            Reply::Ok(envelope_json(
+                "Kickoff follow-up for Marc Tremblay",
+                E01_LEAK_BODY,
+                Some("Sarah Chen"),
+            )),
+        ],
+    );
+    let out = temp_out("flagged-parent");
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert_eq!(report.flagged, vec!["E01".to_string()]);
+    let prompts = fake.prompts_for("E02 schedule confirmation");
+    assert_eq!(prompts.len(), 1, "the child still generates");
+    assert!(
+        !prompts[0].contains("### Previous email (verbatim)"),
+        "a flagged parent must not ground the child: {}",
+        prompts[0]
+    );
+    assert!(!prompts[0].contains(E01_LEAK_BODY));
+    assert!(
+        prompts[0].contains("## Thread so far"),
+        "the world-derived thread state still grounds the child"
+    );
+    assert!(!report.per_email.get("E02").expect("E02 summary").flagged);
+}
+
+#[test]
+fn warn_findings_are_counted_in_the_per_email_summary() {
+    let world = runner_world();
+    let fake = Arc::new(FakeClient::new());
+    fake.script_all_good();
+    fake.script(
+        "E03 palette progress",
+        vec![
+            Reply::Ok(envelope_json(
+                "Palette update for Sarah Chen",
+                E03_SHORT_BODY,
+                Some("Devi Rao"),
+            )),
+            Reply::Ok(envelope_json(
+                "Palette update for Sarah Chen",
+                E03_SHORT_BODY,
+                Some("Devi Rao"),
+            )),
+        ],
+    );
+    let out = temp_out("warns");
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert!(report.diversity_round);
+    assert_eq!(fake.calls(), 7);
+    let summary = report.per_email.get("E03").expect("E03 summary");
+    assert_eq!(summary.warns, 1);
+    assert!(!summary.flagged);
+    assert_eq!(
+        report
+            .per_email
+            .values()
+            .filter(|summary| summary.warns > 0)
+            .count(),
+        1
+    );
+    let cached = read_cache(&out, "E03");
+    assert_eq!(cached.findings.len(), 1);
+    assert_eq!(cached.findings[0].check, "style-length");
+    assert_eq!(cached.findings[0].severity, "warn");
+}
+
+fn run_generate_cli(args: &[&str]) -> (i32, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_anymatter_eval"))
+        .args(args)
+        .output()
+        .expect("binary runs");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn generate_rejects_a_missing_out_value() {
+    let (code, stderr) = run_generate_cli(&["generate", "w.yaml", "--out"]);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--out"), "{stderr}");
+    assert!(stderr.contains("usage"), "{stderr}");
+}
+
+#[test]
+fn generate_rejects_unknown_flags() {
+    let (code, stderr) = run_generate_cli(&["generate", "w.yaml", "--nope"]);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("unknown flag --nope"), "{stderr}");
+}
+
+#[test]
+fn generate_rejects_out_of_range_and_non_finite_temperatures() {
+    for value in ["-1", "2.5", "NaN", "inf"] {
+        let (code, stderr) = run_generate_cli(&["generate", "w.yaml", "--temperature", value]);
+        assert_eq!(code, 2, "{value}");
+        assert!(stderr.contains("--temperature"), "{value}: {stderr}");
+    }
 }

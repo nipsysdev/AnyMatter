@@ -11,14 +11,17 @@ pub use compile::compile;
 pub use corpus::{CorpusReport, Verdict};
 pub use envelope::parse_envelope;
 pub use exemplars::{dir_for, Exemplar, ExemplarPack};
-pub use prompt::{dossier_for, render, PromptInputs, RenderedPrompt};
-pub use runner::{CachedBody, CachedFinding, EmailSummary, RunError, RunReport, RunnerConfig};
+pub use prompt::{dossier_for, render, PromptInputs};
 pub use spec::{
-    gen_error, gen_warn, AliasDirective, Anchor, BodyEnvelope, ContextPack, EmailJob,
-    ForbiddenAlias, ForbiddenReason, GenFinding, OtpDirective, ParticipantRole, Severity, SpecCard,
-    META_TERMS, META_TERMS_CASE_SENSITIVE,
+    Anchor, BodyEnvelope, EmailJob, ForbiddenReason, OtpDirective, ParticipantRole, Severity,
 };
-pub use validate::{prose_dates, validate_email};
+pub use validate::{forbidden_date_forms, prose_dates, validate_email};
+
+/// Cache vintage stamped on every body the runner writes; a cached
+/// entry whose vintage differs is regenerated, never reused. Bump
+/// when prompt or validator semantics change so a new generator
+/// never resumes an old generator's bodies.
+pub const GENERATOR_VINTAGE: u64 = 1;
 
 /// FNV-1a with the same constants as expand::skeleton::hash_seed; that
 /// fn is pub(super) and not importable here, and DefaultHasher output

@@ -339,6 +339,27 @@ fn trap_surfaces_leak_only_outside_designated_emails() {
 }
 
 #[test]
+fn trap_email_addresses_are_contained_like_name_surfaces() {
+    let world = trap_world();
+    let jobs = compile(&world);
+    let addresses_only = "Hi Bob, the pitch arrived this morning from jean@fieldnotes.example and it reads well against the plan we sketched last month for the spring issue, so please look it over before the editorial call tomorrow afternoon.";
+    let envelopes = envelopes(&[("E01", addresses_only), ("E02", addresses_only)]);
+    let report = check(&world, &jobs, &envelopes);
+
+    assert_eq!(report.trap_leaks.len(), 1, "{:?}", report.trap_leaks);
+    assert!(
+        report.trap_leaks[0].contains("E01")
+            && report.trap_leaks[0].contains("jean@fieldnotes.example"),
+        "the trap's address is identity, not just its names: {}",
+        report.trap_leaks[0]
+    );
+    assert!(
+        !report.trap_leaks.iter().any(|line| line.contains("E02")),
+        "the designated email may carry the trap's address"
+    );
+}
+
+#[test]
 fn persona_bleed_fires_on_planted_sample_grams_only() {
     let world = diversity_world();
     let jobs = compile(&world);
@@ -443,10 +464,9 @@ fn nn_similarity_names_the_planted_near_duplicates() {
 }
 
 #[test]
-fn greeting_variety_fails_on_identical_greetings() {
+fn greeting_variety_counts_families_not_greeting_words() {
     let world = diversity_world();
     let jobs = compile(&world);
-    let greeting = "Hi there,";
     let envelopes = envelopes(&[
         ("E01", BODY_A),
         ("E02", BODY_A2),
@@ -454,22 +474,89 @@ fn greeting_variety_fails_on_identical_greetings() {
         ("E04", BODY_D),
         ("E05", BODY_BLEED_PLANT),
         ("E06", BODY_CLEAN_FROM_P02),
-    ])
-    .into_iter()
-    .map(|(id, mut envelope)| {
-        envelope.body = format!("{greeting}\n\n{}", envelope.body);
-        (id, envelope)
-    })
-    .collect::<BTreeMap<_, _>>();
+    ]);
     let report = check(&world, &jobs, &envelopes);
     let greeting_verdict = verdict(&report, "greeting-variety");
 
     assert!(!greeting_verdict.pass);
     assert!(
-        greeting_verdict.detail.contains("1 distinct") && greeting_verdict.detail.contains("6/6"),
-        "{}",
+        greeting_verdict.detail.contains("1 distinct")
+            && greeting_verdict.detail.contains("6/6")
+            && greeting_verdict.detail.contains("hi_first 6"),
+        "every fixture email carries the hi_first family: {}",
         greeting_verdict.detail
     );
+}
+
+#[test]
+fn greeting_variety_fails_when_one_family_dominates() {
+    let world = diversity_world();
+    let mut jobs = compile(&world);
+    for (id, family) in [
+        ("E01", "hi_first"),
+        ("E02", "hi_first"),
+        ("E03", "hi_first"),
+        ("E04", "hi_first"),
+        ("E05", "hey"),
+        ("E06", "dear_full"),
+    ] {
+        jobs.iter_mut()
+            .find(|job| job.spec.email_id == id)
+            .unwrap()
+            .email
+            .style_slot
+            .greeting_family = family.to_string();
+    }
+    let envelopes = envelopes(&[
+        ("E01", BODY_A),
+        ("E02", BODY_A2),
+        ("E03", BODY_C),
+        ("E04", BODY_D),
+        ("E05", BODY_CLEAN_FROM_P02),
+        ("E06", BODY_BLEED_PLANT),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    let greeting_verdict = verdict(&report, "greeting-variety");
+
+    assert!(!greeting_verdict.pass);
+    assert!(
+        greeting_verdict.detail.contains("4/6") && greeting_verdict.detail.contains("3 distinct"),
+        "distinct wordings do not rescue a dominant family: {}",
+        greeting_verdict.detail
+    );
+}
+
+#[test]
+fn greeting_variety_passes_when_families_spread() {
+    let world = diversity_world();
+    let mut jobs = compile(&world);
+    for (id, family) in [
+        ("E01", "hi_first"),
+        ("E02", "hey"),
+        ("E03", "dear_full"),
+        ("E04", "bonjour"),
+        ("E05", "none"),
+        ("E06", "hi_full"),
+    ] {
+        jobs.iter_mut()
+            .find(|job| job.spec.email_id == id)
+            .unwrap()
+            .email
+            .style_slot
+            .greeting_family = family.to_string();
+    }
+    let envelopes = envelopes(&[
+        ("E01", BODY_A),
+        ("E02", BODY_A2),
+        ("E03", BODY_C),
+        ("E04", BODY_D),
+        ("E05", BODY_CLEAN_FROM_P02),
+        ("E06", BODY_BLEED_PLANT),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    let greeting_verdict = verdict(&report, "greeting-variety");
+
+    assert!(greeting_verdict.pass, "{}", greeting_verdict.detail);
 }
 
 #[test]

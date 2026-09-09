@@ -385,6 +385,82 @@ fn reply_prompt_quotes_the_previous_email_verbatim() {
     assert!(rendered.user.contains(&previous.body));
 }
 
+#[test]
+fn system_prompt_bans_iso_dates_in_human_prose() {
+    let world = northlight();
+    let job = compile(&world)
+        .into_iter()
+        .find(|job| job.email.class == EmailClass::Personal)
+        .expect("a personal job");
+    let inputs = PromptInputs {
+        job: &job,
+        sender_dossier: None,
+        exemplar: None,
+        previous_email: None,
+    };
+    let rendered = render(&inputs);
+    assert!(
+        rendered.system.contains(
+            "Write dates inside prose as words (\"12 March 2026\", \"12 mars 2026\" in French) — never as 2026-03-12 — unless the email is machine-generated (then the format given wins)."
+        ),
+        "{}",
+        rendered.system
+    );
+}
+
+#[test]
+fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_lines() {
+    let world = northlight();
+    let pack = ExemplarPack::load().expect("pack");
+    let jobs = compile(&world);
+    let pinned = jobs
+        .iter()
+        .find(|job| job.spec.subject_pinned.is_some())
+        .expect("the frozen world pins a subject");
+    let inputs = PromptInputs {
+        job: pinned,
+        sender_dossier: dossier_for(&world, pinned),
+        exemplar: pack.pick(dir_for(pinned), &pinned.spec.email_id),
+        previous_email: None,
+    };
+    let rendered = render(&inputs);
+    assert!(
+        rendered.user.contains(
+            "Subject: Subject pinned by the world: use EXACTLY \"Q3 budget reconciliation\""
+        ),
+        "{}",
+        rendered.user
+    );
+
+    let dated = jobs
+        .iter()
+        .find(|job| {
+            job.spec
+                .required
+                .iter()
+                .any(|anchor| matches!(anchor, Anchor::EventDate { .. } | Anchor::Value { .. }))
+        })
+        .expect("a job with a date anchor");
+    let inputs = PromptInputs {
+        job: dated,
+        sender_dossier: None,
+        exemplar: None,
+        previous_email: None,
+    };
+    let rendered = render(&inputs);
+    let relation_line = dated
+        .spec
+        .body_guidance
+        .iter()
+        .find(|line| line.contains("relative to this email"))
+        .expect("a date-relation guidance line");
+    assert!(
+        rendered.user.contains(relation_line.as_str()),
+        "the relation line rides the body guidance: {}",
+        rendered.user
+    );
+}
+
 /// The spec region the renderer constructs itself (participants,
 /// guidance, style, OTP, required facts) — after the cast directory,
 /// which must list every member including traps, and before the

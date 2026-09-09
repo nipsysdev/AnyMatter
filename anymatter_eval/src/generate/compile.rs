@@ -9,6 +9,8 @@ use crate::schema::{
 };
 use std::collections::{HashMap, HashSet};
 
+use chrono::NaiveDate;
+
 const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 fn mint_otp(scenario_id: &str, email_id: &str, format: OtpFormat) -> String {
@@ -97,7 +99,7 @@ pub fn compile(world: &World) -> Vec<EmailJob> {
                 .unwrap_or(0);
             EmailJob {
                 email: email.clone(),
-                spec: compile_spec_card(world, &index, email, position),
+                spec: compile_spec_card(world, &index, email, position, thread),
                 context: compile_context_pack(&index, email, thread, position),
             }
         })
@@ -109,6 +111,7 @@ fn compile_spec_card(
     index: &WorldIndex,
     email: &Email,
     position: usize,
+    thread: Option<&Thread>,
 ) -> SpecCard {
     let aliases = alias_directives(world, email);
     let designated: HashSet<&str> = aliases
@@ -131,10 +134,19 @@ fn compile_spec_card(
                 .flat_map(|id| surface_forms(world, id)),
         )
         .collect();
+    let required = required_anchors(index, email, &otp);
+    let own_dates: HashSet<NaiveDate> = anchor_dates(&required)
+        .iter()
+        .map(|(date, _)| *date)
+        .collect();
+    let guidance = body_guidance(index, email, &required);
     SpecCard {
         email_id: email.id.clone(),
         thread_id: email.thread.clone(),
         position_in_thread: position,
+        subject_pinned: thread.and_then(|t| t.subject_pinned.clone()),
+        cold_shape: is_cold_mail(email),
+        newsletter_issue: newsletter_issue(index, email),
         forbidden_aliases: compile_forbidden_aliases(
             world,
             email,
@@ -142,11 +154,11 @@ fn compile_spec_card(
             &designated,
             &sanctioned,
         ),
-        required: required_anchors(index, email, &otp),
-        forbidden: forbidden_anchors(world, index, email, position),
+        required,
+        forbidden: forbidden_anchors(world, index, email, position, &own_dates),
         otp,
-        body_guidance: body_guidance(email),
-        subject_brief: subject_brief(email),
+        body_guidance: guidance,
+        subject_brief: subject_brief(email, thread),
         meta_terms: META_TERMS.iter().map(|term| term.to_string()).collect(),
         aliases,
     }
@@ -386,6 +398,7 @@ fn forbidden_anchors(
     index: &WorldIndex,
     email: &Email,
     position: usize,
+    own_dates: &HashSet<NaiveDate>,
 ) -> Vec<Anchor> {
     let mut anchors = Vec::new();
     for value_ref in &email.value_refs {
@@ -408,7 +421,7 @@ fn forbidden_anchors(
         .timeline
         .events
         .iter()
-        .filter(|event| event.date > horizon)
+        .filter(|event| event.date > horizon && !own_dates.contains(&event.date))
     {
         anchors.push(Anchor::EventDate {
             event_id: event.id.clone(),
@@ -435,7 +448,7 @@ fn applicable_value<'a>(
         .map(|p| p.value.as_str())
 }
 
-fn body_guidance(email: &Email) -> Vec<String> {
+fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<String> {
     let mut lines = Vec::new();
     let notes = email
         .notes
@@ -465,6 +478,17 @@ fn body_guidance(email: &Email) -> Vec<String> {
         ),
         EmailClass::Personal | EmailClass::Automated => {}
     }
+    if email.class == EmailClass::Newsletter {
+        if let Some(issue) = newsletter_issue(index, email) {
+            lines.push(format!(
+                "This is issue #{issue} of this sender's bulletin; issue numbers increase over time."
+            ));
+        }
+        lines.push(format!(
+            "The unsubscribe/footer must reference this sender's own list address {}; never another company's list.",
+            own_list_address(&email.sender.address)
+        ));
+    }
     if email.class.is_automated() {
         lines.push(
             "The signature field must be null: any footer, contact, or unsubscribe wording belongs inside the body text."
@@ -483,10 +507,7 @@ fn body_guidance(email: &Email) -> Vec<String> {
         lines
             .push("Mention notice: say where and by whom the recipient was mentioned.".to_string());
     }
-    if notes.contains("bounce")
-        || notes.contains("dsn")
-        || email.sender.address.starts_with("mailer-daemon")
-    {
+    if is_bounce_tone(email, &notes) {
         lines.push(
             "Bounce tone: a terse machine-generated delivery-status notice with a failure reason."
                 .to_string(),
@@ -494,6 +515,12 @@ fn body_guidance(email: &Email) -> Vec<String> {
     }
     if notes.contains("ooo") || notes.contains("out of office") || notes.contains("autoreply") {
         lines.push("Auto-reply tone: an out-of-office notice that no human will read.".to_string());
+    }
+    if is_cold_mail(email) {
+        lines.push(
+            "Machine text only: no greeting line, no signoff, no recipient name at the start — cold delivery-status/OTP wording."
+                .to_string(),
+        );
     }
     if email.flags.spam {
         lines.push(
@@ -525,17 +552,150 @@ fn body_guidance(email: &Email) -> Vec<String> {
         };
         lines.push(format!("{lead} {}.", attachment.filename));
     }
+    for (date, is_deadline) in anchor_dates(required) {
+        lines.push(date_relation_line(
+            date,
+            is_deadline,
+            email.date.date_naive(),
+        ));
+    }
     if email.language == Language::Fr {
         lines.push("Write the body in French.".to_string());
     }
     lines
 }
 
-fn subject_brief(email: &Email) -> String {
-    match email.notes.as_deref() {
-        Some(notes) if !notes.trim().is_empty() => notes.trim().to_string(),
-        _ => default_subject_brief(email.class).to_string(),
+/// Where an anchor date sits relative to the send date, so the model
+/// picks the right tense instead of inviting for past events.
+fn date_relation_line(date: NaiveDate, is_deadline: bool, email_date: NaiveDate) -> String {
+    let delta = (date - email_date).num_days();
+    let mut line = if delta == 0 {
+        format!("{date} is TODAY relative to this email")
+    } else if delta > 0 {
+        format!("{date} is {delta} days AFTER this email — discuss it as upcoming/future")
+    } else {
+        format!(
+            "{date} is {} days BEFORE this email — it already happened; use past tense",
+            -delta
+        )
+    };
+    if is_deadline && delta < 0 {
+        line.push_str(
+            "; treat it as passed/overdue or discuss its change; do not propose it as future",
+        );
     }
+    line
+}
+
+fn parse_iso_date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
+}
+
+/// Dates this email's own required anchors pin, with the deadline flag
+/// of value anchors that carry one. A required date can never also be
+/// a leak of a post-horizon event that shares it.
+fn anchor_dates(required: &[Anchor]) -> Vec<(NaiveDate, bool)> {
+    let mut dated: Vec<(NaiveDate, bool)> = Vec::new();
+    for anchor in required {
+        match anchor {
+            Anchor::EventDate { date, .. } => {
+                if !dated.iter().any(|(d, _)| *d == *date) {
+                    dated.push((*date, false));
+                }
+            }
+            Anchor::Value { key, exact, .. } => {
+                let deadline = key.to_lowercase().contains("deadline");
+                if let Some(date) = parse_iso_date(exact) {
+                    match dated.iter_mut().find(|(d, _)| *d == date) {
+                        Some(entry) => entry.1 |= deadline,
+                        None => dated.push((date, deadline)),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    dated
+}
+
+/// Machine-toned mail: OTP codes, bounces, DSNs. Only automated classes
+/// qualify — human mail can mention a bounce in passing without being
+/// one, and OOO autoreplies stay human in tone.
+fn is_cold_mail(email: &Email) -> bool {
+    email.class.is_automated()
+        && (email.flags.is_otp
+            || is_bounce_tone(
+                email,
+                &email
+                    .notes
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .unwrap_or_default(),
+            ))
+}
+
+fn is_bounce_tone(email: &Email, notes_lower: &str) -> bool {
+    notes_lower.contains("bounce")
+        || notes_lower.contains("dsn")
+        || email.sender.address.starts_with("mailer-daemon")
+}
+
+/// The 1-based issue number of this newsletter among its sender's
+/// newsletter emails, ordered by date then id so ties stay deterministic.
+fn newsletter_issue(index: &WorldIndex, email: &Email) -> Option<usize> {
+    if email.class != EmailClass::Newsletter {
+        return None;
+    }
+    let mut issues: Vec<&Email> = index
+        .world
+        .emails
+        .iter()
+        .filter(|other| {
+            other.class == EmailClass::Newsletter && other.sender.address == email.sender.address
+        })
+        .collect();
+    issues.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+    issues
+        .iter()
+        .position(|other| other.id == email.id)
+        .map(|position| position + 1)
+}
+
+/// The sender's own mailing-list address: `-list` inserted before the
+/// domain (news@x.example -> news-list@x.example).
+pub(crate) fn own_list_address(address: &str) -> String {
+    match address.rsplit_once('@') {
+        Some((local, domain)) => format!("{local}-list@{domain}"),
+        None => format!("{address}-list"),
+    }
+}
+
+fn subject_brief(email: &Email, thread: Option<&Thread>) -> String {
+    if let Some(pinned) = thread.and_then(|t| t.subject_pinned.as_deref()) {
+        return format!("Subject pinned by the world: use EXACTLY \"{pinned}\"");
+    }
+    match email
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|notes| !notes.is_empty())
+    {
+        Some(notes) => first_clause(notes).to_string(),
+        None => default_subject_brief(email.class).to_string(),
+    }
+}
+
+/// The content clause of an authoring note: everything after the first
+/// ';' (or, failing that, the first '.') is eval intent, not what the
+/// email is about.
+fn first_clause(notes: &str) -> &str {
+    if let Some((head, _)) = notes.split_once(';') {
+        return head.trim();
+    }
+    if let Some((head, _)) = notes.split_once('.') {
+        return head.trim();
+    }
+    notes.trim()
 }
 
 fn default_subject_brief(class: EmailClass) -> &'static str {

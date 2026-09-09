@@ -88,6 +88,10 @@ const ENDPOINT: &str = "https://api.z.ai/api/coding/paas/v4/chat/completions";
 const MAX_ATTEMPTS: u32 = 3;
 
 impl ZaiClient {
+    /// The one place the served model name lives; request bodies and
+    /// the generation index must never disagree about it.
+    pub const MODEL: &str = "glm-5.3";
+
     pub fn from_env() -> Result<Self, GlmError> {
         let api_key = [
             "AM_EVAL_GLM_KEY",
@@ -106,7 +110,7 @@ impl ZaiClient {
                 api_key,
             }),
             sleeper: Box::new(ThreadSleeper),
-            model: "glm-5.3".to_string(),
+            model: Self::MODEL.to_string(),
         })
     }
 
@@ -114,7 +118,7 @@ impl ZaiClient {
         ZaiClient {
             transport,
             sleeper,
-            model: "glm-5.3".to_string(),
+            model: Self::MODEL.to_string(),
         }
     }
 

@@ -1,3 +1,4 @@
+use super::compile;
 use super::spec::{
     gen_error, gen_warn, Anchor, BodyEnvelope, EmailJob, GenFinding, ParticipantRole, Severity,
     META_TERMS, META_TERMS_CASE_SENSITIVE,
@@ -6,11 +7,35 @@ use crate::schema::{Email, EmailClass, Language, OtpFormat, OtpPlacement};
 use chrono::{Datelike, NaiveDate};
 
 const FRENCH_STOPWORDS: &[&str] = &[
-    "le", "la", "les", "je", "nous", "vous", "est", "pour", "avec", "chez", "bonjour",
+    "le",
+    "la",
+    "les",
+    "je",
+    "nous",
+    "vous",
+    "est",
+    "pour",
+    "avec",
+    "chez",
+    "bonjour",
+    "moi",
+    "aussi",
+    "alors",
+    "merci",
+    "cordialement",
+    "ça",
+    "très",
+    "bien",
+    "oui",
+    "non",
 ];
 const SUBJECT_MAX_CHARS: usize = 120;
-const STYLE_TOLERANCE: f64 = 0.25;
+/// Word-band tolerance shared with corpus's length floor so the two
+/// agree on what "in band" means.
+pub(crate) const STYLE_TOLERANCE: f64 = 0.25;
 const FRENCH_MIN_HITS: usize = 3;
+const GREETING_WORDS: &[&str] = &["hi", "hello", "hey", "dear", "bonjour"];
+const SIGNOFF_WORDS: &[&str] = &["best", "thanks", "cheers", "regards", "sincerely"];
 
 /// Check one generated envelope against its spec card. Pure: no LLM, no
 /// filesystem; findings arrive in fixed check order.
@@ -19,6 +44,10 @@ pub fn validate_email(job: &EmailJob, envelope: &BodyEnvelope) -> Vec<GenFinding
     anchor_presence(job, envelope, &mut findings);
     forbidden_scan(job, envelope, &mut findings);
     meta_scan(envelope, &mut findings);
+    subject_pinned_check(job, envelope, &mut findings);
+    iso_date_scan(job, envelope, &mut findings);
+    cold_shape_scan(job, envelope, &mut findings);
+    newsletter_scan(job, envelope, &mut findings);
     envelope_shape(&job.email, envelope, &mut findings);
     language_check(&job.email, envelope, &mut findings);
     style_check(&job.email, envelope, &mut findings);
@@ -37,25 +66,48 @@ fn anchor_presence(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
     for anchor in &job.spec.required {
         match anchor {
             Anchor::Value { key, thread, exact } => {
-                if !term_present(&text, exact, true) {
+                if !value_present(&text, exact, job.email.class.is_automated()) {
+                    let message = match NaiveDate::parse_from_str(exact, "%Y-%m-%d") {
+                        Ok(date) if !job.email.class.is_automated() => format!(
+                            "the draft never writes the {key} date '{exact}' as words; write it in prose like '{}'",
+                            prose_dates(date).first().cloned().unwrap_or_default()
+                        ),
+                        _ => format!(
+                            "the draft never states the exact value '{exact}' for {thread}/{key}; write the string verbatim"
+                        ),
+                    };
                     findings.push(gen_error(
                         "anchor-value",
                         format!("{}/{}/{}", job.spec.email_id, thread, key),
-                        format!(
-                            "the draft never states the exact value '{exact}' for {thread}/{key}; write the string verbatim"
-                        ),
+                        message,
                     ));
                 }
             }
             Anchor::EventDate { event_id, date } => {
-                if !date_present(&text, *date) {
-                    findings.push(gen_error(
-                        "anchor-event-date",
-                        format!("{}/{}", job.spec.email_id, event_id),
+                let automated = job.email.class.is_automated();
+                let present = if automated {
+                    date_present(&text, *date)
+                } else {
+                    prose_dates(*date)
+                        .iter()
+                        .any(|form| term_present(&text, form, true))
+                };
+                if !present {
+                    let message = if automated {
                         format!(
                             "the date of {event_id} ({date}) never appears; use the ISO form '{date}' or a prose form like '{}'",
                             prose_dates(*date).first().cloned().unwrap_or_default()
-                        ),
+                        )
+                    } else {
+                        format!(
+                            "the date of {event_id} ({date}) never appears; write it as words like '{}' — ISO digits are banned in human prose",
+                            prose_dates(*date).first().cloned().unwrap_or_default()
+                        )
+                    };
+                    findings.push(gen_error(
+                        "anchor-event-date",
+                        format!("{}/{}", job.spec.email_id, event_id),
+                        message,
                     ));
                 }
             }
@@ -172,7 +224,16 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
     for anchor in &job.spec.forbidden {
         match anchor {
             Anchor::Value { key, thread, exact } => {
-                if term_present(&text, exact, true) {
+                let present = match NaiveDate::parse_from_str(exact, "%Y-%m-%d") {
+                    Ok(date) => {
+                        term_present(&text, exact, true)
+                            || forbidden_date_forms(date)
+                                .iter()
+                                .any(|form| term_present(&text, form, true))
+                    }
+                    Err(_) => term_present(&text, exact, true),
+                };
+                if present {
                     findings.push(gen_error(
                         "forbidden-value",
                         format!("{}/{}/{}", job.spec.email_id, thread, key),
@@ -182,14 +243,21 @@ fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<Ge
                     ));
                 }
             }
-            Anchor::EventDate { event_id, date } if date_present(&text, *date) => {
-                findings.push(gen_error(
-                    "forbidden-event-date",
-                    format!("{}/{}", job.spec.email_id, event_id),
-                    format!(
-                        "the draft reveals the post-horizon date of {event_id} ({date}); events after the email date must not appear"
-                    ),
-                ));
+            Anchor::EventDate { event_id, date } => {
+                let iso = date.to_string();
+                let present = term_present(&text, &iso, true)
+                    || forbidden_date_forms(*date)
+                        .iter()
+                        .any(|form| term_present(&text, form, true));
+                if present {
+                    findings.push(gen_error(
+                        "forbidden-event-date",
+                        format!("{}/{}", job.spec.email_id, event_id),
+                        format!(
+                            "the draft reveals the post-horizon date of {event_id} ({date}); events after the email date must not appear"
+                        ),
+                    ));
+                }
             }
             _ => {}
         }
@@ -220,6 +288,243 @@ fn meta_scan(envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
             ));
         }
     }
+}
+
+fn subject_pinned_check(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let Some(pinned) = job.spec.subject_pinned.as_deref() else {
+        return;
+    };
+    let subject = envelope.subject.trim();
+    let mut rest = subject;
+    if job.spec.position_in_thread > 0 {
+        // Stop stripping as soon as the pinned subject is reached: the
+        // pin itself may start with "RE:".
+        while rest != pinned {
+            match strip_reply_prefix(rest) {
+                Some(tail) => rest = tail,
+                None => break,
+            }
+        }
+    }
+    if rest != pinned {
+        let reply_note = if job.spec.position_in_thread > 0 {
+            " (leading Re:/Fwd: prefixes allowed)"
+        } else {
+            ""
+        };
+        findings.push(gen_error(
+            "subject-pinned",
+            job.spec.email_id.clone(),
+            format!(
+                "the subject line must be exactly \"{pinned}\"{reply_note}; it reads \"{subject}\""
+            ),
+        ));
+    }
+}
+
+/// Case-insensitive Re:/Fwd: prefix plus its trailing whitespace.
+fn strip_reply_prefix(line: &str) -> Option<&str> {
+    let lower = line.to_lowercase();
+    for prefix in ["re:", "fwd:"] {
+        if let Some(tail) = lower.strip_prefix(prefix) {
+            let offset = line.len() - tail.len();
+            return Some(line[offset..].trim_start());
+        }
+    }
+    None
+}
+
+fn iso_date_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if job.email.class.is_automated() {
+        return;
+    }
+    for date in iso_dates_in(&whole_text(envelope)) {
+        let prose = prose_dates(date).first().cloned().unwrap_or_default();
+        findings.push(gen_error(
+            "date-iso-prose",
+            format!("{}/{}", job.spec.email_id, date),
+            format!(
+                "the draft writes {date} as ISO digits inside human prose; rewrite it as words like \"{prose}\""
+            ),
+        ));
+    }
+}
+
+/// Standalone YYYY-MM-DD runs in the text: flanked by non-digits on
+/// both sides, and a real calendar date.
+fn iso_dates_in(text: &str) -> Vec<NaiveDate> {
+    let chars: Vec<char> = text.chars().collect();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let digits = |slice: &[char]| slice.iter().all(|c| is_digit(*c));
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i + 10 <= chars.len() {
+        let seg = &chars[i..i + 10];
+        let bounded = (i == 0 || !is_digit(chars[i - 1]))
+            && (i + 10 >= chars.len() || !is_digit(chars[i + 10]));
+        if bounded
+            && digits(&seg[0..4])
+            && seg[4] == '-'
+            && digits(&seg[5..7])
+            && seg[7] == '-'
+            && digits(&seg[8..10])
+        {
+            let candidate: String = seg.iter().collect();
+            if let Ok(date) = NaiveDate::parse_from_str(&candidate, "%Y-%m-%d") {
+                if !found.contains(&date) {
+                    found.push(date);
+                }
+            }
+            i += 10;
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+fn cold_shape_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if !job.spec.cold_shape {
+        return;
+    }
+    let lines: Vec<&str> = envelope
+        .body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if let Some(first) = lines.first() {
+        let opening: String = first
+            .chars()
+            .take_while(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
+        if GREETING_WORDS.contains(&opening.as_str()) {
+            findings.push(gen_error(
+                "cold-shape",
+                job.spec.email_id.clone(),
+                format!(
+                    "the first line '{first}' opens with a greeting; cold machine mail carries delivery-status/OTP wording only — no greeting, no recipient name"
+                ),
+            ));
+        }
+    }
+    for line in lines.iter().rev().take(3) {
+        let bare = line.strip_suffix(',').unwrap_or(line).trim().to_lowercase();
+        if SIGNOFF_WORDS.contains(&bare.as_str()) {
+            findings.push(gen_error(
+                "cold-shape",
+                job.spec.email_id.clone(),
+                format!(
+                    "the closing line '{line}' reads as a human signoff; cold machine mail ends with machine wording, no signoff"
+                ),
+            ));
+        }
+    }
+}
+
+fn newsletter_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if job.email.class != EmailClass::Newsletter {
+        return;
+    }
+    if let Some(issue) = job.spec.newsletter_issue {
+        if !issue_number_present(&envelope.body, issue) {
+            findings.push(gen_error(
+                "newsletter-issue",
+                job.spec.email_id.clone(),
+                format!(
+                    "the body never carries this sender's pinned issue number; write \"issue #{issue}\" in the bulletin"
+                ),
+            ));
+        }
+    }
+    let expected = compile::own_list_address(&job.email.sender.address);
+    for found in list_address_tokens(&envelope.body) {
+        if found != expected {
+            findings.push(gen_error(
+                "newsletter-list-address",
+                format!("{}/{}", job.spec.email_id, found),
+                format!(
+                    "the body references the list address '{found}', which is not this sender's own list; only '{expected}' may appear"
+                ),
+            ));
+        }
+    }
+}
+
+/// `issue #?N` anywhere in the text, case-insensitive, word-bounded.
+fn issue_number_present(text: &str, issue: usize) -> bool {
+    let chars: Vec<char> = text.to_lowercase().chars().collect();
+    let needle: Vec<char> = "issue".chars().collect();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let needle_at = |start: usize| {
+        start + needle.len() <= chars.len() && chars[start..start + needle.len()] == needle[..]
+    };
+    for start in 0..chars.len() {
+        if (start > 0 && chars[start - 1].is_alphanumeric()) || !needle_at(start) {
+            continue;
+        }
+        let after_word = start + needle.len();
+        if after_word < chars.len() && chars[after_word].is_alphanumeric() {
+            continue;
+        }
+        let mut i = after_word;
+        while i < chars.len() && chars[i] == ' ' {
+            i += 1;
+        }
+        if i < chars.len() && chars[i] == '#' {
+            i += 1;
+        }
+        let digits_start = i;
+        while i < chars.len() && is_digit(chars[i]) {
+            i += 1;
+        }
+        if i > digits_start
+            && (i >= chars.len() || !chars[i].is_alphanumeric())
+            && chars[digits_start..i]
+                .iter()
+                .collect::<String>()
+                .parse::<usize>()
+                .is_ok_and(|n| n == issue)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Every `[\w.-]+-list@[\w.-]+` token in the body, deduplicated in
+/// first-seen order; trailing sentence dots are stripped so an address
+/// closing a sentence still compares cleanly.
+fn list_address_tokens(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let is_token_char = |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == '-';
+    let marker: Vec<char> = "-list@".chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i + marker.len() <= chars.len() {
+        if chars[i..i + marker.len()] != marker[..] {
+            i += 1;
+            continue;
+        }
+        let mut start = i;
+        while start > 0 && is_token_char(chars[start - 1]) {
+            start -= 1;
+        }
+        let mut end = i + marker.len();
+        while end < chars.len() && is_token_char(chars[end]) {
+            end += 1;
+        }
+        let mut token: String = chars[start..end].iter().collect();
+        while token.ends_with('.') {
+            token.pop();
+        }
+        if !token.is_empty() && !tokens.contains(&token) {
+            tokens.push(token);
+        }
+        i = end;
+    }
+    tokens
 }
 
 fn envelope_shape(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
@@ -313,48 +618,94 @@ fn style_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFin
     }
 }
 
+const ENGLISH_MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const ENGLISH_MONTHS_ABBR: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const FRENCH_MONTHS: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+
 /// Canonical prose renderings of a date: non-padded and zero-padded
-/// English "10 March 2026" plus the French "10 mars 2026" forms.
+/// English "10 March 2026", the French "10 mars 2026", US order
+/// "March 10, 2026", and abbreviated months in both orders. These are
+/// the forms a required anchor accepts.
 pub fn prose_dates(date: NaiveDate) -> Vec<String> {
-    const ENGLISH_MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    const FRENCH_MONTHS: [&str; 12] = [
-        "janvier",
-        "février",
-        "mars",
-        "avril",
-        "mai",
-        "juin",
-        "juillet",
-        "août",
-        "septembre",
-        "octobre",
-        "novembre",
-        "décembre",
-    ];
     let month = date.month0() as usize;
     let year = date.year();
     let day = date.day();
+    let full = ENGLISH_MONTHS[month];
+    let abbr = ENGLISH_MONTHS_ABBR[month];
     [
-        format!("{day} {} {year}", ENGLISH_MONTHS[month]),
-        format!("{day:02} {} {year}", ENGLISH_MONTHS[month]),
+        format!("{day} {full} {year}"),
+        format!("{day:02} {full} {year}"),
         format!("{day} {} {year}", FRENCH_MONTHS[month]),
         format!("{day:02} {} {year}", FRENCH_MONTHS[month]),
+        format!("{full} {day}, {year}"),
+        format!("{full} {day} {year}"),
+        format!("{abbr} {day}, {year}"),
+        format!("{abbr} {day} {year}"),
+        format!("{day} {abbr} {year}"),
     ]
     .into_iter()
     .collect()
+}
+
+/// The shapes a date can leak in beyond the anchor-acceptable forms:
+/// bare month-day mentions that pin the date without a year. Required
+/// anchors never accept these; forbidden scans must catch them.
+pub fn forbidden_date_forms(date: NaiveDate) -> Vec<String> {
+    let month = date.month0() as usize;
+    let day = date.day();
+    let mut forms = prose_dates(date);
+    forms.extend([
+        format!("{} {day}", ENGLISH_MONTHS[month]),
+        format!("{day} {}", ENGLISH_MONTHS[month]),
+        format!("{} {day}", ENGLISH_MONTHS_ABBR[month]),
+        format!("{day} {}", ENGLISH_MONTHS_ABBR[month]),
+    ]);
+    forms
+}
+
+/// A value anchor's presence: non-date literals verbatim; ISO dates as
+/// prose for human mail (ISO is banned there) and as ISO or prose for
+/// machine mail.
+fn value_present(text: &str, exact: &str, automated: bool) -> bool {
+    let Some(date) = NaiveDate::parse_from_str(exact, "%Y-%m-%d").ok() else {
+        return term_present(text, exact, true);
+    };
+    let prose_hit = prose_dates(date)
+        .iter()
+        .any(|form| term_present(text, form, true));
+    if automated {
+        term_present(text, exact, true) || prose_hit
+    } else {
+        prose_hit
+    }
 }
 
 fn date_present(text: &str, date: NaiveDate) -> bool {

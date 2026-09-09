@@ -1,6 +1,6 @@
 use anymatter_eval::generate::{
-    compile, prose_dates, validate_email, Anchor, BodyEnvelope, EmailJob, ForbiddenReason,
-    OtpDirective, ParticipantRole, Severity,
+    compile, forbidden_date_forms, prose_dates, validate_email, Anchor, BodyEnvelope, EmailJob,
+    ForbiddenReason, OtpDirective, ParticipantRole, Severity,
 };
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{OtpFormat, OtpPlacement};
@@ -168,7 +168,7 @@ fn envelope(subject: &str, body: &str, signature: Option<&str>) -> BodyEnvelope 
     }
 }
 
-const E001_BODY: &str = "Hi Marc Tremblay,\n\nGreat kickoff on 2025-03-01. The rebrand work for Halcyon Café now has a clear schedule: I will send the first mark explorations next week, Devi will follow with palette variants, and the staging preview comes after that. Does the timeline work for you and the café team? If anything looks tight, say so soon and we will adjust the plan together before the design work starts.\n\nThanks,";
+const E001_BODY: &str = "Hi Marc Tremblay,\n\nGreat kickoff on 1 March 2025. The rebrand work for Halcyon Café now has a clear schedule: I will send the first mark explorations next week, Devi will follow with palette variants, and the staging preview comes after that. Does the timeline work for you and the café team? If anything looks tight, say so soon and we will adjust the plan together before the design work starts.\n\nThanks,";
 
 fn e001_job() -> EmailJob {
     job(&minimal(), "E001").clone()
@@ -471,7 +471,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     ));
 
     let e002 = job(&minimal(), "E002").clone();
-    let e002_body = "Hi Sarah Chen,\n\nThanks for the note about the wire cutoff change on 2025-03-10; I have updated our records and will send the revised schedule accordingly.\n\nBest regards,\nMarc Tremblay";
+    let e002_body = "Hi Sarah Chen,\n\nThanks for the note about the wire cutoff change on 10 March 2025; I have updated our records and will send the revised schedule accordingly.\n\nBest regards,\nMarc Tremblay";
     cases.push((
         "value anchor absent",
         e002.clone(),
@@ -479,25 +479,39 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         Expect::Finding("anchor-value", Severity::Error, "2025-03-27".to_string()),
     ));
 
-    let mut prose_date = clean_e001();
-    prose_date.body = prose_date.body.replace("2025-03-01", "1 March 2025");
-    cases.push((
-        "event date in prose passes",
-        e001_job(),
-        prose_date.clone(),
-        Expect::Clean,
-    ));
     let mut iso_date = clean_e001();
     iso_date.body = iso_date.body.replace("1 March 2025", "2025-03-01");
     cases.push((
-        "event date in ISO passes",
+        "event date as prose words passes",
         e001_job(),
-        iso_date.clone(),
+        clean_e001(),
         Expect::Clean,
+    ));
+    cases.push((
+        "event date in ISO fails the human-prose ban",
+        e001_job(),
+        iso_date,
+        Expect::Finding(
+            "date-iso-prose",
+            Severity::Error,
+            "1 March 2025".to_string(),
+        ),
+    ));
+    let mut iso_only = clean_e001();
+    iso_only.body = iso_only.body.replace("1 March 2025", "2025-03-01");
+    cases.push((
+        "ISO digits no longer satisfy a human event-date anchor",
+        e001_job(),
+        iso_only.clone(),
+        Expect::Finding(
+            "anchor-event-date",
+            Severity::Error,
+            "banned in human prose".to_string(),
+        ),
     ));
     let mut no_date = clean_e001();
     no_date.body = no_date.body.replace(
-        "Great kickoff on 2025-03-01.",
+        "Great kickoff on 1 March 2025.",
         "Great kickoff earlier today.",
     );
     cases.push((
@@ -514,7 +528,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     let otp = e017_job();
     let code = otp.spec.otp.as_ref().unwrap().code.clone();
     let otp_body =
-        "Hello Sarah Chen, use the sign-in code below to finish logging into your Northbeam account. The code expires shortly, so enter it soon to complete the sign-in.";
+        "Northbeam sign-in notice: use the code below to finish logging into your account. The code expires shortly, so enter it soon to complete the sign-in.";
     let otp_body = otp_body.replacen("code below", &format!("code {code}"), 1);
     cases.push((
         "otp code in subject passes",
@@ -554,7 +568,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
             other => other.clone(),
         })
         .collect();
-    let alnum_body = "Hello Sarah Chen, enter the code K7QMX3Z9 to continue with your Northbeam account setup today. The code works once and expires after several minutes.";
+    let alnum_body = "Northbeam account verification: enter the code K7QMX3Z9 to continue with your account setup today. The code works once and expires after several minutes.";
     cases.push((
         "alnum otp with word boundaries passes",
         alnum.clone(),
@@ -760,7 +774,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         Expect::Clean,
     ));
 
-    let short = "Marc Tremblay, kickoff 2025-03-01 for Halcyon Café. Regards, S. Chen";
+    let short = "Marc Tremblay, kickoff 1 March 2025 for Halcyon Café. Regards, S. Chen";
     cases.push((
         "far-under-slot body warns on style",
         e001_job(),
@@ -796,17 +810,36 @@ fn envelope_shape_errors_cover_subject_length_newlines_and_emptiness() {
 }
 
 #[test]
-fn prose_dates_cover_english_and_french_variants() {
+fn prose_dates_cover_english_french_and_us_variants() {
     let double_digit = prose_dates(NaiveDate::from_ymd_opt(2026, 3, 10).unwrap());
-    assert_eq!(double_digit.len(), 4);
+    assert_eq!(double_digit.len(), 9);
     assert!(double_digit.contains(&"10 March 2026".to_string()));
     assert!(double_digit.contains(&"10 mars 2026".to_string()));
+    assert!(double_digit.contains(&"March 10, 2026".to_string()));
+    assert!(double_digit.contains(&"March 10 2026".to_string()));
+    assert!(double_digit.contains(&"Mar 10, 2026".to_string()));
+    assert!(double_digit.contains(&"10 Mar 2026".to_string()));
 
     let single_digit = prose_dates(NaiveDate::from_ymd_opt(2026, 3, 3).unwrap());
     assert!(single_digit.contains(&"3 March 2026".to_string()));
     assert!(single_digit.contains(&"03 March 2026".to_string()));
     assert!(single_digit.contains(&"3 mars 2026".to_string()));
     assert!(single_digit.contains(&"03 mars 2026".to_string()));
+}
+
+#[test]
+fn forbidden_date_forms_add_bare_month_day_mentions() {
+    let forms = forbidden_date_forms(NaiveDate::from_ymd_opt(2026, 3, 10).unwrap());
+    assert_eq!(forms.len(), 13);
+    assert!(forms.contains(&"March 10".to_string()));
+    assert!(forms.contains(&"10 March".to_string()));
+    assert!(forms.contains(&"Mar 10".to_string()));
+    assert!(forms.contains(&"10 Mar".to_string()));
+    assert!(
+        !prose_dates(NaiveDate::from_ymd_opt(2026, 3, 10).unwrap())
+            .contains(&"March 10".to_string()),
+        "required anchors never accept the year-less forms"
+    );
 }
 
 #[test]
@@ -866,5 +899,519 @@ fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
             .iter()
             .any(|f| f.check == "forbidden-alias" && f.message.contains("Olivier Girard")),
         "the bare form outside the pinned display must still fail"
+    );
+}
+
+const DATE_FIXTURE: &str = r#"
+meta:
+  scenario_id: date-fixture
+  title: "Date relation fixture"
+  seed: 21
+  span: {start: 2025-06-01, end: 2025-07-01}
+  calibration:
+    automated_share: {min: 0.0, max: 1.0}
+    top10_sender_share: {min: 0.0, max: 1.0}
+    senders_appearing_once: {min: 0.0, max: 1.0}
+    singleton_thread_share: {min: 0.0, max: 1.0}
+    min_span_months: 1
+    french_thread_min: 0
+    per_class_floor: {personal: 0, newsletter: 0, transactional: 0, notification: 0, calendar: 0, automated: 0}
+  taxonomy: [personal]
+  flags: []
+cast:
+  people:
+    - id: P01
+      canonical: {name: "Sarah Chen", organization: null, role: "director"}
+      addresses: ["sarah@studio.example"]
+      aliases:
+        - {form: "Sarah Chen", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+    - id: P02
+      canonical: {name: "Marc Tremblay", organization: null, role: "owner"}
+      addresses: ["marc@cafe.example"]
+      aliases:
+        - {form: "Marc Tremblay", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+  organizations: []
+personas: []
+timeline:
+  events:
+    - id: EV1
+      date: 2025-06-10
+      description: "Review call"
+      key: null
+    - id: EVX
+      date: 2025-06-20
+      description: "Unrelated later event"
+      key: null
+matters: []
+threads:
+  - id: T1
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E1]
+    structure: null
+  - id: T2
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E2]
+    structure: null
+  - id: T3
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E3]
+    structure: null
+emails:
+  - id: E1
+    thread: T1
+    date: 2025-06-10T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    event_refs: [EV1]
+    value_refs: []
+    mentions: []
+    notes: "Today anchor."
+  - id: E2
+    thread: T2
+    date: 2025-06-10T10:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs:
+      - {thread: T2, key: deadline, position: 0}
+    mentions: []
+    notes: "Past deadline."
+  - id: E3
+    thread: T3
+    date: 2025-06-10T11:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    event_refs: []
+    value_refs:
+      - {thread: T3, key: deadline, position: 0}
+    mentions: []
+    notes: "Future deadline."
+value_tables:
+  - thread: T2
+    key: deadline
+    positions:
+      - {position: 0, value: "2025-06-01"}
+  - thread: T3
+    key: deadline
+    positions:
+      - {position: 0, value: "2025-06-20"}
+style:
+  length_histogram: {"40-60": 1.0}
+  formality: {casual: 1.0}
+  greeting_families: [hi_first]
+  signoff_families: [thanks]
+  typo_rate: 0.0
+queries: []
+coverage:
+  stress_cases: []
+"#;
+
+fn date_fixture() -> Vec<EmailJob> {
+    let world = parse_world(DATE_FIXTURE).unwrap();
+    compile(&world)
+}
+
+fn e1_job() -> EmailJob {
+    let mut j = job(&date_fixture(), "E1").clone();
+    j.spec
+        .required
+        .retain(|anchor| !matches!(anchor, Anchor::EventDate { .. } | Anchor::Value { .. }));
+    j.spec.forbidden.clear();
+    j
+}
+
+#[test]
+fn date_relation_guidance_states_today_past_and_future_with_deadline_suffix() {
+    let jobs = date_fixture();
+    let e1 = job(&jobs, "E1");
+    assert!(
+        e1.spec
+            .body_guidance
+            .iter()
+            .any(|line| line == "2025-06-10 is TODAY relative to this email"),
+        "{:?}",
+        e1.spec.body_guidance
+    );
+    let e2 = job(&jobs, "E2");
+    assert!(
+        e2.spec.body_guidance.iter().any(|line| line
+            == "2025-06-01 is 9 days BEFORE this email — it already happened; use past tense; treat it as passed/overdue or discuss its change; do not propose it as future"),
+        "{:?}",
+        e2.spec.body_guidance
+    );
+    let e3 = job(&jobs, "E3");
+    assert!(
+        e3.spec
+            .body_guidance
+            .iter()
+            .any(|line| line
+                == "2025-06-20 is 10 days AFTER this email — discuss it as upcoming/future"),
+        "{:?}",
+        e3.spec.body_guidance
+    );
+}
+
+#[test]
+fn own_required_dates_are_never_minted_as_forbidden_event_dates() {
+    let jobs = date_fixture();
+    let e1 = job(&jobs, "E1");
+    assert!(
+        e1.spec.forbidden.iter().any(
+            |anchor| matches!(anchor, Anchor::EventDate { event_id, date }
+                if event_id == "EVX" && *date == NaiveDate::from_ymd_opt(2025, 6, 20).unwrap())
+        ),
+        "E1 does not require 2025-06-20, so EVX stays forbidden: {:?}",
+        e1.spec.forbidden
+    );
+    let e3 = job(&jobs, "E3");
+    assert!(
+        !e3.spec
+            .forbidden
+            .iter()
+            .any(|anchor| matches!(anchor, Anchor::EventDate { date, .. }
+                if *date == NaiveDate::from_ymd_opt(2025, 6, 20).unwrap())),
+        "E3's own required deadline shares EVX's date; a required date cannot also be a leak: {:?}",
+        e3.spec.forbidden
+    );
+
+    let body = "Hi Sarah,\n\nThe 20 June 2025 deadline holds for the print run, so I will send the final files a week ahead of it and keep the proofing window open until then. Nothing else changed on the schedule this week, and the studio can plan around the delivery as we agreed at kickoff.\n\nMarc";
+    let findings = validate_email(e3, &envelope("Print deadline", body, None));
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.check == "forbidden-event-date" || f.check == "anchor-value"),
+        "stating the own deadline in prose satisfies the anchor without tripping EVX: {findings:?}"
+    );
+}
+
+#[test]
+fn forbidden_scan_catches_us_order_and_bare_month_day_leaks() {
+    let base = e1_job();
+    let body_with = |tail: &str| {
+        format!("Hi Marc,\n\nQuick note before the review call on 10 June 2025: I have the agenda drafted and will circulate it tomorrow morning so we can keep the whole hour for the open questions about the spring campaign.\n\n{tail}")
+    };
+
+    let mut us_order = base.clone();
+    us_order.spec.forbidden.push(Anchor::EventDate {
+        event_id: "EV-later".to_string(),
+        date: NaiveDate::from_ymd_opt(2026, 3, 27).unwrap(),
+    });
+    let findings = validate_email(
+        &us_order,
+        &envelope(
+            "Review prep",
+            &body_with("We can reconvene on March 27, 2026."),
+            None,
+        ),
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "forbidden-event-date" && f.message.contains("2026-03-27")),
+        "{findings:?}"
+    );
+
+    let mut month_day = base.clone();
+    month_day.spec.forbidden.push(Anchor::EventDate {
+        event_id: "EV-later".to_string(),
+        date: NaiveDate::from_ymd_opt(2026, 3, 27).unwrap(),
+    });
+    let findings = validate_email(
+        &month_day,
+        &envelope(
+            "Review prep",
+            &body_with("We can reconvene on 27 Mar."),
+            None,
+        ),
+    );
+    assert!(
+        findings.iter().any(|f| f.check == "forbidden-event-date"),
+        "the year-less abbreviation still leaks the post-horizon date: {findings:?}"
+    );
+
+    let mut value_leak = base;
+    value_leak.spec.forbidden.push(Anchor::Value {
+        key: "deadline".to_string(),
+        thread: "T9".to_string(),
+        exact: "2026-01-06".to_string(),
+    });
+    let findings = validate_email(
+        &value_leak,
+        &envelope(
+            "Review prep",
+            &body_with("He mentioned the new deadline is January 6."),
+            None,
+        ),
+    );
+    assert!(
+        findings.iter().any(|f| f.check == "forbidden-value"),
+        "a future value leaked as a bare month-day no longer escapes: {findings:?}"
+    );
+}
+
+#[test]
+fn iso_date_ban_fires_on_human_mail_but_not_on_machine_mail() {
+    let mut personal = clean_e001();
+    personal.body = personal.body.replace("1 March 2025", "2025-03-01");
+    let findings = validate_email(&e001_job(), &personal);
+    assert!(
+        findings.iter().any(|f| f.check == "date-iso-prose"
+            && f.severity == Severity::Error
+            && f.message.contains("2025-03-01")
+            && f.message.contains("1 March 2025")),
+        "{findings:?}"
+    );
+    let mut longer_run = clean_e001();
+    longer_run.body = longer_run.body.replace("1 March 2025", "12025-03-011");
+    let findings = validate_email(&e001_job(), &longer_run);
+    assert!(
+        !findings.iter().any(|f| f.check == "date-iso-prose"),
+        "a digit run is not a standalone ISO date: {findings:?}"
+    );
+
+    let e011 = job(&minimal(), "E011").clone();
+    let machine_body = "Meridian Bank processed your wire transfer on 2025-03-10 under the new noon cutoff. This confirmation is the receipt of record for the transaction, and the footer below restates the reference numbers for your files.";
+    let findings = validate_email(&e011, &envelope("Wire confirmation", machine_body, None));
+    assert!(
+        !findings.iter().any(|f| f.check == "date-iso-prose"),
+        "machine-generated mail may carry ISO dates: {findings:?}"
+    );
+}
+
+#[test]
+fn bare_month_day_does_not_satisfy_a_required_human_anchor() {
+    let mut j = e1_job();
+    j.spec.required.push(Anchor::EventDate {
+        event_id: "EV1".to_string(),
+        date: NaiveDate::from_ymd_opt(2025, 6, 10).unwrap(),
+    });
+    let body = "Hi Marc,\n\nThe review call lands on June 10 and should take under an hour. I have the agenda drafted and will circulate it tomorrow morning so we can keep the whole time for open questions about the spring campaign materials.\n\nSarah";
+    let findings = validate_email(&j, &envelope("Review prep", body, None));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "anchor-event-date" && f.message.contains("2025-06-10")),
+        "year-less mentions are forbidden-scan shapes, not anchor shapes: {findings:?}"
+    );
+}
+
+#[test]
+fn pinned_subjects_must_match_exactly_with_reply_prefixes_only_on_replies() {
+    let jobs = minimal();
+    let e008 = job(&jobs, "E008");
+    assert_eq!(e008.spec.subject_pinned.as_deref(), Some("RE: Meeting"));
+    assert_eq!(
+        e008.spec.subject_brief,
+        "Subject pinned by the world: use EXACTLY \"RE: Meeting\""
+    );
+    let body = "Hi Devi,\n\nBoth matters now carry their updated status lines after this morning's review pass. The rebrand checklist is current through the signage milestone, and the studio ops ledger reflects the latest invoice dates we reconciled together. Nothing is pending on my side before the weekend, so we can pick the remaining questions up on Monday when the studio reopens.\n\nSarah";
+
+    let findings = validate_email(e008, &envelope("RE: Meeting", body, None));
+    assert!(
+        !findings.iter().any(|f| f.check == "subject-pinned"),
+        "{findings:?}"
+    );
+    let findings = validate_email(e008, &envelope("Meeting notes", body, None));
+    assert!(
+        findings.iter().any(|f| f.check == "subject-pinned"
+            && f.severity == Severity::Error
+            && f.message.contains("\"RE: Meeting\"")),
+        "{findings:?}"
+    );
+    let findings = validate_email(e008, &envelope("Re: RE: Meeting", body, None));
+    assert!(
+        findings.iter().any(|f| f.check == "subject-pinned"),
+        "a thread root takes the pinned subject verbatim, prefixes included: {findings:?}"
+    );
+
+    let mut reply = e008.clone();
+    reply.spec.position_in_thread = 1;
+    for subject in ["Re: RE: Meeting", "Fwd: RE: Meeting", "re: RE: Meeting"] {
+        let findings = validate_email(&reply, &envelope(subject, body, None));
+        assert!(
+            !findings.iter().any(|f| f.check == "subject-pinned"),
+            "{subject} is legal on a reply: {findings:?}"
+        );
+    }
+    let findings = validate_email(&reply, &envelope("Re: meeting notes", body, None));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "subject-pinned" && f.message.contains("RE: Meeting")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn cold_machine_mail_rejects_greetings_and_signoffs_but_ooo_stays_human() {
+    let jobs = minimal();
+    let e019 = job(&jobs, "E019");
+    assert!(e019.spec.cold_shape, "the DSN wrapper is cold");
+    assert!(
+        e019.spec
+            .body_guidance
+            .iter()
+            .any(|line| line.starts_with("Machine text only:")),
+        "{:?}",
+        e019.spec.body_guidance
+    );
+
+    let machine_body = "This is a delivery-status notification.\n\nThe attached message could not be delivered to one or more recipients. The destination address rejected the transfer with a permanent error, so the original message will not be retried by the mail system.";
+    let findings = validate_email(
+        e019,
+        &envelope("Delivery status notification", machine_body, None),
+    );
+    assert!(
+        !findings.iter().any(|f| f.check == "cold-shape"),
+        "{findings:?}"
+    );
+
+    let greeted = "Hello Sarah Chen,\n\nThis is a delivery-status notification for a message that could not be delivered. The destination mailbox rejected the transfer with a permanent error and no retry will be attempted by the system.";
+    let findings = validate_email(
+        e019,
+        &envelope("Delivery status notification", greeted, None),
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "cold-shape" && f.message.contains("Hello Sarah Chen,")),
+        "{findings:?}"
+    );
+
+    let signed = format!("{machine_body}\n\nThanks,");
+    let findings = validate_email(
+        e019,
+        &envelope("Delivery status notification", &signed, None),
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "cold-shape" && f.message.contains("Thanks,")),
+        "{findings:?}"
+    );
+
+    let e015 = job(&jobs, "E015");
+    assert!(
+        !e015.spec.cold_shape,
+        "an OOO autoreply keeps its human tone"
+    );
+    let ooo = "Hello,\n\nI am out of the studio until Monday and will answer your message when I am back. Anything urgent can go to Sarah, who is covering the desk for the rest of the week and holds all the keys to the project archive.\n\nThanks,";
+    let findings = validate_email(e015, &envelope("Away from the studio", ooo, None));
+    assert!(
+        !findings.iter().any(|f| f.check == "cold-shape"),
+        "{findings:?}"
+    );
+
+    let e017 = job(&jobs, "E017");
+    assert!(e017.spec.cold_shape, "OTP mail is cold");
+}
+
+#[test]
+fn newsletters_pin_issue_numbers_and_their_own_list_address() {
+    let jobs = minimal();
+    let e012 = job(&jobs, "E012");
+    assert_eq!(e012.spec.newsletter_issue, Some(1));
+    assert!(
+        e012.spec.body_guidance.iter().any(|line| line
+            == "This is issue #1 of this sender's bulletin; issue numbers increase over time."),
+        "{:?}",
+        e012.spec.body_guidance
+    );
+    assert!(
+        e012.spec
+            .body_guidance
+            .iter()
+            .any(|line| line
+                .contains("this sender's own list address hello-list@fieldnotes.example")),
+        "{:?}",
+        e012.spec.body_guidance
+    );
+    let e018 = job(&jobs, "E018");
+    assert_eq!(
+        e018.spec.newsletter_issue,
+        Some(1),
+        "E011/E013 share the address but are not newsletters"
+    );
+
+    let good = "Issue #1 of Fieldnotes Weekly: slow craft in a fast season.\n\nThis first bulletin from the editor desk covers the small studios we visited this month, the tools that survived the workshop shelf, and one recipe worth your weekend. Jean Perron sets the tone in the opening essay, arguing that a slower cadence produces work that ages better than anything chased against a deadline.\n\nThree links worth your time: a profile of a letterpress shop that still sets type by hand, a field guide to paper stock for short runs, and a short interview with a bookbinder who restores ledgers for family archives.\n\nThe reading list grows with every issue, and back numbers arrive as this bulletin settles into its rhythm.\n\nFieldnotes Weekly · hello@fieldnotes.example\nUnsubscribe: hello-list@fieldnotes.example";
+    let findings = validate_email(e012, &envelope("Fieldnotes Weekly #1", good, None));
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.check == "newsletter-issue" || f.check == "newsletter-list-address"),
+        "{findings:?}"
+    );
+
+    let wrong_issue = good.replacen("Issue #1", "Issue #2", 1);
+    let findings = validate_email(e012, &envelope("Fieldnotes Weekly #2", &wrong_issue, None));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "newsletter-issue" && f.message.contains("issue #1")),
+        "{findings:?}"
+    );
+
+    let foreign_list = good.replace(
+        "hello-list@fieldnotes.example",
+        "meridian-list@bank.example",
+    );
+    let findings = validate_email(e012, &envelope("Fieldnotes Weekly #1", &foreign_list, None));
+    assert!(
+        findings.iter().any(|f| f.check == "newsletter-list-address"
+            && f.message.contains("meridian-list@bank.example")
+            && f.message.contains("hello-list@fieldnotes.example")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn subject_brief_takes_only_the_content_clause_of_notes() {
+    let jobs = minimal();
+    assert_eq!(
+        job(&jobs, "E001").spec.subject_brief,
+        "Kickoff follow-up",
+        "the clause after ';' is eval intent"
+    );
+    assert_eq!(
+        job(&jobs, "E002").spec.subject_brief,
+        "Reply acknowledging the moved deadline"
+    );
+    let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
+    let northlight = compile(&world);
+    assert_eq!(
+        job(&northlight, "E057").spec.subject_brief,
+        "Purpose: recurring SaaS subscription invoice to the studio owner"
+    );
+    assert_eq!(
+        job(&northlight, "E026").spec.subject_brief,
+        "SPAM: gift-card promotion with urgency framing and a prize claim, newsletter-shaped, with a reply-to address diverging from the sender",
+        "notes without a ';' cut at the first sentence"
     );
 }

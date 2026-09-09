@@ -5,14 +5,11 @@
 
 use super::compile;
 use super::spec::{BodyEnvelope, EmailJob};
-use super::validate::term_present;
+use super::validate::{term_present, STYLE_TOLERANCE};
 use crate::lookup::answer_key_gate;
 use crate::schema::{EmailClass, Persona, World};
 use std::collections::{BTreeMap, HashSet};
 
-/// Word-band tolerance, kept identical to validate's style-length check
-/// so the floor and the per-email finding agree on what "in band" means.
-const LENGTH_TOLERANCE: f64 = 0.25;
 /// A corpus where 15% of bodies miss their slot is drifting; 85% in
 /// band leaves room for a few deliberate outliers without failing runs.
 const LENGTH_FLOOR_SHARE: f64 = 0.85;
@@ -160,7 +157,10 @@ fn trap_leaks(
                 continue;
             };
             let text = whole_text(envelope);
-            for surface in compile::surface_forms(world, &person.id) {
+            let surfaces = compile::surface_forms(world, &person.id)
+                .into_iter()
+                .chain(person.addresses.iter().cloned());
+            for surface in surfaces {
                 if term_present(&text, &surface, true) {
                     leaks.push(format!(
                         "{} leaks trap surface '{}' of {}",
@@ -292,7 +292,7 @@ fn length_fidelity(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>
         detail: format!(
             "{within}/{} bodies within the ±{:.0}% band ({share:.3} vs floor {LENGTH_FLOOR_SHARE})",
             accepted.len(),
-            LENGTH_TOLERANCE * 100.0
+            STYLE_TOLERANCE * 100.0
         ),
     }
 }
@@ -300,7 +300,7 @@ fn length_fidelity(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>
 fn in_length_band(job: &EmailJob, envelope: &BodyEnvelope) -> bool {
     let (min, max) = job.email.style_slot.length_words;
     let words = envelope.body.split_whitespace().count() as f64;
-    words >= min as f64 * (1.0 - LENGTH_TOLERANCE) && words <= max as f64 * (1.0 + LENGTH_TOLERANCE)
+    words >= min as f64 * (1.0 - STYLE_TOLERANCE) && words <= max as f64 * (1.0 + STYLE_TOLERANCE)
 }
 
 fn distinct2(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) -> Verdict {
@@ -381,53 +381,46 @@ fn nn_similarity(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) 
     }
 }
 
+/// Greeting variety measured on the world's greeting-family ground
+/// truth, not on the words the model happened to pick: five distinct
+/// families with no family stamping more than 60% of personal mail.
 fn greeting_variety(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) -> Verdict {
-    let greetings: Vec<String> = jobs
+    let families: Vec<&str> = jobs
         .iter()
         .filter(|job| job.email.class == EmailClass::Personal)
-        .filter_map(|job| envelopes.get(&job.spec.email_id))
-        .map(greeting_of)
+        .filter_map(|job| envelopes.get(&job.spec.email_id).map(|_| job))
+        .map(|job| job.email.style_slot.greeting_family.as_str())
         .collect();
-    if greetings.is_empty() {
+    if families.is_empty() {
         return Verdict {
             name: "greeting-variety",
             pass: true,
             detail: "no personal emails".to_string(),
         };
     }
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for greeting in &greetings {
-        *counts.entry(greeting.clone()).or_default() += 1;
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for family in &families {
+        *counts.entry(family).or_default() += 1;
     }
+    let counted = counts
+        .iter()
+        .map(|(family, count)| format!("{family} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let (top, top_count) = counts
         .iter()
         .max_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)))
-        .expect("greetings non-empty");
-    let share = *top_count as f64 / greetings.len() as f64;
+        .expect("families non-empty");
+    let share = *top_count as f64 / families.len() as f64;
     let distinct = counts.len();
     Verdict {
         name: "greeting-variety",
         pass: share <= GREETING_MAX_SHARE && distinct >= GREETING_MIN_DISTINCT,
         detail: format!(
-            "{distinct} distinct greetings, top '{top}' {top_count}/{} ({share:.3} vs cap {GREETING_MAX_SHARE}), needs ≥{GREETING_MIN_DISTINCT} distinct",
-            greetings.len()
+            "{distinct} distinct greeting families ({counted}), top '{top}' {top_count}/{} ({share:.3} vs cap {GREETING_MAX_SHARE}), needs ≥{GREETING_MIN_DISTINCT} distinct",
+            families.len()
         ),
     }
-}
-
-fn greeting_of(envelope: &BodyEnvelope) -> String {
-    envelope
-        .body
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.split_whitespace()
-                .take(3)
-                .map(|word| word.to_lowercase())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .unwrap_or_else(|| "(no greeting)".to_string())
 }
 
 fn accepted<'a>(

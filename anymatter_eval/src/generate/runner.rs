@@ -1,8 +1,10 @@
 //! The generation loop: thread-sequential email generation behind a
 //! shared work queue, an on-disk body cache that makes reruns resume,
-//! repair rounds driven by validator findings, one diversity-repair
-//! round, and the corpus pass. One failing email is flagged and the
-//! run continues — the corpus is never aborted by a single email.
+//! repair rounds driven by validator findings, a diversity-repair
+//! round that fires only when a corpus verdict fails, and the corpus
+//! pass. One failing email is flagged and the run continues — but a
+//! model endpoint that kills every attempt of enough consecutive
+//! emails aborts the run.
 
 use super::compile::compile;
 use super::corpus::{self, CorpusReport};
@@ -11,10 +13,12 @@ use super::exemplars::{dir_for, ExemplarPack};
 use super::prompt::{dossier_for, render, PromptInputs};
 use super::spec::{gen_error, BodyEnvelope, EmailJob, GenFinding, Severity};
 use super::validate::validate_email;
+use super::GENERATOR_VINTAGE;
 use crate::glm::GlmClient;
 use crate::schema::World;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +26,15 @@ use std::time::{Duration, Instant};
 /// worst same-sender echoes and length misses, kept to a small share of
 /// any real corpus.
 const DIVERSITY_REPAIR_K: usize = 8;
+
+/// Check id for a failed model call — an endpoint problem, never a
+/// defect in a draft, so it never drives a repair section.
+const MODEL_CALL_CHECK: &str = "model-call";
+
+/// Aborts the run after this many consecutive emails whose every
+/// attempt died on a model call: an endpoint-wide outage (bad key,
+/// dead gateway) must not burn the whole corpus's attempt budget.
+const MODEL_DEAD_LIMIT: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct RunnerConfig {
@@ -43,11 +56,19 @@ impl Default for RunnerConfig {
 }
 
 #[derive(Debug)]
-pub struct RunError(pub String);
+pub enum RunError {
+    Io(String),
+    ModelEndpoint(String),
+    Worker(String),
+}
 
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        match self {
+            RunError::Io(message) => write!(f, "{message}"),
+            RunError::ModelEndpoint(message) => write!(f, "model endpoint: {message}"),
+            RunError::Worker(message) => write!(f, "generation worker panicked: {message}"),
+        }
     }
 }
 
@@ -62,12 +83,16 @@ pub struct CachedBody {
     pub flagged: bool,
     #[serde(default)]
     pub findings: Vec<CachedFinding>,
+    #[serde(default)]
+    pub vintage: u64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CachedFinding {
     pub check: String,
     pub message: String,
+    #[serde(default)]
+    pub severity: String,
 }
 
 impl CachedFinding {
@@ -75,6 +100,7 @@ impl CachedFinding {
         CachedFinding {
             check: finding.check.to_string(),
             message: finding.message.clone(),
+            severity: severity_word(finding.severity).to_string(),
         }
     }
 
@@ -83,11 +109,19 @@ impl CachedFinding {
     }
 }
 
+fn severity_word(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warn => "warn",
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EmailSummary {
     pub attempts: usize,
     pub flagged: bool,
     pub reused: bool,
+    pub warns: usize,
 }
 
 pub struct RunReport {
@@ -99,6 +133,7 @@ pub struct RunReport {
     pub per_email: BTreeMap<String, EmailSummary>,
     pub elapsed: Duration,
     pub corpus: CorpusReport,
+    pub diversity_round: bool,
 }
 
 impl RunReport {
@@ -115,6 +150,9 @@ struct EmailRecord {
     flagged: bool,
     findings: Vec<CachedFinding>,
     envelope: Option<BodyEnvelope>,
+    /// The endpoint's last error, set when every attempt of this email
+    /// died on a model call; None for any other outcome.
+    model_call_dead: Option<String>,
 }
 
 impl EmailRecord {
@@ -127,12 +165,49 @@ impl EmailRecord {
             attempts: self.attempts,
             flagged: self.flagged,
             reused: self.reused,
+            warns: self
+                .findings
+                .iter()
+                .filter(|finding| finding.severity == "warn")
+                .count(),
         }
     }
 }
 
 struct ThreadWork {
     jobs: Vec<(EmailJob, Option<CachedBody>)>,
+}
+
+/// Shared consecutive-failure breaker: workers report each finished
+/// email; the Nth straight email that died entirely on model calls
+/// trips the circuit and every worker aborts.
+#[derive(Default)]
+struct ModelCircuit {
+    consecutive: AtomicUsize,
+    tripped: Mutex<Option<String>>,
+}
+
+impl ModelCircuit {
+    fn note(&self, record: &EmailRecord) {
+        if record.accepted() {
+            self.consecutive.store(0, Ordering::SeqCst);
+            return;
+        }
+        let Some(error) = &record.model_call_dead else {
+            return;
+        };
+        let count = self.consecutive.fetch_add(1, Ordering::SeqCst) + 1;
+        if count >= MODEL_DEAD_LIMIT {
+            let mut tripped = self.tripped.lock().expect("model circuit");
+            if tripped.is_none() {
+                *tripped = Some(error.clone());
+            }
+        }
+    }
+
+    fn tripped(&self) -> Option<String> {
+        self.tripped.lock().expect("model circuit").clone()
+    }
 }
 
 pub fn run(
@@ -145,8 +220,8 @@ pub fn run(
     let jobs = compile(world);
     let bodies_dir = out_dir.join("bodies");
     std::fs::create_dir_all(&bodies_dir)
-        .map_err(|err| RunError(format!("cannot create {}: {err}", bodies_dir.display())))?;
-    let pack = ExemplarPack::load().map_err(RunError)?;
+        .map_err(|err| RunError::Io(format!("cannot create {}: {err}", bodies_dir.display())))?;
+    let pack = ExemplarPack::load().map_err(RunError::Io)?;
     let groups = thread_groups(&jobs, &bodies_dir);
 
     let queue = Mutex::new(VecDeque::from(groups));
@@ -154,20 +229,32 @@ pub fn run(
         .concurrency
         .max(1)
         .min(queue.lock().expect("queue").len().max(1));
+    let circuit = Arc::new(ModelCircuit::default());
     let outcomes = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
-                    worker_loop(world, &pack, client.as_ref(), config, &queue, &bodies_dir)
+                    worker_loop(
+                        world,
+                        &pack,
+                        client.as_ref(),
+                        config,
+                        &queue,
+                        &bodies_dir,
+                        &circuit,
+                    )
                 })
             })
             .collect();
         handles
             .into_iter()
-            .map(|handle| handle.join().expect("generation worker panicked"))
+            .map(|handle| handle.join().map_err(panic_message).flatten())
             .collect::<Vec<_>>()
     });
 
+    if let Some(error) = circuit.tripped() {
+        return Err(RunError::ModelEndpoint(error));
+    }
     let mut records: BTreeMap<String, EmailRecord> = BTreeMap::new();
     for outcome in outcomes {
         for record in outcome? {
@@ -175,19 +262,35 @@ pub fn run(
         }
     }
 
-    diversity_repair_round(
-        world,
-        &jobs,
-        &mut records,
-        &pack,
-        client.as_ref(),
-        config,
-        &bodies_dir,
-    )?;
-
     let envelopes = accepted_envelopes(&records);
-    let corpus = corpus::check(world, &jobs, &envelopes);
-    Ok(report(records, corpus, started.elapsed()))
+    let mut corpus = corpus::check(world, &jobs, &envelopes);
+    let mut diversity_round = false;
+    if corpus.verdicts.iter().any(|verdict| !verdict.pass) {
+        diversity_round = true;
+        diversity_repair_round(
+            world,
+            &jobs,
+            &mut records,
+            &pack,
+            client.as_ref(),
+            config,
+            &bodies_dir,
+        )?;
+        let envelopes = accepted_envelopes(&records);
+        corpus = corpus::check(world, &jobs, &envelopes);
+    }
+    Ok(report(records, corpus, started.elapsed(), diversity_round))
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> RunError {
+    let message = if let Some(text) = payload.downcast_ref::<&'static str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        String::from("unknown panic payload")
+    };
+    RunError::Worker(message)
 }
 
 fn worker_loop(
@@ -197,9 +300,13 @@ fn worker_loop(
     config: &RunnerConfig,
     queue: &Mutex<VecDeque<ThreadWork>>,
     bodies_dir: &Path,
+    circuit: &ModelCircuit,
 ) -> Result<Vec<EmailRecord>, RunError> {
     let mut records = Vec::new();
     while let Some(work) = pop_group(queue) {
+        if let Some(error) = circuit.tripped() {
+            return Err(RunError::ModelEndpoint(error));
+        }
         let mut previous: Option<BodyEnvelope> = None;
         for (job, cached) in work.jobs {
             let record = match cached {
@@ -210,6 +317,7 @@ fn worker_loop(
                     flagged: false,
                     findings: cached.findings,
                     envelope: Some(cached.envelope),
+                    model_call_dead: None,
                 },
                 None => {
                     let record =
@@ -218,7 +326,15 @@ fn worker_loop(
                     record
                 }
             };
-            previous = record.envelope.clone();
+            circuit.note(&record);
+            if let Some(error) = circuit.tripped() {
+                return Err(RunError::ModelEndpoint(error));
+            }
+            previous = if record.accepted() {
+                record.envelope.clone()
+            } else {
+                None
+            };
             records.push(record);
         }
     }
@@ -247,21 +363,37 @@ fn generate_email(
     let attempts = config.max_attempts.max(1);
     let mut last_findings: Vec<GenFinding> = Vec::new();
     let mut last_envelope: Option<BodyEnvelope> = None;
+    let mut retry_same_prompt = false;
+    let mut dead_by_model_call = true;
+    let mut last_model_error = String::new();
     for attempt in 1..=attempts {
         let mut user = base.user.clone();
         if let Some(extra) = appendix {
             user.push_str(extra);
         }
-        if attempt > 1 {
+        if attempt > 1 && !retry_same_prompt {
             user.push_str(&repair_section(&last_findings, last_envelope.as_ref()));
         }
-        let round = client
-            .complete_json(&base.system, &user, config.temperature, config.thinking)
-            .map_err(|err| transport_finding(job, err))
-            .and_then(|raw| parse_envelope(&raw).map_err(|err| parse_finding(job, &err)));
+        let round =
+            match client.complete_json(&base.system, &user, config.temperature, config.thinking) {
+                Err(err) => {
+                    last_model_error = err.to_string();
+                    retry_same_prompt = true;
+                    Err(model_call_finding(job, &last_model_error))
+                }
+                Ok(raw) => parse_envelope(&raw).map_err(|err| parse_finding(job, &err)),
+            };
         match round {
-            Err(finding) => last_findings = vec![finding],
+            Err(finding) => {
+                if finding.check != MODEL_CALL_CHECK {
+                    dead_by_model_call = false;
+                    retry_same_prompt = false;
+                }
+                last_findings = vec![finding];
+            }
             Ok(envelope) => {
+                dead_by_model_call = false;
+                retry_same_prompt = false;
                 let findings = validate_email(job, &envelope);
                 let clean = findings
                     .iter()
@@ -275,6 +407,7 @@ fn generate_email(
                         flagged: false,
                         findings: findings.iter().map(CachedFinding::from_gen).collect(),
                         envelope: last_envelope,
+                        model_call_dead: None,
                     };
                 }
                 last_findings = findings;
@@ -288,6 +421,7 @@ fn generate_email(
         flagged: true,
         findings: last_findings.iter().map(CachedFinding::from_gen).collect(),
         envelope: last_envelope,
+        model_call_dead: dead_by_model_call.then_some(last_model_error),
     }
 }
 
@@ -315,11 +449,11 @@ fn diversity_section(neighbor_bodies: &[String]) -> String {
     out
 }
 
-fn transport_finding(job: &EmailJob, err: crate::glm::GlmError) -> GenFinding {
+fn model_call_finding(job: &EmailJob, error: &str) -> GenFinding {
     gen_error(
-        "transport",
+        MODEL_CALL_CHECK,
         job.spec.email_id.clone(),
-        format!("the model call failed ({err}); write the complete email again"),
+        format!("the model call failed ({error}); retrying"),
     )
 }
 
@@ -333,8 +467,9 @@ fn parse_finding(job: &EmailJob, err: &str) -> GenFinding {
 
 /// One extra regeneration round over the corpus's worst offenders:
 /// same-sender near-duplicates and length misses, prompted with their
-/// nearest neighbors to break the echo. Remaining floor failures stay
-/// in the report as non-fatal verdicts.
+/// nearest neighbors to break the echo. Runs only after a corpus
+/// verdict failed; a flagged replacement keeps the old envelope and
+/// its cache entry untouched.
 fn diversity_repair_round(
     world: &World,
     jobs: &[EmailJob],
@@ -366,15 +501,16 @@ fn diversity_repair_round(
             previous.as_ref(),
             appendix.as_deref(),
         );
+        if replacement.flagged {
+            continue;
+        }
         let Some(record) = records.get_mut(&email_id) else {
             continue;
         };
         record.attempts += replacement.attempts;
-        if !replacement.flagged {
-            record.flagged = false;
-            record.findings = replacement.findings;
-            record.envelope = replacement.envelope;
-        }
+        record.flagged = false;
+        record.findings = replacement.findings;
+        record.envelope = replacement.envelope;
         let snapshot = record.clone();
         write_cache(bodies_dir, job, &snapshot)?;
     }
@@ -395,6 +531,7 @@ fn previous_envelope(
                 && other.spec.position_in_thread + 1 == job.spec.position_in_thread
         })
         .and_then(|other| records.get(&other.spec.email_id))
+        .filter(|record| record.accepted())
         .and_then(|record| record.envelope.clone())
 }
 
@@ -421,12 +558,16 @@ fn thread_groups(jobs: &[EmailJob], bodies_dir: &Path) -> Vec<ThreadWork> {
         .collect()
 }
 
-/// A cache entry is reusable only when it parses, is not flagged, and
-/// still validates without errors; anything else is regenerated.
+/// A cache entry is reusable only when its vintage matches the current
+/// generator, it parses, is not flagged, and still validates without
+/// errors; anything else is regenerated.
 fn load_cached(bodies_dir: &Path, job: &EmailJob) -> Option<CachedBody> {
     let path = cache_path(bodies_dir, job);
     let raw = std::fs::read_to_string(path).ok()?;
     let cached: CachedBody = serde_json::from_str(&raw).ok()?;
+    if cached.vintage != GENERATOR_VINTAGE {
+        return None;
+    }
     if cached.flagged {
         return None;
     }
@@ -449,12 +590,27 @@ fn write_cache(bodies_dir: &Path, job: &EmailJob, record: &EmailRecord) -> Resul
         attempts: record.attempts,
         flagged: record.flagged,
         findings: record.findings.clone(),
+        vintage: GENERATOR_VINTAGE,
     };
     let path = cache_path(bodies_dir, job);
     let json = serde_json::to_string_pretty(&cached)
-        .map_err(|err| RunError(format!("cannot serialize {}: {err}", path.display())))?;
-    std::fs::write(&path, json)
-        .map_err(|err| RunError(format!("cannot write {}: {err}", path.display())))
+        .map_err(|err| RunError::Io(format!("cannot serialize {}: {err}", path.display())))?;
+    write_atomic(&path, &json)
+        .map_err(|err| RunError::Io(format!("cannot write {}: {err}", path.display())))
+}
+
+/// Same-dir temp file plus rename: a crash mid-write never strands a
+/// truncated entry where a paid-for body used to be.
+fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| String::from("entry.json"));
+    let suffix = SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!("{name}.tmp-{}-{suffix}", std::process::id()));
+    std::fs::write(&temp, contents)?;
+    std::fs::rename(&temp, path)
 }
 
 fn cache_path(bodies_dir: &Path, job: &EmailJob) -> PathBuf {
@@ -475,6 +631,7 @@ fn report(
     records: BTreeMap<String, EmailRecord>,
     corpus: CorpusReport,
     elapsed: Duration,
+    diversity_round: bool,
 ) -> RunReport {
     let flagged: Vec<String> = records
         .values()
@@ -517,5 +674,6 @@ fn report(
         per_email,
         elapsed,
         corpus,
+        diversity_round,
     }
 }
