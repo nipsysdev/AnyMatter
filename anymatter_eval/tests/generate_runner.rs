@@ -39,6 +39,7 @@ cast:
       addresses: ["sarah@studio.example"]
       aliases:
         - {form: "Sarah Chen", kind: display_name, emails: []}
+        - {form: "Sadie", kind: nickname, emails: [E04]}
       collision_group: null
       trap: false
       appears_in: []
@@ -160,7 +161,7 @@ emails:
     flags: {is_mailing_list: false, is_otp: false, spam: false}
     sender: {person: P04, organization: null, alias: "Bob Reyes", address: "bob@studio.example"}
     to:
-      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+      - {person: P01, organization: null, alias: "Sadie", address: "sarah@studio.example"}
     language: en
     style_slot: {length_words: [40, 60], formality: casual, greeting_family: hey, signoff_family: cheers, typo_budget: 0, phone_sent: false}
     notes: "E04 staging preview"
@@ -201,12 +202,12 @@ coverage:
 const E01_BODY: &str = "Hi Marc,\n\nThanks for making time on Monday. The kickoff gave us everything we need to start the rebrand work: I will draft the first mark explorations this week, share them with you for comments, and then we can plan the signage visit together. Does Thursday morning work for a quick call to walk through the direction before anything goes further?";
 const E02_BODY: &str = "Hello Sarah,\n\nThursday morning works well for me, and the call will help me explain the café side of the schedule. I have the old brand files ready to send over, including the signage drawings from the previous owner. If the studio can keep the invoice timeline we discussed, I will confirm everything by Friday afternoon so the team can move.";
 const E03_BODY: &str = "Morning Sarah,\n\nA quick palette update after the kickoff: the warm option needs one more pass under daylight, mostly because the wall paint at the café changes how the neutrals read in photographs. I will bring printed swatches to the studio on Tuesday so we can compare them against the current colors side by side before anything goes out.";
-const E04_BODY: &str = "Hey Sarah,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
+const E04_BODY: &str = "Hey Sadie,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
 const E05_BODY: &str = "Dear Sarah,\n\nNina Patel from the framing workshop here. The three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. I can deliver everything to the studio on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
 const E06_BODY: &str = "Good morning Sarah,\n\nOmar Haddad at the print shop here. The paper samples for the new stationery arrived, and the uncoated stock you wanted weighs more than the previous batch, which changes the folding slightly. I will cut a trial set of letterheads tomorrow so you can judge the weight in person before we commit the full order this month.";
 
 const E04_BAD_BODY: &str = "Hey there,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
-const E05_BAD_BODY: &str = "Dear friend,\n\nThe three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. I can deliver everything to the workshop on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
+const E05_BAD_BODY: &str = "Dear friend,\n\nThe three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. Bob Reyes dropped by the workshop and says the mounting hardware suits the studio walls. I can deliver everything on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
 
 const GOOD: &[(&str, &str, &str, &str)] = &[
     (
@@ -229,7 +230,7 @@ const GOOD: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "E04 staging preview",
-        "Staging preview for Sarah Chen",
+        "Staging preview for Sadie",
         E04_BODY,
         "Bob Reyes",
     ),
@@ -419,7 +420,7 @@ fn reply_prompt_quotes_the_parent_body_verbatim() {
 }
 
 #[test]
-fn repair_round_fixes_a_draft_that_missed_a_required_alias() {
+fn repair_round_fixes_a_draft_that_missed_a_distinctive_alias_pin() {
     let world = runner_world();
     let fake = Arc::new(FakeClient::new());
     fake.script_all_good();
@@ -432,7 +433,7 @@ fn repair_round_fixes_a_draft_that_missed_a_required_alias() {
                 Some("Bob Reyes"),
             )),
             Reply::Ok(envelope_json(
-                "Staging preview for Sarah Chen",
+                "Staging preview for Sadie",
                 E04_BODY,
                 Some("Bob Reyes"),
             )),
@@ -516,7 +517,7 @@ fn exhaustion_flags_the_email_and_the_run_continues() {
     assert!(
         causes
             .iter()
-            .any(|cause| cause.contains("[alias-required]") && cause.contains("Sarah Chen")),
+            .any(|cause| cause.contains("[forbidden-alias]") && cause.contains("Bob Reyes")),
         "{causes:?}"
     );
 
@@ -526,7 +527,7 @@ fn exhaustion_flags_the_email_and_the_run_continues() {
     assert!(cached
         .findings
         .iter()
-        .any(|finding| finding.check == "alias-required"));
+        .any(|finding| finding.check == "forbidden-alias"));
     for id in ["E01", "E02", "E03", "E04", "E06"] {
         assert!(
             !read_cache(&out, id).flagged,

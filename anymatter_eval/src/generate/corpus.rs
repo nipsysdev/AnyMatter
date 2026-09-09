@@ -28,9 +28,11 @@ const NN_JACCARD_CAP: f64 = 0.25;
 const GREETING_MAX_SHARE: f64 = 0.60;
 const GREETING_MIN_DISTINCT: usize = 5;
 /// One shared sample 5-gram can be coincidence (common phrasing); two
-/// distinct shared 5-grams means the other sender lifted the dossier's
-/// words.
+/// distinct shared phrases — or one verbatim run long enough to be a
+/// lifted sentence rather than an idiom — means the other sender
+/// echoed the dossier's words.
 const BLEED_MIN_SHARED_GRAMS: usize = 2;
+const BLEED_LIFTED_TOKENS: usize = 8;
 const BLEED_NGRAM_SIZE: usize = 5;
 const NN_NGRAM_SIZE: usize = 3;
 
@@ -211,11 +213,18 @@ fn persona_bleeds(
                 continue;
             };
             let body_grams = ngram_set(&tokenize(&envelope.body), BLEED_NGRAM_SIZE);
-            let shared = body_grams.intersection(&sample_grams).count();
-            if shared >= BLEED_MIN_SHARED_GRAMS {
+            let shared: Vec<String> = body_grams.intersection(&sample_grams).cloned().collect();
+            let clusters = overlapping_phrases(&shared, BLEED_NGRAM_SIZE);
+            let lifted = clusters
+                .iter()
+                .any(|cluster| cluster.split(' ').count() >= BLEED_LIFTED_TOKENS);
+            if clusters.len() >= BLEED_MIN_SHARED_GRAMS || lifted {
                 bleeds.push(format!(
-                    "{} (sender {}) echoes {}'s writing samples: {} shared {}-grams",
-                    job.spec.email_id, sender_id, persona.id, shared, BLEED_NGRAM_SIZE
+                    "{} (sender {}) echoes {}'s writing samples: {} shared phrases",
+                    job.spec.email_id,
+                    sender_id,
+                    persona.id,
+                    clusters.len()
                 ));
             }
         }
@@ -229,6 +238,37 @@ fn sample_grams(persona: &Persona) -> HashSet<String> {
         .iter()
         .flat_map(|sample| ngram_set(&tokenize(sample), BLEED_NGRAM_SIZE).into_iter())
         .collect()
+}
+
+/// Sliding n-gram windows over one underlying phrase overlap each other;
+/// a single common expression ("I want to make sure") yields several
+/// shared windows but is one borrowed phrase, not several.
+fn overlapping_phrases(grams: &[String], n: usize) -> Vec<String> {
+    let tokens: Vec<Vec<&str>> = grams.iter().map(|g| g.split(' ').collect()).collect();
+    let mut clusters: Vec<Vec<&str>> = Vec::new();
+    for gram in &tokens {
+        let matching = clusters.iter().position(|cluster| {
+            cluster.windows(n).any(|window| overlaps(window, gram))
+                || gram.windows(n).any(|window| overlaps(cluster, window))
+        });
+        match matching {
+            Some(index) => {
+                let additions: Vec<&str> = gram
+                    .iter()
+                    .copied()
+                    .filter(|t| !clusters[index].contains(t))
+                    .collect();
+                clusters[index].extend(additions);
+            }
+            None => clusters.push(gram.clone()),
+        }
+    }
+    clusters.into_iter().map(|c| c.join(" ")).collect()
+}
+
+fn overlaps(a: &[&str], b: &[&str]) -> bool {
+    let max_k = a.len().min(b.len()).saturating_sub(1);
+    (1..=max_k).any(|k| a.ends_with(&b[..k]) || b.ends_with(&a[..k]))
 }
 
 fn length_fidelity(jobs: &[EmailJob], envelopes: &BTreeMap<String, BodyEnvelope>) -> Verdict {

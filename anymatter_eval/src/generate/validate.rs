@@ -119,7 +119,7 @@ fn anchor_presence(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
         }
     }
     for directive in &job.spec.aliases {
-        if !term_present(&text, &directive.display, true) {
+        if directive.distinctive && !term_present(&text, &directive.display, true) {
             let severity = match directive.role {
                 ParticipantRole::Sender | ParticipantRole::To => Severity::Error,
                 ParticipantRole::Cc | ParticipantRole::ReplyTo => Severity::Warn,

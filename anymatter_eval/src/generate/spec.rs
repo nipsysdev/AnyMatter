@@ -71,6 +71,11 @@ pub struct AliasDirective {
     pub entity_id: String,
     pub display: String,
     pub address: String,
+    /// True when the pinned form is a distinctive alias kind (nickname,
+    /// typo, initials, formal) — the body-level entity-resolution
+    /// material. Canonical display names belong to the RFC 5322
+    /// headers, not the prose.
+    pub distinctive: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

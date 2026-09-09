@@ -509,3 +509,35 @@ fn worst_offenders_ranks_the_echo_pair_and_length_misses() {
         "diverse in-band bodies produce no offenders"
     );
 }
+
+#[test]
+fn persona_bleed_ignores_one_common_phrase_but_flags_a_lifted_sentence() {
+    let world = diversity_world();
+    let jobs = compile(&world);
+    let idiom = "I want to make sure we are aligned on the dates before anything ships out to the venue this week.";
+    let idiom_set = envelopes(&[
+        ("E01", BODY_A),
+        ("E05", idiom),
+        ("E06", BODY_CLEAN_FROM_P02),
+    ]);
+    let report = check(&world, &jobs, &idiom_set);
+    assert!(
+        report.persona_bleeds.is_empty(),
+        "a single generic phrase is not a bleed: {:?}",
+        report.persona_bleeds
+    );
+
+    let lifted = format!("{idiom} {BLEED_SENTENCE}");
+    let lifted_set = envelopes(&[
+        ("E01", BODY_A),
+        ("E05", lifted.as_str()),
+        ("E06", BODY_CLEAN_FROM_P02),
+    ]);
+    let report = check(&world, &jobs, &lifted_set);
+    assert_eq!(
+        report.persona_bleeds.len(),
+        1,
+        "{:?}",
+        report.persona_bleeds
+    );
+}

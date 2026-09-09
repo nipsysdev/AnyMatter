@@ -4,8 +4,8 @@ use super::spec::{
 };
 use super::stable_hash;
 use crate::schema::{
-    Alias, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat, Person,
-    Thread, ValueTable, World,
+    Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat,
+    Participant, Person, Thread, ValueTable, World,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -110,7 +110,7 @@ fn compile_spec_card(
     email: &Email,
     position: usize,
 ) -> SpecCard {
-    let aliases = alias_directives(email);
+    let aliases = alias_directives(world, email);
     let designated: HashSet<&str> = aliases
         .iter()
         .map(|d| d.entity_id.as_str())
@@ -152,7 +152,7 @@ fn compile_spec_card(
     }
 }
 
-fn alias_directives(email: &Email) -> Vec<AliasDirective> {
+fn alias_directives(world: &World, email: &Email) -> Vec<AliasDirective> {
     let sender = std::iter::once((ParticipantRole::Sender, &email.sender));
     let to = email.to.iter().map(|p| (ParticipantRole::To, p));
     let cc = email.cc.iter().map(|p| (ParticipantRole::Cc, p));
@@ -170,8 +170,39 @@ fn alias_directives(email: &Email) -> Vec<AliasDirective> {
                 .unwrap_or_default(),
             display: participant.alias.clone(),
             address: participant.address.clone(),
+            distinctive: distinctive_pin(world, participant),
         })
         .collect()
+}
+
+/// The body must carry a pinned form only when it is one of the
+/// distinctive alias kinds; display names are header material and
+/// forcing them into prose makes mail read unnaturally.
+fn distinctive_pin(world: &World, participant: &Participant) -> bool {
+    let Some(person_id) = participant.person.as_deref() else {
+        return false;
+    };
+    world
+        .cast
+        .people
+        .iter()
+        .find(|p| p.id == person_id)
+        .map(|p| {
+            p.aliases
+                .iter()
+                .find(|alias| alias.form == participant.alias)
+                .map(|alias| {
+                    matches!(
+                        alias.kind,
+                        AliasKind::Nickname
+                            | AliasKind::Formal
+                            | AliasKind::Initials
+                            | AliasKind::Typo
+                    )
+                })
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
 }
 
 fn compile_forbidden_aliases(
@@ -433,6 +464,12 @@ fn body_guidance(email: &Email) -> Vec<String> {
             .to_string(),
         ),
         EmailClass::Personal | EmailClass::Automated => {}
+    }
+    if email.class.is_automated() {
+        lines.push(
+            "The signature field must be null: any footer, contact, or unsubscribe wording belongs inside the body text."
+                .to_string(),
+        );
     }
     if notes.contains("receipt") {
         lines.push(
