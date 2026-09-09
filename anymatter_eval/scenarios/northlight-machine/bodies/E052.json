@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Automated subscription confirmation (no reply)",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that your subscription update was processed successfully. No action is required. This inbox is not monitored, so please do not reply to this message. If you have questions, contact support through your account help centre.\n\nBest,\nLedgerly Automated Delivery",
+    "subject": "Your Ledgerly invoice reminder settings were updated",
+    "body": "Hi Sarah,\n\nThis is an automated notice from Ledgerly confirming that your invoice reminder preferences were updated on your account. If you did not make this change, please contact our support desk from your account dashboard.\n\nBest,\nThe Ledgerly Notifications Team\n\nYou are receiving this message because you have an active Ledgerly account. Reply to this address is not monitored.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Retour sur votre célébration",
-    "body": "Bonjour Sarah, j'ai pensé à vous en voyant les photos de votre fête du 5 janvier 2024. Chantal Dubois m'en avait parlé avec enthousiasme. Bravo pour ces années!",
-    "signature": "Bien à vous,\nMarc"
+    "subject": "a short note about Kestrel brand refresh",
+    "body": "Bonjour Sarah,\n\nChantal Dubois m'a parlé du projet de rafraîchissement de marque. Si le budget des artes finales passe par vous, j'aimerais jeter un œil aux chiffres.\n\nBien à vous,",
+    "signature": "Marc"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 1
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
 }

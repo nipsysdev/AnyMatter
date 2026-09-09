@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
-    "body": "Hi Sarah,\n\nThis is an automated receipt for your recent purchase at Halcyon Café. Your payment of $18.50 (card ending 4417) was processed successfully. No further action is needed; keep this message for your records.\n\nReceipt HC-2041 · Total: $18.50 · Questions? Reply to this email or write to info@halcyoncafe.example.\n\nBest,\nThe Halcyon Café team",
+    "subject": "Order confirmation: catering invoice HC-1042",
+    "body": "Hi Sarah,\n\nThis confirms receipt of your payment for the catering order under invoice HC-1042. The transaction was processed successfully and no further amount is due. Your order includes coffee service and pastries for your studio booking.\n\nBest,\nHalcyon Café\ninfo@halcyoncafe.example | (514) 555-0142\nThis is an automated receipt; reply to this email with any questions.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

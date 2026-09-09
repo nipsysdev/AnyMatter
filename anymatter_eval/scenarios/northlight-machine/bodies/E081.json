@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Weekly canteen menu - Concordia Design Program",
-    "body": "This is an automated notice from the Concordia Design Program canteen service. Week menu: Monday lentil soup and chicken wrap, Tuesday mushroom risotto, Wednesday fish cakes and salad, Thursday beef noodle bowl, Friday vegetarian chili. Daily service runs 11:30 to 14:00. Full allergen details are posted at the canteen entrance. To stop receiving these weekly menu notices, reply with the word STOP.",
+    "subject": "Your subscription to the Design-MTL Community List is confirmed",
+    "body": "Hi Sarah,\n\nThis confirms your subscription to the Design-MTL Community List using the address sarah.chen@northlightstudio.example. Your subscription is now active, and you will begin receiving list announcements and digest messages right away. No further action is required.\n\nBest,\nThe Design-MTL Community List\nTo unsubscribe, reply to this message with the word \"unsubscribe\".",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

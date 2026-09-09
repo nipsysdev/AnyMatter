@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "[Concordia Design Program] Account notification: alumni profile now live",
-    "body": "Hi Sarah,\n\nThis is an automated notice from the Concordia Design Program. The alumni profile linked to your account has been reviewed and is now visible in the program directory. No action is required. To adjust your profile details or notification preferences, visit your account settings at concordiadesign.example/settings or reply to this message.\n\nBest,\nConcordia Design Program",
+    "subject": "[École de Design de Montréal] Notice: Portfolio Review Day 2025 registration",
+    "body": "This is an automated notice from École de Design de Montréal. Your registration for Portfolio Review Day 2025 has been received and is pending confirmation by the organizing committee. A follow-up message with scheduling details will be sent to this address. Questions may be directed to communications@edsmtl.example. To stop receiving notices, update your preferences in your account settings.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

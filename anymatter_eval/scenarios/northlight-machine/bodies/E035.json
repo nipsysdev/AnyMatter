@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that we have received your payment for September 2024. No further action is required on your part. Please see attached fondationriviere-receipt-2024-09.pdf for the full details of this transaction.\n\nBest,\nFondation Rivière Billing\ninfo@fondationriviere.example\nThis is an automated receipt; keep it for your records.",
+    "subject": "Receipt confirmation - Fondation Rivière payment",
+    "body": "Hi Sarah,\n\nWe confirm that your payment for the September 2024 statement has been received in full. No further amount is due at this time. Please see the attached fondationriviere-receipt-2024-09.pdf for your records.\n\nBest,\nFondation Rivière\ninfo@fondationriviere.example",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Print vendor recommendation",
-    "body": "Dear Sarah,\n\nA friend in publishing passed along your details when I mentioned I was looking for a small studio to help with a personal project, a short printed booklet documenting a season of balcony gardening, mostly tomatoes and herbs. I have the writing and photographs ready and mainly need layout and print coordination.\n\nFor the printing itself I have been considering Atelier Presse, whose work I have seen and admired, but I am open to your recommendation if you have other vendors you trust. If this sounds like something you would take on, I would be glad to share the material and discuss scope and budget.\n\nRegards,\nLars Bergström",
-    "signature": null
+    "subject": "Proof approved",
+    "body": "Hi Sarah, I reviewed the brochure proof from Atelier Presse this morning and everything looks right — colours, page order, the whole thing. Please give them the go-ahead for the print run. Happy to double-check anything else if you want another set of eyes first, but I think we're clear.",
+    "signature": "Thanks,\nAurélie"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

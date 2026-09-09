@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick note of thanks and a banking question",
-    "body": "Hi Sarah,\n\nI wanted to thank you for the kind note last week. On an unrelated matter, a colleague of mine named Bob Reyes mentioned he handles business accounts, and I thought of your studio when my shift schedule cleared. Would it be alright if I passed your details along to him? My son's hockey practice runs nearby, so timing is never difficult.\n\nMany thanks,\nCéline Bouchard",
+    "subject": "Follow-up on outstanding invoice",
+    "body": "Hi Sarah,\n\nI am writing to follow up on an invoice that appears to have been delayed in processing. It was routed through your vendor contact, Bob Reyes, and I have not yet received confirmation of payment.\n\nCould you kindly check on its status at your earliest convenience? I would appreciate any update you can provide.\n\nBest regards,\nCamille Berthier",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

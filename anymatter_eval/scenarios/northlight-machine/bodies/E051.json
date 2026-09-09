@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Notice of upcoming pricing change",
-    "body": "Hi Sarah. This is an automated notice from Ledgerly. Effective with your next billing cycle, subscription rates will change. Your current plan details and revised rates are available in your account dashboard. No action is required to keep your service active. Questions: invoices@ledgerly.example.",
+    "subject": "New invoice posted to your Ledgerly account",
+    "body": "A new invoice has been posted and delivered to your Ledgerly account on 2025-02-17. No action is required if payment is issued through automated processing. To review the document, log in to your Ledgerly dashboard. Questions regarding this notice can be directed to invoices@ledgerly.example. This is an automated system message; replies to this address are not monitored.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
     "subject": "Your Northbeam verification code",
-    "body": "Use this one-time code to verify your identity and complete your Northbeam portal sign-in.\n\n2P63AFET\n\nThis code expires in 10 minutes. Do not share it with anyone.\n\nIf you did not request this code, no action is needed. You are receiving this message because a sign-in attempt was made with your credentials. Reply to this address for support.",
+    "body": "Use this one-time code to verify your Northbeam account sign-in.\n\n2P63AFET\n\nThis code expires in 10 minutes. If you did not request it, someone may be trying to access your account — change your password immediately. This is an automated message; no reply is needed. Northbeam, invoices@northbeam.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

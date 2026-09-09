@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment received - receipt for May 2025",
-    "body": "Hi Sarah,\n\nYour payment for the May 2025 print order has been received in full. The itemized charges, including printing, finishing, and delivery, are listed in the attached atelierpresse-receipt-2025-05.pdf. No further action is required.\n\nBest,\nAtelier Presse Accounts Team\n--- Receipt footer: Transaction AP-2025-05, status paid. Contact info@atelierpresse.example for questions.",
+    "subject": "Payment received — May 2025 print order",
+    "body": "Hi Sarah,\n\nThis confirms that your payment for the May 2025 print order has been received and processed in full. The order is now confirmed for production. See the attached atelierpresse-receipt-2025-05.pdf for your records.\n\nBest,\nAtelier Presse\ninfo@atelierpresse.example",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

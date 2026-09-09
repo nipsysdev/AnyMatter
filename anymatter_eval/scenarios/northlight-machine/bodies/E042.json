@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Notification de compte d'une institution envoyée au propriétaire",
-    "body": "Meridian Bank account notification for Sarah Chen. An institutional account notice has been issued to the account owner. Please review the message in your secure inbox by logging in with your registered credentials. If you did not expect this notice, contact Meridian Bank customer service. This is an automated message; do not reply directly. Manage alert preferences in your online banking settings.",
+    "subject": "Meridian Bank alert: scheduled maintenance on online banking",
+    "body": "This is an automated notice from Meridian Bank. Scheduled system maintenance will briefly affect online and mobile banking for your account this weekend. Balance and transaction data may be temporarily unavailable. No action is required from you, and no card details were involved. If you did not expect this notice, contact Meridian Bank support through the number on the back of your card. You are receiving this as a registered account holder.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

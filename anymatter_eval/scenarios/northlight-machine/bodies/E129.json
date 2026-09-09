@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick note about the autumn",
-    "body": "Just a short note since I was going through my weather log from last season. Back on 11 September 2025, the morning your new intern started, I remember the rain clearing by ten. Marc Tremblay mentioned it too when we crossed paths that week. Anyway, hope the studio winter is going well and the work is steady.",
-    "signature": "Cheers,\nSylvie"
+    "subject": "Scope changes flagged by Marc Tremblay",
+    "body": "Dear Sarah,\n\nI am writing to summarize the scope changes flagged by Marc Tremblay. He has asked for a narrower set of deliverables in the current phase, with two items deferred until the revised timeline is confirmed. I believe the adjustments are manageable, provided we agree on the revised expectations in writing before proceeding further.\n\nRegards,\nGrégoire Achard",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

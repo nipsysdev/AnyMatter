@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly #1: Sketchbook habits and reader mail",
-    "body": "Hi Sarah,\n\nWelcome to Fieldnotes Weekly, issue #1. This week: a look at how drawing the same street corner every morning sharpens observation, plus reader mail from Oncle Rémy on watercolour notebooks.\n\nThanks for reading. You are receiving this as a Fieldnotes Weekly subscriber.\n\nUnsubscribe or manage preferences anytime at hello-list@fieldnotes.example.\n\nBest,\nThe Fieldnotes Weekly team",
+    "subject": "Fieldnotes Weekly bulletin, issue #1",
+    "body": "Hi Sarah,\n\nWelcome to issue #1 of the Fieldnotes Weekly bulletin. This week: Dr. Anna Weiss shares lessons from a decade of independent practice, plus a short read on studio finance rhythms.\n\nEnjoyed it? Forward this to a friend.\n\nBest,\nThe Fieldnotes Weekly team\n\nUnsubscribe: news-list@fieldnotesweekly.example",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

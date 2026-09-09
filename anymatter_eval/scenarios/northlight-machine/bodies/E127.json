@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Ferry schedule and a small design question",
-    "body": "Dear Sarah Chen,\n\nI operate the small ferry between the islands and I am finally getting around to sorting a proper sign for the wheelhouse. I saw your work mentioned in the local paper and thought I would ask directly.\n\nCould you let me know whether you take on small commissions like this, and roughly what you would charge? I run the 6 a.m. crossing daily, so afternoon calls suit me best.\n\nThanks,\nKwame Mensah",
-    "signature": null
+    "subject": "Missing courier pickup",
+    "body": "Dear Sarah,\n\nThe courier never collected the package yesterday, and the tracking has shown nothing since. I've called twice and been passed around both times. I know you're waiting on it, so I wanted to flag it before any deadline sneaks up on us. I'll chase them again this morning and let you know the moment it actually moves.\n\nCheers",
+    "signature": "Isabelle"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

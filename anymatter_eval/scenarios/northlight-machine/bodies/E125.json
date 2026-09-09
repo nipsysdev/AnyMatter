@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Design question from a music teacher",
-    "body": "Hey Sarah,\n\nA colleague at Lumen Health passed along one of your printed programs and I admired the layout. I'm putting together materials for my cello studio and wondered whether you take on small outside projects, or could point me to someone who does.\n\nEither way, thank you for the inspiration.\n\nRegards,\nAstrid",
-    "signature": "Astrid Lindqvist"
+    "subject": "HIPAA-friendly hosting notes for the Lumen Health portal",
+    "body": "Hi Sarah,\n\nI'm pulling together notes on HIPAA-friendly hosting options for the Lumen Health portal and thought your team's experience would save me weeks of guesswork. Could you share which requirements mattered most, and any vendor pitfalls you hit along the way? Happy to trade what I've gathered so far.\n\nThanks,\nLaurent",
+    "signature": "Laurent Buisson"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

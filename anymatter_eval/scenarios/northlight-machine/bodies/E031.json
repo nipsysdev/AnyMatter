@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Notification par événement de l'outil projet, raison ci_activity",
-    "body": "This is an automated notification from the Northbeam project tool (reason: ci_activity). Recent continuous integration activity was detected on a workspace item linked to your account, Sarah Chen. No action is required unless the change was unexpected. To manage notification settings, visit your Northbeam preferences page. Do not reply to this message.",
+    "subject": "Invoice reminder scheduled for your account",
+    "body": "Northbeam automated notice for Sarah Chen. An invoice reminder has been scheduled for account sarah.chen@northlightstudio.example. No action is required at this time. This is an automated message; replies to this address are not monitored. Questions: notifications@northbeam.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

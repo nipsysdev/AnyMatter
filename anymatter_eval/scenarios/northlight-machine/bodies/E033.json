@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your September 2024 receipt from Northlight Studio",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that your payment for September 2024 has been received and processed successfully. No further action is required. Please see the attached northlightstudio-receipt-2024-09.pdf for the full details of this transaction.\n\nBest,\nNorthlight Studio Billing, info@northlightstudio.example. This is an automated receipt; keep it for your records.",
+    "subject": "Your receipt - September 2024 studio invoice",
+    "body": "Hi Sarah,\n\nThis email confirms that your September 2024 studio invoice payment has been processed and received in full. No further payment is due. Please see the attached northlightstudio-receipt-2024-09.pdf for your records.\n\nThank you.\n\nNorthlight Studio\ninfo@northlightstudio.example\nThis is an automated receipt; no reply is needed.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Sarah,\n\nAs-tu eu des nouvelles de Bob Reyes pour la maquette ? J'aimerais avancer cette semaine si possible.\n\nBien à vous,\nAmélie",
+    "subject": "Kestrel brand refresh",
+    "body": "Bonjour Sarah,\n\nPour le renouvellement de la marque Kestrel, j'aimerais revoir les textes avant traduction. Bob Reyes pourrait-il me confirmer les échéances ?\n\nBien à vous,\nAmélie",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 1
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
 }

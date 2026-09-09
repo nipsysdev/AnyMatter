@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Rapport d'échec de livraison du mailer-daemon envoyé au propriétaire",
-    "body": "Delivery to the following recipient failed permanently: sarah.chen@northlightstudio.example. Reason: 550 5.1.1 Recipient address rejected: user unknown in virtual mailbox table. The original message could not be delivered and has been returned as an attachment, see attached undelivered-message.eml. No further delivery attempts will be made. This is an automated notice from the Meridian Bank mail system; do not reply.",
+    "subject": "Undeliverable Mail: bob.reyes@meridianbank.example",
+    "body": "Delivery to the following recipient failed permanently:\n\nbob.reyes@meridianbank.example\n\nReason: 550 5.1.1 Recipient address rejected: User unknown in virtual mailbox table.\n\nThe mail server has given up after repeated delivery attempts. Your original message headers and content are preserved in the attached undelivered-message.eml. This is an automated notice; no reply is required.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

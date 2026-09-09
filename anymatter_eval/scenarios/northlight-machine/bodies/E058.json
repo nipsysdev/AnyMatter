@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Northbeam pricing update effective next billing cycle",
-    "body": "Hi Sarah. Northbeam is updating its subscription rates for the next billing cycle. Revised rates apply automatically to all active plans. Current pricing remains in effect until the end of the present cycle. To review the new rate schedule or manage your plan, sign in to your Northbeam account. Questions: invoices@northbeam.example.",
+    "subject": "Northbeam: Invoice NB-2025-0412 issued to your account",
+    "body": "Northbeam automated notice: invoice NB-2025-0412 has been issued to the account for Sarah Chen on 2025-04-12. The total due and itemized charges are available in your Northbeam billing portal. Payment terms remain as configured in your account settings. This mailbox is not monitored; do not reply. Questions: invoices@northbeam.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

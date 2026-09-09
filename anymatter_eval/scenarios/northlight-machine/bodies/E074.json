@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Guest portfolio review session - 16 September 2025, 2:00 PM",
-    "body": "Hi Sarah,\n\nYou are invited to our guest portfolio review session on Tuesday, 16 September 2025, from 2:00 PM to 4:00 PM (ET), held via video call. Attendees will include you and three members of our program faculty. The calendar invitation is attached; please accept or decline at your convenience.\n\nBest,\nConcordia Design Program\ncommunications@concordiadesign.example",
-    "signature": null
+    "subject": "Invitation: Studio visit - 16 September 2025",
+    "body": "Hi Sarah,\n\nI'm pleased to invite you to our portfolio review session on 16 September 2025, from 2:00pm to 4:00pm, at our campus. Attendees will be you and our communications team. Please confirm whether you can join us.\n\nBest",
+    "signature": "École de Design de Montréal\nCommunications Office"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

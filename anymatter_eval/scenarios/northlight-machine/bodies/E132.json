@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Saw your name mentioned",
-    "body": "Hi Sarah,\n\nDevi Rao mentioned you at a gathering back on 11 September 2025, when the new intern started, and your name has stayed with me since. I've been meaning to reach out for a while.\n\nI came across your work again recently through the same circles and thought I'd finally say hello.\n\nThanks for reading.",
-    "signature": null
+    "subject": "Onboarding handover checklist",
+    "body": "I went through the checklist Devi Rao prepared for the onboarding handover, and it looks complete. The steps are clearly sequenced, and the contact references are current. Two minor notes: the file access section could use clearer deadlines, and the archive links should be rechecked before the handover date.",
+    "signature": "Thanks,\nCamille"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

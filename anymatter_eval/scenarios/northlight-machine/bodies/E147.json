@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Six months in — a few thoughts to follow up on",
-    "body": "Sarah, since we couldn't cover everything in the hallway this morning, here's the rest in writing. Jonah passed the six-month mark since he started on 11 September 2025, and I'd like to formalize his responsibilities before the summer workload arrives. He's been reliable on deliverables, and the client-facing work has gone better than I expected. Separately, Nadia Bell asked me last week whether we can commit to a fixed review cadence, and I think we should say yes if we can hold it. I've kept my mornings free as always, so any day after ten works for a short call. Tell me which suits you and I'll send the invite.",
+    "subject": "Re: late asset package",
+    "body": "Sarah, the asset package we were promised for the Lumen job is still not in, and Noor Haddad's feedback from earlier this week makes it worse, not better. Two of the icon files she flagged came from that same missing batch, so we can't verify whether the errors are theirs or ours. I don't want to chase revisions on files we haven't audited. I'd hold our side until the full package lands and I've gone through it line by line. If it's not here by tomorrow morning, I'm asking them for a revised delivery date in writing so we're not the ones absorbing the slip again.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

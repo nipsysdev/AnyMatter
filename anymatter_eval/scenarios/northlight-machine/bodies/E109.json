@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Follow-up on the studio's recent work",
-    "body": "Hey Sarah,\n\nI hope this finds you well. Since your new intern started on 11 September 2025, I have been meaning to reach out and ask whether the studio is accepting commissions for small graphic projects. I run a vintage motorcycle restoration operation from my garage and need simple artwork for packaging labels.\n\nCheers,\nGeneviève",
-    "signature": "Geneviève Aubert"
+    "subject": "Updated contact details after our office move",
+    "body": "Hi Sarah,\n\nI wanted to let you know that our office has moved, so please update my contact details in your records before any future correspondence. The new address is 214 Rue Cartier, Suite 3. My telephone number remains the same, and this email address still works perfectly.\n\nDo confirm receipt when convenient, so nothing goes astray.\n\nCheers,\nJulien Marchand",
+    "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

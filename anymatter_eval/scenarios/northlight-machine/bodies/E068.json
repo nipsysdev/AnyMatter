@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Fieldnotes Weekly subscription is confirmed",
-    "body": "Hi Sarah,\n\nThanks for subscribing to Fieldnotes Weekly. Your subscription for sarah.chen@northlightstudio.example is now active, and each new issue will arrive at this address. This is an automated message, so no reply is needed. To unsubscribe at any time, visit fieldnotes.example/unsubscribe.\n\nBest,\nThe Fieldnotes Weekly team",
+    "subject": "Fieldnotes Weekly - issue #6",
+    "body": "Hi Sarah,\n\nIssue #6 of Fieldnotes Weekly's bulletin has landed. Inside: notes on designing for small print runs, a conversation about pricing editorial work fairly, and three links we keep returning to. We hope something here earns a spot in your week.\n\nFieldnotes Weekly | news@fieldnotesweekly.example\nYou're receiving this because you subscribed. Unsubscribe: news-list@fieldnotesweekly.example\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

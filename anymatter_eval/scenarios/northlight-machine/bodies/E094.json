@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Small logo commission?",
-    "body": "Hi Sarah, I found your studio through a friend and love the work. Do you take on small logo commissions, or only bigger projects? Would happily share details.",
-    "signature": "Cheers,\nRosa"
+    "subject": "Question sur vos tarifs d'identité visuelle",
+    "body": "Bonjour Sarah,\n\nJ'ai vu votre rebrand livré au printemps, repoussé au 27 mars après le report du 9 mars 2025. Pourriez-vous m'envoyer vos tarifs d'identité visuelle pour un petit projet ?\n\nMerci,\nHugo Tremblay",
+    "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

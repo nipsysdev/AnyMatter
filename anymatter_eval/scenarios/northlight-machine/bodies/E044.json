@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Meridian Bank owner bulletin - Issue #1",
-    "body": "Hi Sarah,\n\nWelcome to Issue #1 of the Meridian Bank owner bulletin. This month: quarterly statements are now available online, and our advisor Anna Weiss shares tips on simplifying business account reconciliation. Watch for a follow-up survey next month.\n\nBest,\nThe Meridian Bank team\n\nSent to statements-list@meridianbank.example. Unsubscribe: statements-list@meridianbank.example",
+    "subject": "Meridian Bank bulletin — issue #2",
+    "body": "Hi Sarah,\n\nWelcome to issue #2 of Meridian Bank's bulletin.\n\nRates: our business savings rate holds steady this quarter.\n\nCommunity: reader Oncle Rémy wrote in asking about joint accounts for family businesses — see our FAQ.\n\nSecurity: we never ask for your password by phone or email.\n\nYou are receiving this because you subscribed to our updates. Unsubscribe anytime at bulletin-list@meridianbank.example.\n\nBest,\nThe Meridian Bank Bulletin Team",
     "signature": null
   },
-  "attempts": 3,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

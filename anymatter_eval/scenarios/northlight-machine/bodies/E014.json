@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Petit suivi",
-    "body": "Bonjour Sarah,\n\nJ'ai vu le travail fait pour Lumen Health et j'avoue que je suis impressionné. Pourrais-tu m'envoyer les détails cette semaine? J'aimerais discuter d'un projet similaire avec toi.\n\nBien à vous,\nMarc",
-    "signature": "Marc Tremblay"
+    "subject": "Rapport annuel de la Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nJ'ai vu le rapport annuel de la Fondation Rivière mentionné côté Lumen Health. Si le budget des maquettes vous intéresse, j'ai les chiffres en tête.\n\nBien à vous,\nMarc",
+    "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

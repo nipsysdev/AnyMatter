@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "URGENT: Domain renewal notice - 48 hours remaining - IMMEDIATE ACTION REQUIRED",
-    "body": "NOTICE: Your registered domain is scheduled for deletion within 48 hours. Renewal payment is overdue and the domain will be released to the public unless action is taken immediately. Failure to renew now will result in permanent loss of the domain and all associated services. Complete your renewal today to avoid suspension. This is an automated notice; do not reply. To stop receiving these messages, use the unsubscribe link below.",
+    "subject": "URGENT: Domain lumenhealth.example verification failure - immediate action required",
+    "body": "ALERT: Verification for the domain associated with Lumen Health has FAILED. Immediate action is required within 24 hours to prevent permanent deactivation of all associated services. Failure to respond will result in suspension of DNS records and loss of domain ownership. Verify your registrant information now: http://registrar-press.example/verify?id=LH8842. This notice is automated. Contact domains@registrar-press.example. To stop receiving these notices, reply with UNSUBSCRIBE.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

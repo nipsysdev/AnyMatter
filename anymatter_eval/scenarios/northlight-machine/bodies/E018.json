@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Sarah,\n\nDr Olivier Girard à l'écriture : j'ai parcouru les maquettes de Northlight Studio, très solides dans l'ensemble. Deux détails à revoir, rien de grave. On en discute quand tu veux.\n\nBien à vous,\nOlivier",
-    "signature": null
+    "subject": "Petite note au sujet du renouvellement de la marque Kestrel",
+    "body": "Bonjour Sarah,\n\nPetite note au sujet du renouvellement de la marque Kestrel : je pense que Northlight Studio pourrait vraiment tirer son épingle du jeu là-dessus. Qu'en pensez-vous ?\n\nBien à vous,\nMe Olivier Girard",
+    "signature": "Me Olivier Girard"
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

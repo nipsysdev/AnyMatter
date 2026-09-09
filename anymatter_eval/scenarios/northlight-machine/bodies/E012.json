@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Sarah,\n\nJ'ai reçu la demande de Kestrel Robotics pour une revision visuelle de leur site. Tu veux qu'on en discute cette semaine ? Je peux préparer une ébauche rapide.\n\nBien à vous,\nAmélie",
-    "signature": "Amélie"
+    "subject": "Rapport annuel de la Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nJ'ai commencé à traduire le rapport annuel de la Fondation Rivière. Le format me rappelle celui de Kestrel Robotics, mais plus long. Je te montre ma première version cette semaine.\n\nBien à vous,\nAmélie",
+    "signature": "Bien à vous,\nAmélie"
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

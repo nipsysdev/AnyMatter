@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your e-statement is ready",
-    "body": "Hi Sarah,\n\nYour electronic statement for account ending 4471 is now available in online banking. Please review it at your convenience. No action is required.\n\nEnjoy banking that moves at your pace. Ask us about Meridian's cash-back card and earn rewards on everyday spending.\n\nThis is an automated receipt. To manage statement preferences, visit your notification settings in online banking.\n\nBest,\nMeridian Bank",
+    "subject": "Payment confirmation - direct deposit to your account ending 4417",
+    "body": "Hi Sarah,\n\nThis confirms that your scheduled transfer of $2,480.00 was processed successfully on June 6, 2024 and deposited into your Meridian Bank account ending in 4417. No further action is required. The funds are available as of posting.\n\nIf anything looks wrong, reply to this email or call the number on the back of your card.\n\nBest,\nMeridian Bank Notifications\n\nThis is an automated receipt. Manage your notification preferences anytime in online banking.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

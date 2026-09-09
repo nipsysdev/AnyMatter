@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your subscription invoice",
-    "body": "Hi Sarah,\n\nThis email confirms your monthly subscription invoice. Your plan renewed automatically and the amount due has been charged to your card on file. No further action is required from you at this time. You can view or download the invoice PDF from your billing portal.\n\nBest,\nThe Ledgerly Billing Team\n\nThis is an automated receipt from Ledgerly. Questions? Reply to this email or contact invoices@ledgerly.example.",
+    "subject": "Payment receipt — Ledgerly subscription invoice INV-2214",
+    "body": "Hi Sarah,\n\nThis confirms that your payment of $49.00 for Ledgerly subscription invoice INV-2214 was received on January 31, 2025. The invoice is now marked paid, and no further payment is due. A PDF copy is available from your Ledgerly billing portal.\n\nIf anything looks off, simply reply to this email and our team will help.\n\nBest,\nThe Ledgerly Billing Team\n\nYou are receiving this because you have a Ledgerly account. Manage your email preferences at ledgerly.example/settings/emails.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

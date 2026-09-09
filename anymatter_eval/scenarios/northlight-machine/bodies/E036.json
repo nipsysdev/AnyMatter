@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
-    "body": "Hi Sarah,\n\nThis is an automated receipt confirming that we received your payment for invoice KR-2024-0612, covering the brand refresh deposit. The amount of $2,400.00 USD was settled in full and no further payment is due. Please keep this message for your records.\n\nBest,\nKestrel Robotics Accounts Team\n\nThis is an automated receipt sent to the account owner. Questions? Reply to this email or contact info@kestrelrobotics.example.",
+    "subject": "Confirmation: brand refresh kickoff meeting booked for 6 June 2024",
+    "body": "Hi Sarah,\n\nThis confirms your brand refresh kickoff session with Kestrel Robotics on 6 June 2024. The meeting is booked, the agenda has been circulated, and no preparation is required from you beforehand. We look forward to working with you.\n\nBest,\nThe Kestrel Robotics team\n\nYou are receiving this because you are a designated contact for this engagement. Reply to this email with any questions about this confirmation.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

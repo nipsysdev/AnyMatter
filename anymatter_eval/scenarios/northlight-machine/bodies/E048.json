@@ -1,17 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Ledgerly subscription invoice for January 2025",
-    "body": "Hi Sarah,\n\nThis email confirms that your Ledgerly subscription invoice for the current billing period has been issued and is now available. Your payment method on file will be charged according to your usual schedule. Please see the attached ledgerly-receipt-2025-01.pdf for the full breakdown.\n\nIf anything looks off, just reply to this email and we'll take a look.\n\nBest,\nThe Ledgerly Billing Team\n\nThis is an automated receipt notice. You are receiving it because you have an active Ledgerly subscription. Manage your billing preferences anytime from your account settings.",
+    "subject": "Payment received — receipt for January 2025",
+    "body": "Hi Sarah,\n\nThis confirms that we received your payment for the January 2025 billing period. Your account is up to date, and no further action is needed. See the attached ledgerly-receipt-2025-01.pdf for the full transaction details.\n\nBest,\nLedgerly Billing Team\ninvoices@ledgerly.example",
     "signature": null
   },
-  "attempts": 3,
+  "attempts": 1,
   "flagged": false,
-  "findings": [
-    {
-      "check": "style-length",
-      "message": "the body runs 89 words, outside the 45-70 word slot by more than 25%; relengthen or trim it",
-      "severity": "warn"
-    }
-  ],
-  "vintage": 1
+  "findings": [],
+  "vintage": 2
 }

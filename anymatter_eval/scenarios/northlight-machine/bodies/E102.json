@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quote request for a small branding project",
-    "body": "Hey Sarah,\n\nMarc Tremblay spoke highly of your studio when I stopped by his café last week, and I understand your team did the rebrand. I recently retired from hospital pharmacy and am launching a small consulting practice, so I'd appreciate a quote for a simple logo and basic brand materials.\n\nThank you for your time.\n\nJulien Lemoine",
+    "subject": "Inquiry about print production timelines",
+    "body": "Hi Sarah,\n\nMy name is Julien Deschamps. Marc Tremblay suggested I contact you regarding print production timelines for an upcoming project of mine. I would greatly appreciate any information you could share about typical schedules and requirements. I am flexible and can provide further details as needed.\n\nCheers,\nJulien",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

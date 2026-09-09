@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Account notice: incoming wire posted to your account",
-    "body": "Transaction: incoming wire transfer to account ending 4471.\nOutcome: posted successfully.\nAmount: $3,250.00 CAD.\nDate: 24 September 2025.\nReference: WIRE-88421.\nNo action is required. Questions about this notice? Reply to this email or write to bulletin@meridianbank.example.",
+    "subject": "Meridian Bank system notice: wire transfer cutoff time change",
+    "body": "MERIDIAN BANK - SYSTEM NOTICE\n\nThe daily cutoff for outgoing wire transfers has changed from 2:00 PM to 12:00 noon local time.\n\nWire transfer requests submitted after 12:00 noon will be processed on the next business day.\n\nNo action is required. Questions: reply to this email or write to bulletin@meridianbank.example.\n\nThis is an automated message. Do not reply to unsubscribe.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

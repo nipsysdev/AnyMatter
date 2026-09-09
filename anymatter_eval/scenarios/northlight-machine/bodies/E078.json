@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Account notice: program directory listing pending owner review",
-    "body": "This is an automated notice from the Concordia Design Program. The account registered to Sarah Chen is scheduled for annual verification. Owner awareness is required: please sign in to confirm your directory details within 14 days, after which unverified listings are deactivated. Questions: communications@concordiadesign.example. To stop receiving these notices, adjust settings in your program portal.",
+    "subject": "[Cantine EDSMTL] Notice: winter menu rotation now in effect",
+    "body": "This is an automated notice from the École de Design de Montréal cantine system. The winter menu rotation took effect this week in the main cafeteria. Daily offerings and hours remain unchanged. Vegetarian and halal options are available daily. To report an issue or request dietary accommodations, contact cantine@edsmtl.example. No reply to this address is monitored.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

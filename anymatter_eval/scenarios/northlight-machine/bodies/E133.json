@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick question about a cello-related favour",
-    "body": "Hey Sarah,\n\nSorry for writing out of nowhere. Our community orchestra rehearses Thursday evenings and we are putting together a small poster for our spring concert. I remembered your studio does lovely graphic work and wondered if you might have a look at our draft, or point me to someone who could.\n\nBest,\nSofia",
-    "signature": "Sofia Papadopoulos"
+    "subject": "Duplicate software license charges - refund request",
+    "body": "While reviewing our recent statements, I noticed our account was charged twice for the same license renewal in January. The two charges are identical in amount and reference the same order number. Could you please confirm the duplicate and process a refund to the original payment method?",
+    "signature": "Thanks,\nCamille Bouchard"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Saw your studio mentioned",
-    "body": "Dear Sarah Chen,Bob Reyes mentioned you and your work warmly at the farmers market last weekend, where I sell my honey, and I wanted to reach out directly. Your name came up while we were discussing design work I may need. I would welcome the chance to connect at your convenience.Ingrid Solberg",
-    "signature": "Best,\nIngrid"
+    "subject": "Desk coverage during conference week",
+    "body": "Hi Sarah,\n\nI am writing to coordinate desk coverage during the upcoming conference week. Bob Reyes and I have been discussing how best to split the mornings and afternoons so that someone is always reachable, but we would appreciate your confirmation before finalizing the arrangement.\n\nCould you let us know whether the proposed split suits the studio schedule?\n\nBest regards,\nAntoine Fournier",
+    "signature": "Best,\nAntoine"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

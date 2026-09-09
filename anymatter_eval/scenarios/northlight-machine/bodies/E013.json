@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Amélie,\n\nOui, discutons-en jeudi. Tomás Ferreira pourrait nous rejoindre, il avait bien aimé notre celebration du 5 janvier 2024. Prépare ton ebauche.\n\nMerci,\nSarah",
+    "subject": "Re: rapport annuel Fondation Rivière",
+    "body": "Bonjour Amélie,\n\nTomás Ferreira a cité ton nom hier en réunion : le format bilingue s'appliquera aussi au rapport de la Fondation Rivière. Garde donc ta mise en page telle quelle.\n\nMerci,\nSarah",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": [],
-  "vintage": 1
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
 }

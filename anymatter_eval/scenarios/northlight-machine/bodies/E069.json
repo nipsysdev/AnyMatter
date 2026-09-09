@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly — Issue #1",
-    "body": "Hi Sarah,\n\nWelcome to Fieldnotes Weekly, issue #1. This week: quiet typography trends worth stealing, a field guide to reading client feedback, and three tools we actually use every day. Links below.\n\nRead online: https://fieldnotes.example/issue/1\n\nBest,\nThe Fieldnotes bureau\n\nYou're receiving this because you subscribed. Unsubscribe: bureau-list@fieldnotes.example",
+    "subject": "Fieldnotes Weekly - Issue #7",
+    "body": "Hi Sarah,\n\nIssue #7 of Fieldnotes Weekly is here. This week: a look at studio workflows that survive deadline crunches, a short piece on sourcing sustainable print stocks, and reader mail answering your typography questions.\n\nRead the full issue on our site.\n\nYou're receiving this because you subscribed. Unsubscribe anytime at news-list@fieldnotesweekly.example.\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

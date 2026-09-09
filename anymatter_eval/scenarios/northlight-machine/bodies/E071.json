@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly — Issue #3: Spring Studio Notes",
-    "body": "Hi Sarah,\n\nIssue #3 is out. This week: a look at seasonal palettes warming up across independent studios, a short piece on spring refresh briefs, and our roundup of quiet deadlines worth watching.\n\nBest,\nThe Fieldnotes Weekly bureau\n\n--\nYou're receiving this bulletin from Fieldnotes Weekly. Reply or write to bureau-list@fieldnotes.example to unsubscribe at any time.",
+    "subject": "Your Fieldnotes Weekly subscription has been paused",
+    "body": "Hi Sarah,\n\nThis is an automated notice from Fieldnotes Weekly. Your subscription was paused because the last two payment attempts could not be processed. Your saved articles and reading history remain intact. To resume delivery, please update your payment details through the account portal. You can also unsubscribe at any time via the link in any newsletter footer.\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

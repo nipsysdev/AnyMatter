@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Subscription confirmed",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that your Fieldnotes Weekly newsletter subscription has been activated. You will receive the next issue at this address. Do not reply to this message; to manage your preferences or unsubscribe, use the links in any issue footer.\n\nBest,\nThe Fieldnotes Weekly team (bureau@fieldnotes.example)",
+    "subject": "Your Fieldnotes Weekly subscription notice",
+    "body": "Hi Sarah,\n\nThis is an automated notice confirming that your Fieldnotes Weekly newsletter subscription is active and set to the weekly digest option. No action is required from you at this time. To manage your delivery preferences or unsubscribe, visit fieldnotesweekly.example/settings.\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

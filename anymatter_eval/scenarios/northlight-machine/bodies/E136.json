@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick note and a small request",
-    "body": "Dear Sarah,I hope things are going well on your end. Things are quiet here, mostly work and the usual routine. The balcony garden survived the last few weeks better than I expected, the tomatoes finally came in and the herbs are doing their thing, so I have been eating better than usual for once.I wanted to ask whether you would be open to a short call sometime in the next week or two. Nothing urgent, just a few things I would like to talk through while they are still fresh in my mind. Let me know what suits your schedule and I will make the time work.Regards,Lars",
+    "subject": "Shared password vault needs an update",
+    "body": "Following up on our last exchange about credential hygiene. The shared password vault is due for a round of updates: several entries still reference accounts that were rotated months ago, and a few client logins appear twice under different names, which makes auditing slower than it should be. Could you confirm which entries you currently rely on so I can flag the ones that are safe to archive? I would rather trim the vault down to what the team actually uses than keep carrying stale credentials forward. If it is easier, I can send a short list of the duplicates and you can mark the keepers. Nothing urgent, but worth doing before the next review cycle. Thanks in advance.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

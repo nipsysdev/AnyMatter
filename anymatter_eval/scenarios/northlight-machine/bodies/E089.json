@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Branding rates inquiry",
-    "body": "Hi Sarah,\n\nI saw the work you did for Priya Shah back around 11 September 2025 and I'd love to know your branding rates for a similar project. Could you send over your range?\n\nBest,\nSam Whitfield",
-    "signature": "Best,\nSam"
+    "subject": "Demande de devis pour une refonte de site vitrine",
+    "body": "Bonjour Sarah,\n\nPriya Shah m'a parlé de vous et de votre travail lors du souper du 11 septembre. Auriez-vous un devis pour la refonte d'un site vitrine ?\n\nMerci !",
+    "signature": "Isabelle"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

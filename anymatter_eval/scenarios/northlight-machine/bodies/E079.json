@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Weekly Canteen Menu - Concordia Design Program",
-    "body": "This is an automated notice with the canteen menu for the coming week. Monday: lentil soup and chicken sandwich. Tuesday: beef chili and rice. Wednesday: vegetable stir-fry. Thursday: salmon pasta. Friday: pizza day with garden salad. Daily vegetarian and gluten-free options available. Questions or dietary requests: cantine@concordiadesign.example. To stop receiving these notices, reply with UNSUBSCRIBE.",
+    "subject": "Cantine: anniversary lunch service - automatic notice",
+    "body": "This is an automated notice from the cantine system. The special anniversary lunch service has been scheduled and your pre-order selection is now being processed. No action is required unless you wish to modify your selection before the ordering window closes. This mailbox is not monitored; replies are not read. To change your order, use the cantine portal or contact communications@edsmtl.example.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

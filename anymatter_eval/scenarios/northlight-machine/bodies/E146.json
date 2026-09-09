@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Direction call - last nudge before I start hedging the schedule for real",
-    "body": "Sarah — I don't want to be the guy asking a third time, but the direction call is still open and the layout work is now the only thing holding the schedule. Amélie Lavoie mentioned you in the production sync yesterday, saying you'd hoped to have an answer for me by end of week, which is why I'm writing rather than waiting for the standup. Both options are still staged with fresh estimates, freight costs included — I rechecked those myself after last time. I can start within a day of your decision either way. If it's easier, just reply with option A or B and I'll take it from there. I know the week has been heavy on your plate. Tomás",
+    "subject": "style guide second draft",
+    "body": "I went through the style guide end to end this morning and the typography section is the only part I'd still call shaky. The spacing tokens contradict the examples on two pages, which looks like the same copy-paste problem we hit with the Kestrel spec. Amélie Lavoie has agreed to review the second draft once those tokens are reconciled, so I'd rather fix them first than waste her pass on inconsistencies we already know about. I can have the corrected version ready before the end of the week, and then we lock it. If you disagree on the typography changes, say so now, because I don't want to reopen this after her review.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

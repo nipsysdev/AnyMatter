@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Account status change notification",
-    "body": "This is an automated notice from the Concordia Design Program. The account registered to sarah.chen@northlightstudio.example has been flagged as inactive pending verification. Required action: confirm your account details through the program portal within 14 days to maintain access. Questions may be directed to communications@concordiadesign.example. Do not reply to this message.",
+    "subject": "Registration confirmed: Alumni Exhibition 2025",
+    "body": "This is an automated notice confirming that your registration for the Alumni Exhibition 2025 has been received and processed. No further action is required at this time. You will receive a follow-up notice with schedule details before the event. Questions: communications@edsmtl.example. To unsubscribe from these notices, reply with the word UNSUBSCRIBE.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

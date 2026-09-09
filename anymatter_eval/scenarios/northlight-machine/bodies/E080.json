@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Canteen menu for the week of 22-26 September 2025",
-    "body": "The weekly canteen menu is now available. For 22-26 September 2025: Monday roast chicken, Tuesday lentil Dahl, Wednesday fish and chips, Thursday vegetable lasagna, Friday build-your-own burrito bowl. Daily soup, salad bar, and vegetarian option offered. Full menu and allergen details: https://concordiadesign.example/cantine/menu. To stop these weekly notices, reply with the word STOP or visit concordiadesign.example/cantine/preferences.",
+    "subject": "Cantine system notice: weekly service update",
+    "body": "This is an automated notice from the cantine service. The weekly ordering cycle has been updated and your account, Sarah Chen, is registered as active for the current term. Daily service runs from 11:30 to 13:30 in the main hall. Menu details are posted each Monday morning. Questions: cantine@edsmtl.example. To stop receiving these notices, reply with the word STOP.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

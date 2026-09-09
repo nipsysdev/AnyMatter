@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Olivier,\n\nMerci pour ton retour. Devi Rao et moi avons revu les deux détails ; on peut en discuter cette semaine, comme le 5 janvier 2024 notre petite fête nous a laissé plein d'énergie.\n\nMerci,\nSarah",
+    "subject": "Re: Petite note au sujet du rafraîchissement de la marque Kestrel",
+    "body": "Bonjour Olivier,\n\nDevi Rao a mentionné votre nom vendredi pendant notre critique, au sujet du rafraîchissement de la marque Kestrel. Je suis partante d'en discuter, dites-moi quand ça vous arrange.\n\nMerci,\nSarah",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick question about your studio's maps",
-    "body": "Hi Sarah,\n\nI heard your new intern started back on 11 September 2025, which reminded me I still owe you a thank-you. I'm a land surveyor working mostly on rural boundary disputes, and I wondered whether you might have a short call sometime about map graphics for client reports.\n\nBest,\nDermot",
-    "signature": "Best,\nDermot O'Sullivan"
+    "subject": "Typo on the printed program",
+    "body": "Hi Sarah,\n\nI spotted a typo in the printed collateral you sent over — my surname is spelled \"Buisson,\" with two s's, and the flyer has it with one. Could you correct it before anything else goes to print? Happy to proof the revised file if that helps.\n\nThanks!\nLaurent",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

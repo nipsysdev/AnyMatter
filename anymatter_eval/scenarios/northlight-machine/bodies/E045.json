@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Delivery status notification: failed",
-    "body": "This is an automatically generated delivery status notification. Delivery to the following recipient failed permanently: mailbox unavailable, recipient address rejected by remote server. The original message headers and body are attached as undelivered-message.eml. No further action is required from the mail system. This notification was generated automatically; do not reply to this address.",
+    "subject": "Undeliverable Mail: sarah.chen@northlightstudio.example",
+    "body": "This is an automatically generated delivery status notification. Delivery to the following recipient failed permanently: sarah.chen@northlightstudio.example. Reason: 550 5.2.2 mailbox unavailable, recipient storage quota exceeded. The message could not be delivered and has been removed from the queue. For further assistance, contact support with the message ID above. See the attached undelivered-message.eml.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment receipt — Design Community List, August 2025",
-    "body": "Hi Sarah,\n\nThis confirms your membership dues payment for August 2025. The transaction completed successfully and no further action is needed.\n\nPlease see the attached designcommunity-receipt-2025-08.pdf for the full details.\n\nBest,\nDesign Community List — list@designcommunity.example\nUnsubscribe: https://designcommunity.example/unsubscribe",
+    "subject": "Invitation: Fall portfolio review session - 31 August 2025",
+    "body": "Hi Sarah,\n\nWe would like to invite you to a portfolio review session on Sunday, 31 August 2025, from 2:00pm to 4:00pm, in the main studio at our downtown campus. You would be joining our graduating students as a guest reviewer. Please let us know by Friday if you can attend.\n\nBest regards,\nCommunications Office",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

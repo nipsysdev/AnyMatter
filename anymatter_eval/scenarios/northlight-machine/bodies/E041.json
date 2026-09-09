@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Notification de compte d'une institution envoyée au propriétaire",
-    "body": "Account owner notification from Meridian Bank. This automated message confirms that an institutional account notice was dispatched to the account owner of record, Sarah Chen. No action is required if this correspondence was expected. To review the notice, sign in to your Meridian Bank online banking portal. Questions may be directed to notifications@meridianbank.example. Do not reply directly to this message.",
+    "subject": "Meridian Bank notice: scheduled account maintenance completed",
+    "body": "This is an automated notice from Meridian Bank. Scheduled online banking maintenance affecting your business account profile was completed on 2024-11-13 at 03:00 ET. All services have been restored. No action is required from you, Sarah Chen. If you did not expect this notice, contact support@meridianbank.example. To manage notification preferences, visit meridianbank.example/preferences.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

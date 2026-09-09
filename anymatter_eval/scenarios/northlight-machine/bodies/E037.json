@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
-    "body": "Hi Sarah,\n\nThis message confirms that your payment to Lumen Health has been processed successfully. No further amount is due. For your records, please see attached lumenhealth-receipt-2024-10.pdf, which contains the full details of this transaction.\n\nThis is an automated receipt. Keep it for your files; no reply is needed.\n\nBest,\nLumen Health Billing",
+    "subject": "Payment received - Receipt for October 2024 invoice",
+    "body": "Hi Sarah,\n\nThis confirms that your payment for the October 2024 invoice has been received in full. No further amount is due. Please see the attached lumenhealth-receipt-2024-10.pdf for your records.\n\nIf anything looks off, reply to this email and we will review it.\n\nBest,\nLumen Health Billing, info@lumenhealth.example",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

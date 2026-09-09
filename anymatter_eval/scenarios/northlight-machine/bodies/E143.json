@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "A restaurant recommendation, and a question",
-    "body": "Dear Sarah,\n\nPriya Shah mentioned you know the food scene in this city better than almost anyone, so I'm taking her word for it. I keep a running list of restaurants I want to try and it has gotten embarrassingly long, mostly from half-remembered recommendations I never followed up on. If you had to pick just one place from your own list, the one you'd actually defend in an argument, what would it be? I promise to report back honestly, even if the middle course drags a bit.\n\nBest,\nDiego",
-    "signature": null
+    "subject": "Warm intro from Priya Shah",
+    "body": "Hey Sarah,\n\nPriya Shah passed your name along a few weeks ago and said I should reach out directly rather than keep circling the idea on my own. She spoke really highly of the work you've done and thought you'd be the right person to ask about a small project I've been sitting on. I don't want to dump the whole thing in a first email, so here's the short version: I've got a design problem that's outgrown my patience and probably needs a professional eye.\n\nWould you have twenty minutes in the next couple of weeks for a quick call? Happy to work around whatever suits you.\n\nThanks so much,\nCéline",
+    "signature": "Céline Aubry"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

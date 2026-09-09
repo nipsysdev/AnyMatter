@@ -1,5 +1,5 @@
 {
-  "scenario_title": "Northlight Studio — Montréal brand-design consultancy inbox, Jan 2024 → Aug 2026",
+  "scenario_title": "Northlight Studio — Montréal Brand Consultancy Multi-Year Inbox",
   "studio_name": "Northlight Studio",
   "inbox_owner": "Sarah Chen",
   "people": [
@@ -60,6 +60,14 @@
       "collision_with": null
     },
     {
+      "name": "Bob Reyes",
+      "kind": "vendor",
+      "at_org": "Meridian Bank",
+      "language": "en",
+      "trap": false,
+      "collision_with": "Bob Reyes"
+    },
+    {
       "name": "Marc Tremblay",
       "kind": "client",
       "at_org": "Halcyon Café",
@@ -84,20 +92,12 @@
       "collision_with": null
     },
     {
-      "name": "Nadia Bell",
+      "name": "Noor Haddad",
       "kind": "client",
       "at_org": "Lumen Health",
       "language": "en",
       "trap": false,
       "collision_with": null
-    },
-    {
-      "name": "Bob Reyes",
-      "kind": "vendor",
-      "at_org": "Meridian Bank",
-      "language": "en",
-      "trap": false,
-      "collision_with": "Bob Reyes"
     },
     {
       "name": "Olivier Girard",
@@ -111,14 +111,6 @@
       "name": "Jean Perron",
       "kind": "oneoff",
       "at_org": "Fieldnotes Weekly",
-      "language": "fr",
-      "trap": true,
-      "collision_with": null
-    },
-    {
-      "name": "Anna Weiss",
-      "kind": "oneoff",
-      "at_org": null,
       "language": "en",
       "trap": true,
       "collision_with": null
@@ -132,31 +124,15 @@
       "collision_with": null
     },
     {
-      "name": "Élodie Marchand",
+      "name": "Dr. Anna Weiss",
       "kind": "oneoff",
       "at_org": null,
-      "language": "fr",
+      "language": "en",
       "trap": true,
       "collision_with": null
     },
     {
-      "name": "Sam Whitfield",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Grace Okafor",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Luc Bergeron",
+      "name": "Isabelle Fournier",
       "kind": "oneoff",
       "at_org": null,
       "language": "fr",
@@ -164,7 +140,15 @@
       "collision_with": null
     },
     {
-      "name": "Hana Kim",
+      "name": "Grégoire Lambert",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Rachel Owens",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -172,7 +156,7 @@
       "collision_with": null
     },
     {
-      "name": "Peter Novak",
+      "name": "Daniel Mbeki",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -180,7 +164,31 @@
       "collision_with": null
     },
     {
-      "name": "Rosa Delgado",
+      "name": "Lena Kowalski",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Hugo Tremblay",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "fr",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Priya Raman",
+      "kind": "oneoff",
+      "at_org": null,
+      "language": "en",
+      "trap": false,
+      "collision_with": null
+    },
+    {
+      "name": "Claudia Bergström",
       "kind": "oneoff",
       "at_org": null,
       "language": "en",
@@ -193,22 +201,6 @@
       "at_org": null,
       "language": "en",
       "trap": true,
-      "collision_with": null
-    },
-    {
-      "name": "Felix Harrow",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "en",
-      "trap": false,
-      "collision_with": null
-    },
-    {
-      "name": "Marie-Claude Toupin",
-      "kind": "oneoff",
-      "at_org": null,
-      "language": "fr",
-      "trap": false,
       "collision_with": null
     }
   ],
@@ -269,30 +261,31 @@
     },
     {
       "name": "Fieldnotes Weekly",
-      "domain": "fieldnotes.example",
+      "domain": "fieldnotesweekly.example",
       "kind": "newsletter",
       "language": "en"
     },
     {
-      "name": "Design Community List",
-      "domain": "designcommunity.example",
-      "kind": "list",
-      "language": "en"
+      "name": "École de Design de Montréal",
+      "domain": "edsmtl.example",
+      "kind": "school",
+      "language": "fr"
     },
     {
-      "name": "Concordia Design Program",
-      "domain": "concordiadesign.example",
-      "kind": "school",
+      "name": "Design-MTL Community List",
+      "domain": "designmtl.example",
+      "kind": "list",
       "language": "en"
     }
   ],
   "matters": [
     {
-      "name": "Halcyon Café rebrand",
+      "name": "Halcyon rebrand",
       "client": "Halcyon Café",
       "people": [
         "Sarah Chen",
         "Devi Rao",
+        "Bob Reyes",
         "Amélie Lavoie",
         "Marc Tremblay"
       ]
@@ -301,40 +294,40 @@
       "name": "Fondation Rivière annual report",
       "client": "Fondation Rivière",
       "people": [
+        "Sarah Chen",
         "Amélie Lavoie",
-        "Chantal Dubois",
-        "Yusuf Adeyemi"
+        "Chantal Dubois"
       ]
     },
     {
-      "name": "Kestrel Robotics brand refresh",
+      "name": "Kestrel brand refresh",
       "client": "Kestrel Robotics",
       "people": [
         "Sarah Chen",
-        "Priya Shah",
-        "Yusuf Adeyemi"
+        "Yusuf Adeyemi",
+        "Priya Shah"
       ]
     },
     {
       "name": "Lumen Health website",
       "client": "Lumen Health",
       "people": [
+        "Sarah Chen",
         "Devi Rao",
-        "Nadia Bell"
+        "Noor Haddad"
       ]
     },
     {
-      "name": "Studio operations (bank, bookkeeping, lease, project tools)",
+      "name": "Studio ops",
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen",
         "Tomás Ferreira",
-        "Bob Reyes",
-        "Jonah Peters"
+        "Bob Reyes"
       ]
     },
     {
-      "name": "Sarah's 2026 conference talk",
+      "name": "Sarah's conference talk",
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen"
@@ -343,7 +336,7 @@
   ],
   "events": [
     {
-      "description": "Studio anniversary celebration",
+      "description": "Studio anniversary",
       "month": "2024-01",
       "changes": null
     },
@@ -355,15 +348,15 @@
     {
       "description": "Halcyon Café rebrand kickoff",
       "month": "2025-02",
-      "changes": "deadline"
+      "changes": null
     },
     {
-      "description": "Meridian Bank wire cutoff moves from 2pm to noon",
+      "description": "Meridian Bank wire cutoff changes from 2pm to noon",
       "month": "2025-03",
-      "changes": "wire_cutoff_time"
+      "changes": "wire_cutoff"
     },
     {
-      "description": "Halcyon deadline slips from the 20th to the 27th",
+      "description": "Halcyon deadline slips from March 20 to March 27",
       "month": "2025-03",
       "changes": "deadline"
     },
@@ -378,14 +371,14 @@
       "changes": null
     },
     {
-      "description": "Conference talk invitation arrives",
+      "description": "Conference talk invitation",
       "month": "2026-03",
       "changes": null
     },
     {
       "description": "Ledgerly plan price change",
       "month": "2026-06",
-      "changes": "ledgerly_price"
+      "changes": "price"
     }
   ],
   "stress": [

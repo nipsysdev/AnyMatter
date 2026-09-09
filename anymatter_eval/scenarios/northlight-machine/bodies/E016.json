@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Courriel dans un fil en français",
-    "body": "Bonjour Sarah,\n\nJonah Peters m'a mentionnée que vous étiez au studio le 5 janvier 2024 pour l'anniversaire. Bravo ! J'aimerais discuter du rapport annuel avec vous.\n\nBien à vous,\nC. D.",
+    "subject": "petit mot au sujet du rapport annuel de Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nJonah Peters m'a parlé de vous hier au sujet du rapport annuel de Fondation Rivière. Pourriez-vous me confirmer vos disponibilités cette semaine pour qu'on avance ?\n\nBien à vous,\nC. D.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

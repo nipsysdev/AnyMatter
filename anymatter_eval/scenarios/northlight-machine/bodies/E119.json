@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Planning session, 12 February 2026, 10:00am",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a planning session on Thursday, 12 February 2026, from 10:00 to 11:30. Proposed attendees: yourself, me, and Amélie Lavoie. I'll send the calendar invite with the video link shortly; do let me know if the time is awkward.\n\nBest,\nPiotr",
-    "signature": "Best,\nPiotr Kowalski"
+    "subject": "Invitation: Team retro and planning lunch, 12 February 2026",
+    "body": "Hi Sarah,\n\nI'd like to invite you to a team retro and planning lunch on Thursday, 12 February 2026, from 12:00 to 1:30pm, to close out the winter sprint. Amélie Lavoie will also be attending. Please let me know whether the time works for you, and I'll send the calendar invite.\n\nBest,\nNathalie",
+    "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Estimation pour un site vitrine",
-    "body": "Bonjour Sarah,\n\nJe lance un petit commerce de cartes postales anciennes et j'aimerais un site vitrine simple. Pourriez-vous me donner une estimation approximative ?\n\nMerci d'avance,\nLuc Bergeron",
-    "signature": null
+    "subject": "Workshop availability",
+    "body": "Sarah — the new intern who joined back on 11 September 2025 mentioned you run a winter workshop. I'd love to sit in. Any dates that work?",
+    "signature": "Regards,\nRachel"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }

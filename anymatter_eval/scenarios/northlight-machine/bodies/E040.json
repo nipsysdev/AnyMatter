@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that a purchase or payment on your account has been processed and a receipt has been issued to the account owner. Please see the attached meridianbank-receipt-2024-11.pdf for the full transaction details.\n\nNo action is required. Keep this message for your records. Questions? Contact us at notifications@meridianbank.example.\n\nBest,\nMeridian Bank — Automated Receipt Service",
+    "subject": "Your November 2024 statement is confirmed",
+    "body": "Hi Sarah,\n\nThis confirms your business account monthly statement for November 2024 has been generated and finalized. The statement balance and all posted transactions are accurate as processed. For your records, see attached meridianbank-receipt-2024-11.pdf.\n\nIf anything looks off, reply to this message and we'll review.\n\nBest,\nMeridian Bank Notifications\nMeridian Bank · Customer Service",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 1
+  "vintage": 2
 }
