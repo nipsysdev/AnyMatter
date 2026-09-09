@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "A quick thank you",
-    "body": "I wanted to let you know how much Amélie Lavoie helped me ahead of my event on 11 September 2025. She answered every question patiently and made the whole process smooth. If you get a chance, please pass along my thanks. Regards,\nSophie",
+    "subject": "Saw your name mentioned",
+    "body": "Hi Sarah,\n\nDevi Rao mentioned you at a gathering back on 11 September 2025, when the new intern started, and your name has stayed with me since. I've been meaning to reach out for a while.\n\nI came across your work again recently through the same circles and thought I'd finally say hello.\n\nThanks for reading.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

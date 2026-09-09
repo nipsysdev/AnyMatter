@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Question about taking on similar work",
-    "body": "Hey Sarah,\n\nI came across the Kestrel Robotics campaign your team designed and was genuinely impressed. My organization is exploring a similar refresh, and I handle vendor contracts and legal reviews before countersigning. Could the studio take on comparable work in the coming months? Would love to discuss scope.\n\nCheers,\nSylvie Marchand",
-    "signature": null
+    "subject": "Festival poster design enquiry",
+    "body": "Dear Sarah Chen,\n\nI organize an annual bluegrass festival in my hometown, and I am seeking a designer for this year's poster and programme materials. Northlight Studio's portfolio came highly recommended. Could you let me know your availability and rates for a project of this kind?\n\nBest regards,\nIsabelle Garnier",
+    "signature": "Best regards,\nIsabelle Garnier"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Ledgerly subscription invoice",
-    "body": "Hi Sarah,\n\nYour Ledgerly Pro subscription has renewed for the billing period July 1 - September 30, 2024. The amount due is $89.00 CAD, charged to your Visa ending 4482. Your invoice is available in your Ledgerly account.\n\nBest,\nThe Ledgerly Billing Team\n\nYou're receiving this because you have an active subscription. Manage your billing preferences at any time from your account settings.",
+    "subject": "Your subscription invoice",
+    "body": "Hi Sarah,\n\nThis email confirms your monthly subscription invoice. Your plan renewed automatically and the amount due has been charged to your card on file. No further action is required from you at this time. You can view or download the invoice PDF from your billing portal.\n\nBest,\nThe Ledgerly Billing Team\n\nThis is an automated receipt from Ledgerly. Questions? Reply to this email or contact invoices@ledgerly.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

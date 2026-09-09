@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment received - receipt KBR-2024-0606",
-    "body": "Hi Sarah,\n\nWe confirm receipt of your payment of $1,850.00 on June 20, 2024, for the brand refresh kickoff invoice KBR-2024-0606. The payment was processed successfully by card ending in 4417, and no further balance remains on this invoice.\n\nThis email serves as your official receipt. Reply to this address with any questions.\n\nBest,\nKestrel Robotics Billing, info@kestrelrobotics.example",
+    "subject": "Reçu automatisé d'achat ou de paiement envoyé au propriétaire",
+    "body": "Hi Sarah,\n\nThis is an automated receipt confirming that we received your payment for invoice KR-2024-0612, covering the brand refresh deposit. The amount of $2,400.00 USD was settled in full and no further payment is due. Please keep this message for your records.\n\nBest,\nKestrel Robotics Accounts Team\n\nThis is an automated receipt sent to the account owner. Questions? Reply to this email or contact info@kestrelrobotics.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

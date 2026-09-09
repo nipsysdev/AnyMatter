@@ -1,10 +1,11 @@
 {
   "envelope": {
     "subject": "Your Northbeam account has been created",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that your Northbeam account signup was successful. Your login details have been sent separately. Please do not reply to this address; it is not monitored. To manage your notification preferences, visit https://northbeam.example/settings.\n\nBest,\nThe Northbeam Team",
+    "body": "Hi Sarah,\n\nThis is an automated confirmation that your Northbeam account is now active. You can sign in with your registered email address at any time. This inbox is not monitored, so please do not reply to this message.\n\nBest,\nThe Northbeam Team\nManage notifications or unsubscribe: https://northbeam.example/settings/notifications",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly — Issue of April 10, 2025",
-    "body": "Hi Sarah, your April 10, 2025 issue of Fieldnotes Weekly is ready. This week: a look at how small studios are rethinking print collateral, plus our regular roundup of design reads worth your coffee break. Thanks for reading along with us. Prefer not to hear from us? Unsubscribe anytime at fieldnotesweekly.example/unsubscribe. Best, the Fieldnotes Weekly team",
+    "subject": "Fieldnotes Weekly — Issue #3: Spring Studio Notes",
+    "body": "Hi Sarah,\n\nIssue #3 is out. This week: a look at seasonal palettes warming up across independent studios, a short piece on spring refresh briefs, and our roundup of quiet deadlines worth watching.\n\nBest,\nThe Fieldnotes Weekly bureau\n\n--\nYou're receiving this bulletin from Fieldnotes Weekly. Reply or write to bureau-list@fieldnotes.example to unsubscribe at any time.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

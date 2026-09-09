@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Concordia Design School: guest lecture account updated",
-    "body": "This is an automated notice from Concordia Design School. The account registered to sarah.chen@northlightstudio.example was updated in our guest speaker directory. No action is required. If you did not expect this change, contact communications@concordiadesign.example. To stop receiving these notices, reply with the word stop.",
+    "subject": "[Concordia Design Program] Account notification: alumni profile now live",
+    "body": "Hi Sarah,\n\nThis is an automated notice from the Concordia Design Program. The alumni profile linked to your account has been reviewed and is now visible in the program directory. No action is required. To adjust your profile details or notification preferences, visit your account settings at concordiadesign.example/settings or reply to this message.\n\nBest,\nConcordia Design Program",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Contact pour le rapport annuel",
-    "body": "Bonjour Sarah, Noor El-Amin m'a écrit ce matin au sujet du rapport annuel. Elle veut qu'on précise le calendrier des prochaines étapes. Je peux répondre dès demain, bien à vous.",
-    "signature": null
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Sarah,\n\nJ'ai reçu la demande de Kestrel Robotics pour une revision visuelle de leur site. Tu veux qu'on en discute cette semaine ? Je peux préparer une ébauche rapide.\n\nBien à vous,\nAmélie",
+    "signature": "Amélie"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

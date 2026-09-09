@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Enquiry about studio capacity",
-    "body": "Dear Sarah Chen,\n\nI am writing to ask whether Northlight Studio would have capacity to take on a small project this quarter, given your current project load. If you are able to consider new work, I would be glad to share the details and a proposed timeline at your convenience.\n\nRegards,\nNathalie Perrin",
+    "subject": "annual report design work",
+    "body": "Hey Sarah, I help with communications for a youth league fundraiser and someone pointed me your way after seeing the Fondation Rivière annual report you did. I'd love to chat about what design help might look like for our little group. Would you have twenty minutes in the next week or so? Thanks either way.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

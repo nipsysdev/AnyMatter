@@ -57,12 +57,12 @@
   [
     "org_name-11",
     "org_name",
-    "organization of kind school — use the exact name \"Concordia Design School\""
+    "organization of kind list — use the exact name \"Design Community List\""
   ],
   [
     "org_name-12",
     "org_name",
-    "organization of kind list — use the exact name \"Design Community List\""
+    "organization of kind school — use the exact name \"Concordia Design Program\""
   ],
   [
     "person_name-13",
@@ -117,7 +117,7 @@
   [
     "person_name-23",
     "person_name",
-    "person of kind client (language en) — use the exact name \"Noor El-Amin\""
+    "person of kind client (language en) — use the exact name \"Nadia Bell\""
   ],
   [
     "person_name-24",
@@ -127,12 +127,12 @@
   [
     "person_name-25",
     "person_name",
-    "person of kind vendor (language fr) — use the exact name \"Jean Perron\""
+    "person of kind oneoff (language fr) — use the exact name \"Jean Perron\""
   ],
   [
     "person_name-26",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"Dr. Anna Weiss\""
+    "person of kind oneoff (language en) — use the exact name \"Anna Weiss\""
   ],
   [
     "person_name-27",
@@ -142,52 +142,52 @@
   [
     "person_name-28",
     "person_name",
-    "person of kind client (language fr) — use the exact name \"Laurent Bouchard\""
+    "person of kind oneoff (language fr) — use the exact name \"Élodie Marchand\""
   ],
   [
     "person_name-29",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"Recruiter Helen Voss\""
+    "person of kind oneoff (language en) — use the exact name \"Sam Whitfield\""
   ],
   [
     "person_name-30",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"Marta Kowalski\""
+    "person of kind oneoff (language en) — use the exact name \"Grace Okafor\""
   ],
   [
     "person_name-31",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"Prof. Daniel Achebe\""
+    "person of kind oneoff (language fr) — use the exact name \"Luc Bergeron\""
   ],
   [
     "person_name-32",
     "person_name",
-    "person of kind oneoff (language fr) — use the exact name \"Ines Fournier\""
+    "person of kind oneoff (language en) — use the exact name \"Hana Kim\""
   ],
   [
     "person_name-33",
     "person_name",
-    "person of kind vendor (language en) — use the exact name \"Grace Lim\""
+    "person of kind oneoff (language en) — use the exact name \"Peter Novak\""
   ],
   [
     "person_name-34",
     "person_name",
-    "person of kind vendor (language en) — use the exact name \"Ravi Menon\""
+    "person of kind oneoff (language en) — use the exact name \"Rosa Delgado\""
   ],
   [
     "person_name-35",
     "person_name",
-    "person of kind client (language fr) — use the exact name \"Élodie Chartrand\""
+    "person of kind oneoff (language en) — use the exact name \"IT Helpdesk\""
   ],
   [
     "person_name-36",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"System Administrator IT Helpdesk\""
+    "person of kind oneoff (language en) — use the exact name \"Felix Harrow\""
   ],
   [
     "person_name-37",
     "person_name",
-    "person of kind oneoff (language en) — use the exact name \"Wes Tanaka\""
+    "person of kind oneoff (language fr) — use the exact name \"Marie-Claude Toupin\""
   ],
   [
     "summary-38",
@@ -227,17 +227,17 @@
   [
     "note-45",
     "note",
-    "email in the deadline chain; the prose also mentions Devi Rao (a studio colleague) by name; this email addresses the participant by their initials alias form; this email addresses the participant by their nickname alias form"
+    "email in the deadline chain; the prose also mentions Devi Rao (a studio colleague) by name; this email addresses the participant by their nickname alias form; this email addresses the participant by their typo alias form"
   ],
   [
     "note-46",
     "note",
-    "email in the deadline chain; the prose also references Bob Reyes (a vendor contact); this email addresses the participant by their initials alias form; this email addresses the participant by their typo alias form"
+    "email in the deadline chain; the prose also references Bob Reyes (a vendor contact); this email addresses the participant by their initials alias form"
   ],
   [
     "note-47",
     "note",
-    "email in the deadline chain; this email informs two matters: it also moves Sarah's conference talk forward — reference Sarah's conference talk only as context the sender already has, never its future dates or outcomes; the prose also brings up Atelier Presse (a vendor)"
+    "email in the deadline chain; this email informs two matters: it also moves Sarah's 2026 conference talk forward — reference Sarah's 2026 conference talk only as context the sender already has, never its future dates or outcomes; the prose also brings up Atelier Presse (a vendor)"
   ],
   [
     "note-48",
@@ -277,72 +277,72 @@
   [
     "note-55",
     "note",
-    "subject-collision singleton; the prose also references Grace Lim (a vendor contact)"
+    "subject-collision singleton; the prose also names Nadia Bell (a client contact) in passing"
   ],
   [
     "note-56",
     "note",
-    "email in a French-language thread (write the note in French); the prose also names Noor El-Amin (a client contact) in passing"
+    "email in a French-language thread (write the note in French); the prose also discusses Kestrel Robotics (a client organization)"
   ],
   [
     "note-57",
     "note",
-    "email in a French-language thread (write the note in French); the prose also discusses Kestrel Robotics (a client organization)"
+    "email in a French-language thread (write the note in French); the prose also mentions Tomás Ferreira (a studio colleague) by name"
   ],
   [
     "note-58",
     "note",
-    "email in a French-language thread (write the note in French); the prose also mentions Tomás Ferreira (a studio colleague) by name"
+    "email in a French-language thread (write the note in French); the prose also discusses Lumen Health (a client organization)"
   ],
   [
     "note-59",
     "note",
-    "email in a French-language thread (write the note in French); the prose also references Ravi Menon (a vendor contact)"
+    "email in a French-language thread (write the note in French); the prose also mentions Yusuf Adeyemi (a studio colleague) by name"
   ],
   [
     "note-60",
     "note",
-    "email in a French-language thread (write the note in French); the prose also names Laurent Bouchard (a client contact) in passing; this email addresses the participant by their initials alias form"
+    "email in a French-language thread (write the note in French); the prose also mentions Jonah Peters (a studio colleague) by name; this email addresses the participant by their initials alias form"
   ],
   [
     "note-61",
     "note",
-    "email in a French-language thread (write the note in French); the prose also discusses Lumen Health (a client organization)"
+    "email in a French-language thread (write the note in French); the prose also names Marc Tremblay (a client contact) in passing"
   ],
   [
     "note-62",
     "note",
-    "email in a French-language thread (write the note in French); the prose also mentions Yusuf Adeyemi (a studio colleague) by name; this email addresses the participant by their formal alias form"
+    "email in a French-language thread (write the note in French); the prose also discusses Northlight Studio (a client organization); this email addresses the participant by their formal alias form"
   ],
   [
     "note-63",
     "note",
-    "email in a French-language thread (write the note in French); the prose also names Élodie Chartrand (a client contact) in passing"
+    "email in a French-language thread (write the note in French); the prose also mentions Devi Rao (a studio colleague) by name"
   ],
   [
     "note-64",
     "note",
-    "email in a French-language thread (write the note in French); the prose also mentions Jonah Peters (a studio colleague) by name"
+    "email in a French-language thread (write the note in French); the prose also references Bob Reyes (a vendor contact)"
   ],
   [
     "note-65",
     "note",
-    "email in a French-language thread (write the note in French); the prose also names Marc Tremblay (a client contact) in passing"
+    "email in a French-language thread (write the note in French); the prose also brings up Atelier Presse (a vendor)"
   ],
   [
     "note-66",
     "note",
-    "email in a French-language thread (write the note in French); the prose also discusses Northlight Studio (a client organization)"
+    "email in a French-language thread (write the note in French); the prose also names Chantal Dubois (a client contact) in passing"
   ],
   [
     "note-67",
     "note",
-    "email in a French-language thread (write the note in French); the prose also mentions Devi Rao (a studio colleague) by name"
+    "email in a French-language thread (write the note in French); the prose also discusses Halcyon Café (a client organization)"
   ],
   [
     "note-68",
     "note",
-    "note for a post this studio member sent to a mailing list (the list address is the recipient); the prose also references Bob Reyes (a vendor contact)"
+    "note for a post this studio member sent to a mailing list (the list address is the recipient); the prose also references Olivier Girard (a vendor contact)"
   ],
   [
     "note-69",
@@ -387,7 +387,7 @@
   [
     "note-77",
     "note",
-    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner); this email informs two matters: it also moves Halcyon rebrand forward — reference Halcyon rebrand only as context the sender already has, never its future dates or outcomes"
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner); this email informs two matters: it also moves Halcyon Café rebrand forward — reference Halcyon Café rebrand only as context the sender already has, never its future dates or outcomes"
   ],
   [
     "note-78",
@@ -587,17 +587,17 @@
   [
     "note-117",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-08-31 (timeline event EV10)"
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
   ],
   [
     "note-118",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-16 (timeline event EV11)"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-16 (timeline event EV10)"
   ],
   [
     "note-119",
     "note",
-    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-24 (timeline event EV11)"
   ],
   [
     "note-120",
@@ -612,7 +612,7 @@
   [
     "note-122",
     "note",
-    "note for a weekly menu notification from the school canteen (class Notification, sent to the studio owner)"
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
   ],
   [
     "note-123",
@@ -627,7 +627,7 @@
   [
     "note-125",
     "note",
-    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+    "note for a weekly menu notification from the school canteen (class Notification, sent to the studio owner)"
   ],
   [
     "note-126",
@@ -935,44 +935,44 @@
     "email local part for one-off correspondent 56, derived from their name (lowercase, dots allowed)"
   ],
   [
-    "person_name-187",
-    "person_name",
-    "one-off correspondent 57 (a plausible name for the scenario's city)"
+    "note-187",
+    "note",
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also names Priya Shah (a client contact) in passing"
   ],
   [
-    "address-188",
-    "address",
-    "email local part for one-off correspondent 57, derived from their name (lowercase, dots allowed)"
+    "note-188",
+    "note",
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also discusses Fondation Rivière (a client organization)"
   ],
   [
-    "person_name-189",
-    "person_name",
-    "one-off correspondent 58 (a plausible name for the scenario's city)"
+    "note-189",
+    "note",
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread (write the note in French)"
   ],
   [
-    "address-190",
-    "address",
-    "email local part for one-off correspondent 58, derived from their name (lowercase, dots allowed)"
+    "note-190",
+    "note",
+    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-01-22 (timeline event EV12)"
   ],
   [
-    "person_name-191",
-    "person_name",
-    "one-off correspondent 59 (a plausible name for the scenario's city)"
+    "note-191",
+    "note",
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also names Nadia Bell (a client contact) in passing"
   ],
   [
-    "address-192",
-    "address",
-    "email local part for one-off correspondent 59, derived from their name (lowercase, dots allowed)"
+    "note-192",
+    "note",
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread"
   ],
   [
     "note-193",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also brings up Atelier Presse (a vendor)"
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also discusses Kestrel Robotics (a client organization)"
   ],
   [
     "note-194",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also names Chantal Dubois (a client contact) in passing"
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread (write the note in French); the prose also mentions Tomás Ferreira (a studio colleague) by name"
   ],
   [
     "note-195",
@@ -982,12 +982,12 @@
   [
     "note-196",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner (write the note in French); the prose also discusses Halcyon Café (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-01-22 (timeline event EV12)"
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also discusses Lumen Health (a client organization)"
   ],
   [
     "note-197",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also mentions Bob Reyes (a studio colleague) by name"
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also mentions Yusuf Adeyemi (a studio colleague) by name"
   ],
   [
     "note-198",
@@ -997,42 +997,42 @@
   [
     "note-199",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also references Olivier Girard (a vendor contact)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-01-28 (timeline event EV13)"
   ],
   [
     "note-200",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also names Priya Shah (a client contact) in passing"
+    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also names Marc Tremblay (a client contact) in passing"
   ],
   [
     "note-201",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart"
   ],
   [
     "note-202",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also discusses Fondation Rivière (a client organization)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Northlight Studio (a client organization)"
   ],
   [
     "note-203",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread; the prose also mentions Amélie Lavoie (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Devi Rao (a studio colleague) by name"
   ],
   [
     "note-204",
     "note",
-    "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart"
   ],
   [
     "note-205",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also references Grace Lim (a vendor contact); this invitation schedules a meeting on 2026-01-28 (timeline event EV13)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Bob Reyes (a vendor contact)"
   ],
   [
     "note-206",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Noor El-Amin (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also brings up Atelier Presse (a vendor)"
   ],
   [
     "note-207",
@@ -1042,12 +1042,12 @@
   [
     "note-208",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Kestrel Robotics (a client organization)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also names Chantal Dubois (a client contact) in passing; this invitation schedules a meeting on 2026-02-10 (timeline event EV14)"
   ],
   [
     "note-209",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Tomás Ferreira (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Halcyon Café (a client organization)"
   ],
   [
     "note-210",
@@ -1057,12 +1057,12 @@
   [
     "note-211",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Ravi Menon (a vendor contact)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Bob Reyes (a studio colleague) by name"
   ],
   [
     "note-212",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Laurent Bouchard (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Olivier Girard (a vendor contact)"
   ],
   [
     "note-213",
@@ -1072,12 +1072,12 @@
   [
     "note-214",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Lumen Health (a client organization); this invitation schedules a meeting on 2026-02-10 (timeline event EV14)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Priya Shah (a client contact) in passing"
   ],
   [
     "note-215",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Yusuf Adeyemi (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Fondation Rivière (a client organization)"
   ],
   [
     "note-216",
@@ -1087,12 +1087,12 @@
   [
     "note-217",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Élodie Chartrand (a client contact) in passing"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation schedules a meeting on 2026-02-12 (timeline event EV15)"
   ],
   [
     "note-218",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Jonah Peters (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Nadia Bell (a client contact) in passing"
   ],
   [
     "note-219",
@@ -1102,12 +1102,12 @@
   [
     "note-220",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Marc Tremblay (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Kestrel Robotics (a client organization)"
   ],
   [
     "note-221",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Northlight Studio (a client organization)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Tomás Ferreira (a studio colleague) by name"
   ],
   [
     "note-222",
@@ -1117,12 +1117,12 @@
   [
     "note-223",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Devi Rao (a studio colleague) by name; this invitation schedules a meeting on 2026-02-12 (timeline event EV15)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Lumen Health (a client organization)"
   ],
   [
     "note-224",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Bob Reyes (a vendor contact)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Yusuf Adeyemi (a studio colleague) by name"
   ],
   [
     "note-225",
@@ -1132,12 +1132,12 @@
   [
     "note-226",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also brings up Atelier Presse (a vendor)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-02-25 (timeline event EV16)"
   ],
   [
     "note-227",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Chantal Dubois (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Marc Tremblay (a client contact) in passing"
   ],
   [
     "note-228",
@@ -1147,12 +1147,12 @@
   [
     "note-229",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Halcyon Café (a client organization)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Northlight Studio (a client organization)"
   ],
   [
     "note-230",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Bob Reyes (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Devi Rao (a studio colleague) by name"
   ],
   [
     "note-231",
@@ -1162,12 +1162,12 @@
   [
     "note-232",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also references Olivier Girard (a vendor contact); this invitation schedules a meeting on 2026-02-25 (timeline event EV16)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Bob Reyes (a vendor contact)"
   ],
   [
     "note-233",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Priya Shah (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also brings up Atelier Presse (a vendor)"
   ],
   [
     "note-234",
@@ -1177,12 +1177,12 @@
   [
     "note-235",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Fondation Rivière (a client organization)"
+    "note for a calendar invite this correspondent sends the studio owner; the prose also names Chantal Dubois (a client contact) in passing; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-03-08 (timeline event EV17)"
   ],
   [
     "note-236",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Amélie Lavoie (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Halcyon Café (a client organization)"
   ],
   [
     "note-237",
@@ -1192,12 +1192,12 @@
   [
     "note-238",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Grace Lim (a vendor contact)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Bob Reyes (a studio colleague) by name"
   ],
   [
     "note-239",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Noor El-Amin (a client contact) in passing"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Olivier Girard (a vendor contact)"
   ],
   [
     "note-240",
@@ -1207,785 +1207,720 @@
   [
     "note-241",
     "note",
-    "note for a calendar invite this correspondent sends the studio owner; the prose also discusses Kestrel Robotics (a client organization); this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-03-08 (timeline event EV17)"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Priya Shah (a client contact) in passing"
   ],
   [
     "note-242",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Tomás Ferreira (a studio colleague) by name"
+    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Fondation Rivière (a client organization)"
   ],
   [
     "note-243",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart"
+    "note for one email of a two-message follow-up exchange between this studio member and the owner"
   ],
   [
     "note-244",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also references Ravi Menon (a vendor contact)"
+    "note for one email of a two-message follow-up exchange between this studio member and the owner; the prose also mentions Amélie Lavoie (a studio colleague) by name"
   ],
   [
     "note-245",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also names Laurent Bouchard (a client contact) in passing"
+    "note for one email of a two-message follow-up exchange between this studio member and the owner; the prose also names Nadia Bell (a client contact) in passing"
   ],
   [
     "note-246",
     "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart"
-  ],
-  [
-    "note-247",
-    "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also discusses Lumen Health (a client organization)"
-  ],
-  [
-    "note-248",
-    "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart; the prose also mentions Yusuf Adeyemi (a studio colleague) by name"
-  ],
-  [
-    "note-249",
-    "note",
-    "note for one of two standalone emails this correspondent sends the studio owner, months apart"
-  ],
-  [
-    "note-250",
-    "note",
-    "note for one email of a two-message follow-up exchange between this studio member and the owner; the prose also names Élodie Chartrand (a client contact) in passing"
-  ],
-  [
-    "note-251",
-    "note",
-    "note for one email of a two-message follow-up exchange between this studio member and the owner; the prose also mentions Jonah Peters (a studio colleague) by name"
-  ],
-  [
-    "note-252",
-    "note",
     "note for one email of a two-message follow-up exchange between this studio member and the owner"
   ],
   [
-    "note-253",
-    "note",
-    "note for one email of a two-message follow-up exchange between this studio member and the owner; the prose also names Marc Tremblay (a client contact) in passing"
-  ],
-  [
-    "fact-254",
+    "fact-247",
     "fact",
     "fact about Sarah Chen themself"
   ],
   [
-    "sample-255",
+    "sample-248",
     "sample",
     "first writing sample in Sarah Chen's own voice"
   ],
   [
-    "sample-256",
+    "sample-249",
     "sample",
     "second writing sample in Sarah Chen's own voice"
   ],
   [
-    "fact-257",
+    "fact-250",
     "fact",
     "fact about Devi Rao themself"
   ],
   [
-    "sample-258",
+    "sample-251",
     "sample",
     "first writing sample in Devi Rao's own voice"
   ],
   [
-    "sample-259",
+    "sample-252",
     "sample",
     "second writing sample in Devi Rao's own voice"
   ],
   [
-    "fact-260",
+    "fact-253",
     "fact",
     "fact about Bob Reyes themself"
   ],
   [
-    "sample-261",
+    "sample-254",
     "sample",
     "first writing sample in Bob Reyes's own voice"
   ],
   [
-    "sample-262",
+    "sample-255",
     "sample",
     "second writing sample in Bob Reyes's own voice"
   ],
   [
-    "fact-263",
+    "fact-256",
     "fact",
     "fact about Amélie Lavoie themself"
   ],
   [
-    "sample-264",
+    "sample-257",
     "sample",
     "first writing sample in Amélie Lavoie's own voice"
   ],
   [
-    "sample-265",
+    "sample-258",
     "sample",
     "second writing sample in Amélie Lavoie's own voice"
   ],
   [
-    "fact-266",
+    "fact-259",
     "fact",
     "fact about Tomás Ferreira themself"
   ],
   [
-    "sample-267",
+    "sample-260",
     "sample",
     "first writing sample in Tomás Ferreira's own voice"
   ],
   [
-    "sample-268",
+    "sample-261",
     "sample",
     "second writing sample in Tomás Ferreira's own voice"
   ],
   [
-    "fact-269",
+    "fact-262",
     "fact",
     "fact about Yusuf Adeyemi themself"
   ],
   [
-    "sample-270",
+    "sample-263",
     "sample",
     "first writing sample in Yusuf Adeyemi's own voice"
   ],
   [
-    "sample-271",
+    "sample-264",
     "sample",
     "second writing sample in Yusuf Adeyemi's own voice"
   ],
   [
-    "fact-272",
+    "fact-265",
     "fact",
     "fact about Marc Tremblay themself"
   ],
   [
-    "sample-273",
+    "sample-266",
     "sample",
     "first writing sample in Marc Tremblay's own voice"
   ],
   [
-    "sample-274",
+    "sample-267",
     "sample",
     "second writing sample in Marc Tremblay's own voice"
   ],
   [
-    "fact-275",
+    "fact-268",
     "fact",
     "fact about Chantal Dubois themself"
   ],
   [
-    "sample-276",
+    "sample-269",
     "sample",
     "first writing sample in Chantal Dubois's own voice"
   ],
   [
-    "sample-277",
+    "sample-270",
     "sample",
     "second writing sample in Chantal Dubois's own voice"
   ],
   [
-    "fact-278",
+    "fact-271",
     "fact",
     "fact about Olivier Girard themself"
   ],
   [
-    "sample-279",
+    "sample-272",
     "sample",
     "first writing sample in Olivier Girard's own voice"
   ],
   [
-    "sample-280",
+    "sample-273",
     "sample",
     "second writing sample in Olivier Girard's own voice"
   ],
   [
-    "fact-281",
+    "fact-274",
     "fact",
-    "fact about Laurent Bouchard themself"
+    "fact about Sam Whitfield themself"
+  ],
+  [
+    "sample-275",
+    "sample",
+    "first writing sample in Sam Whitfield's own voice"
+  ],
+  [
+    "sample-276",
+    "sample",
+    "second writing sample in Sam Whitfield's own voice"
+  ],
+  [
+    "fact-277",
+    "fact",
+    "fact about Grace Okafor themself"
+  ],
+  [
+    "sample-278",
+    "sample",
+    "first writing sample in Grace Okafor's own voice"
+  ],
+  [
+    "sample-279",
+    "sample",
+    "second writing sample in Grace Okafor's own voice"
+  ],
+  [
+    "fact-280",
+    "fact",
+    "fact about Luc Bergeron themself"
+  ],
+  [
+    "sample-281",
+    "sample",
+    "first writing sample in Luc Bergeron's own voice"
   ],
   [
     "sample-282",
     "sample",
-    "first writing sample in Laurent Bouchard's own voice"
+    "second writing sample in Luc Bergeron's own voice"
   ],
   [
-    "sample-283",
-    "sample",
-    "second writing sample in Laurent Bouchard's own voice"
-  ],
-  [
-    "fact-284",
+    "fact-283",
     "fact",
-    "fact about Recruiter Helen Voss themself"
+    "fact about Peter Novak themself"
+  ],
+  [
+    "sample-284",
+    "sample",
+    "first writing sample in Peter Novak's own voice"
   ],
   [
     "sample-285",
     "sample",
-    "first writing sample in Recruiter Helen Voss's own voice"
+    "second writing sample in Peter Novak's own voice"
   ],
   [
-    "sample-286",
-    "sample",
-    "second writing sample in Recruiter Helen Voss's own voice"
-  ],
-  [
-    "fact-287",
+    "fact-286",
     "fact",
-    "fact about Marta Kowalski themself"
+    "fact about Rosa Delgado themself"
+  ],
+  [
+    "sample-287",
+    "sample",
+    "first writing sample in Rosa Delgado's own voice"
   ],
   [
     "sample-288",
     "sample",
-    "first writing sample in Marta Kowalski's own voice"
+    "second writing sample in Rosa Delgado's own voice"
   ],
   [
-    "sample-289",
-    "sample",
-    "second writing sample in Marta Kowalski's own voice"
-  ],
-  [
-    "fact-290",
+    "fact-289",
     "fact",
-    "fact about Prof. Daniel Achebe themself"
+    "fact about Felix Harrow themself"
+  ],
+  [
+    "sample-290",
+    "sample",
+    "first writing sample in Felix Harrow's own voice"
   ],
   [
     "sample-291",
     "sample",
-    "first writing sample in Prof. Daniel Achebe's own voice"
+    "second writing sample in Felix Harrow's own voice"
   ],
   [
-    "sample-292",
-    "sample",
-    "second writing sample in Prof. Daniel Achebe's own voice"
-  ],
-  [
-    "fact-293",
+    "fact-292",
     "fact",
-    "fact about Élodie Chartrand themself"
+    "fact about Marie-Claude Toupin themself"
+  ],
+  [
+    "sample-293",
+    "sample",
+    "first writing sample in Marie-Claude Toupin's own voice"
   ],
   [
     "sample-294",
     "sample",
-    "first writing sample in Élodie Chartrand's own voice"
+    "second writing sample in Marie-Claude Toupin's own voice"
   ],
   [
-    "sample-295",
-    "sample",
-    "second writing sample in Élodie Chartrand's own voice"
-  ],
-  [
-    "fact-296",
+    "fact-295",
     "fact",
-    "fact about Wes Tanaka themself"
+    "fact about an unnamed one-off correspondent themself"
+  ],
+  [
+    "sample-296",
+    "sample",
+    "first writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
     "sample-297",
     "sample",
-    "first writing sample in Wes Tanaka's own voice"
+    "second writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
-    "sample-298",
-    "sample",
-    "second writing sample in Wes Tanaka's own voice"
-  ],
-  [
-    "fact-299",
+    "fact-298",
     "fact",
     "fact about an unnamed one-off correspondent themself"
+  ],
+  [
+    "sample-299",
+    "sample",
+    "first writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
     "sample-300",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "sample-301",
-    "sample",
     "second writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
-    "fact-302",
+    "fact-301",
     "fact",
     "fact about an unnamed one-off correspondent themself"
+  ],
+  [
+    "sample-302",
+    "sample",
+    "first writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
     "sample-303",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "sample-304",
-    "sample",
     "second writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
-    "fact-305",
+    "fact-304",
     "fact",
     "fact about an unnamed one-off correspondent themself"
+  ],
+  [
+    "sample-305",
+    "sample",
+    "first writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
     "sample-306",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "sample-307",
-    "sample",
     "second writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
-    "fact-308",
+    "fact-307",
     "fact",
     "fact about an unnamed one-off correspondent themself"
+  ],
+  [
+    "sample-308",
+    "sample",
+    "first writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
     "sample-309",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "sample-310",
-    "sample",
     "second writing sample in an unnamed one-off correspondent's own voice"
   ],
   [
-    "fact-311",
+    "fact-310",
     "fact",
-    "fact about an unnamed one-off correspondent themself"
+    "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-311",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-312",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
+    "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "sample-313",
-    "sample",
-    "second writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "fact-314",
+    "fact-313",
     "fact",
-    "fact about an unnamed one-off correspondent themself"
+    "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-314",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-315",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
+    "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "sample-316",
-    "sample",
-    "second writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "fact-317",
+    "fact-316",
     "fact",
-    "fact about an unnamed one-off correspondent themself"
+    "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-317",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-318",
     "sample",
-    "first writing sample in an unnamed one-off correspondent's own voice"
+    "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "sample-319",
-    "sample",
-    "second writing sample in an unnamed one-off correspondent's own voice"
-  ],
-  [
-    "fact-320",
+    "fact-319",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-320",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-321",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-322",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-323",
+    "fact-322",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-323",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-324",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-325",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-326",
+    "fact-325",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-326",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-327",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-328",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-329",
+    "fact-328",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-329",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-330",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-331",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-332",
+    "fact-331",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-332",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-333",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-334",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-335",
+    "fact-334",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-335",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-336",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-337",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-338",
+    "fact-337",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-338",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-339",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-340",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-341",
+    "fact-340",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-341",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-342",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-343",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-344",
+    "fact-343",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-344",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-345",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-346",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-347",
+    "fact-346",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-347",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-348",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-349",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-350",
+    "fact-349",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-350",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-351",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-352",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-353",
+    "fact-352",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-353",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-354",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-355",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-356",
+    "fact-355",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-356",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-357",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-358",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-359",
+    "fact-358",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-359",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-360",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-361",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-362",
+    "fact-361",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-362",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-363",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-364",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-365",
+    "fact-364",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-365",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-366",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-367",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-368",
+    "fact-367",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-368",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-369",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-370",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-371",
+    "fact-370",
     "fact",
     "fact about an unnamed recurring correspondent themself"
+  ],
+  [
+    "sample-371",
+    "sample",
+    "first writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
     "sample-372",
     "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-373",
-    "sample",
     "second writing sample in an unnamed recurring correspondent's own voice"
   ],
   [
-    "fact-374",
-    "fact",
-    "fact about an unnamed recurring correspondent themself"
-  ],
-  [
-    "sample-375",
-    "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-376",
-    "sample",
-    "second writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "fact-377",
-    "fact",
-    "fact about an unnamed recurring correspondent themself"
-  ],
-  [
-    "sample-378",
-    "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-379",
-    "sample",
-    "second writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "fact-380",
-    "fact",
-    "fact about an unnamed recurring correspondent themself"
-  ],
-  [
-    "sample-381",
-    "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-382",
-    "sample",
-    "second writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "fact-383",
-    "fact",
-    "fact about an unnamed recurring correspondent themself"
-  ],
-  [
-    "sample-384",
-    "sample",
-    "first writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "sample-385",
-    "sample",
-    "second writing sample in an unnamed recurring correspondent's own voice"
-  ],
-  [
-    "nickname-386",
+    "nickname-373",
     "nickname",
     "a short one-word nickname colleagues use for Sarah Chen (derived from their first name, not their real name, not their initials)"
   ],
   [
-    "typo-387",
+    "typo-374",
     "typo",
     "a near-miss misspelling of Marc Tremblay — change, drop, or swap exactly one letter, keeping the name recognizable"
   ],
   [
-    "formal-388",
+    "formal-375",
     "formal",
     "the formal titled form of Olivier Girard for official correspondence: their exact name prefixed with one professional title such as \"Me \", \"Dr \", or \"Mme \""
   ],
   [
-    "note-389",
+    "note-376",
     "note",
     "one short sentence describing the meeting itself (timeline event EV10: what it is about and who takes part; no date)"
   ],
   [
-    "note-390",
+    "note-377",
     "note",
     "one short sentence describing the meeting itself (timeline event EV11: what it is about and who takes part; no date)"
   ],
   [
-    "note-391",
+    "note-378",
     "note",
     "one short sentence describing the meeting itself (timeline event EV12: what it is about and who takes part; no date)"
   ],
   [
-    "note-392",
+    "note-379",
     "note",
     "one short sentence describing the meeting itself (timeline event EV13: what it is about and who takes part; no date)"
   ],
   [
-    "note-393",
+    "note-380",
     "note",
     "one short sentence describing the meeting itself (timeline event EV14: what it is about and who takes part; no date)"
   ],
   [
-    "note-394",
+    "note-381",
     "note",
     "one short sentence describing the meeting itself (timeline event EV15: what it is about and who takes part; no date)"
   ],
   [
-    "note-395",
+    "note-382",
     "note",
     "one short sentence describing the meeting itself (timeline event EV16: what it is about and who takes part; no date)"
   ],
   [
-    "note-396",
+    "note-383",
     "note",
     "one short sentence describing the meeting itself (timeline event EV17: what it is about and who takes part; no date)"
   ],
   [
-    "question-397",
+    "question-384",
     "question",
     "a question in French asking who Amélie Lavoie is, in the exact pattern \"Qui est Amélie Lavoie ? Donnez son nom et son organisation.\""
   ]

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "[designmtl] Quick note",
-    "body": "Hey all — quick note: at the Kestrel brand refresh kickoff on 6 June 2024, Bob Reyes mentioned this list to the crowd and suggested folks join. Best place for it.",
-    "signature": "Best,\nBob"
+    "subject": "Message envoyé par ce membre du studio sur une liste de diffusion",
+    "body": "Hey all — we kicked off a brand refresh on 6 June 2024 and Olivier Girard flagged some print spec questions I hadn't considered. Anyone here dealt with similar vendor constraints before? Best,",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

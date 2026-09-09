@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Samples on their way",
-    "body": "A quick note to say the samples shipped this morning. The courier estimated three business days, so they should reach you by the middle of next week. I checked the contents against the list before sealing the box and everything is included. Let me know once they arrive, or if anything looks off.",
-    "signature": "Regards,\nSophie"
+    "subject": "Quick question about a cello-related favour",
+    "body": "Hey Sarah,\n\nSorry for writing out of nowhere. Our community orchestra rehearses Thursday evenings and we are putting together a small poster for our spring concert. I remembered your studio does lovely graphic work and wondered if you might have a look at our draft, or point me to someone who could.\n\nBest,\nSofia",
+    "signature": "Sofia Papadopoulos"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

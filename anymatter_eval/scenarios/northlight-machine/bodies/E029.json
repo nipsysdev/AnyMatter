@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "[studio-ops] Review requested on item OPS-114",
-    "body": "Review requested: item OPS-114 in studio-ops was submitted for your review. Sarah Chen is listed as reviewer. Open the item in your dashboard to approve or request changes. You are receiving this message because you subscribed to review notifications for this repository. To manage notification settings or unsubscribe, visit your preferences page. Do not reply to this email; replies are not monitored.",
+    "subject": "Notification par événement de l'outil projet, raison review",
+    "body": "Notification par evenement: une revision (review) a ete demandee sur un element de projet vous concernant, Sarah Chen. Vous pouvez consulter les details et effectuer l'action requise en vous connectant a votre tableau de bord Northbeam. Ne repondez pas a ce message automatique. Pour modifier vos preferences de notification, visitez les parametres de votre compte.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

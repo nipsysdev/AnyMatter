@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Your payment receipt - Design Community List annual membership",
-    "body": "Hi Sarah,\n\nThis confirms your payment for the Design Community List annual membership dues. The transaction was completed successfully on 2025-09-12.\n\nTotal paid: $85.00\nPayment method: Visa ending 4417\nStatus: Paid in full\n\nPlease keep this receipt for your records. To stop receiving list messages, reply with the word unsubscribe.\n\nBest,\nThe Design Community List team\nlist@designmtl-list.example",
+    "subject": "Weekly canteen menu - Concordia Design Program",
+    "body": "This is an automated notice from the Concordia Design Program canteen service. Week menu: Monday lentil soup and chicken wrap, Tuesday mushroom risotto, Wednesday fish cakes and salad, Thursday beef noodle bowl, Friday vegetarian chili. Daily service runs 11:30 to 14:00. Full allergen details are posted at the canteen entrance. To stop receiving these weekly menu notices, reply with the word STOP.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

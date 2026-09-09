@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Question regarding asset usage rights",
-    "body": "Dear Sarah Chen,\n\nI am forwarding a question originally posed by Élodie Chartrand, who asked whether the delivered design assets may be reused across future print runs or whether additional licensing would be required. I was unsure of the answer and thought it best to pass the question along directly. Any clarification would be welcome.\n\nCheers,\nHélène Rousseau",
-    "signature": null
+    "subject": "Saw your studio mentioned",
+    "body": "Dear Sarah Chen,Bob Reyes mentioned you and your work warmly at the farmers market last weekend, where I sell my honey, and I wanted to reach out directly. Your name came up while we were discussing design work I may need. I would welcome the chance to connect at your convenience.Ingrid Solberg",
+    "signature": "Best,\nIngrid"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Account notice: wire transfer cutoff time change effective March 8, 2025",
-    "body": "This is an automated account notice for Sarah Chen. Effective 2024-03-08, the daily wire transfer cutoff at Meridian Bank changes from 2:00 PM to 12:00 PM local time. Wire requests submitted after noon will be processed the next business day. No action is required on your account. Questions? Write to bulletin@meridianbank.example.",
+    "subject": "Account notice: incoming wire posted to your account",
+    "body": "Transaction: incoming wire transfer to account ending 4471.\nOutcome: posted successfully.\nAmount: $3,250.00 CAD.\nDate: 24 September 2025.\nReference: WIRE-88421.\nNo action is required. Questions about this notice? Reply to this email or write to bulletin@meridianbank.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

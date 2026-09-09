@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Spring mentorship panel at Concordia Design School",
-    "body": "Hi Sarah,\n\nWe are pleased to invite you to serve as a guest reviewer at our spring mentorship panel on Wednesday, May 21, 2025, from 10:00am to 12:00pm, in Studio B at Concordia Design School. Attendees include you, two faculty reviewers, and our graduating class. Kindly confirm your attendance at your convenience.\n\nBest,\nConcordia Design School",
+    "subject": "Invitation: Guest portfolio review session - 16 September 2025, 2:00 PM",
+    "body": "Hi Sarah,\n\nYou are invited to our guest portfolio review session on Tuesday, 16 September 2025, from 2:00 PM to 4:00 PM (ET), held via video call. Attendees will include you and three members of our program faculty. The calendar invitation is attached; please accept or decline at your convenience.\n\nBest,\nConcordia Design Program\ncommunications@concordiadesign.example",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Confirming our meeting time",
-    "body": "Dear Sarah,\n\nJust a short note to confirm our meeting on 11 September 2025 at 10 in the morning. I have it in my calendar, but I want to be sure the time still works on your end. If anything has changed, just let me know and I will adjust.\n\nRegards,\nMargaux",
-    "signature": null
+    "subject": "Quick question about your studio's maps",
+    "body": "Hi Sarah,\n\nI heard your new intern started back on 11 September 2025, which reminded me I still owe you a thank-you. I'm a land surveyor working mostly on rural boundary disputes, and I wondered whether you might have a short call sometime about map graphics for client reports.\n\nBest,\nDermot",
+    "signature": "Best,\nDermot O'Sullivan"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

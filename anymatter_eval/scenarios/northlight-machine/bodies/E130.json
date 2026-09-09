@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Quote request for a small design job",
-    "body": "I came across your work recently and I have a small project in mind, a simple header design for a newsletter I put together for friends. It is nothing elaborate, but I would like it done properly. Could you let me know what you would charge for something like that? No rush on the reply.",
-    "signature": "Regards,\nOlivier Renard"
+    "subject": "Garden question",
+    "body": "I noticed the beds by your studio fence looking a bit thirsty, so I topped them up this morning. My weather log says we are due a dry stretch, so keep an eye on them. If you want, I can leave the spare watering can by the gate so anyone on your side can pitch in. No rush either way.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

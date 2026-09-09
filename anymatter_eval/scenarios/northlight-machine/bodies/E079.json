@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Weekly canteen menu",
-    "body": "This week's canteen menu is now posted. Monday: lentil soup; Tuesday: chicken curry; Wednesday: beef stir-fry; Thursday: vegetarian lasagna; Friday: fish and chips. Allergen information: meals may contain gluten, dairy, eggs, and nuts. Full allergen details are available at the canteen counter. To unsubscribe, reply with REMOVE. Concordia Canteen Services, cantine@concordiadesign.example.",
+    "subject": "Weekly Canteen Menu - Concordia Design Program",
+    "body": "This is an automated notice with the canteen menu for the coming week. Monday: lentil soup and chicken sandwich. Tuesday: beef chili and rice. Wednesday: vegetable stir-fry. Thursday: salmon pasta. Friday: pizza day with garden salad. Daily vegetarian and gluten-free options available. Questions or dietary requests: cantine@concordiadesign.example. To stop receiving these notices, reply with UNSUBSCRIBE.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

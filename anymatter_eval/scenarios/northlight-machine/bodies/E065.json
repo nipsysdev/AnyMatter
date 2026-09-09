@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly — Issue 74",
-    "body": "Hi Sarah,\n\nThis week in Fieldnotes Weekly: our editors round up the stories that shaped the week, plus a reader question section and a short editorial on seasonal shifts.\n\nSections:\n1. Editor's note\n2. Weekly roundup\n3. Reader mail\n\nThanks for reading. You're receiving this because you subscribed to our regular newsletter.\n\nUnsubscribe: reply with \"unsubscribe\" or visit fieldnotesweekly.example/unsubscribe.\n\nBest,\nThe Fieldnotes Weekly team\nhello@fieldnotesweekly.example",
+    "subject": "Fieldnotes Weekly #3: Notes from the desk",
+    "body": "Hi Sarah,\n\nIssue #3 arrives on schedule. This week: a field report on phishing awareness (one reader nearly fell for a fake IT Helpdesk ticket), a short piece on studio workflows, and our usual reader mail section.\n\nThanks for reading Fieldnotes Weekly. To unsubscribe, reply to hello-list@fieldnotes.example with \"unsubscribe\".\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

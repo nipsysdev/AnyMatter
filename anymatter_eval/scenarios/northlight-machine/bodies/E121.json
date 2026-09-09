@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Sorry I missed your call",
-    "body": "Dear Sarah Chen,\n\nI'm sorry I missed your call yesterday. I was out dealing with a building issue — the HVAC unit in my unit has been malfunctioning for weeks, and I finally had to meet the repair technician in person with my noise log in hand.\n\nPlease call again whenever suits you, or let me know a good time to reach you.\n\nRegards,\nÉlodie Garnier",
+    "subject": "Window display prints, and a dog-related question",
+    "body": "I saw the identity work you did for a café on my street and it stopped me mid-walk, which almost never happens when I'm carrying six used hardcovers. Would you take on a small print job for a bookstore window? Also, the rescue dog who guards my register has strong opinions, so I'd want her at any site visit. Rate and timing, whenever suits.\n\nFatima",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

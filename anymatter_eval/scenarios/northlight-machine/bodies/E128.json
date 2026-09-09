@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Site visit — Tuesday, October 14, 2025, 10:00am",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a site visit on Tuesday, October 14, 2025, 10:00am to 11:30am. Olivier Girard has kindly agreed to host us and walk us through the facilities. Attendees would be the two of us and him. Please accept if the slot works for you.\n\nBest,\nAmélie Blanchard",
-    "signature": null
+    "subject": "Invitation: Kickoff review - 25 February 2026, 10:00am",
+    "body": "Hi Sarah,\n\nCalendar invite coming your way for a kickoff review on Wednesday, 25 February 2026, 10:00 to 11:00 in the morning. Jonah Peters is on the attendee list as well. I'm back from the 6 a.m. crossing by then, so the slot works on my end.\n\nKwame",
+    "signature": "Best,\nKwame Mensah"
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank Bulletin — Your Spring Digest",
-    "body": "Hi Sarah,\n\nWire cutoffs: A reminder that daily wire transfers now close at noon, so submit payments early to avoid delays.\n\nCard updates: Contactless limits have been raised for business debit cards. Log in to activate yours.\n\nSecurity: Enable two-step verification in your settings for stronger account protection.\n\nThanks for banking with Meridian Bank. Questions? Visit meridianbank.example or reply to this bulletin.\n\nUnsubscribe: manage preferences at meridianbank.example/preferences\n\nBest,\nThe Meridian Bank Team",
+    "subject": "Meridian Bulletin — Issue #1",
+    "body": "Hi Sarah,\n\nWelcome to issue #1 of the Meridian Bulletin, our new client digest.\n\nWire transfers: A reminder that our daily wire cutoff is now noon. Please schedule payments before 11:45 to avoid delays.\n\nSecurity: Hardware-key two-factor authentication is now available for business accounts.\n\nStatements: Quarterly statements are ready in online banking under Documents.\n\nBest,\nThe Meridian Bulletin team\n\nYou are receiving this because you bank with us. To stop getting the Meridian Bulletin, email bulletin-list@meridianbank.example with the subject \"unsubscribe\".",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

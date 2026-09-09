@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Cancelled: Kestrel Robotics review session",
-    "body": "Hi Sarah,\n\nThis is a quick administrative note. The review session I had proposed for the Kestrel Robotics work has been cancelled and removed from the calendar. No action is needed on your side. If we decide to reschedule, I will send a fresh invite with the new details.\n\nBest,",
-    "signature": "Isabelle"
+    "subject": "Cancelled: Review meeting on 8 March 2026",
+    "body": "Hi Sarah,\n\nThis is a quick administrative note that the review meeting scheduled for 8 March 2026 has been cancelled, so you can drop it from your calendar. Chantal Dubois flagged that you were listed as a required attendee on the original invite, so I wanted to make sure the notice reached you directly. My apologies for any shuffle this causes with your week.",
+    "signature": "Best,\nCamila"
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

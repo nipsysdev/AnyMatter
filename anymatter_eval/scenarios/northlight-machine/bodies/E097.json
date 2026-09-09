@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Collaboration idea for your studio",
-    "body": "Hey Sarah,\n\nI came across your work recently and have an idea I'd love to pitch, something around community design workshops. Would you be free for a short call after 11 September 2025? I'm around all fall. I'll keep this brief, but happy to share more whenever suits you.\n\nBest,\nThibault",
-    "signature": "Thibault Lefèvre"
+    "subject": "Portfolio samples request for nonprofit brochure",
+    "body": "Hey Sarah,\n\nI'm coordinating a brochure for a small nonprofit and came across your work. Could you send a few portfolio samples, ideally print projects? I read you welcomed a new intern on 11 September 2025, which suggests good things ahead. A link or PDF would be perfect.\n\nBest,\nCamille Bonnet",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

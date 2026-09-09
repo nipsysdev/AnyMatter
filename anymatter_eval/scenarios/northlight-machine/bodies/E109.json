@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Heads-up on the design fair this September",
-    "body": "Dear Sarah Chen,\n\nA quick note in case it slipped past you: the regional design fair opens on 2025-09-11, and I remember you mentioning an interest last spring. I will be attending on the Thursday and would be glad to meet there if your schedule allows. No reply needed if that week is already full for you.\n\nCheers,\nCamille",
-    "signature": null
+    "subject": "Follow-up on the studio's recent work",
+    "body": "Hey Sarah,\n\nI hope this finds you well. Since your new intern started on 11 September 2025, I have been meaning to reach out and ask whether the studio is accepting commissions for small graphic projects. I run a vintage motorcycle restoration operation from my garage and need simple artwork for packaging labels.\n\nCheers,\nGeneviève",
+    "signature": "Geneviève Aubert"
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Workshop availability enquiry",
-    "body": "Hey Sarah,\n\nI came across your studio through a mention on the Fondation Rivière newsletter, which praised your recent project there. I organize design workshops for small groups and would love to discuss your availability in the coming months. Could we find a time to talk?\n\nCheers,\nÉlodie Chastain",
+    "subject": "Patient-portal UI enquiry",
+    "body": "Dear Sarah Chen,\n\nI write on behalf of a consultancy assessing interface work comparable to the patient portal delivered for Lumen Health. I would be grateful for any background you could share on scope, approach, and outcomes, or a brief call at your convenience.\n\nRegards,\nÉtienne Marchal",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

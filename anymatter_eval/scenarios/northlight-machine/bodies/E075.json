@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Account notice: guest lecturer profile updated",
-    "body": "Concordia Design School records indicate the guest lecturer account associated with Sarah Chen was modified in our speaker directory. The primary email on file was changed, and a confirmation message was sent to the previous address. If this change was not authorized, notify communications@concordiadesign.example within seven days. Otherwise no action is needed. This is an automated message; replies are not monitored.",
+    "subject": "Invitation: Portfolio review session - 24 September 2025",
+    "body": "Hi Sarah,\n\nWe would like to invite you to a portfolio review session with our program faculty. The invitation is for Wednesday, 24 September 2025, from 2:00pm to 3:30pm, with you and our review committee as attendees. The session will be held over video call. Please let us know if the time works for you, and accept the calendar invite at your convenience.\n\nBest regards,\nConcordia Design Program",
     "signature": null
   },
-  "attempts": 3,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

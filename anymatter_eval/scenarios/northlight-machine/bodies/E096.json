@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Small commission inquiry",
-    "body": "Hey Sarah,\n\nI came across the brand refresh you did for Priya Shah and it really stuck with me. I'm looking to commission a small piece along similar lines and wondered if you'd be open to it, and what your rough rates are. No rush on a reply — just let me know whenever you have a moment.\n\nBest,\nCamille",
-    "signature": null
+    "subject": "Coup de main sur une maquette",
+    "body": "Bonjour Sarah,\n\nJe suis une ancienne camarade de Tomás Ferreira, qui m'a donné votre adresse. J'anime un atelier d'écriture et je prépare une petite maquette pour nos participants. Auriez-vous vingt minutes cette semaine pour me conseiller sur la mise en page ?\n\nMerci d'avance,\nMarie-Claude",
+    "signature": "Marie-Claude Toupin"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

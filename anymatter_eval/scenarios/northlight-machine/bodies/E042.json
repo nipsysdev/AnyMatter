@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank: deposit received on your business account",
-    "body": "Hi Sarah,\n\nThis is an automated notice from Meridian Bank. A deposit of $3,250.00 was credited to your business chequing account (ending 4417) on 2024-06-14 at 09:42 ET. The funds are now available. No action is required. Questions? Contact Meridian Bank at notifications@meridianbank.example.",
+    "subject": "Notification de compte d'une institution envoyée au propriétaire",
+    "body": "Meridian Bank account notification for Sarah Chen. An institutional account notice has been issued to the account owner. Please review the message in your secure inbox by logging in with your registered credentials. If you did not expect this notice, contact Meridian Bank customer service. This is an automated message; do not reply directly. Manage alert preferences in your online banking settings.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

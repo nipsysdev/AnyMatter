@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "forking the halcyon review thread",
-    "body": "Hi Devi,\n\nI'm pulling this out of the main review thread because it keeps drifting. Quick routing question for you: the notes Marc sent over yesterday have two very different things mixed together. The first page is solid feedback on our colour direction and I think we should just accept it and move on. The second page is a jumble — somebody pasted in a client update from Chantal Dubois that has nothing to do with the review, plus half a paragraph about signage sizing that reads like it came from a different project entirely.\n\nCan you take the signage sizing bit and check it against our original scope before anyone acts on it? I suspect it was dropped in by accident. The colour feedback I'll fold into the deck myself, so no work needed there on your end.\n\nAlso, if you're replying to the thread, please trim the quoted history down — a few people have been replying to everything and burying the actual decisions. It would help a lot if the next message people open is clean.\n\nI'm at the wheel most of Friday afternoon but reachable by email if anything in that document is unclear.\n\nThanks",
-    "signature": null
+    "subject": "Feedback on the rebrand draft fork",
+    "body": "Hi Devi,\n\nI've been through the fork of the rebrand draft you sent over and it's in decent shape overall. The type hierarchy reads much better now, and the secondary palette finally feels cohesive instead of bolted on. A few things I'd want your eyes on before we call it done.\n\nFirst, the logo lockups on the third spread still feel cramped at small sizes. Could you try pulling the wordmark up a few points and giving the mark more breathing room? Second, I'm not sold on the photo treatment in the header section — it fights the type rather than supporting it. Maybe a simpler crop or a lighter grade would let the layout do the work.\n\nOn the copy side, the intro paragraph is doing too much. I'd cut it by half and let the visuals carry the story. Chantal Dubois mentioned something similar about front-loading the value when we were chatting about tone last week, and I think she's right.\n\nOne last thing: please double-check the file naming before we circulate anything further. I noticed a couple of stray versions in the shared folder and I want to make sure nobody grabs the wrong one.\n\nCould you get revisions back to me by end of week? Happy to sit together and go through anything that's unclear rather than letting it drift in comments.\n\nThanks,\nSarah",
+    "signature": "Sarah"
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

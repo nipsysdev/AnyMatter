@@ -3,8 +3,9 @@ use super::spec::BodyEnvelope;
 const ENVELOPE_FIELDS: &[&str] = &["subject", "body", "signature"];
 
 /// Parse one model response into a BodyEnvelope. Strict: exactly the
-/// three envelope fields, signature a string or null, and every error
-/// names the offending field so a repair round can quote it back.
+/// three envelope fields, subject/body strings, signature a string,
+/// null, or absent (all meaning no signature) — every error names the
+/// offending field so a repair round can quote it back.
 pub fn parse_envelope(raw: &str) -> Result<BodyEnvelope, String> {
     let value: serde_json::Value =
         serde_json::from_str(raw).map_err(|err| format!("invalid JSON: {err}"))?;
@@ -27,8 +28,7 @@ pub fn parse_envelope(raw: &str) -> Result<BodyEnvelope, String> {
             .ok_or_else(|| format!("field '{name}' must be a string"))
     };
     let signature = match object.get("signature") {
-        None => return Err("missing required field 'signature'".to_string()),
-        Some(serde_json::Value::Null) => None,
+        None | Some(serde_json::Value::Null) => None,
         Some(value) => value
             .as_str()
             .map(|signature| Some(signature.to_string()))

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "[ledgerly] Issue #482 assigned to you: Invoice export fails for February batch",
-    "body": "You have been assigned to issue #482 (Invoice export fails for February batch) by the project tool. You received this notification because you are the assignee. View the issue or change your notification settings at https://ledgerly.example/issues/482. Reply to this email address is not monitored. Ledgerly notifications, invoices@ledgerly.example.",
+    "subject": "Project tool event notification (reason: assign)",
+    "body": "This is an automated event notification from the Ledgerly project tool. Event reason: assign. An item in your workspace has been assigned to you, Sarah Chen. Please sign in to your Ledgerly account to review the assignment details and take any required action. This address receives notifications only; replies to this message are not monitored.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "[northlight-ops] Invoice INV-2041 status changed to paid",
-    "body": "Ledgerly event notice: invoice INV-2041 for account ending 4471 was marked paid by Ledgerly automation. Balance updated automatically; no action is required. You are receiving this message because you subscribe to payment events for this workspace. Manage notification preferences or unsubscribe at any time via ledgerly.example/settings/notifications.",
+    "subject": "Project tool event notification, reason: push",
+    "body": "A new event was recorded in your project tool workspace for account sarah.chen@northlightstudio.example. Trigger: push. A recent change was pushed to a tracked project board and has been queued for your review. To manage notification preferences, visit your Ledgerly settings page. This is an automated message; replies to this address are not monitored.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

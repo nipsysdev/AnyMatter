@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Lumen Health campaign kickoff (Thu Mar 5, 2026 10:00-10:45am)",
-    "body": "Hi Sarah,\n\nYou're invited to a kickoff call for the Lumen Health campaign refresh, Thursday, March 5, 2026, 10:00 to 10:45am. Attendees: Marc Delacroix and Sarah Chen. I'll send the call link a day ahead. If the slot doesn't suit you, say the word and I'll move it.",
-    "signature": "Best,\nMarc"
+    "subject": "Invitation: Discovery call — 10 February 2026, 2:00pm",
+    "body": "Hi Sarah,\n\nI'd like to invite you to a discovery call on 10 February 2026, 2:00pm to 2:45pm, with the two of us on the line. Chantal Dubois mentioned you and your studio when we talked last week, and I think a short call is the right start.\n\nBest,\nGeneviève",
+    "signature": null
   },
   "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

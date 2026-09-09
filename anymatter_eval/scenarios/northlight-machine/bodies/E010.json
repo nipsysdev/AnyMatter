@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "quick mention",
-    "body": "Hi Devi,\n\nJust a heads up that Amélie Lavoie mentioned you in the morning standup notes for the kiln schedule. Nothing urgent, just wanted you to see it.\n\nThanks!\nSarah",
+    "subject": "Q3 budget review scheduling",
+    "body": "Hi Devi,\n\nAmélie Lavoie mentioned you in Monday's standup notes as wanting the Q3 budget review booked soon. Any chance you could grab time on my calendar this week?\n\nThanks!\nSarah",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

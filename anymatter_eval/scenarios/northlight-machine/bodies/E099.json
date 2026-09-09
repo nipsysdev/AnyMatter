@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Pricing inquiry",
-    "body": "Hey Sarah,\n\nAmélie Lavoie suggested I write to you directly regarding your studio's pricing. I'm planning a design project and would appreciate your rate card or a rough estimate when convenient. She mentioned your new intern starts on 2025-09-11, so no rush at all — whenever the team has capacity to reply.\n\nCheers,\nMathis",
+    "subject": "Workshop pricing inquiry",
+    "body": "I run a small landscaping business with three employees, and I heard about your workshop from Yusuf Adeyemi, who joined the studio on 11 September 2025. Could you send me your pricing and upcoming dates? I would like to enrol my crew if the schedule fits our season.\n\nThanks,\nSylvie Perrin",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

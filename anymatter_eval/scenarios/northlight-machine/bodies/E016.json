@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Anniversaire du studio le 5 janvier 2024",
-    "body": "Bonjour Sarah,\n\nJoyeux anniversaire pour le 5 janvier 2024 ! L. B. m'a dit que la fête était superbe. On pourrait en faire un petit billet pour l'infolettre ?\n\nBien à vous,",
-    "signature": "C. D."
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Sarah,\n\nJonah Peters m'a mentionnée que vous étiez au studio le 5 janvier 2024 pour l'anniversaire. Bravo ! J'aimerais discuter du rapport annuel avec vous.\n\nBien à vous,\nC. D.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

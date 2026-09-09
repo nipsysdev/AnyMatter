@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Banking details for the upcoming transfer",
-    "body": "I hope you are the right person to ask about this. We are arranging a transfer for an outstanding invoice and the bank is asking for complete account details before it can be processed. Could you send over the account name, institution and transit number, and account number at your convenience? A void cheque or letter from the bank would also work if that is easier on your end. I would rather get this right the first time than deal with a returned payment and the delay that follows. If someone else handles this for you, feel free to forward my note along and I will take it from there. Thanks in advance for the help.",
+    "subject": "Quick note and a small request",
+    "body": "Dear Sarah,I hope things are going well on your end. Things are quiet here, mostly work and the usual routine. The balcony garden survived the last few weeks better than I expected, the tomatoes finally came in and the herbs are doing their thing, so I have been eating better than usual for once.I wanted to ask whether you would be open to a short call sometime in the next week or two. Nothing urgent, just a few things I would like to talk through while they are still fresh in my mind. Let me know what suits your schedule and I will make the time work.Regards,Lars",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

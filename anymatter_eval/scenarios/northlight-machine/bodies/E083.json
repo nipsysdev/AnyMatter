@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Out of office",
-    "body": "Hi Sarah,\n\nI'm away from my email and won't be checking messages for a while. This is an automatic reply, so nothing you send will reach me until I'm back at the bench. For anything urgent about the woodshop or the Wednesday classes, please reach me on my studio line. Best,",
+    "subject": "Out of office: returning 14 October",
+    "body": "Hi Sarah,\n\nI'm away from my desk and will reply when I return on 14 October. For anything urgent before then, please reach the studio line or catch me on my mobile after 5pm. Otherwise I'll catch up on messages that first morning back.\n\nBest,\nBob Reyes",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

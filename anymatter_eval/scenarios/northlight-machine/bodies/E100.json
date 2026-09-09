@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Permission to feature your studio's project in a blog post",
-    "body": "Hey Sarah,\n\nI write a small design blog and I would love to feature the Halcyon rebrand project in an upcoming post dated 11 September 2025. May I have your permission to use a few images, with full credit to you? A brief reply is all I need.\n\nCheers,\nSolène Aubry",
+    "subject": "Rush poster design for a local spring festival — tight turnaround",
+    "body": "Hi Sarah,\n\nI am organizing the poster for our neighbourhood spring festival, and the committee moved the print deadline up without warning. I saw the studio welcomed a new intern back on 11 September 2025; perhaps additional hands are available for a rush basis. We would need a finished design within three weeks.\n\nCheers,\nOlivier Rousseau",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

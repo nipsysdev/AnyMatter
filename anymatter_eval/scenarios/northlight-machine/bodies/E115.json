@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment sent",
-    "body": "Dear Sarah Chen,\n\nI am writing to confirm that payment for your invoice was sent on 11 September 2025, shortly after the new intern settled in that same week. Please let me know once it has been received and reconciled on your end. I appreciate your patience throughout, and I remain grateful for the careful work.\n\nCheers,\nThibault Caron",
+    "subject": "Internship observation request",
+    "body": "Hi Sarah,\n\nApologies for writing so late at night — it is the only quiet moment between shifts and coursework. I read that your new intern joined the studio on 11 September 2025, and I am researching how small design firms structure internship onboarding for a graduate paper. Would you be willing to share your approach briefly?\n\nRegards,\nYuki Tanaka",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

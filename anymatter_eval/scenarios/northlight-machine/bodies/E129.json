@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Question about turnaround times",
-    "body": "Dear Sarah Chen,\n\nPriya Shah recommended your studio to me, and I would like to learn more about your process. What are your typical turnaround times from first contact to delivery of initial concepts? I saw you took on a new intern on 11 September 2025, so I hope capacity is not an issue.\n\nRegards,\nAmélie Blanchard",
-    "signature": null
+    "subject": "Quick note about the autumn",
+    "body": "Just a short note since I was going through my weather log from last season. Back on 11 September 2025, the morning your new intern started, I remember the rain clearing by ten. Marc Tremblay mentioned it too when we crossed paths that week. Anyway, hope the studio winter is going well and the work is steady.",
+    "signature": "Cheers,\nSylvie"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

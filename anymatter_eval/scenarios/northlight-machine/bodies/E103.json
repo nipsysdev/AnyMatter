@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick question about file formats",
-    "body": "Hey Sarah,\n\nQuick one ahead of the new intern's first day on 2025-09-11 — when we hand over working files, do you prefer editable source files, or is a flattened PDF with outlines fine for the handoff? One answer settles it and I will match whatever you have been sending clients.\n\nCheers,\nAnaïs",
+    "subject": "Question regarding print turnaround times",
+    "body": "Dear Sarah Chen,\n\nI hope this note finds you well. I am writing to inquire about typical print turnaround times for festival materials, as our planning begins earlier each year. I recall your intern started on 11 September 2025 and settled in quickly, which spoke well of the studio. Any guidance on scheduling would be appreciated.\n\nBest regards,\nIsabelle Garnier",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

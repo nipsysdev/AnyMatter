@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Anniversaire du studio le 5 janvier 2024",
-    "body": "Bonjour Sarah,\n\nJ'ai vu que Northlight Studio fêtait son anniversaire le 2024-01-05 — félicitations ! J'adorerais passer voir les nouvelles pièces bientôt.\n\nBien à vous,",
-    "signature": "Élodie Chartrand"
+    "subject": "Retour sur votre célébration",
+    "body": "Bonjour Sarah, j'ai pensé à vous en voyant les photos de votre fête du 5 janvier 2024. Chantal Dubois m'en avait parlé avec enthousiasme. Bravo pour ces années!",
+    "signature": "Bien à vous,\nMarc"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

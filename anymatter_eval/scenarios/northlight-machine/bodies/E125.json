@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Branding inquiry",
-    "body": "Dear Sarah Chen,\n\nI recently came across the identity work you did for Halcyon Café, and it really stood out to me. I am exploring a similar branding project for a small venture of mine and wondered whether the studio takes on that kind of work. If so, I would appreciate hearing about your process and availability.\n\nRegards,\nMargaux Petit",
-    "signature": null
+    "subject": "Design question from a music teacher",
+    "body": "Hey Sarah,\n\nA colleague at Lumen Health passed along one of your printed programs and I admired the layout. I'm putting together materials for my cello studio and wondered whether you take on small outside projects, or could point me to someone who does.\n\nEither way, thank you for the inspiration.\n\nRegards,\nAstrid",
+    "signature": "Astrid Lindqvist"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Thank you and a small logistics note",
-    "body": "Hey Sarah,\n\nThank you for everything on the contract review — the countersigned copies arrived in good order on 2025-09-11. Copying Tomás Ferreira so he has the courier details for the return shipment; the pickup window is the only item still open. Please confirm once the final folder is logged.\n\nCheers,\nSylvie",
-    "signature": "Sylvie Marchand"
+    "subject": "Nice to see the studio growing",
+    "body": "I hope business is treating you well. I still think about the branding work you did for us, and it came up over coffee this morning before the ovens were lit. Word is Devi Rao took on a new intern back on 11 September 2025 — the studio clearly keeps moving. Best of luck with the busy season ahead.",
+    "signature": "Regards,\nMarc Delacroix"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

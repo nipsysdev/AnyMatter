@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Upcoming pricing change to your Northbeam plan",
-    "body": "Hi Sarah, this is an automated notice from Northbeam. The monthly price of your current plan will increase from $49 to $59 per user, effective June 1, 2025. No action is required; your billing will update automatically on that date. To review or manage your plan, log in to your Northbeam account. You are receiving this notice as the account contact.",
+    "subject": "Northbeam pricing update effective next billing cycle",
+    "body": "Hi Sarah. Northbeam is updating its subscription rates for the next billing cycle. Revised rates apply automatically to all active plans. Current pricing remains in effect until the end of the present cycle. To review the new rate schedule or manage your plan, sign in to your Northbeam account. Questions: invoices@northbeam.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

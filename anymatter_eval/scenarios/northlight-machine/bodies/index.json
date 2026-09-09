@@ -5,774 +5,917 @@
     "trap_leaks": [],
     "verdicts": [
       {
-        "detail": "149/149 bodies within the ±25% band (1.000 vs floor 0.85)",
+        "detail": "147/148 bodies within the ±25% band (0.993 vs floor 0.85)",
         "name": "length-fidelity",
         "pass": true
       },
       {
-        "detail": "mean same-sender bigram type/token ratio 0.810 vs floor 0.35 over 8 senders",
+        "detail": "mean same-sender bigram type/token ratio 0.817 vs floor 0.35 over 9 senders",
         "name": "distinct-2",
         "pass": true
       },
       {
-        "detail": "max same-sender 3-gram Jaccard 0.206 < 0.25",
+        "detail": "max same-sender 3-gram Jaccard 0.209 < 0.25",
         "name": "nn-similarity",
         "pass": true
       },
       {
-        "detail": "39 distinct greetings, top 'dear sarah chen,' 16/79 (0.203 vs cap 0.6), needs ≥5 distinct",
+        "detail": "5 distinct greeting families (bonjour 14, dear_full 12, hey 13, hi_first 24, none 15), top 'hi_first' 24/78 (0.308 vs cap 0.6), needs ≥5 distinct",
         "name": "greeting-variety",
         "pass": true
       }
     ]
   },
-  "email_count": 149,
+  "email_count": 148,
   "model": "glm-5.3",
   "per_email": {
     "E001": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E002": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E003": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E004": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E005": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E006": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E007": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E008": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E009": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E010": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E011": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E012": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E013": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E014": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E015": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E016": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E017": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E018": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E019": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E020": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E021": {
-      "attempts": 3,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E022": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E023": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E024": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E025": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E026": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E027": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": false,
+      "warns": 0
     },
     "E028": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E029": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E030": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E031": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E032": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E033": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E034": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E035": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E036": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E037": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E038": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E039": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E040": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E041": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E042": {
-      "attempts": 2,
-      "flagged": false,
-      "reused": false
-    },
-    "E043": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
-    "E044": {
+    "E043": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
+    },
+    "E044": {
+      "attempts": 3,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
     },
     "E045": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E046": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E047": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E048": {
-      "attempts": 2,
+      "attempts": 3,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 1
     },
     "E049": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E050": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E051": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E052": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E053": {
-      "attempts": 3,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E054": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E055": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E056": {
-      "attempts": 2,
-      "flagged": false,
-      "reused": false
-    },
-    "E057": {
       "attempts": 3,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
+    },
+    "E057": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false,
+      "warns": 0
     },
     "E058": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E059": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E060": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E061": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E062": {
-      "attempts": 2,
-      "flagged": false,
-      "reused": false
-    },
-    "E063": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
+    },
+    "E063": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
     },
     "E064": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E065": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E066": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E067": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E068": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E069": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E070": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E071": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E072": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E073": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E074": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E075": {
-      "attempts": 3,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E076": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E077": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E078": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E079": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E080": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E081": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E082": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E083": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E084": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E085": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E086": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E087": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E088": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": false,
+      "warns": 0
     },
     "E089": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E090": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E091": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E092": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E093": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E094": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E095": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E096": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E097": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E098": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E099": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E100": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E101": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E102": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E103": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E104": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E105": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E106": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E107": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E108": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E109": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E110": {
       "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E111": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E112": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E113": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E114": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E115": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E116": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E117": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E118": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E119": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E120": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E121": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E122": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E123": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E124": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E125": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E126": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E127": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E128": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E129": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E130": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E131": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E132": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E133": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E134": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E135": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E136": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E137": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E138": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E139": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E140": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E141": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E142": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E143": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E144": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E145": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E146": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E147": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     },
     "E148": {
       "attempts": 1,
       "flagged": false,
-      "reused": false
-    },
-    "E149": {
-      "attempts": 1,
-      "flagged": false,
-      "reused": false
+      "reused": true,
+      "warns": 0
     }
   },
   "scenario_id": "northlight-machine"

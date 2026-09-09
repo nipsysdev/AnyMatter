@@ -1,10 +1,11 @@
 {
   "envelope": {
     "subject": "Your e-statement is ready",
-    "body": "Hi Sarah,\n\nYour June 2024 e-statement for your Meridian Bank business account has been generated and is now available in online banking. The statement covers all posted transactions for the period. No action is required.\n\nBest,\nMeridian Bank Notifications\n\nP.S. Ask us about our new business rewards card — earn on every studio purchase. Reply STOP to opt out of offers.",
+    "body": "Hi Sarah,\n\nYour electronic statement for account ending 4471 is now available in online banking. Please review it at your convenience. No action is required.\n\nEnjoy banking that moves at your pace. Ask us about Meridian's cash-back card and earn rewards on everyday spending.\n\nThis is an automated receipt. To manage statement preferences, visit your notification settings in online banking.\n\nBest,\nMeridian Bank",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Shipping confirmation from Bob Reyes",
-    "body": "Dear Sarah Chen,\n\nJust passing along a note I received: Bob Reyes confirmed the package shipped and should arrive this week. He included a tracking reference in case you want to follow it. Nothing else was needed on my end, so I'll leave it with you.\n\nRegards,\nÉlodie Garnier",
+    "subject": "A note of introduction",
+    "body": "Dear Sarah Chen,\n\nNadia Bell mentioned you warmly when we spoke last week about her clinic's refreshed materials, and I thought I would introduce myself. I translate Danish fiction into English and often work with studios on tone and phrasing. If that is ever useful to you, I would be glad to help.\n\nCheers,\nPiotr Kowalski",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

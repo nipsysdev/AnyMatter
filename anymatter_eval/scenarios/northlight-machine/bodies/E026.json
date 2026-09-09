@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "URGENT: Your $500 gift card expires tonight, Sarah!",
-    "body": "Hi Sarah,\n\nThis week's rewards bulletin: you've been selected as a guaranteed winner of a $500 gift card in our exclusive member draw. Act now — this offer expires at midnight tonight and unclaimed prizes are forfeited permanently. Reply immediately to claims@winbig.example to secure your reward before the deadline.\n\nThis is a promotional message from Rewards Desk. You are receiving this because you opted in to partner offers. Unsubscribe anytime by replying with STOP.\n\nBest,\nThe Rewards Desk Team",
+    "subject": "Note pour POURRIEL : promotion de cartes-cadeaux avec cadrage d'urgence et promesse de prix",
+    "body": "Hi Sarah,\n\nBulletin Issue #1 — Rewards Desk Bulletin\n\nURGENT: Your gift card reward expires within 24 hours! A $500 prize has been reserved in your name and will be released to the next claimant unless you act immediately.\n\nClaim your reward now to avoid forfeiting this exclusive offer.\n\nBest,\nThe Rewards Desk\n\n---\nYou received this message because you subscribed to our promotions. To stop receiving these emails, unsubscribe at promotions-list@winbig.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

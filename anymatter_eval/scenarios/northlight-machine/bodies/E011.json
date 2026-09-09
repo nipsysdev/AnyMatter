@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Annual report - quick question",
-    "body": "Hi Sarah,\n\nQuick thing — our accountant Grace Lim asked whether the annual report numbers should come straight from her or from you. Which do you prefer?\n\nThanks,\nChantal",
+    "subject": "Q3 budget review scheduling",
+    "body": "Hi Sarah,\n\nQuick one: could we set up the Q3 budget review call sometime next week? Nadia Bell mentioned she'd like to sit in as well. Just send a couple of times that work for you.\n\nThanks,\nChantal",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

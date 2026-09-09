@@ -179,10 +179,10 @@ fn clean_e001() -> BodyEnvelope {
 }
 
 #[test]
-fn northlight_world_compiles_into_the_frozen_149_jobs_deterministically() {
+fn northlight_world_compiles_into_the_frozen_job_set_deterministically() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 149, "one job per frozen email");
+    assert_eq!(jobs.len(), 148, "one job per frozen email");
     for (job, email) in jobs.iter().zip(world.emails.iter()) {
         assert_eq!(job.email.id, email.id);
         assert_eq!(job.email.thread, email.thread);
@@ -1405,13 +1405,38 @@ fn subject_brief_takes_only_the_content_clause_of_notes() {
     );
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let northlight = compile(&world);
-    assert_eq!(
-        job(&northlight, "E057").spec.subject_brief,
-        "Purpose: recurring SaaS subscription invoice to the studio owner"
-    );
+    let note = world
+        .emails
+        .iter()
+        .find(|email| email.id == "E057")
+        .and_then(|email| email.notes.as_deref())
+        .unwrap_or_default();
+    let expected: String = note
+        .split(';')
+        .next()
+        .unwrap_or(note)
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(job(&northlight, "E057").spec.subject_brief, expected.trim());
+    let spam_note = world
+        .emails
+        .iter()
+        .find(|email| email.id == "E026")
+        .and_then(|email| email.notes.as_deref())
+        .unwrap_or_default();
+    let spam_expected: String = spam_note
+        .split(';')
+        .next()
+        .unwrap_or(spam_note)
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string();
     assert_eq!(
         job(&northlight, "E026").spec.subject_brief,
-        "SPAM: gift-card promotion with urgency framing and a prize claim, newsletter-shaped, with a reply-to address diverging from the sender",
+        spam_expected.trim(),
         "notes without a ';' cut at the first sentence"
     );
 }

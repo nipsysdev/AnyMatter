@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Delivery failure notification - returned mail",
-    "body": "Hi Sarah,\n\nThis is an automated delivery-status notification from the Meridian Bank mail system. Your message addressed to bob.reyes@meridianbank.example could not be delivered. Failure reason: 550 5.1.1 recipient rejected - mailbox does not exist. Delivery has been abandoned; no retries remain. For the full returned content, see the attached undelivered-message.eml. Please do not reply to this notice.\n\nBest,\nMeridian Bank mail system",
+    "subject": "Rapport d'échec de livraison du mailer-daemon envoyé au propriétaire",
+    "body": "Delivery to the following recipient failed permanently: sarah.chen@northlightstudio.example. Reason: 550 5.1.1 Recipient address rejected: user unknown in virtual mailbox table. The original message could not be delivered and has been returned as an attachment, see attached undelivered-message.eml. No further delivery attempts will be made. This is an automated notice from the Meridian Bank mail system; do not reply.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

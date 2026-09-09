@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Vous avez été mentionnée",
-    "body": "Bonjour Olivier,\n\nMerci pour la nouvelle ! Je viens d'annoncer notre anniversaire du studio du 5 janvier 2024 à Élodie Chartrand, qui sera peut-être des nôtres.\n\nMerci,\nSarah",
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Olivier,\n\nMerci pour ton retour. Devi Rao et moi avons revu les deux détails ; on peut en discuter cette semaine, comme le 5 janvier 2024 notre petite fête nous a laissé plein d'énergie.\n\nMerci,\nSarah",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Votre nom dans le fil",
-    "body": "Bonjour Laurent,\n\nMerci pour la nouvelle ! Marc Tremblay m'a d'ailleurs parlé du même projet l'autre jour. Ravi que le bois récupéré attire autant d'attention.\n\nMerci,\nSarah",
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Amélie,\n\nPas encore de nouvelles de sa part, mais j'ai relayé ta demande chez Atelier Presse pour accélérer les épreuves. Je te tiens au courant dès que ça bouge.\n\nMerci !\nSarah",
     "signature": null
   },
-  "attempts": 3,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

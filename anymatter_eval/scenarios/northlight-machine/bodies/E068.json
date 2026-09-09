@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Your subscription update is complete",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that your newsletter subscription preferences have been processed successfully. No further action is needed on your part. This mailbox is not monitored, so please do not reply to this message. To manage your settings, visit your account page or use the unsubscribe link in any issue.\n\nBest,\nFieldnotes Weekly automated dispatch",
+    "subject": "Your Fieldnotes Weekly subscription is confirmed",
+    "body": "Hi Sarah,\n\nThanks for subscribing to Fieldnotes Weekly. Your subscription for sarah.chen@northlightstudio.example is now active, and each new issue will arrive at this address. This is an automated message, so no reply is needed. To unsubscribe at any time, visit fieldnotes.example/unsubscribe.\n\nBest,\nThe Fieldnotes Weekly team",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

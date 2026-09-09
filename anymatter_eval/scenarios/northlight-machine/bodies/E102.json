@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Confirming the file delivery",
-    "body": "Hey Sarah,\n\nWriting to confirm the files Noor El-Amin mentioned last week actually landed. The transfer completed without errors, all fourteen documents opened cleanly on my end, and nothing arrived corrupted. Since her note was the only reference I had, I would appreciate your confirmation that the studio received them.\n\nCheers,\nAnaïs Perrin",
+    "subject": "Quote request for a small branding project",
+    "body": "Hey Sarah,\n\nMarc Tremblay spoke highly of your studio when I stopped by his café last week, and I understand your team did the rebrand. I recently retired from hospital pharmacy and am launching a small consulting practice, so I'd appreciate a quote for a simple logo and basic brand materials.\n\nThank you for your time.\n\nJulien Lemoine",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

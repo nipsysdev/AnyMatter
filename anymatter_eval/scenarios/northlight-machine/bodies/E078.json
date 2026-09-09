@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Weekly canteen menu notification",
-    "body": "This is an automated notice. Meals served in the canteen this week: Monday, roasted vegetable lasagna with side salad; Tuesday, lemon herb chicken with rice; Wednesday, lentil curry with naan; Thursday, fish chowder with crusty bread; Friday, build-your-own grain bowls. Daily vegetarian and vegan options available. Questions: cantine@concordiadesign.example. To stop receiving these notices, reply with the word unsubscribe.",
+    "subject": "Account notice: program directory listing pending owner review",
+    "body": "This is an automated notice from the Concordia Design Program. The account registered to Sarah Chen is scheduled for annual verification. Owner awareness is required: please sign in to confirm your directory details within 14 days, after which unverified listings are deactivated. Questions: communications@concordiadesign.example. To stop receiving these notices, adjust settings in your program portal.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Anniversaire du studio le 5 janvier 2024",
-    "body": "Bonjour Élodie,\n\nMerci pour le message ! Devi Rao vous a mentionnée au souper d'anniversaire, d'ailleurs. Venez quand vous voulez voir les nouvelles pièces.\n\nMerci,\nSarah",
-    "signature": "Sarah"
+    "subject": "Re: Retour sur votre célébration",
+    "body": "Bonjour Marc, merci pour votre gentil message! Ça nous a fait très plaisir. Je passerai bientôt au Halcyon Café pour un café et discuter de vos idées. Merci encore!",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Brief call re: print order with Grace Lim @ Oct 16, 2025",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a short call about the print order we've been coordinating through Grace Lim. When: Thursday, October 16, 2025, 3:00pm to 3:20pm (EDT). Who: Rémi Vasseur and Sarah Chen. Please accept or decline at your convenience.\n\nBest,\nRémi",
-    "signature": "Best,\nRémi Vasseur"
+    "subject": "Invitation: Design review @ 28 January 2026",
+    "body": "Hi Sarah,\n\nI'd like to invite you to a design review on 28 January 2026, from 2:00pm to 3:00pm. Jonah Peters will also attend to cover the technical handoff. Please let me know if the time works for you, and I'll send the calendar invite through.\n\nBest,\nNathalie",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

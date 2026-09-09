@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Print run for the spring catalogue",
-    "body": "Dear Sarah,\n\nI am finalizing plans for an upcoming print run of my spring catalogue and wondered whether Atelier Presse could handle it. If you have worked with them before, I would appreciate your impressions on quality and turnaround before I reach out.\n\nRegards,\nFrédéric",
-    "signature": "Frédéric Bailly"
+    "subject": "Question about your studio's work",
+    "body": "Hello Sarah — I saw the brand refresh you did for Kestrel Robotics and it stopped me mid-scroll, which almost never happens while I'm minding the register. I run a used bookstore and have been toying with a small identity update. Would you take on something that modest, or is that below your floor?",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

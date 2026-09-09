@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Votre nom dans le fil avec Jonah Peters",
-    "body": "Bonjour Sarah,\n\nJonah Peters vous a mentionnée hier dans la réunion du programme de sculpture, au sujet du bois récupéré. Belles pièces en vue.\n\nBien à vous,",
-    "signature": "Laurent"
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Sarah,\n\nAs-tu eu des nouvelles de Bob Reyes pour la maquette ? J'aimerais avancer cette semaine si possible.\n\nBien à vous,\nAmélie",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

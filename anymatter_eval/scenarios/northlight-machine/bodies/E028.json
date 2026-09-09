@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "[lumen-health-website] You were mentioned in LUM-112",
-    "body": "You were mentioned in the project lumen-health-website. @sarah.chen was tagged in a comment on ticket LUM-112 (\"Homepage hero revision\") alongside a note requesting your review of the revised layout. View the comment: https://ledgerly.example/lumen-health-website/tickets/LUM-112. You received this notice because you were mentioned in this project.",
+    "subject": "Sarah Chen, you were mentioned in Ledgerly",
+    "body": "Sarah Chen was mentioned by Ledgerly Billing Support in a comment on invoice INV-11382 in the project tool for the website engagement under thread T013. View the comment: https://ledgerly.example/invoices/INV-11382. You are receiving this because mention notifications are enabled for your account. Manage preferences: https://ledgerly.example/settings/notifications",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

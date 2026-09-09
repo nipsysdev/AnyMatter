@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Your subscription request has been received",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation that we received your request to update your Design Community List membership preferences. The change has been processed successfully, and no further action is needed on your part.\n\nThis mailbox is not monitored. To unsubscribe or manage your settings, visit https://designmtl-list.example/settings.\n\nBest,\nThe Design Community List team",
+    "subject": "You're subscribed to the Design Community list",
+    "body": "Hi Sarah,\n\nThanks for subscribing to the Design Community list. This is an automated confirmation, so there's no need to reply.\n\nYou'll now receive our weekly digest at sarah.chen@northlightstudio.example.\n\nTo unsubscribe at any time, visit https://designcommunity.example/unsubscribe or write to list@designcommunity.example.\n\nBest,\nThe Design Community list team",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

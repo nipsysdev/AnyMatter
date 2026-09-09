@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Confirmation of test print delivery",
-    "body": "Dear Sarah Chen,\n\nI sent a set of test prints to the studio last week and would appreciate confirmation that Jonah Peters received them intact. I researched the mill's layout using the historical society's map collection before finalizing the sizing, so I want to be sure the prints arrived as intended.\n\nCheers,\nThibault Caron",
-    "signature": null
+    "subject": "Label design inquiry for small-batch honey",
+    "body": "Ms. Chen, I write to ask whether your studio takes on small labelling projects. I sell honey at a farmers market and need new jar labels before the spring stalls begin. Olivier Girard suggested your studio had a strong reputation for this kind of print work. If you are available, I would welcome an estimate and a sense of your timeline.",
+    "signature": "Best,\nIngrid Solberg"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

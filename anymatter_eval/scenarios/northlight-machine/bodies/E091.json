@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Delivery Status Notification: paper catalog request",
-    "body": "Hey — this is an automated notice. Delivery failed: invalid return address. Recipient server rejected prof.daniel.achebe@concordiadesign.example as undeliverable. Your reply about the paper catalog samples could not be delivered. Best,",
-    "signature": "Mailer Daemon"
+    "subject": "Estimation pour un site vitrine",
+    "body": "Bonjour Sarah,\n\nJe lance un petit commerce de cartes postales anciennes et j'aimerais un site vitrine simple. Pourriez-vous me donner une estimation approximative ?\n\nMerci d'avance,\nLuc Bergeron",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

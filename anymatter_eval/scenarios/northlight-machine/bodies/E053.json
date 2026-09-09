@@ -1,10 +1,11 @@
 {
   "envelope": {
     "subject": "842335",
-    "body": "Hi Sarah,\n\nWe received a request to verify your identity on your Ledgerly account. Use this one-time passcode to complete the step: 842335. The code expires in 10 minutes. For your records, see the attached receipt-2025-03.pdf.\n\nIf you did not request this code, please contact support immediately.\n\nBest,\nLedgerly automated receipts — no reply is expected to this address.",
+    "body": "We received a request to verify your identity on your Ledgerly account for sarah.chen@northlightstudio.example. Your one-time verification code is 842335. Enter this code in your browser to complete verification. The code expires in 10 minutes. If you did not request this code, no action is required. This is an automated message from Ledgerly; do not reply.",
     "signature": null
   },
-  "attempts": 3,
+  "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

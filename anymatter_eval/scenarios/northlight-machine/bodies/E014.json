@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Votre nom dans notre échange",
-    "body": "Bonjour Sarah, Tomás Ferreira vous a mentionnée hier dans notre discussion sur les panneaux de fenêtre pour la boulangerie. Je voulais juste confirmer que c'était bien vous. Bien à vous,",
+    "subject": "Petit suivi",
+    "body": "Bonjour Sarah,\n\nJ'ai vu le travail fait pour Lumen Health et j'avoue que je suis impressionné. Pourrais-tu m'envoyer les détails cette semaine? J'aimerais discuter d'un projet similaire avec toi.\n\nBien à vous,\nMarc",
     "signature": "Marc Tremblay"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

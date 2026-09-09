@@ -1,10 +1,11 @@
 {
   "envelope": {
     "subject": "Out of office",
-    "body": "Hi Sarah, I'm away from my email until further notice and won't be reading messages in the meantime. This is an automatic reply — please don't respond to it. If something needs attention right away, it will have to wait until I'm back at my desk. I'll catch up on everything then. Best, Amélie Lavoie",
+    "body": "Hi Sarah,\n\nI am currently out of the office with limited access to email. I will respond to your message when I return. For urgent matters, please reach out to another member of the team. Note that this is an automatic reply sent to everyone who writes to me while I am away.\n\nBest,\nAmélie Lavoie",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

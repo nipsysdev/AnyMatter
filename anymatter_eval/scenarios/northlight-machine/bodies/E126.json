@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Color proofs for review",
-    "body": "Dear Sarah,\n\nThe color proofs arrived this morning and they look close to what we discussed, though a few tones drift on the darker sheets. Could you have Bob Reyes take a look before we approve anything? His eye for these corrections has saved us before.\n\nRegards,\nVincent",
+    "subject": "Saw your name",
+    "body": "Hey Sarah,\n\nI came across a mention of you in a newsletter piece Yusuf Adeyemi wrote about studio culture, and it stuck with me. I teach cello privately and I've been thinking about refreshing my own branding for ages. If you're taking on small projects, I'd love to hear what that would involve.\n\nRegards,\nAstrid",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick question about image licensing scope",
-    "body": "Hello Sarah,\n\nI hope this finds you well. I am preparing a small feature on studio design work and I would like to use a few of the images from the project page. Before I do, I want to be sure about the licensing scope. Does the license cover print use as well as web, or is it limited to online publication only? I would rather ask than assume and get it wrong. One answer on this is all I need and then I will leave you in peace.\n\nThank you for your time.",
+    "subject": "Quick question about a small identity project",
+    "body": "Hey Sarah,\n\nI found your studio through a portfolio site and I like what I see. I'm launching a small counselling practice in the spring and I need a simple logo, a colour or two, and maybe a basic one-page site I can point people to. Nothing flashy, just something calm and trustworthy.\n\nCould you tell me roughly what a project like that costs and how long it usually takes? I'd rather hear a straight range now than discover surprises later. Happy to send more detail if useful.\n\nThanks for your time.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

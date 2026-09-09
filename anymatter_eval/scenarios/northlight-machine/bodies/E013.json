@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Contact pour le rapport annuel",
-    "body": "Bonjour Amélie, parfait, réponds-lui demain. Au fait, Kestrel Robotics nous avait contactés le 5 janvier 2024 pour un projet semblable, inspires-ti de ce calendrier. Merci !",
-    "signature": "Sarah"
+    "subject": "Courriel dans un fil en français",
+    "body": "Bonjour Amélie,\n\nOui, discutons-en jeudi. Tomás Ferreira pourrait nous rejoindre, il avait bien aimé notre celebration du 5 janvier 2024. Prépare ton ebauche.\n\nMerci,\nSarah",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

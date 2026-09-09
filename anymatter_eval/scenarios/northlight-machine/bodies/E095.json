@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Replacement plates for a past print order",
-    "body": "Hey Sarah,\n\nI'm looking to get replacement plates for a job that was originally sourced through Olivier Girard. Could you point me in the right direction for reordering? Happy to share the original specs.\n\nBest,\nGaspard Roussel",
+    "subject": "Print partnership intro",
+    "body": "Hi Sarah,\n\nThe Kestrel Robotics marketing team mentioned you when I asked about their signage supplier match. We printed that signage and would love to discuss partnering on your next print run.\n\nFelix",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

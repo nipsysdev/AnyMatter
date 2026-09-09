@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Meridian Bank monthly digest",
-    "body": "Hi Sarah,\n\nHere is your monthly roundup.\n\nSavings: New higher-rate term deposits are now open for enrolment.\n\nSecurity: We recommend enabling two-step verification, a tip shared in a recent column by Dr. Anna Weiss.\n\nCards: Track spending with instant purchase alerts in the app.\n\nBest,\nThe Meridian Bank newsletter team\n\nYou received this because you are a Meridian Bank customer. Unsubscribe at meridianbank.example/newsletters",
+    "subject": "Your Meridian Bank owner bulletin - Issue #1",
+    "body": "Hi Sarah,\n\nWelcome to Issue #1 of the Meridian Bank owner bulletin. This month: quarterly statements are now available online, and our advisor Anna Weiss shares tips on simplifying business account reconciliation. Watch for a follow-up survey next month.\n\nBest,\nThe Meridian Bank team\n\nSent to statements-list@meridianbank.example. Unsubscribe: statements-list@meridianbank.example",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 3,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Mailing address update",
-    "body": "Dear Sarah Chen,\n\nI coordinate grant applications for a community project and need to make sure your letters reach me. My mailing address has changed recently, and I would like to update it in your records. Could you confirm where correspondence should be sent going forward, or let me know whom to contact?\n\nRegards,\nAntoine Leclerc",
+    "subject": "Concession stand banner",
+    "body": "Hey Sarah,\n\nA parent at the soccer field mentioned your studio does design work, and our league is long overdue for a proper concession stand banner. Would you take on a small job like that, and roughly what would it run us? No rush at all, our season wraps up soon either way.\n\nThanks,\nClaudia",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

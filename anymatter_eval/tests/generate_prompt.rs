@@ -132,8 +132,8 @@ fn envelope_parser_accepts_the_exact_shape() {
 
 #[test]
 fn envelope_parser_names_the_offending_field() {
-    let missing = parse_envelope(r#"{"subject":"s","body":"b"}"#).unwrap_err();
-    assert!(missing.contains("signature"), "names the field: {missing}");
+    let missing = parse_envelope(r#"{"subject":"s"}"#).unwrap_err();
+    assert!(missing.contains("body"), "names the field: {missing}");
     let ill_typed = parse_envelope(r#"{"subject":7,"body":"b","signature":null}"#).unwrap_err();
     assert!(
         ill_typed.contains("subject"),
@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 149);
+    assert_eq!(jobs.len(), 148);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {
@@ -426,7 +426,7 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
     let rendered = render(&inputs);
     assert!(
         rendered.user.contains(
-            "Subject: Subject pinned by the world: use EXACTLY \"Q3 budget reconciliation\""
+            "Subject: Subject pinned by the world: use EXACTLY \"Q3 budget review scheduling\""
         ),
         "{}",
         rendered.user
@@ -469,4 +469,11 @@ fn spec_region_before_do_not_use(user: &str) -> &str {
     let start = user.find("## Your spec").expect("spec section");
     let end = user.find("Do-Not-Use list:").unwrap_or(user.len());
     &user[start..end]
+}
+
+#[test]
+fn envelope_treats_an_absent_signature_as_null() {
+    let parsed = parse_envelope(r#"{"subject": "Code 842335", "body": "Use this code."}"#)
+        .expect("absent signature key parses as none");
+    assert_eq!(parsed.signature, None);
 }

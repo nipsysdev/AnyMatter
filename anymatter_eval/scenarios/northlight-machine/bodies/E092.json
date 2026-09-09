@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Annulation : point de coordination chez Halcyon Café (commande de menus imprimés)",
-    "body": "Bonjour Sarah,\n\nJe t'informe que le point de coordination prévu chez Halcyon Café pour discuter de la commande de menus imprimés est annulé. Le rendez-vous a été reporté de mon côté. Je te proposerai rapidement une nouvelle date qui nous convient à toutes les deux.\n\nMerci de ta compréhension.\n\nBien cordialement,\nInes",
+    "subject": "Cancelled: Kickoff call on 22 January 2026",
+    "body": "Hi Sarah,\n\nThis is a notification that the kickoff call scheduled for 22 January 2026 has been cancelled. The calendar event has been updated and removed from your schedule. Amélie Lavoie, who was included as an attendee, has also been notified. Apologies for any inconvenience, and I will follow up if a new time is arranged.\n\nBest,\nHana Kim",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

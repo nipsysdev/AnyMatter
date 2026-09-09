@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Briefing on 11 September 2025",
-    "body": "A scheduling problem has come up on my end. The briefing I mentioned is set for 11 September 2025, and I have a conflict that morning that I cannot move. I would still like someone from the studio there to hear the discussion firsthand, since the decisions will shape the next round of work. Could Tomás Ferreira attend in my place? He has followed the file closely enough to speak to the open questions, and he can take notes for the rest of the team. If the date works on your side, I will forward him the agenda and the background materials today so he has time to prepare properly. Otherwise I can ask about rescheduling, though that risks a delay of several weeks.",
-    "signature": null
+    "subject": "Question about your studio's work",
+    "body": "I came across the rebrand you did for Halcyon Café and it really stuck with me, especially the menu layouts. I'm putting together a small portfolio of my own and I keep referring back to how clean that identity system feels. I also read that your new intern started on 11 September 2025, which sounds like an exciting step for a growing team. I'd love to hear how you approach a project like that from the first sketch to the final delivery, if you ever have a spare minute to reply. Volunteering keeps my weekends full but I answer email every evening, so no rush at all. Thanks for reading this.",
+    "signature": "Thanks, Camila Duarte"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

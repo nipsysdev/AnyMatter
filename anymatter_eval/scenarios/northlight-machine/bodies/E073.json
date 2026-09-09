@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Guest lecture with our design students",
-    "body": "Hi Sarah,\n\nWe would like to invite you to speak at a guest lecture on Thursday, May 15, 2025, from 10:00am to 11:00am. The session takes place in Studio A at Concordia Design School, and attendees will include you, our communications staff, and the graduating design cohort. Kindly confirm whether this time suits you.\n\nBest",
+    "subject": "Payment receipt — Design Community List, August 2025",
+    "body": "Hi Sarah,\n\nThis confirms your membership dues payment for August 2025. The transaction completed successfully and no further action is needed.\n\nPlease see the attached designcommunity-receipt-2025-08.pdf for the full details.\n\nBest,\nDesign Community List — list@designcommunity.example\nUnsubscribe: https://designcommunity.example/unsubscribe",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

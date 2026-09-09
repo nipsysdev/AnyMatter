@@ -1,10 +1,11 @@
 {
   "envelope": {
-    "subject": "Finalized assets for Chantal Dubois",
-    "body": "Dear Sarah,\n\nFollowing up as promised: Chantal Dubois asked that the finalized assets be sent over by 11 September 2025. Could you forward them to her directly when they are ready? I would rather she receive them from you than from me, given the studio handled the work.\n\nRegards,\nFrédéric",
-    "signature": "Frédéric Bailly"
+    "subject": "Saw your name mentioned",
+    "body": "Hi Sarah — Tomás Ferreira mentioned you to me last week when we were out marking a boundary line near his cousin's property. He spoke well of your studio and of how you handled the intern's arrival on 11 September 2025. Thought I'd introduce myself, as I sometimes refer clients needing design work.\n\nBest,\nDermot",
+    "signature": "Dermot O'Sullivan"
   },
   "attempts": 1,
   "flagged": false,
-  "findings": []
+  "findings": [],
+  "vintage": 1
 }

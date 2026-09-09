@@ -165,6 +165,8 @@ pub struct ContextPack {
 pub struct BodyEnvelope {
     pub subject: String,
     pub body: String,
+    /// Absent key and explicit null are the same thing: no signature.
+    #[serde(default)]
     pub signature: Option<String>,
 }
 
