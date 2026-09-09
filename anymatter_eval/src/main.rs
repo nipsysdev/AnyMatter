@@ -1,10 +1,16 @@
+use anymatter_eval::generate::runner::{RunReport, RunnerConfig};
 use anymatter_eval::generate::{self, ExemplarPack, PromptInputs};
 use anymatter_eval::glm::ZaiClient;
 use anymatter_eval::lint::{self, Severity};
 use anymatter_eval::schema::World;
 use anymatter_eval::{census, expand, parse_world};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
+
+const GENERATE_USAGE: &str =
+    "anymatter_eval generate <world.yaml> [--dry-run] [--out <dir>] [--concurrency N] [--max-attempts K] [--temperature T]";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,40 +37,199 @@ fn main() -> ExitCode {
             eprintln!(
                 "       anymatter_eval expand <outline.md> --name <scenario-id> [--out <dir>]"
             );
-            eprintln!("       anymatter_eval generate <world.yaml> [--dry-run] [--out <dir>]");
+            eprintln!("       anymatter_eval {GENERATE_USAGE}");
             ExitCode::from(2)
         }
     }
 }
 
-fn generate_command(args: &[String]) -> ExitCode {
-    let mut dry_run = false;
-    let mut out_dir: Option<String> = None;
-    let mut world_path: Option<String> = None;
+struct GenerateArgs {
+    dry_run: bool,
+    out_dir: Option<String>,
+    world_path: Option<String>,
+    concurrency: Option<usize>,
+    max_attempts: Option<usize>,
+    temperature: Option<f64>,
+}
+
+fn parse_generate_args(args: &[String]) -> Result<GenerateArgs, String> {
+    let mut parsed = GenerateArgs {
+        dry_run: false,
+        out_dir: None,
+        world_path: None,
+        concurrency: None,
+        max_attempts: None,
+        temperature: None,
+    };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--dry-run" => dry_run = true,
-            "--out" => out_dir = args.next().cloned(),
-            path if !path.starts_with("--") => world_path = Some(path.to_string()),
+            "--dry-run" => parsed.dry_run = true,
+            "--out" => parsed.out_dir = args.next().cloned(),
+            "--concurrency" => {
+                parsed.concurrency = Some(
+                    args.next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .ok_or("--concurrency needs a positive whole number")?,
+                )
+            }
+            "--max-attempts" => {
+                parsed.max_attempts = Some(
+                    args.next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .ok_or("--max-attempts needs a positive whole number")?,
+                )
+            }
+            "--temperature" => {
+                parsed.temperature = Some(
+                    args.next()
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .ok_or("--temperature needs a number")?,
+                )
+            }
+            path if !path.starts_with("--") => parsed.world_path = Some(path.to_string()),
             _ => {}
         }
     }
-    let Some(world_path) = world_path else {
-        eprintln!("usage: anymatter_eval generate <world.yaml> [--dry-run] [--out <dir>]");
+    Ok(parsed)
+}
+
+fn generate_command(args: &[String]) -> ExitCode {
+    let parsed = match parse_generate_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: {GENERATE_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(world_path) = parsed.world_path else {
+        eprintln!("usage: {GENERATE_USAGE}");
         return ExitCode::from(2);
     };
-    if !dry_run {
-        println!("generation runner not wired yet (dry-run only)");
-        return ExitCode::from(2);
-    }
     let Some(world) = load_world(&world_path) else {
         return ExitCode::from(2);
     };
-    generate_dry_run(&world, &world_path, out_dir.as_deref())
+    let default_base = Path::new(&world_path)
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .filter(|parent| !parent.is_empty())
+        .unwrap_or_else(|| ".".to_string());
+    let out_dir = parsed
+        .out_dir
+        .as_deref()
+        .unwrap_or(&default_base)
+        .to_string();
+    if parsed.dry_run {
+        return generate_dry_run(&world, out_dir);
+    }
+    let client = match ZaiClient::from_env() {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    let defaults = RunnerConfig::default();
+    let config = RunnerConfig {
+        concurrency: parsed.concurrency.unwrap_or(defaults.concurrency).max(1),
+        max_attempts: parsed.max_attempts.unwrap_or(defaults.max_attempts).max(1),
+        temperature: parsed.temperature.unwrap_or(defaults.temperature),
+        thinking: false,
+    };
+    println!(
+        "generating {} emails -> {}/bodies (concurrency {}, max attempts {}, temperature {})",
+        world.emails.len(),
+        out_dir,
+        config.concurrency,
+        config.max_attempts,
+        config.temperature
+    );
+    let report = match generate::runner::run(&world, Path::new(&out_dir), Arc::new(client), &config)
+    {
+        Ok(report) => report,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    print_generate_summary(&report);
+    if !write_generate_index(&world, Path::new(&out_dir), &report) {
+        return ExitCode::from(2);
+    }
+    if report.ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
-fn generate_dry_run(world: &World, world_path: &str, out_dir: Option<&str>) -> ExitCode {
+fn print_generate_summary(report: &RunReport) {
+    println!(
+        "generated {}, reused {}, flagged {}",
+        report.generated,
+        report.reused,
+        report.flagged.len()
+    );
+    let attempts = report
+        .attempts_histogram
+        .iter()
+        .map(|(attempts, count)| format!("{attempts}x{count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("attempts: {attempts}");
+    for (email_id, causes) in &report.flagged_findings {
+        println!("flagged {email_id}:");
+        for cause in causes {
+            println!("  {cause}");
+        }
+    }
+    println!("corpus:");
+    for verdict in &report.corpus.verdicts {
+        println!(
+            "{} {:18} {}",
+            if verdict.pass { "PASS" } else { "FAIL" },
+            verdict.name,
+            verdict.detail
+        );
+    }
+    for line in &report.corpus.trap_leaks {
+        println!("FAIL trap-integrity   {line}");
+    }
+    for line in &report.corpus.persona_bleeds {
+        println!("FAIL persona-bleed    {line}");
+    }
+    for line in &report.corpus.gate_lines {
+        println!("FAIL answer-key-gate  {line}");
+    }
+    println!("elapsed {:.1}s", report.elapsed.as_secs_f64());
+}
+
+fn write_generate_index(world: &World, out_dir: &Path, report: &RunReport) -> bool {
+    let index = serde_json::json!({
+        "scenario_id": world.meta.scenario_id,
+        "email_count": report.per_email.len(),
+        "model": "glm-5.3",
+        "per_email": report.per_email,
+        "corpus": report.corpus,
+    });
+    let path = out_dir.join("bodies/index.json");
+    let json = match serde_json::to_string_pretty(&index) {
+        Ok(json) => json,
+        Err(err) => {
+            eprintln!("error: cannot serialize {}: {err}", path.display());
+            return false;
+        }
+    };
+    if let Err(err) = std::fs::write(&path, json) {
+        eprintln!("error: cannot write {}: {err}", path.display());
+        return false;
+    }
+    println!("index: {}", path.display());
+    true
+}
+
+fn generate_dry_run(world: &World, out_dir: String) -> ExitCode {
     let jobs = generate::compile(world);
     let pack = match ExemplarPack::load() {
         Ok(pack) => pack,
@@ -73,12 +238,7 @@ fn generate_dry_run(world: &World, world_path: &str, out_dir: Option<&str>) -> E
             return ExitCode::from(2);
         }
     };
-    let default_base = std::path::Path::new(world_path)
-        .parent()
-        .map(|parent| parent.to_string_lossy().into_owned())
-        .filter(|parent| !parent.is_empty())
-        .unwrap_or_else(|| ".".to_string());
-    let prompts_dir = std::path::Path::new(out_dir.unwrap_or(&default_base)).join("prompts");
+    let prompts_dir = Path::new(&out_dir).join("prompts");
     if let Err(err) = std::fs::create_dir_all(&prompts_dir) {
         eprintln!("error: cannot create {}: {err}", prompts_dir.display());
         return ExitCode::from(2);

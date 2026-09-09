@@ -389,7 +389,7 @@ fn occurrences(haystack: &str, needle: &str) -> usize {
     bounded_hits(haystack, needle, true)
 }
 
-fn term_present(haystack: &str, needle: &str, fold_case: bool) -> bool {
+pub(crate) fn term_present(haystack: &str, needle: &str, fold_case: bool) -> bool {
     bounded_hits(haystack, needle, fold_case) > 0
 }
 

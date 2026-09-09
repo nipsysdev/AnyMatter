@@ -268,7 +268,7 @@ fn aliases_of<'a>(world: &'a World, entity_id: &str) -> &'a [Alias] {
 /// plus the canonical/person or organization name, deduplicated in
 /// declaration order. The lint treats exactly these as the entity's
 /// legal participant forms.
-fn surface_forms(world: &World, entity_id: &str) -> Vec<String> {
+pub(crate) fn surface_forms(world: &World, entity_id: &str) -> Vec<String> {
     let mut forms: Vec<String> = aliases_of(world, entity_id)
         .iter()
         .map(|alias| alias.form.clone())

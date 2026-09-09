@@ -1,14 +1,18 @@
 pub mod compile;
+pub mod corpus;
 pub mod envelope;
 pub mod exemplars;
 pub mod prompt;
+pub mod runner;
 pub mod spec;
 pub mod validate;
 
 pub use compile::compile;
+pub use corpus::{CorpusReport, Verdict};
 pub use envelope::parse_envelope;
 pub use exemplars::{dir_for, Exemplar, ExemplarPack};
 pub use prompt::{dossier_for, render, PromptInputs, RenderedPrompt};
+pub use runner::{CachedBody, CachedFinding, EmailSummary, RunError, RunReport, RunnerConfig};
 pub use spec::{
     gen_error, gen_warn, AliasDirective, Anchor, BodyEnvelope, ContextPack, EmailJob,
     ForbiddenAlias, ForbiddenReason, GenFinding, OtpDirective, ParticipantRole, Severity, SpecCard,

@@ -1,9 +1,9 @@
 use anymatter_eval::expand::Expander;
 use anymatter_eval::glm::GlmClient;
 use anymatter_eval::lint;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 /// Canned client: serves the studio roster fixture for the naming call,
 /// then fills every requested slot with kind-valid strings (chunked —
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// most the chunk cap, covering every slot exactly once.
 #[derive(Default)]
 struct FakeFillClient {
-    calls: RefCell<Vec<(String, String)>>,
+    calls: Mutex<Vec<(String, String)>>,
     /// Number of trailing keys the first fill response drops, and the
     /// repair round must re-request (the observed live failure class:
     /// long single responses lose their tail).
@@ -62,14 +62,14 @@ struct FakeFillClient {
     /// notice, and it must exhaust its bounded rounds and fail.
     sweep_starvation: bool,
     /// Person-name values handed out so far, for cross-chunk theft.
-    seen_names: RefCell<Vec<String>>,
+    seen_names: Mutex<Vec<String>>,
     /// One-shot latch for drop_middle_last_chunk.
-    middle_dropped: RefCell<Option<bool>>,
+    middle_dropped: Mutex<Option<bool>>,
     /// First slot of a kind carrying a validity bar (subject, sample,
     /// fact) — the earliest chunk's candidate for a late clobber.
-    first_breakable_key: RefCell<Option<(String, String)>>,
+    first_breakable_key: Mutex<Option<(String, String)>>,
     /// The key whose value the sweep must never recover, once clobbered.
-    cursed_key: RefCell<Option<String>>,
+    cursed_key: Mutex<Option<String>>,
 }
 
 impl FakeFillClient {
@@ -85,7 +85,7 @@ impl FakeFillClient {
         drop_middle: bool,
         steal_for_nickname: bool,
         punctuated: bool,
-        seen_names: &RefCell<Vec<String>>,
+        seen_names: &Mutex<Vec<String>>,
     ) -> String {
         let slots: Vec<(String, String, String)> =
             serde_json::from_str(user).expect("fill payload is the slot array");
@@ -108,7 +108,7 @@ impl FakeFillClient {
                     if steal_name && name_index == 1 {
                         // Steal the first name an earlier chunk returned
                         // — invisible to per-chunk checks.
-                        seen_names.borrow()[0].clone()
+                        seen_names.lock().unwrap()[0].clone()
                     } else if duplicate_name && name_index == 2 {
                         // Reuse the first person's name — the duplicate
                         // the repair round must reject.
@@ -146,11 +146,11 @@ impl FakeFillClient {
                 "summary" => "A matter summary sentence.".to_string(),
                 "note" if punctuated => "Sarah's \"quick\" fix: done".to_string(),
                 "note" => "Purpose note for this email.".to_string(),
-                "nickname" if steal_for_nickname && seen_names.borrow().len() >= 2 => {
+                "nickname" if steal_for_nickname && seen_names.lock().unwrap().len() >= 2 => {
                     // The inbox owner (the nickname's target) is the
                     // first roster person, so the second handed-out
                     // display name belongs to somebody else entirely.
-                    seen_names.borrow()[1].clone()
+                    seen_names.lock().unwrap()[1].clone()
                 }
                 "nickname" => format!("Nick {num}"),
                 "typo" => format!("Persno {num}"),
@@ -169,7 +169,7 @@ impl FakeFillClient {
                 other => panic!("unknown slot kind {other}"),
             };
             if kind == "person_name" {
-                seen_names.borrow_mut().push(value.clone());
+                seen_names.lock().unwrap().push(value.clone());
             }
             values.insert(key.clone(), value);
         }
@@ -187,17 +187,20 @@ impl GlmClient for FakeFillClient {
     ) -> Result<String, anymatter_eval::glm::GlmError> {
         let fill_round = self
             .calls
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|(s, _)| s.contains("fill prose slots"))
             .count();
         self.calls
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push((system.to_string(), user.to_string()));
         if system.contains("NAMING roster") {
             let roster_round = self
                 .calls
-                .borrow()
+                .lock()
+                .unwrap()
                 .iter()
                 .filter(|(s, _)| s.contains("NAMING roster"))
                 .count()
@@ -226,32 +229,54 @@ impl GlmClient for FakeFillClient {
             let drop_middle = self.drop_middle_last_chunk
                 && payload_slots.len() < 50
                 && payload_slots.len() > 3
-                && !self.middle_dropped.borrow().is_some_and(|dropped| dropped);
+                && !self
+                    .middle_dropped
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|dropped| dropped);
             let steal_name = self.cross_chunk_name_dup
                 && fill_round > 0
                 && payload_slots.len() == 50
                 && payload_slots.iter().any(|(_, k, _)| k == "person_name")
-                && !self.seen_names.borrow().is_empty();
+                && !self.seen_names.lock().unwrap().is_empty();
             // Duplicate on the first payload carrying at least two
             // address slots — correspondent addresses live in the later
             // chunks of the slot list.
             let short_sample = self.short_sample_first
                 && user.matches("\"sample\"").count() >= 1
-                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
-                    s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
-                });
+                && !self
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .take(fill_round)
+                    .any(|(s, u)| {
+                        s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
+                    });
             let token_sample = self.token_value_first
                 && user.matches("\"sample\"").count() >= 1
-                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
-                    s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
-                });
+                && !self
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .take(fill_round)
+                    .any(|(s, u)| {
+                        s.contains("fill prose slots") && u.matches("\"sample\"").count() >= 1
+                    });
             let duplicate = self.duplicate_address_first
                 && user.matches("\"address\"").count() >= 2
-                && !self.calls.borrow().iter().take(fill_round).any(|(s, u)| {
-                    s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
-                });
+                && !self
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .take(fill_round)
+                    .any(|(s, u)| {
+                        s.contains("fill prose slots") && u.matches("\"address\"").count() >= 2
+                    });
             if drop_middle {
-                *self.middle_dropped.borrow_mut() = Some(true);
+                *self.middle_dropped.lock().unwrap() = Some(true);
             }
             let mut response: serde_json::Value = serde_json::from_str(&Self::fill_payload(
                 user,
@@ -271,7 +296,7 @@ impl GlmClient for FakeFillClient {
                 // Record the earliest slot whose kind has a validity
                 // bar the clobber can break; chunk one's subject slot
                 // is the first such slot in the payload sequence.
-                let mut first_breakable = self.first_breakable_key.borrow_mut();
+                let mut first_breakable = self.first_breakable_key.lock().unwrap();
                 if first_breakable.is_none() {
                     if let Some((key, kind, _)) = payload_slots.iter().find(|(_, kind, _)| {
                         kind == "subject" || kind == "sample" || kind == "fact"
@@ -280,13 +305,13 @@ impl GlmClient for FakeFillClient {
                     }
                 }
                 std::mem::drop(first_breakable);
-                let mut cursed = self.cursed_key.borrow_mut();
+                let mut cursed = self.cursed_key.lock().unwrap();
                 if cursed.is_none() && fill_round == 1 {
                     // The second fill call implies chunk one already
                     // reported success, so its slot is "done" — yet the
                     // response now smuggles in an invalid overwrite for
                     // it that no per-chunk check can see.
-                    if let Some((key, kind)) = self.first_breakable_key.borrow().clone() {
+                    if let Some((key, kind)) = self.first_breakable_key.lock().unwrap().clone() {
                         let broken = match kind.as_str() {
                             "subject" => "x".repeat(70),
                             "sample" => "Too short.".to_string(),
@@ -334,7 +359,7 @@ fn chunked_fill_produces_lint_clean_world() {
     // Chunked fill: one roster call plus bounded-size fill calls, each
     // payload no larger than the chunk cap and the union of payloads
     // covering every slot exactly once.
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let fill_calls: Vec<&(String, String)> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -476,7 +501,7 @@ fn dropped_tail_keys_get_a_targeted_repair_round() {
         .run("Outline for the repair round test.")
         .expect("run succeeds via repair");
 
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let fill_calls: Vec<&(String, String)> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -530,7 +555,7 @@ fn duplicate_local_parts_get_banned_and_repaired() {
         .run("Outline for the duplicate address test.")
         .expect("run succeeds via banned repair");
 
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let fill_calls: Vec<&(String, String)> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -579,7 +604,7 @@ fn short_samples_get_the_deficiency_in_the_repair_context() {
         .run("Outline for the short sample test.")
         .expect("run succeeds via deficiency repair");
 
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -621,7 +646,7 @@ fn duplicate_person_names_get_banned_and_repaired() {
         .run("Outline for the duplicate name test.")
         .expect("run succeeds via banned-name repair");
 
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -677,7 +702,8 @@ fn duplicate_roster_names_get_rejected_and_redrawn() {
 
     let roster_calls = client
         .calls
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(s, _)| s.contains("NAMING roster"))
         .count();
@@ -721,7 +747,7 @@ fn cross_chunk_name_theft_is_banned_and_repaired() {
 
     // A repair round is any payload carrying a ban note; original slot
     // contexts never contain these phrases.
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let banned: Vec<String> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -756,7 +782,8 @@ fn hopeless_chunk_exhausts_repairs_and_fails() {
     assert!(result.is_err(), "the run fails cleanly");
     let fill_calls = client
         .calls
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
         .count();
@@ -795,7 +822,8 @@ fn scattered_missing_keys_recovered_by_final_sweep() {
     // The sweep call carries exactly the one omitted slot.
     let sweep_calls: Vec<Vec<(String, String, String)>> = client
         .calls
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
         .filter_map(|(_, payload)| {
@@ -864,7 +892,7 @@ fn token_bearing_values_get_rewritten_by_the_repair_round() {
         .run("Outline for the token fill test.")
         .expect("run succeeds via token repair");
 
-    let calls = client.calls.borrow();
+    let calls = client.calls.lock().unwrap();
     let repairs: Vec<Vec<(String, String, String)>> = calls
         .iter()
         .filter(|(s, _)| s.contains("fill prose slots"))
@@ -924,7 +952,7 @@ fn nickname_alias_theft_slips_the_fill_and_fails_the_final_gate() {
     // Mechanism: the stolen display name is the second person name the
     // fake handed out (the first belongs to the nickname's owner, the
     // inbox owner), and it now sits on two people with no shared group.
-    let stolen = client.seen_names.borrow()[1].clone();
+    let stolen = client.seen_names.lock().unwrap()[1].clone();
     let mut groups_by_form: HashMap<String, Vec<Option<String>>> = HashMap::new();
     for person in &world.cast.people {
         for alias in &person.aliases {
@@ -998,7 +1026,8 @@ fn hopeless_roster_exhausts_its_redraws_and_fails() {
 
     let roster_calls = client
         .calls
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(system, _)| system.contains("NAMING roster"))
         .count();
@@ -1096,7 +1125,8 @@ fn starved_final_sweep_exhausts_and_fails() {
     );
     let cursed = client
         .cursed_key
-        .borrow()
+        .lock()
+        .unwrap()
         .clone()
         .expect("a completed-chunk slot was clobbered");
     assert!(
@@ -1106,7 +1136,8 @@ fn starved_final_sweep_exhausts_and_fails() {
 
     let sweep_calls = client
         .calls
-        .borrow()
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(system, _)| system.contains("fill prose slots"))
         .filter(|(_, payload)| {
