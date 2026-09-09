@@ -2,25 +2,12 @@ use super::spec::{
     AliasDirective, Anchor, ContextPack, EmailJob, ForbiddenAlias, ForbiddenReason, OtpDirective,
     ParticipantRole, SpecCard, META_TERMS,
 };
+use super::stable_hash;
 use crate::schema::{
     Alias, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat, Person,
     Thread, ValueTable, World,
 };
 use std::collections::{HashMap, HashSet};
-
-/// FNV-1a with the same constants as expand::skeleton::hash_seed; that
-/// fn is pub(super) and not importable here, and DefaultHasher output is
-/// not stable across Rust versions, so the hash lives locally.
-fn stable_hash(parts: &[&str]) -> u64 {
-    let mut h = 1469598103934665603u64;
-    for part in parts {
-        for byte in part.as_bytes() {
-            h = (h ^ *byte as u64).wrapping_mul(1099511628211);
-        }
-        h = (h ^ 0x1f).wrapping_mul(1099511628211);
-    }
-    h
-}
 
 const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -134,11 +121,27 @@ fn compile_spec_card(
         format: shape.format,
         placement: shape.placement,
     });
+    let sanctioned: HashSet<String> = aliases
+        .iter()
+        .map(|d| d.display.clone())
+        .chain(
+            email
+                .mentions
+                .iter()
+                .flat_map(|id| surface_forms(world, id)),
+        )
+        .collect();
     SpecCard {
         email_id: email.id.clone(),
         thread_id: email.thread.clone(),
         position_in_thread: position,
-        forbidden_aliases: compile_forbidden_aliases(world, email, &aliases, &designated),
+        forbidden_aliases: compile_forbidden_aliases(
+            world,
+            email,
+            &aliases,
+            &designated,
+            &sanctioned,
+        ),
         required: required_anchors(index, email, &otp),
         forbidden: forbidden_anchors(world, index, email, position),
         otp,
@@ -176,12 +179,11 @@ fn compile_forbidden_aliases(
     email: &Email,
     aliases: &[AliasDirective],
     designated: &HashSet<&str>,
+    sanctioned: &HashSet<String>,
 ) -> Vec<ForbiddenAlias> {
     let mut out: Vec<ForbiddenAlias> = Vec::new();
-    let required_displays: Vec<&str> = aliases.iter().map(|d| d.display.as_str()).collect();
     let mut push = |surface: String, entity_id: &str, reason: ForbiddenReason| {
-        if required_displays.contains(&surface.as_str()) || out.iter().any(|f| f.surface == surface)
-        {
+        if sanctioned.contains(&surface) || out.iter().any(|f| f.surface == surface) {
             return;
         }
         out.push(ForbiddenAlias {

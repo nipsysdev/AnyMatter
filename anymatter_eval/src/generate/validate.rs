@@ -147,7 +147,7 @@ fn placement_word(placement: OtpPlacement) -> &'static str {
 }
 
 fn forbidden_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
-    let text = whole_text(envelope);
+    let text = mask_pinned_displays(job, &whole_text(envelope));
     for forbidden in &job.spec.forbidden_aliases {
         if term_present(&text, &forbidden.surface, true) {
             let required = job
@@ -391,6 +391,28 @@ fn occurrences(haystack: &str, needle: &str) -> usize {
 
 fn term_present(haystack: &str, needle: &str, fold_case: bool) -> bool {
     bounded_hits(haystack, needle, fold_case) > 0
+}
+
+/// A pinned display may contain a shorter forbidden surface ("Dr
+/// Olivier Girard" contains "Olivier Girard"); blank the pinned forms
+/// first so only standalone uses of a forbidden surface are flagged.
+fn mask_pinned_displays(job: &EmailJob, text: &str) -> String {
+    let mut chars = folded(text, true);
+    for display in job.spec.aliases.iter().map(|d| d.display.as_str()) {
+        let needle = folded(display, true);
+        if needle.is_empty() || chars.len() < needle.len() {
+            continue;
+        }
+        for start in 0..=chars.len() - needle.len() {
+            let end = start + needle.len();
+            if chars[start..end] == needle[..] && word_bounded(&chars, start, needle.len()) {
+                for slot in &mut chars[start..end] {
+                    *slot = '□';
+                }
+            }
+        }
+    }
+    chars.into_iter().collect()
 }
 
 /// Count substring hits whose flanks are word boundaries, so short forms

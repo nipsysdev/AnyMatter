@@ -808,3 +808,63 @@ fn prose_dates_cover_english_and_french_variants() {
     assert!(single_digit.contains(&"3 mars 2026".to_string()));
     assert!(single_digit.contains(&"03 mars 2026".to_string()));
 }
+
+#[test]
+fn designated_mention_forms_are_sanctioned_even_when_a_twin_shares_them() {
+    let jobs = northlight();
+    let e003 = jobs.iter().find(|j| j.spec.email_id == "E003").unwrap();
+    assert!(
+        !e003
+            .spec
+            .forbidden_aliases
+            .iter()
+            .any(|f| f.surface == "Bob Reyes"),
+        "E003 must mention P12 as Bob Reyes; the twin's identical form is sanctioned here"
+    );
+    let e004 = jobs.iter().find(|j| j.spec.email_id == "E004").unwrap();
+    assert!(
+        e004.spec
+            .forbidden_aliases
+            .iter()
+            .any(|f| f.surface == "Bob Reyes"),
+        "an email designating neither Bob must still forbid the name"
+    );
+}
+
+#[test]
+fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
+    let jobs = northlight();
+    let e018 = jobs.iter().find(|j| j.spec.email_id == "E018").unwrap();
+    assert!(e018
+        .spec
+        .aliases
+        .iter()
+        .any(|d| d.display == "Dr Olivier Girard"));
+    assert!(e018
+        .spec
+        .forbidden_aliases
+        .iter()
+        .any(|f| f.surface == "Olivier Girard"));
+    let envelope = BodyEnvelope {
+        subject: "Signature block clarification".into(),
+        body: "Sarah — could you confirm the attached figure before Friday? Dr Olivier Girard will sign off on the final version.".into(),
+        signature: Some("Sarah Chen".into()),
+    };
+    assert!(
+        !validate_email(e018, &envelope)
+            .iter()
+            .any(|f| f.check == "forbidden-alias"),
+        "using the pinned display must not trip the bare form it contains"
+    );
+    let bare = BodyEnvelope {
+        subject: "Signature block clarification".into(),
+        body: "Olivier Girard will sign off on the final version.".into(),
+        signature: None,
+    };
+    assert!(
+        validate_email(e018, &bare)
+            .iter()
+            .any(|f| f.check == "forbidden-alias" && f.message.contains("Olivier Girard")),
+        "the bare form outside the pinned display must still fail"
+    );
+}
