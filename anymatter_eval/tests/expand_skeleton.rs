@@ -1269,3 +1269,233 @@ fn newsletter_orgs_send_each_publication_from_one_address() {
         );
     }
 }
+
+/// Roster for the matter-name completion pass: one matter named after
+/// a client org, one after a trap person, one after a collision-shared
+/// name.
+fn matter_names_roster() -> Roster {
+    serde_json::from_str(include_str!("fixtures/studio-roster-matter-names.json"))
+        .expect("matter-names roster fixture parses")
+}
+
+/// The ids of every email a matter claims, through its threads or its
+/// direct email links.
+fn linked_email_ids(world: &anymatter_eval::schema::World, matter_name: &str) -> Vec<String> {
+    let matter = world
+        .matters
+        .iter()
+        .find(|m| m.name == matter_name)
+        .unwrap_or_else(|| panic!("matter {matter_name} exists"));
+    let mut ids: Vec<String> = matter
+        .emails
+        .iter()
+        .map(|link| link.email.clone())
+        .collect();
+    for thread_id in &matter.threads {
+        let thread = world
+            .threads
+            .iter()
+            .find(|t| &t.id == thread_id)
+            .unwrap_or_else(|| panic!("thread {thread_id} resolves"));
+        for id in &thread.emails {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+    }
+    ids
+}
+
+fn org_id_by_domain(world: &anymatter_eval::schema::World, domain: &str) -> String {
+    world
+        .cast
+        .organizations
+        .iter()
+        .find(|o| o.domain == domain)
+        .unwrap_or_else(|| panic!("org with domain {domain} exists"))
+        .id
+        .clone()
+}
+
+fn org_participates(email: &anymatter_eval::schema::Email, org_id: &str) -> bool {
+    email.sender.organization.as_deref() == Some(org_id)
+        || email
+            .to
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(org_id))
+        || email
+            .cc
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(org_id))
+}
+
+/// A matter name carrying a client org's surface ("Fondation Riviere
+/// annual report") makes every linked email name that org through the
+/// matter: the org must land in the linked emails' mentions (entity
+/// ground truth + designation for the leakage validator) while
+/// automated mail OUTSIDE the matter never gains it. Automated mail is
+/// the clean probe — the positive-mention pass only mints on
+/// personal/calendar classes.
+#[test]
+fn matter_named_entities_join_mentions() {
+    let roster = matter_names_roster();
+    let skeleton = synthesize(&roster, "studio-matter-names").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "matter-named world is lint-clean by construction"
+    );
+    common::assert_enrichment_axes(world);
+
+    let org_id = org_id_by_domain(world, "fondation.example");
+    let linked = linked_email_ids(world, "Fondation Riviere annual report");
+    assert!(!linked.is_empty(), "the org-named matter claims emails");
+
+    let mut minted = 0usize;
+    for id in &linked {
+        let email = world
+            .emails
+            .iter()
+            .find(|e| &e.id == id)
+            .expect("linked email resolves");
+        assert!(
+            email.mentions.contains(&org_id) || org_participates(email, &org_id),
+            "linked {} carries the org mention or the org participates",
+            email.id
+        );
+        if email.mentions.contains(&org_id) && !org_participates(email, &org_id) {
+            minted += 1;
+        }
+    }
+    assert!(minted > 0, "the completion pass minted mentions");
+
+    let linked_automated_minted = world
+        .emails
+        .iter()
+        .filter(|e| linked.contains(&e.id) && e.class.is_automated())
+        .filter(|e| e.mentions.contains(&org_id))
+        .count();
+    assert!(
+        linked_automated_minted > 0,
+        "an automated linked email carries the mention — only the structural pass mints there"
+    );
+
+    for email in &world.emails {
+        if email.class.is_automated() && !linked.contains(&email.id) {
+            assert!(
+                !email.mentions.contains(&org_id),
+                "unrelated automated {} carries the org mention",
+                email.id
+            );
+        }
+    }
+}
+
+/// A trap named in a matter must not gain designated emails: the
+/// completion pass never mints trap mentions, so the trap surfaces
+/// only on its designated newsletter hosts (trap-mention and
+/// trap-matter lints stay clean by construction).
+#[test]
+fn trap_named_matters_never_designate() {
+    let roster = matter_names_roster();
+    let skeleton = synthesize(&roster, "studio-matter-names").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "trap-named world is lint-clean by construction"
+    );
+
+    let trap_ids: Vec<String> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.clone())
+        .collect();
+    assert_eq!(trap_ids.len(), 1, "fixture carries exactly one trap");
+    let linked = linked_email_ids(world, "Jean Perron archive project");
+    assert!(!linked.is_empty(), "the trap-named matter claims emails");
+    for id in &linked {
+        let email = world
+            .emails
+            .iter()
+            .find(|e| &e.id == id)
+            .expect("linked email resolves");
+        assert!(
+            email.mentions.iter().all(|m| !trap_ids.contains(m)),
+            "trap-named matter's linked {} mints a trap mention: {:?}",
+            email.id,
+            email.mentions
+        );
+    }
+}
+
+/// A matter name carrying a collision-shared form ("Bob Reyes" is the
+/// studio twin's AND the vendor twin's surface) is ambiguous: neither
+/// twin gains a mention from it. Automated linked mail is the clean
+/// probe — positive mentions never mint on machine classes, and the
+/// twins never participate there as orgs.
+#[test]
+fn ambiguous_matter_names_skip() {
+    let roster = matter_names_roster();
+    let skeleton = synthesize(&roster, "studio-matter-names").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "collision-named world is lint-clean by construction"
+    );
+
+    let twins: Vec<String> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.collision_group.is_some())
+        .map(|p| p.id.clone())
+        .collect();
+    assert_eq!(twins.len(), 2, "the fixture's collision pair exists");
+    let linked = linked_email_ids(world, "Bob Reyes retainer review");
+    assert!(
+        !linked.is_empty(),
+        "the collision-named matter claims emails"
+    );
+
+    let mut automated_probed = 0usize;
+    for id in &linked {
+        let email = world
+            .emails
+            .iter()
+            .find(|e| &e.id == id)
+            .expect("linked email resolves");
+        if !email.class.is_automated() {
+            continue;
+        }
+        automated_probed += 1;
+        assert!(
+            email.mentions.iter().all(|m| !twins.contains(m)),
+            "ambiguous matter's linked automated {} mints a twin mention: {:?}",
+            email.id,
+            email.mentions
+        );
+    }
+    assert!(
+        automated_probed > 0,
+        "the collision-named matter links automated mail to probe cleanly"
+    );
+}
+
+/// The completion pass itself stays deterministic: same roster + name
+/// mint the byte-identical world (the pass sorts and dedups its
+/// additions; no ambient state).
+#[test]
+fn matter_name_completion_is_deterministic() {
+    let roster = matter_names_roster();
+    let first = synthesize(&roster, "studio-matter-names").expect("first synthesis");
+    let second = synthesize(&roster, "studio-matter-names").expect("second synthesis");
+    let first_yaml = serde_yaml_ng::to_string(&first.world).expect("serialize");
+    let second_yaml = serde_yaml_ng::to_string(&second.world).expect("serialize");
+    assert_eq!(
+        first_yaml, second_yaml,
+        "matter-name completion must not introduce ambient state"
+    );
+    assert_eq!(first.slots, second.slots);
+}

@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 148);
+    assert_eq!(jobs.len(), 149);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {
@@ -426,7 +426,7 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
     let rendered = render(&inputs);
     assert!(
         rendered.user.contains(
-            "Subject: Subject pinned by the world: use EXACTLY \"Q3 budget review scheduling\""
+            "Subject: Subject pinned by the world: use EXACTLY \"Quick question about the layout\""
         ),
         "{}",
         rendered.user

@@ -302,6 +302,24 @@ fn person_mention_cands(
         .collect()
 }
 
+/// True when the entity (person or organization) is among the email's
+/// sender, to, or cc participants.
+fn involves(email: &Email, id: &str) -> bool {
+    let person_hit = email.sender.person.as_deref() == Some(id)
+        || email.to.iter().any(|p| p.person.as_deref() == Some(id))
+        || email.cc.iter().any(|p| p.person.as_deref() == Some(id));
+    let org_hit = email.sender.organization.as_deref() == Some(id)
+        || email
+            .to
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(id))
+        || email
+            .cc
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(id));
+    person_hit || org_hit
+}
+
 /// True-positive entity mentions: client contacts, client and vendor
 /// organizations, colleagues, and vendors discussed in human mail.
 /// Categories interleave so consecutive mentions differ in kind; each
@@ -372,21 +390,6 @@ pub(super) fn assign_positive_mentions(
             }
         }
     }
-    let involved = |email: &Email, id: &str| {
-        let person_hit = email.sender.person.as_deref() == Some(id)
-            || email.to.iter().any(|p| p.person.as_deref() == Some(id))
-            || email.cc.iter().any(|p| p.person.as_deref() == Some(id));
-        let org_hit = email.sender.organization.as_deref() == Some(id)
-            || email
-                .to
-                .iter()
-                .any(|p| p.organization.as_deref() == Some(id))
-            || email
-                .cc
-                .iter()
-                .any(|p| p.organization.as_deref() == Some(id));
-        person_hit || org_hit
-    };
     let eligible: Vec<usize> = emails
         .iter()
         .enumerate()
@@ -405,7 +408,7 @@ pub(super) fn assign_positive_mentions(
         }
         let pick = (0..candidates.len())
             .map(|offset| (cursor + offset) % candidates.len())
-            .find(|&ci| !involved(&emails[index], &candidates[ci].id));
+            .find(|&ci| !involves(&emails[index], &candidates[ci].id));
         let Some(pick) = pick else { continue };
         cursor = (pick + 1) % candidates.len();
         let candidate = candidates[pick].clone();
@@ -415,6 +418,118 @@ pub(super) fn assign_positive_mentions(
             extend_note(email, slots, &format!("the prose also {}", candidate.note));
             assigned += 1;
         }
+    }
+}
+
+fn push_claim(claims: &mut Vec<(String, Vec<String>)>, surface: String, id: String) {
+    match claims.iter_mut().find(|(form, _)| *form == surface) {
+        Some((_, ids)) => {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        None => claims.push((surface, vec![id])),
+    }
+}
+
+/// All word-boundary-bounded occurrences of `needle` in `haystack`,
+/// both already case-folded — the same containment semantics the
+/// generate layer's surface scanners use, so a matter name "names" an
+/// entity exactly when the rendered prose would.
+fn bounded_ranges(haystack: &[char], needle: &[char]) -> Vec<(usize, usize)> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return Vec::new();
+    }
+    (0..=haystack.len() - needle.len())
+        .filter(|&start| {
+            let end = start + needle.len();
+            haystack[start..end] == needle[..]
+                && (start == 0 || !haystack[start - 1].is_alphanumeric())
+                && (end >= haystack.len() || !haystack[end].is_alphanumeric())
+        })
+        .map(|start| (start, start + needle.len()))
+        .collect()
+}
+
+/// Matter-name mention completion. Roster-drawn matter names often
+/// carry a cast entity's surface ("Fondation Rivière annual report"
+/// names the client org), and the content-first notes thread the
+/// matter name into the prose — so every email linked to such a
+/// matter will name that entity. The mention must therefore exist in
+/// the manifest ground truth, and designation lifts the cast-leakage
+/// ban the note's own matter reference would otherwise trip. Only
+/// unambiguous surfaces mint: forms claimed by several entities
+/// (collision twins, cross-kind homonyms) and traps are skipped —
+/// never guess. Skeleton surface forms are fill tokens, so the scan
+/// matches roster names (the strings the fill pins verbatim) against
+/// the literal matter names, participants and existing mentions are
+/// never duplicated, and new ids append sorted for determinism.
+pub(super) fn complete_matter_mentions(
+    roster: &Roster,
+    person_ids: &HashMap<(String, String), String>,
+    org_ids: &HashMap<String, String>,
+    world: &World,
+    emails: &mut [Email],
+) {
+    let mut claims: Vec<(String, Vec<String>)> = Vec::new();
+    for org in &roster.organizations {
+        if let Some(id) = org_ids.get(&org.name) {
+            push_claim(&mut claims, org.name.to_lowercase(), id.clone());
+        }
+    }
+    for person in &roster.people {
+        if let Some(id) = pid(person_ids, roster, &person.name, &person.kind) {
+            push_claim(&mut claims, person.name.to_lowercase(), id.clone());
+        }
+    }
+    let trap_ids: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.as_str())
+        .collect();
+    let scannable: Vec<(&str, &str)> = claims
+        .iter()
+        .filter(|(_, ids)| ids.len() == 1 && !trap_ids.contains(ids[0].as_str()))
+        .map(|(surface, ids)| (surface.as_str(), ids[0].as_str()))
+        .collect();
+    for email in emails.iter_mut() {
+        let mut additions: Vec<String> = Vec::new();
+        for matter in &world.matters {
+            let linked = matter.threads.iter().any(|t| t == &email.thread)
+                || matter.emails.iter().any(|link| link.email == email.id);
+            if !linked {
+                continue;
+            }
+            let hay: Vec<char> = matter.name.to_lowercase().chars().collect();
+            let mut hits: Vec<(usize, usize, &str)> = Vec::new();
+            for (surface, id) in &scannable {
+                let needle: Vec<char> = surface.chars().collect();
+                for (start, end) in bounded_ranges(&hay, &needle) {
+                    hits.push((start, end, id));
+                }
+            }
+            // A shorter surface nested inside a longer hit ("Marc" in
+            // "Marc Tremblay") is not an independent naming — the
+            // matter names the longer form only.
+            for hit in &hits {
+                if additions.iter().any(|added| added == hit.2)
+                    || hits.iter().any(|bigger| {
+                        (bigger.1 - bigger.0) > (hit.1 - hit.0)
+                            && bigger.0 <= hit.0
+                            && hit.1 <= bigger.1
+                    })
+                {
+                    continue;
+                }
+                additions.push(hit.2.to_string());
+            }
+        }
+        additions.retain(|id| !involves(email, id) && !email.mentions.contains(id));
+        additions.sort();
+        additions.dedup();
+        email.mentions.extend(additions);
     }
 }
 

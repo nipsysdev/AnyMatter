@@ -182,7 +182,7 @@ fn clean_e001() -> BodyEnvelope {
 fn northlight_world_compiles_into_the_frozen_job_set_deterministically() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 148, "one job per frozen email");
+    assert_eq!(jobs.len(), 149, "one job per frozen email");
     for (job, email) in jobs.iter().zip(world.emails.iter()) {
         assert_eq!(job.email.id, email.id);
         assert_eq!(job.email.thread, email.thread);
@@ -272,7 +272,7 @@ fn chain_email_requires_its_position_value_and_forbids_only_later_ones() {
     assert!(
         state
             .iter()
-            .any(|line| line == "T001/deadline (current): 2024-01-06"),
+            .any(|line| line == "T001/wire_cutoff (current): 2024-01-06"),
         "the current value line: {state:?}"
     );
 }
@@ -881,7 +881,7 @@ fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
         .spec
         .aliases
         .iter()
-        .any(|d| d.display == "Dr Olivier Girard"));
+        .any(|d| d.display == "Me Olivier Girard"));
     assert!(e018
         .spec
         .forbidden_aliases
@@ -889,7 +889,7 @@ fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
         .any(|f| f.surface == "Olivier Girard"));
     let envelope = BodyEnvelope {
         subject: "Signature block clarification".into(),
-        body: "Sarah — could you confirm the attached figure before Friday? Dr Olivier Girard will sign off on the final version.".into(),
+        body: "Sarah — could you confirm the attached figure before Friday? Me Olivier Girard will sign off on the final version.".into(),
         signature: Some("Sarah Chen".into()),
     };
     assert!(
@@ -2363,9 +2363,9 @@ fn thread_opening_emails_gain_the_position0_value_anchor() {
     let northlight_jobs = northlight();
     let chain_root = job(&northlight_jobs, "E001");
     assert_eq!(
-        value_anchors(chain_root, "T001", "deadline"),
+        value_anchors(chain_root, "T001", "wire_cutoff"),
         vec!["2023-12-31".to_string()],
-        "the frozen world's chain root anchors its position-0 deadline"
+        "the frozen world's chain root anchors its position-0 value"
     );
 }
 
