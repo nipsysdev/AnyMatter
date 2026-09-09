@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank Bulletin — Issue #1",
+    "body": "Hi Sarah,\n\nWelcome to issue #1 of Meridian Bank's bulletin.\n\nWhat's new: our small-business banking hours now extend to 6 p.m. on weekdays, and online loan applications are processing faster than ever.\n\nCustomer spotlight: reader Jean Perron shared how our business savings tools simplified his quarterly planning.\n\nComing up: fraud-awareness tips and a savings webinar.\n\nBest,\nThe Meridian Bank Bulletin Team\n\nYou received this because you subscribed to our updates. To stop receiving these emails, contact bulletin-list@meridianbank.example.\n\n© Meridian Bank. All rights reserved.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

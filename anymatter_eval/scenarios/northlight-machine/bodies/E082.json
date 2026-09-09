@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Out of office: returning 21 November 2025",
+    "body": "Hi Sarah,\n\nI'm out of the studio this week and will be back on 21 November 2025. I won't be checking email regularly in the meantime. If anything touches the design tokens or the component library, please hold merge requests until I return rather than approving them without my review. For anything urgent, ping me on my mobile.\n\nBest,\nDevi Rao\ndevi.rao@northlightstudio.example",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

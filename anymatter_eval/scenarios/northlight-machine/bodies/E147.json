@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Re: late asset package",
+    "body": "Sarah, the asset package we were promised for the Lumen job is still not in, and Noor Haddad's feedback from earlier this week makes it worse, not better. Two of the icon files she flagged came from that same missing batch, so we can't verify whether the errors are theirs or ours. I don't want to chase revisions on files we haven't audited. I'd hold our side until the full package lands and I've gone through it line by line. If it's not here by tomorrow morning, I'm asking them for a revised delivery date in writing so we're not the ones absorbing the slip again.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

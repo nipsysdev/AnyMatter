@@ -1,4 +1,5 @@
 use super::{error, warn, Ctx, Finding};
+use crate::generate::compile;
 use crate::schema::{Alias, Person};
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +11,7 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
     findings.extend(addresses(ctx));
     findings.extend(participants(ctx));
     findings.extend(mention_refs(ctx));
+    findings.extend(surface_nesting(ctx));
     findings
 }
 
@@ -225,6 +227,79 @@ fn addresses(ctx: &Ctx) -> Vec<Finding> {
         seen.insert(addr.to_string(), owner);
     }
     findings
+}
+
+/// No entity's surface may sit word-bound-nested inside another
+/// entity's surface ("Marc" in "Marc Dubois"): the forbidden-alias
+/// machinery blanks pinned displays before scanning, so nesting both
+/// hides genuine violations and false-positives innocent mail. Identical
+/// shared forms (collision twins) are legal; addresses are exempt
+/// because subdomain nesting is legitimate.
+fn surface_nesting(ctx: &Ctx) -> Vec<Finding> {
+    let entities: Vec<(&str, Vec<String>)> = ctx
+        .world
+        .cast
+        .people
+        .iter()
+        .map(|p| {
+            (
+                p.id.as_str(),
+                compile::entity_surfaces(ctx.world, &p.id, false),
+            )
+        })
+        .chain(ctx.world.cast.organizations.iter().map(|o| {
+            (
+                o.id.as_str(),
+                compile::entity_surfaces(ctx.world, &o.id, false),
+            )
+        }))
+        .collect();
+    let mut findings = Vec::new();
+    for (index, entity) in entities.iter().enumerate() {
+        for other in entities.iter().skip(index + 1) {
+            findings.extend(nesting_between((entity.0, &entity.1), (other.0, &other.1)));
+            findings.extend(nesting_between((other.0, &other.1), (entity.0, &entity.1)));
+        }
+    }
+    findings
+}
+
+fn nesting_between(inner: (&str, &[String]), outer: (&str, &[String])) -> Vec<Finding> {
+    let (inner_id, inner_forms) = inner;
+    let (outer_id, outer_forms) = outer;
+    let mut findings = Vec::new();
+    for form in inner_forms {
+        for outer_form in outer_forms {
+            if nests_bounded(form, outer_form) {
+                findings.push(error(
+                    "surface-nesting",
+                    format!("{inner_id}/{outer_id}"),
+                    format!(
+                        "form '{form}' of {inner_id} nests inside form '{outer_form}' of {outer_id}; rename so no surface is word-bound inside another's",
+                    ),
+                ));
+            }
+        }
+    }
+    findings
+}
+
+/// Strict containment of `inner` inside `outer`, flanked by word
+/// boundaries on both sides of the inner form: "Marc" nests in
+/// "Marc Dubois" but neither in "Marcq" nor in an equal string.
+/// Case-insensitive, matching how the scanners match surfaces.
+fn nests_bounded(inner: &str, outer: &str) -> bool {
+    let inner: Vec<char> = inner.to_lowercase().chars().collect();
+    let outer: Vec<char> = outer.to_lowercase().chars().collect();
+    if inner.is_empty() || inner.len() >= outer.len() {
+        return false;
+    }
+    (0..=outer.len() - inner.len()).any(|start| {
+        let end = start + inner.len();
+        outer[start..end] == inner[..]
+            && (start == 0 || !outer[start - 1].is_alphanumeric())
+            && (end >= outer.len() || !outer[end].is_alphanumeric())
+    })
 }
 
 fn participants(ctx: &Ctx) -> Vec<Finding> {

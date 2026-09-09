@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "petit mot au sujet du rapport annuel de Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nJonah Peters m'a parlé de vous hier au sujet du rapport annuel de Fondation Rivière. Pourriez-vous me confirmer vos disponibilités cette semaine pour qu'on avance ?\n\nBien à vous,\nC. D.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

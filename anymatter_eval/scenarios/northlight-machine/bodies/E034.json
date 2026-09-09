@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Order confirmation: catering invoice HC-1042",
+    "body": "Hi Sarah,\n\nThis confirms receipt of your payment for the catering order under invoice HC-1042. The transaction was processed successfully and no further amount is due. Your order includes coffee service and pastries for your studio booking.\n\nBest,\nHalcyon Café\ninfo@halcyoncafe.example | (514) 555-0142\nThis is an automated receipt; reply to this email with any questions.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

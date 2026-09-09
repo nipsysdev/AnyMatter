@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Payment confirmation - direct deposit to your account ending 4417",
+    "body": "Hi Sarah,\n\nThis confirms that your scheduled transfer of $2,480.00 was processed successfully on June 6, 2024 and deposited into your Meridian Bank account ending in 4417. No further action is required. The funds are available as of posting.\n\nIf anything looks wrong, reply to this email or call the number on the back of your card.\n\nBest,\nMeridian Bank Notifications\n\nThis is an automated receipt. Manage your notification preferences anytime in online banking.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

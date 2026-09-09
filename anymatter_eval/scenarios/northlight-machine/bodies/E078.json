@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "[Cantine EDSMTL] Notice: winter menu rotation now in effect",
+    "body": "This is an automated notice from the École de Design de Montréal cantine system. The winter menu rotation took effect this week in the main cafeteria. Daily offerings and hours remain unchanged. Vegetarian and halal options are available daily. To report an issue or request dietary accommodations, contact cantine@edsmtl.example. No reply to this address is monitored.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

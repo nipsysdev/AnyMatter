@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Ledgerly: your sign-in verification code",
+    "body": "Use this code to complete your Ledgerly sign-in.\n\nETJ7NKSX\n\nThis code expires in 10 minutes. If you didn't request this code, you can safely ignore this email.\n\nThis is an automated message from Ledgerly, invoices@ledgerly.example. No reply is expected.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

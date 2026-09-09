@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Receipt confirmation - Fondation Rivière payment",
+    "body": "Hi Sarah,\n\nWe confirm that your payment for the September 2024 statement has been received in full. No further amount is due at this time. Please see the attached fondationriviere-receipt-2024-09.pdf for your records.\n\nBest,\nFondation Rivière\ninfo@fondationriviere.example",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Out of office",
+    "body": "Hi Sarah,\n\nI'm out of the office and will return on 1 December 2025. I'll have limited access to email until then and will reply to your message when I'm back. If anything on the blocked requests list can't wait, please bring it to Monday's escalation on my behalf.\n\nBest,\nBob Reyes\nbob.reyes@northlightstudio.example",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -267,7 +267,9 @@ pub(super) fn crosslink_matters(
             extend_note(
                 email,
                 slots,
-                &format!("this email informs two matters: it also moves {other} forward"),
+                &format!(
+                    "this email informs two matters: it also moves {other} forward — reference {other} only as context the sender already has, never its future dates or outcomes"
+                ),
             );
         }
     }
@@ -298,6 +300,24 @@ fn person_mention_cands(
             })
         })
         .collect()
+}
+
+/// True when the entity (person or organization) is among the email's
+/// sender, to, or cc participants.
+fn involves(email: &Email, id: &str) -> bool {
+    let person_hit = email.sender.person.as_deref() == Some(id)
+        || email.to.iter().any(|p| p.person.as_deref() == Some(id))
+        || email.cc.iter().any(|p| p.person.as_deref() == Some(id));
+    let org_hit = email.sender.organization.as_deref() == Some(id)
+        || email
+            .to
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(id))
+        || email
+            .cc
+            .iter()
+            .any(|p| p.organization.as_deref() == Some(id));
+    person_hit || org_hit
 }
 
 /// True-positive entity mentions: client contacts, client and vendor
@@ -370,21 +390,6 @@ pub(super) fn assign_positive_mentions(
             }
         }
     }
-    let involved = |email: &Email, id: &str| {
-        let person_hit = email.sender.person.as_deref() == Some(id)
-            || email.to.iter().any(|p| p.person.as_deref() == Some(id))
-            || email.cc.iter().any(|p| p.person.as_deref() == Some(id));
-        let org_hit = email.sender.organization.as_deref() == Some(id)
-            || email
-                .to
-                .iter()
-                .any(|p| p.organization.as_deref() == Some(id))
-            || email
-                .cc
-                .iter()
-                .any(|p| p.organization.as_deref() == Some(id));
-        person_hit || org_hit
-    };
     let eligible: Vec<usize> = emails
         .iter()
         .enumerate()
@@ -403,7 +408,7 @@ pub(super) fn assign_positive_mentions(
         }
         let pick = (0..candidates.len())
             .map(|offset| (cursor + offset) % candidates.len())
-            .find(|&ci| !involved(&emails[index], &candidates[ci].id));
+            .find(|&ci| !involves(&emails[index], &candidates[ci].id));
         let Some(pick) = pick else { continue };
         cursor = (pick + 1) % candidates.len();
         let candidate = candidates[pick].clone();
@@ -413,6 +418,118 @@ pub(super) fn assign_positive_mentions(
             extend_note(email, slots, &format!("the prose also {}", candidate.note));
             assigned += 1;
         }
+    }
+}
+
+fn push_claim(claims: &mut Vec<(String, Vec<String>)>, surface: String, id: String) {
+    match claims.iter_mut().find(|(form, _)| *form == surface) {
+        Some((_, ids)) => {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        None => claims.push((surface, vec![id])),
+    }
+}
+
+/// All word-boundary-bounded occurrences of `needle` in `haystack`,
+/// both already case-folded — the same containment semantics the
+/// generate layer's surface scanners use, so a matter name "names" an
+/// entity exactly when the rendered prose would.
+fn bounded_ranges(haystack: &[char], needle: &[char]) -> Vec<(usize, usize)> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return Vec::new();
+    }
+    (0..=haystack.len() - needle.len())
+        .filter(|&start| {
+            let end = start + needle.len();
+            haystack[start..end] == needle[..]
+                && (start == 0 || !haystack[start - 1].is_alphanumeric())
+                && (end >= haystack.len() || !haystack[end].is_alphanumeric())
+        })
+        .map(|start| (start, start + needle.len()))
+        .collect()
+}
+
+/// Matter-name mention completion. Roster-drawn matter names often
+/// carry a cast entity's surface ("Fondation Rivière annual report"
+/// names the client org), and the content-first notes thread the
+/// matter name into the prose — so every email linked to such a
+/// matter will name that entity. The mention must therefore exist in
+/// the manifest ground truth, and designation lifts the cast-leakage
+/// ban the note's own matter reference would otherwise trip. Only
+/// unambiguous surfaces mint: forms claimed by several entities
+/// (collision twins, cross-kind homonyms) and traps are skipped —
+/// never guess. Skeleton surface forms are fill tokens, so the scan
+/// matches roster names (the strings the fill pins verbatim) against
+/// the literal matter names, participants and existing mentions are
+/// never duplicated, and new ids append sorted for determinism.
+pub(super) fn complete_matter_mentions(
+    roster: &Roster,
+    person_ids: &HashMap<(String, String), String>,
+    org_ids: &HashMap<String, String>,
+    world: &World,
+    emails: &mut [Email],
+) {
+    let mut claims: Vec<(String, Vec<String>)> = Vec::new();
+    for org in &roster.organizations {
+        if let Some(id) = org_ids.get(&org.name) {
+            push_claim(&mut claims, org.name.to_lowercase(), id.clone());
+        }
+    }
+    for person in &roster.people {
+        if let Some(id) = pid(person_ids, roster, &person.name, &person.kind) {
+            push_claim(&mut claims, person.name.to_lowercase(), id.clone());
+        }
+    }
+    let trap_ids: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.as_str())
+        .collect();
+    let scannable: Vec<(&str, &str)> = claims
+        .iter()
+        .filter(|(_, ids)| ids.len() == 1 && !trap_ids.contains(ids[0].as_str()))
+        .map(|(surface, ids)| (surface.as_str(), ids[0].as_str()))
+        .collect();
+    for email in emails.iter_mut() {
+        let mut additions: Vec<String> = Vec::new();
+        for matter in &world.matters {
+            let linked = matter.threads.iter().any(|t| t == &email.thread)
+                || matter.emails.iter().any(|link| link.email == email.id);
+            if !linked {
+                continue;
+            }
+            let hay: Vec<char> = matter.name.to_lowercase().chars().collect();
+            let mut hits: Vec<(usize, usize, &str)> = Vec::new();
+            for (surface, id) in &scannable {
+                let needle: Vec<char> = surface.chars().collect();
+                for (start, end) in bounded_ranges(&hay, &needle) {
+                    hits.push((start, end, id));
+                }
+            }
+            // A shorter surface nested inside a longer hit ("Marc" in
+            // "Marc Tremblay") is not an independent naming — the
+            // matter names the longer form only.
+            for hit in &hits {
+                if additions.iter().any(|added| added == hit.2)
+                    || hits.iter().any(|bigger| {
+                        (bigger.1 - bigger.0) > (hit.1 - hit.0)
+                            && bigger.0 <= hit.0
+                            && hit.1 <= bigger.1
+                    })
+                {
+                    continue;
+                }
+                additions.push(hit.2.to_string());
+            }
+        }
+        additions.retain(|id| !involves(email, id) && !email.mentions.contains(id));
+        additions.sort();
+        additions.dedup();
+        email.mentions.extend(additions);
     }
 }
 
@@ -709,10 +826,18 @@ pub(super) fn emit_secondary_alias_forms(
 
 /// Calendar mail gets its iCalendar method (every 5th is a
 /// cancellation, forced to at least one) and OTP mail gets its code
-/// shape; both append the render contract to the fill note.
+/// shape; both append the render contract to the fill note. Every
+/// calendar email then mints its own dedicated timeline event, dated
+/// after the email, and references it — an invite always speaks about
+/// the meeting it schedules, never about whatever past events happen to
+/// be visible. Cancels get their own event too (the meeting slot being
+/// called off): same-thread pairing is structurally awkward in this
+/// mint order because methods are only assigned over the final email
+/// set, after matter linkage has already pinned thread membership.
 pub(super) fn enrich_calendar_and_otp(
+    world: &mut World,
     emails: &mut [Email],
-    slots: &mut [(String, String, String)],
+    slots: &mut Vec<(String, String, String)>,
 ) {
     let mut calendar_seen = 0usize;
     let mut otp_seen = 0usize;
@@ -777,18 +902,85 @@ pub(super) fn enrich_calendar_and_otp(
             email.method = Some(CalendarMethod::Cancel);
         }
     }
+    mint_calendar_events(world, emails, slots);
+}
+
+/// One dedicated future-dated timeline event per calendar email: the
+/// meeting the invite schedules (or the cancel calls off), dated
+/// 1..=10 days after the email from the id-derived seed, continuing the
+/// roster's EV id sequence. The description is a fill slot — roster
+/// events get their descriptions from the roster call, minted events
+/// from the fill call.
+fn mint_calendar_events(
+    world: &mut World,
+    emails: &mut [Email],
+    slots: &mut Vec<(String, String, String)>,
+) {
+    let mut next_index = world.timeline.events.len() + 1;
+    for email in emails.iter_mut() {
+        if email.class != EmailClass::Calendar {
+            continue;
+        }
+        let seed = hash_seed(&email.id);
+        let date = email.date.date_naive() + chrono::Duration::days(1 + (seed % 10) as i64);
+        let event_id = format!("EV{next_index:02}");
+        next_index += 1;
+        let description = slot(
+            slots,
+            "note",
+            &format!(
+                "one short sentence describing the meeting itself (timeline event {event_id}: what it is about and who takes part; no date)"
+            ),
+        );
+        world.timeline.events.push(Event {
+            id: event_id.clone(),
+            date,
+            description,
+            key: None,
+        });
+        email.event_refs.push(event_id.clone());
+        let claim = if email.method == Some(CalendarMethod::Cancel) {
+            format!(
+                "this cancellation calls off the meeting that was scheduled for {date} (timeline event {event_id})"
+            )
+        } else {
+            format!("this invitation schedules a meeting on {date} (timeline event {event_id})")
+        };
+        extend_note(email, slots, &claim);
+    }
 }
 
 /// Content-bearing attachments over the final set: transactional
-/// receipts carry a PDF, DSN bounces wrap the returned original.
-pub(super) fn attach_receipts_and_bounces(emails: &mut [Email]) {
+/// receipts carry a PDF named after the sending org (four vendors must
+/// never share one anonymous receipt name), DSN bounces wrap the
+/// returned original. OTP mail is skipped entirely — a passcode email
+/// never carries an attachment.
+pub(super) fn attach_receipts_and_bounces(world: &World, emails: &mut [Email]) {
     for email in emails.iter_mut() {
         let seed = hash_seed(&email.id);
         match email.class {
-            EmailClass::Transactional if seed.is_multiple_of(2) => {
+            EmailClass::Transactional if !email.flags.is_otp && seed.is_multiple_of(2) => {
                 let month = email.date.format("%Y-%m");
+                let sender_label = world
+                    .cast
+                    .organizations
+                    .iter()
+                    .find(|o| Some(&o.id) == email.sender.organization.as_ref())
+                    .map(|o| o.domain.split('.').next().unwrap_or_default().to_string())
+                    .unwrap_or_else(|| {
+                        email
+                            .sender
+                            .address
+                            .split('@')
+                            .next()
+                            .unwrap_or_default()
+                            .split('.')
+                            .next()
+                            .unwrap_or_default()
+                            .to_string()
+                    });
                 email.attachments.push(Attachment {
-                    filename: format!("receipt-{month}.pdf"),
+                    filename: format!("{sender_label}-receipt-{month}.pdf"),
                     mime: "application/pdf".to_string(),
                     size_kb: 40 + (seed % 180) as u32,
                     suspicious: false,
@@ -877,6 +1069,141 @@ pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
             }
         }
     }
+    spread_stranger_voices(world, emails, &greetings, &signoffs);
+}
+
+/// One-off strangers each draw one (greeting, signoff) voice pair from
+/// a seeded weighted pick: hi-first carries twice any other family's
+/// weight (real-inbox dominance) via exact quotas, and the per-sender
+/// hash decides which quota unit each stranger takes. A re-draw when
+/// the pair would equal the previous (date-ordered) stranger's keeps
+/// consecutive strangers from sharing a voice, and the hash picks have
+/// no stride, so the sequence never shows a period. One pair per
+/// sender keeps a stranger's own mail voice-consistent. Only
+/// membership is lint-checked (not family distributions), so this
+/// cannot break the style targets; formality and length slots are
+/// untouched.
+fn spread_stranger_voices(
+    world: &World,
+    emails: &mut [Email],
+    greetings: &[(String, f64)],
+    signoffs: &[(String, f64)],
+) {
+    let greet_pool: Vec<&str> = greetings.iter().map(|(g, _)| g.as_str()).collect();
+    let sign_pool: Vec<&str> = signoffs.iter().map(|(s, _)| s.as_str()).collect();
+    if greet_pool.len() < 2 || sign_pool.len() < 2 {
+        return;
+    }
+    let is_stranger =
+        |person_id: &str| {
+            world.cast.people.iter().any(|p| {
+                p.id == person_id && !p.trap && p.canonical.role.as_deref() == Some("oneoff")
+            })
+        };
+    let mut first_mail: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
+    for email in emails.iter() {
+        if email.class != EmailClass::Personal || email.language == Language::Fr {
+            continue;
+        }
+        if let Some(person_id) = &email.sender.person {
+            if is_stranger(person_id) {
+                first_mail
+                    .entry(person_id.clone())
+                    .and_modify(|date| *date = (*date).min(email.date))
+                    .or_insert(email.date);
+            }
+        }
+    }
+    let mut strangers: Vec<(chrono::DateTime<chrono::Utc>, String)> = first_mail
+        .into_iter()
+        .map(|(id, date)| (date, id))
+        .collect();
+    strangers.sort();
+
+    fn draw<'a>(pool: &[&'a str], remaining: &HashMap<&'a str, usize>, seed: u64) -> &'a str {
+        let total: usize = pool
+            .iter()
+            .map(|item| remaining.get(*item).copied().unwrap_or(0))
+            .sum();
+        if total == 0 {
+            return pool[(seed % pool.len() as u64) as usize];
+        }
+        let mut ticket = (seed % total as u64) as usize;
+        for item in pool {
+            let count = remaining.get(*item).copied().unwrap_or(0);
+            if ticket < count {
+                return item;
+            }
+            ticket -= count;
+        }
+        pool.last().copied().unwrap()
+    }
+    fn quota_left<'a>(pool: &[&'a str], dominant: &str, count: usize) -> HashMap<&'a str, usize> {
+        let weights: Vec<(&'a str, f64)> = pool
+            .iter()
+            .map(|&item| (item, if item == dominant { 2.0 } else { 1.0 }))
+            .collect();
+        let allocated = crate::census::exact_allocation(&weights, count);
+        pool.iter()
+            .map(|&item| (item, allocated.iter().filter(|&&a| a == item).count()))
+            .collect()
+    }
+    let mut greet_left = quota_left(&greet_pool, "hi_first", strangers.len());
+    let mut sign_left = quota_left(&sign_pool, "", strangers.len());
+    let mut previous: Option<(&str, &str)> = None;
+    for person_id in strangers.iter().map(|(_, id)| id) {
+        let mut greet = draw(
+            &greet_pool,
+            &greet_left,
+            hash_seed(&format!("{person_id}-greet")),
+        );
+        let mut sign = draw(
+            &sign_pool,
+            &sign_left,
+            hash_seed(&format!("{person_id}-sign")),
+        );
+        // No two date-consecutive strangers share a voice pair: when
+        // the weighted draw lands on the previous stranger's pair,
+        // re-draw the signoff a few times, then force a differing
+        // greeting (the pools hold at least two families, so a
+        // different pair always exists — even past the quota tail).
+        if previous == Some((greet, sign)) {
+            for attempt in 1..4 {
+                sign = draw(
+                    &sign_pool,
+                    &sign_left,
+                    hash_seed(&format!("{person_id}-sign-{attempt}")),
+                );
+                if previous.is_none_or(|(_, prev)| prev != sign) {
+                    break;
+                }
+            }
+            if previous == Some((greet, sign)) {
+                greet = greet_pool
+                    .iter()
+                    .copied()
+                    .find(|candidate| previous.is_none_or(|(prev, _)| prev != *candidate))
+                    .unwrap_or(greet);
+            }
+        }
+        let chosen = (greet, sign);
+        if let Some(count) = greet_left.get_mut(chosen.0) {
+            *count = count.saturating_sub(1);
+        }
+        if let Some(count) = sign_left.get_mut(chosen.1) {
+            *count = count.saturating_sub(1);
+        }
+        previous = Some(chosen);
+        for email in emails.iter_mut() {
+            if email.class == EmailClass::Personal
+                && email.language == Language::En
+                && email.sender.person.as_deref() == Some(person_id.as_str())
+            {
+                email.style_slot.greeting_family = chosen.0.to_string();
+                email.style_slot.signoff_family = chosen.1.to_string();
+            }
+        }
+    }
 }
 
 /// Traps: designate host emails (unclaimed newsletters). Hosts
@@ -912,23 +1239,48 @@ pub(super) fn designate_trap_hosts(world: &mut World, emails: &mut [Email]) {
     }
 }
 
-/// Horizons: safe event refs (only past events, at most one) on
-/// personal mail, chosen deterministically from the email id.
+/// Horizons: safe event refs (only past events) on personal mail. Each
+/// email anchors to at most one event and each event anchors at most
+/// EVENT_ATTACHMENT_CAP emails corpus-wide — with few roster events the
+/// uncapped pass concentrated one dated fact across a third of all
+/// personal mail, and the fill layer must render a referenced event's
+/// date, so the same date kept resurfacing. Earliest-dated emails win
+/// the anchors (deterministic order); the pick rotates into the
+/// date-eligible event list from the email's own seed so attachments
+/// spread across events instead of piling onto the latest one.
+/// Emails past the cap carry no dated fact — plain personal prose.
 pub(super) fn apply_event_horizons(world: &World, emails: &mut [Email]) {
-    for email in emails {
-        if email.class != EmailClass::Personal || !email.event_refs.is_empty() {
-            continue;
-        }
-        if let Some(event) = world
+    const EVENT_ATTACHMENT_CAP: usize = 2;
+    let mut attached: HashMap<String, usize> = HashMap::new();
+    let mut eligible: Vec<usize> = emails
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.class == EmailClass::Personal && e.event_refs.is_empty())
+        .map(|(index, _)| index)
+        .collect();
+    eligible.sort_by_key(|&index| (emails[index].date, emails[index].id.clone()));
+    for index in eligible {
+        let candidates: Vec<&Event> = world
             .timeline
             .events
             .iter()
-            .filter(|ev| ev.date <= email.date.date_naive())
-            .max_by_key(|ev| ev.id.clone())
-        {
-            if hash_seed(&email.id).is_multiple_of(3) {
-                email.event_refs.push(event.id.clone());
-            }
+            .filter(|ev| ev.date <= emails[index].date.date_naive())
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let start = (hash_seed(&emails[index].id) % candidates.len() as u64) as usize;
+        let pick = (0..candidates.len())
+            .map(|offset| (start + offset) % candidates.len())
+            .find(|&ci| {
+                attached
+                    .get(&candidates[ci].id)
+                    .is_none_or(|count| *count < EVENT_ATTACHMENT_CAP)
+            });
+        if let Some(ci) = pick {
+            let event_id = candidates[ci].id.clone();
+            emails[index].event_refs.push(event_id.clone());
+            *attached.entry(event_id).or_default() += 1;
         }
     }
 }

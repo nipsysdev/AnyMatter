@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Website accessibility audit request",
+    "body": "Hi Sarah,\n\nI manage a lakeside cabin rental and also maintain its small website, which I built myself several years ago. I would like to engage your studio to conduct an accessibility audit of the site and advise on necessary improvements.\n\nCould you let me know your availability and an estimated fee for such work?\n\nBest regards,\nAntoine Fournier",
+    "signature": "Best,\nAntoine"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -32,6 +32,9 @@ fn unique_dates(ctx: &Ctx) -> Vec<Finding> {
 
 /// Knowledge horizon: an email may reference only events at or before its
 /// date. A March 3 email must not mention the March 10 change.
+/// Calendar-class mail is the carve-out: an invite or cancellation
+/// references the meeting it schedules, which is dated after the email
+/// by construction.
 fn event_horizons(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
     for email in &ctx.world.emails {
@@ -44,7 +47,9 @@ fn event_horizons(ctx: &Ctx) -> Vec<Finding> {
                 ));
                 continue;
             };
-            if email.date.date_naive() < event.date {
+            if email.date.date_naive() < event.date
+                && email.class != crate::schema::EmailClass::Calendar
+            {
                 findings.push(error(
                     "horizon-event",
                     format!("{}/{}", email.id, event_id),

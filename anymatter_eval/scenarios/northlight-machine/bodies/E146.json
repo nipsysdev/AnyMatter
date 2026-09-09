@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "style guide second draft",
+    "body": "I went through the style guide end to end this morning and the typography section is the only part I'd still call shaky. The spacing tokens contradict the examples on two pages, which looks like the same copy-paste problem we hit with the Kestrel spec. Amélie Lavoie has agreed to review the second draft once those tokens are reconciled, so I'd rather fix them first than waste her pass on inconsistencies we already know about. I can have the corrected version ready before the end of the week, and then we lock it. If you disagree on the typography changes, say so now, because I don't want to reopen this after her review.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your Fieldnotes Weekly subscription notice",
+    "body": "Hi Sarah,\n\nThis is an automated notice confirming that your Fieldnotes Weekly newsletter subscription is active and set to the weekly digest option. No action is required from you at this time. To manage your delivery preferences or unsubscribe, visit fieldnotesweekly.example/settings.\n\nBest,\nThe Fieldnotes Weekly team",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

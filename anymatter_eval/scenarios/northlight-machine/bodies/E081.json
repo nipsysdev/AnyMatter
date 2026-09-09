@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your subscription to the Design-MTL Community List is confirmed",
+    "body": "Hi Sarah,\n\nThis confirms your subscription to the Design-MTL Community List using the address sarah.chen@northlightstudio.example. Your subscription is now active, and you will begin receiving list announcements and digest messages right away. No further action is required.\n\nBest,\nThe Design-MTL Community List\nTo unsubscribe, reply to this message with the word \"unsubscribe\".",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

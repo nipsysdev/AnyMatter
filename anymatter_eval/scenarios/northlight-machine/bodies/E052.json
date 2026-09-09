@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your Ledgerly invoice reminder settings were updated",
+    "body": "Hi Sarah,\n\nThis is an automated notice from Ledgerly confirming that your invoice reminder preferences were updated on your account. If you did not make this change, please contact our support desk from your account dashboard.\n\nBest,\nThe Ledgerly Notifications Team\n\nYou are receiving this message because you have an active Ledgerly account. Reply to this address is not monitored.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

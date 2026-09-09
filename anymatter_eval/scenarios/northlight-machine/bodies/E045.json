@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Undeliverable Mail: sarah.chen@northlightstudio.example",
+    "body": "This is an automatically generated delivery status notification. Delivery to the following recipient failed permanently: sarah.chen@northlightstudio.example. Reason: 550 5.2.2 mailbox unavailable, recipient storage quota exceeded. The message could not be delivered and has been removed from the queue. For further assistance, contact support with the message ID above. See the attached undelivered-message.eml.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

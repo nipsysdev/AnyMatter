@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Proof approved",
+    "body": "Hi Sarah, I reviewed the brochure proof from Atelier Presse this morning and everything looks right — colours, page order, the whole thing. Please give them the go-ahead for the print run. Happy to double-check anything else if you want another set of eyes first, but I think we're clear.",
+    "signature": "Thanks,\nAurélie"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

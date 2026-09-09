@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank alert: scheduled maintenance on online banking",
+    "body": "This is an automated notice from Meridian Bank. Scheduled system maintenance will briefly affect online and mobile banking for your account this weekend. Balance and transaction data may be temporarily unavailable. No action is required from you, and no card details were involved. If you did not expect this notice, contact Meridian Bank support through the number on the back of your card. You are receiving this as a registered account holder.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

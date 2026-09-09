@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "HIPAA-friendly hosting notes for the Lumen Health portal",
+    "body": "Hi Sarah,\n\nI'm pulling together notes on HIPAA-friendly hosting options for the Lumen Health portal and thought your team's experience would save me weeks of guesswork. Could you share which requirements mattered most, and any vendor pitfalls you hit along the way? Happy to trade what I've gathered so far.\n\nThanks,\nLaurent",
+    "signature": "Laurent Buisson"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

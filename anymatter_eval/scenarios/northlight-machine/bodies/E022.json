@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "a short note about Kestrel brand refresh",
+    "body": "Bonjour Sarah,\n\nChantal Dubois m'a parlé du projet de rafraîchissement de marque. Si le budget des artes finales passe par vous, j'aimerais jeter un œil aux chiffres.\n\nBien à vous,",
+    "signature": "Marc"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
+}

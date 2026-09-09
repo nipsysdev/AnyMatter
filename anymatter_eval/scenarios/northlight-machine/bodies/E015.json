@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Re: Rapport annuel Fondation Rivière",
+    "body": "Bonjour Marc,\n\nYusuf Adeyemi t'a cité vendredi pendant la critique, juste au sujet du budget d'impression de la Fondation Rivière. Rien ne change pour les délais, je t'envoie les chiffres finaux cette semaine.\n\nMerci,\nSarah",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 2
+}

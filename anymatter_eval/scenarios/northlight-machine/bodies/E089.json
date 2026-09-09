@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Demande de devis pour une refonte de site vitrine",
+    "body": "Bonjour Sarah,\n\nPriya Shah m'a parlé de vous et de votre travail lors du souper du 11 septembre. Auriez-vous un devis pour la refonte d'un site vitrine ?\n\nMerci !",
+    "signature": "Isabelle"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

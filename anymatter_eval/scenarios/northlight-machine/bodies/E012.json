@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Rapport annuel de la Fondation Rivière",
+    "body": "Bonjour Sarah,\n\nJ'ai commencé à traduire le rapport annuel de la Fondation Rivière. Le format me rappelle celui de Kestrel Robotics, mais plus long. Je te montre ma première version cette semaine.\n\nBien à vous,\nAmélie",
+    "signature": "Bien à vous,\nAmélie"
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

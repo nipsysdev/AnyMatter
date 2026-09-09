@@ -5,6 +5,21 @@ use super::{base_email, participant, DateMint};
 use crate::schema::*;
 use std::collections::{HashMap, HashSet};
 
+/// The matter a minted exchange speaks about: positional matter linkage
+/// assigns thread i to matter i/4 while those windows last, and chains
+/// minted past the windows rotate over the roster matters so every
+/// fill note still names a concrete project. Notes lead with content —
+/// an annotation opener ("email in a French-language thread") ships as
+/// prose the moment the fill model mirrors it.
+fn exchange_matter(world: &World, thread_index: usize) -> String {
+    world
+        .matters
+        .get(thread_index / 4)
+        .or_else(|| world.matters.get(thread_index % world.matters.len().max(1)))
+        .map(|matter| matter.name.clone())
+        .unwrap_or_else(|| "the studio's ongoing work".to_string())
+}
+
 /// French-share targets: the pre-solver estimate aims 9% of the roster's
 /// floor total; the post-solver completion closes against the final
 /// census at 8.5% (the acceptance floor is 8%).
@@ -68,7 +83,13 @@ pub(super) fn mint_chain_thread(
                 EmailClass::Personal,
                 participant(world, &sender),
                 vec![participant(world, &to)],
-                Some(slot(slots, "note", "email in the deadline chain")),
+                Some(slot(
+                    slots,
+                    "note",
+                    "note for one email of a deadline chase: the delivery date for the work \
+                     under discussion moves as the exchange progresses and each side reacts \
+                     to the shift",
+                )),
             )
         });
         ids.push(id);
@@ -136,7 +157,12 @@ pub(super) fn mint_fork_thread(
             EmailClass::Personal,
             participant(world, &sender),
             vec![participant(world, &to)],
-            Some(slot(slots, "note", "email in the review fork")),
+            Some(slot(
+                slots,
+                "note",
+                "note for one reply in a design review: two separate answers react to \
+                     the same first message with different feedback",
+            )),
         ));
         ids.push(id);
     }
@@ -194,7 +220,13 @@ pub(super) fn mint_broken_thread(
             EmailClass::Personal,
             participant(world, &sender),
             vec![participant(world, &to)],
-            Some(slot(slots, "note", "email in the broken thread")),
+            Some(slot(
+                slots,
+                "note",
+                "note for a follow-up answering the first message of a two-email \
+                     exchange; the reply's mail headers lost the thread link, so the body \
+                     quotes one line of the message it answers",
+            )),
         ));
         ids.push(id);
     }
@@ -252,7 +284,12 @@ pub(super) fn mint_subject_collision_pair(
                 EmailClass::Personal,
                 participant(world, &sender),
                 vec![participant(world, &to)],
-                Some(slot(slots, "note", "subject-collision singleton")),
+                Some(slot(
+                    slots,
+                    "note",
+                    "note for a standalone email on an everyday topic; its subject happens \
+                     to match another conversation's subject — treat the two as unrelated",
+                )),
             ));
             threads.push(Thread {
                 id: thread_id.clone(),
@@ -318,6 +355,7 @@ pub(super) fn mint_french_estimate_chains(
         for thread in 0..wanted.min(senders.len() * 2) {
             let fr_id = senders[thread % senders.len()].clone();
             let thread_id = format!("T{:03}", threads.len() + 1);
+            let matter = exchange_matter(world, threads.len());
             let mut ids = Vec::new();
             for i in 0..2 {
                 let id = format!("E{:03}", emails.len() + 1);
@@ -325,6 +363,18 @@ pub(super) fn mint_french_estimate_chains(
                     (fr_id.clone(), owner_id.to_string())
                 } else {
                     (owner_id.to_string(), fr_id.clone())
+                };
+                let note = if i == 0 {
+                    format!(
+                        "note for the opening message of a two-email exchange: the writer \
+                         brings a question about {matter} to the studio and asks for a \
+                         concrete answer; write the note in French"
+                    )
+                } else {
+                    format!(
+                        "note for the reply in the same exchange: the studio answers the \
+                         {matter} question and settles the next step; write the note in French"
+                    )
                 };
                 emails.push(Email {
                     language: Language::Fr,
@@ -338,11 +388,7 @@ pub(super) fn mint_french_estimate_chains(
                         EmailClass::Personal,
                         participant(world, &sender),
                         vec![participant(world, &to)],
-                        Some(slot(
-                            slots,
-                            "note",
-                            "email in a French-language thread (write the note in French)",
-                        )),
+                        Some(slot(slots, "note", &note)),
                     )
                 });
                 ids.push(id);
@@ -422,11 +468,17 @@ pub(super) fn materialize_filler_singletons(
         let is_fr = fr_oneoff.contains(sender_id);
         let language = if is_fr { Language::Fr } else { Language::En };
         let mut note_context = if class == EmailClass::Calendar {
-            "note for a calendar invite this correspondent sends the studio owner".to_string()
+            "note for an invitation this correspondent sends: what the event is about and \
+             why that timing suits the sender"
+                .to_string()
         } else if *tag == "oneoff" {
-            "note for a one-off email from a new correspondent to the studio owner: what they want and why it never became a thread".to_string()
+            "note for a first email from a new correspondent: what they want and why no \
+             reply followed"
+                .to_string()
         } else {
-            "note for one of two standalone emails this correspondent sends the studio owner, months apart".to_string()
+            "note for one of two standalone emails from this correspondent, months apart: \
+             a different topic than their other message"
+                .to_string()
         };
         if is_fr {
             note_context.push_str(" (write the note in French)");
@@ -484,18 +536,19 @@ pub(super) fn materialize_filler_chains(
         for _ in 0..2 {
             let id = format!("E{:03}", emails.len() + 1);
             emails.push(base_email(
-            &id,
-            &thread_id,
-            chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
-            EmailClass::Personal,
-            participant(world, sender_id),
-            vec![participant(world, owner_id)],
-            Some(slot(
-                slots,
-                "note",
-                "note for one email of a two-message follow-up exchange between this studio member and the owner",
-            )),
-        ));
+                &id,
+                &thread_id,
+                chrono::DateTime::from_naive_utc_and_offset(mint.next_spread(), chrono::Utc),
+                EmailClass::Personal,
+                participant(world, sender_id),
+                vec![participant(world, owner_id)],
+                Some(slot(
+                    slots,
+                    "note",
+                    "note for one email of a two-message follow-up exchange between two \
+                  members of the studio",
+                )),
+            ));
             ids.push(id);
         }
         threads.push(Thread {
@@ -551,7 +604,14 @@ pub(super) fn split_top10(
             *counts.entry(email.sender.address.clone()).or_default() += 1;
         }
         let mut volumes: Vec<(String, usize)> = counts.into_iter().collect();
-        volumes.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
+        // Total order (address breaks volume ties): the collection
+        // order is hash-random, so a tie at the top must not pick a
+        // different address per process.
+        volumes.sort_by(|a, b| {
+            std::cmp::Reverse(a.1)
+                .cmp(&std::cmp::Reverse(b.1))
+                .then_with(|| a.0.cmp(&b.0))
+        });
         let top10: usize = volumes.iter().take(10).map(|(_, v)| v).sum();
         if top10 as f64 / emails.len() as f64 <= TOP10_BACKSTOP || emails.is_empty() {
             break;
@@ -621,7 +681,11 @@ pub(super) fn split_top10(
 }
 
 /// Revive-style pairs top the singleton-thread ratio down under its
-/// cap: two distant emails in one chain per iteration.
+/// cap: two distant emails in one chain per iteration. Calibration
+/// wins over the backstop: when one more pair would push the top-10
+/// sender share over its cap (the pair lands on a top-volume client
+/// address), the loop stops and the singleton ratio stays best-effort
+/// — same trade the French-share completion makes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn revive_pairs(
     world: &World,
@@ -631,6 +695,7 @@ pub(super) fn revive_pairs(
     slots: &mut Vec<(String, String, String)>,
     primary_client_id: &str,
     owner_id: &str,
+    cal: &Calibration,
 ) {
     // cap: two distant emails in one chain per iteration.
     loop {
@@ -639,6 +704,27 @@ pub(super) fn revive_pairs(
         if total_threads == 0
             || singleton_threads as f64 / total_threads as f64 <= SINGLETON_BACKSTOP
         {
+            break;
+        }
+        let mut address_volumes: HashMap<String, usize> = HashMap::new();
+        for email in emails.iter() {
+            *address_volumes
+                .entry(email.sender.address.clone())
+                .or_default() += 1;
+        }
+        let mut simulated = address_volumes;
+        let pair_address = world
+            .cast
+            .people
+            .iter()
+            .find(|p| p.id == primary_client_id)
+            .map(|p| p.addresses[0].clone())
+            .unwrap_or_default();
+        *simulated.entry(pair_address).or_default() += 2;
+        let mut volumes: Vec<usize> = simulated.values().copied().collect();
+        volumes.sort_unstable_by(|a, b| b.cmp(a));
+        let top10: usize = volumes.iter().take(10).sum();
+        if top10 as f64 / ((emails.len() + 2) as f64) > cal.top10_sender_share.max {
             break;
         }
         let thread_id = format!("T{:03}", threads.len() + 1);
@@ -766,6 +852,7 @@ pub(super) fn complete_french_share(
             };
             *fr_extra_chains.entry(fr_id.clone()).or_default() += 1;
             let thread_id = format!("T{:03}", threads.len() + 1);
+            let matter = exchange_matter(world, threads.len());
             let mut ids = Vec::new();
             for i in 0..2 {
                 let id = format!("E{:03}", emails.len() + 1);
@@ -773,6 +860,18 @@ pub(super) fn complete_french_share(
                     (fr_id.clone(), owner_id.to_string())
                 } else {
                     (owner_id.to_string(), fr_id.clone())
+                };
+                let note = if i == 0 {
+                    format!(
+                        "note for the opening message of a two-email exchange: the writer \
+                         brings a question about {matter} to the studio and asks for a \
+                         concrete answer; write the note in French"
+                    )
+                } else {
+                    format!(
+                        "note for the reply in the same exchange: the studio answers the \
+                         {matter} question and settles the next step; write the note in French"
+                    )
                 };
                 emails.push(Email {
                     language: Language::Fr,
@@ -786,11 +885,7 @@ pub(super) fn complete_french_share(
                         EmailClass::Personal,
                         participant(world, &sender),
                         vec![participant(world, &to)],
-                        Some(slot(
-                            slots,
-                            "note",
-                            "email in a French-language thread (write the note in French)",
-                        )),
+                        Some(slot(slots, "note", &note)),
                     )
                 });
                 ids.push(id);

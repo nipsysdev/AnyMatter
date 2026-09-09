@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Missing courier pickup",
+    "body": "Dear Sarah,\n\nThe courier never collected the package yesterday, and the tracking has shown nothing since. I've called twice and been passed around both times. I know you're waiting on it, so I wanted to flag it before any deadline sneaks up on us. I'll chase them again this morning and let you know the moment it actually moves.\n\nCheers",
+    "signature": "Isabelle"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

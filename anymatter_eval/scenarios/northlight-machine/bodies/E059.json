@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Your invoice has been received",
+    "body": "Hi Sarah,\n\nThis is an automated confirmation from Northbeam. We have received your recent invoice submission and it is now queued for processing. No action is required on your part at this time. You will receive a follow-up notice once processing is complete.\n\nBest,\nNorthbeam automated notifications",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

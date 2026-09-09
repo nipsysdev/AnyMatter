@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Invoice reminder scheduled for your account",
+    "body": "Northbeam automated notice for Sarah Chen. An invoice reminder has been scheduled for account sarah.chen@northlightstudio.example. No action is required at this time. This is an automated message; replies to this address are not monitored. Questions: notifications@northbeam.example.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

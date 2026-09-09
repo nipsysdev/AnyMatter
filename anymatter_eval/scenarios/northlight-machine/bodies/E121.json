@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Archiving last year's project files",
+    "body": "Sarah, following up on the folders from last year's work: the drafts, correspondence, and the final sign-off documents are now consolidated and ready to archive. Could you confirm which files you want kept in active storage and which can move to cold storage? I'd like to finish this before we start anything new.\n\nRegards,\nOlivier Garnier",
+    "signature": "Olivier Garnier"
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}
