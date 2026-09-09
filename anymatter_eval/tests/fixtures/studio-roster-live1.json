@@ -215,73 +215,73 @@
   "organizations": [
     {
       "name": "Northlight Studio",
-      "domain": "northlightstudio.ca",
+      "domain": "northlightstudio.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Halcyon Café",
-      "domain": "halcyoncafe.ca",
+      "domain": "halcyoncafe.example",
       "kind": "client",
       "language": "fr"
     },
     {
       "name": "Fondation Rivière",
-      "domain": "fondationriviere.org",
+      "domain": "fondationriviere.example",
       "kind": "client",
       "language": "fr"
     },
     {
       "name": "Kestrel Robotics",
-      "domain": "kestrelrobotics.com",
+      "domain": "kestrelrobotics.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Lumen Health",
-      "domain": "lumenhealth.ca",
+      "domain": "lumenhealth.example",
       "kind": "client",
       "language": "en"
     },
     {
       "name": "Meridian Bank",
-      "domain": "meridianbank.ca",
+      "domain": "meridianbank.example",
       "kind": "bank",
       "language": "en"
     },
     {
       "name": "Ledgerly",
-      "domain": "ledgerly.com",
+      "domain": "ledgerly.example",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Northbeam",
-      "domain": "northbeam.io",
+      "domain": "northbeam.example",
       "kind": "saas",
       "language": "en"
     },
     {
       "name": "Atelier Presse",
-      "domain": "atelierpresse.ca",
+      "domain": "atelierpresse.example",
       "kind": "vendor",
       "language": "fr"
     },
     {
       "name": "Fieldnotes Weekly",
-      "domain": "fieldnotesweekly.com",
+      "domain": "fieldnotesweekly.example",
       "kind": "newsletter",
       "language": "en"
     },
     {
       "name": "École Design Montréal",
-      "domain": "ecoledesignmtl.ca",
+      "domain": "ecoledesignmtl.example",
       "kind": "school",
       "language": "fr"
     },
     {
       "name": "Design Community List",
-      "domain": "lists.designmtl.ca",
+      "domain": "lists.example",
       "kind": "list",
       "language": "en"
     }
