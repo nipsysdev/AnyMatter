@@ -392,7 +392,7 @@ fn chain_less_roster_is_rejected_at_validation() {
 fn real_tld_org_domain_is_rejected_at_validation() {
     let mut roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json"))
         .expect("studio roster fixture parses");
-    if let Some(org) = roster.organizations.iter_mut().next() {
+    if let Some(org) = roster.organizations.first_mut() {
         org.domain = "northlightstudio.ca".to_string();
     }
     let errors = validate_roster(&roster);
