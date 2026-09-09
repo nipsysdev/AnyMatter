@@ -61,7 +61,6 @@ pub enum AliasKind {
     Nickname,
     Formal,
     Initials,
-    DisplayVariant,
     SharedSurname,
     Typo,
 }

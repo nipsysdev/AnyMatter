@@ -75,7 +75,5 @@ pub struct TieBreak {
 #[serde(rename_all = "snake_case")]
 pub enum TieBreakRule {
     None,
-    EarliestEmail,
-    ByVolume,
     Explicit,
 }

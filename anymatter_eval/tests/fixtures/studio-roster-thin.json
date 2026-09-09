@@ -123,17 +123,13 @@
       "client": "Cobalt Cafe",
       "people": [
         "Ariane Bell"
-      ],
-      "tags": []
+      ]
     },
     {
       "name": "Press layout",
       "client": "Vandal Press",
       "people": [
         "Noel Fiset"
-      ],
-      "tags": [
-        "french"
       ]
     },
     {
@@ -141,8 +137,7 @@
       "client": "Cobalt Bank",
       "people": [
         "Ariane Bell"
-      ],
-      "tags": []
+      ]
     }
   ],
   "events": [
@@ -167,18 +162,6 @@
       "changes": "price"
     }
   ],
-  "stress": [
-    "chain",
-    "fork",
-    "broken",
-    "collision",
-    "french",
-    "ooo",
-    "list_post",
-    "dsn",
-    "trio",
-    "esp_receipt",
-    "revive"
-  ],
+  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post"],
   "target_emails": 40
 }

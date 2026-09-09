@@ -37,9 +37,9 @@
     {"name": "Ledgerly", "domain": "ledgerly.example", "kind": "saas"}
   ],
   "matters": [
-    {"name": "Halcyon rebrand", "client": "Halcyon Cafe", "people": ["Sarah Chen", "Devi Rao"], "tags": []},
-    {"name": "Fondation annual report", "client": "Fondation Riviere", "people": ["Amelie Lavoie"], "tags": ["french"]},
-    {"name": "Kestrel brand refresh", "client": "Kestrel Robotics", "people": ["Sarah Chen"], "tags": ["revive", "collision"]}
+    {"name": "Halcyon rebrand", "client": "Halcyon Cafe", "people": ["Sarah Chen", "Devi Rao"]},
+    {"name": "Fondation annual report", "client": "Fondation Riviere", "people": ["Amelie Lavoie"]},
+    {"name": "Kestrel brand refresh", "client": "Kestrel Robotics", "people": ["Sarah Chen"]}
   ],
   "events": [
     {"description": "Halcyon kickoff", "month": "2025-02", "changes": "deadline"},
@@ -48,6 +48,6 @@
     {"description": "Fondation report cycle starts", "month": "2025-04", "changes": null},
     {"description": "Ledgerly price rises", "month": "2026-05", "changes": "price"}
   ],
-  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post", "dsn", "trio", "esp_receipt", "revive"],
+  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post"],
   "target_emails": 100
 }

@@ -239,9 +239,6 @@
         "Devi Rao",
         "Bob Reyes",
         "Amélie Lavoie"
-      ],
-      "tags": [
-        "collision"
       ]
     },
     {
@@ -250,9 +247,6 @@
       "people": [
         "Amélie Lavoie",
         "Sarah Chen"
-      ],
-      "tags": [
-        "french"
       ]
     },
     {
@@ -261,10 +255,6 @@
       "people": [
         "Sarah Chen",
         "Yusuf Adeyemi"
-      ],
-      "tags": [
-        "revive",
-        "collision"
       ]
     },
     {
@@ -272,8 +262,7 @@
       "client": "Lumen Health",
       "people": [
         "Devi Rao"
-      ],
-      "tags": []
+      ]
     },
     {
       "name": "Studio ops",
@@ -281,16 +270,14 @@
       "people": [
         "Tomás Ferreira",
         "Sarah Chen"
-      ],
-      "tags": []
+      ]
     },
     {
       "name": "Sarah's conference talk",
       "client": "Northlight Studio",
       "people": [
         "Sarah Chen"
-      ],
-      "tags": []
+      ]
     }
   ],
   "events": [
@@ -340,18 +327,6 @@
       "changes": "plan_price"
     }
   ],
-  "stress": [
-    "chain",
-    "fork",
-    "broken",
-    "collision",
-    "french",
-    "ooo",
-    "list_post",
-    "dsn",
-    "trio",
-    "esp_receipt",
-    "revive"
-  ],
+  "stress": ["chain", "fork", "broken", "collision", "french", "ooo", "list_post"],
   "target_emails": 120
 }

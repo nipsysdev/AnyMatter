@@ -28,10 +28,14 @@ Three subcommands:
    **Gate: human review.** The outline IS the reviewable world; fixing a
    contradiction here is a one-line edit, downstream it cascades.
 
-2. **One naming call** → `roster.json`. The model names entities only —
-   people (kinds, languages, traps, collision pairs), organizations
-   (domains, kinds), matters, events, the stress-case mix, and the target
-   email count. It never invents structure.
+ 2. **One naming call** → `roster.json`. The model names entities only —
+    people (kinds, languages, traps, collision pairs), organizations
+    (domains, kinds), matters, events, the stress-case mix, and the target
+    email count. It never invents structure. A drawn roster that fails
+    `validate_roster` is redrawn (bounded retries); each failed draw is
+    saved as `roster-failed.json` in the out dir — delete it after the
+    run unless it is a NEW failure class, in which case capture it as a
+    fixture first (see regression-corpus practice below).
 
 3. **Deterministic skeleton.** Code mints everything structural from the
    roster + a name-derived seed: ids, counts, classes, dates, thread
@@ -51,6 +55,26 @@ Three subcommands:
 **Gate: human review of the world file.** The linter proves internal
 consistency, not interestingness: the author confirms the world is worth
 100+ emails before content generation (#84) freezes anything.
+
+## Stress switches
+
+The roster's `stress` list gates optional structures: `fork`, `broken`,
+`collision`, `french`, `ooo`, `list_post` switch their structures on;
+`chain` is **required** — the value-history queries (final value,
+value-before-last-change) read the value tables only the chain thread
+mints, so a chain-less roster is rejected at validation rather than
+failing the richness floor after generation.
+
+Structures the calibration math depends on — DSN bounces, the spam
+trio, ESP-receipt footers, revive pairs — mint automatically from
+roster shape; there are no switches for them. Flipping them off would
+break the census guarantees, so no tag may promise it.
+
+Partial-spectrum worlds (classification-only flooded inboxes, alias
+mazes with no evolving facts) were considered and are not supported:
+every world exercises all five eval dimensions. Revisit if the harness
+grows targeted runs — that would need a declared-axes field so the
+richness floor scales explicitly, never silently.
 
 ## Census as a planning and analysis tool
 
@@ -81,7 +105,10 @@ code that handles it. The patch then lands with the test that proves it.
   `M01` matters, `T001` threads, `E001` emails, `EV01` events, `Q01`
   queries) — the lint enforces them.
 - Dates are absolute UTC instants; email dates are globally unique.
-- The same-name collision is the ONLY legal shared alias form, and only
-  under a shared `collision_group`.
+- The same-name collision is the only shared alias form the generator
+  mints today, and only under a shared `collision_group`. The linter
+  also accepts shared-surname forms — a planned second kind (two
+  people sharing a surname alias as an entity-resolution axis); it is
+  reserved, not yet generated.
 - Answer keys are never hand-authored: every query carries a `lookup`
   pipeline executed later against the manifest.
