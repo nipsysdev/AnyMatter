@@ -56,6 +56,26 @@ Three subcommands:
 consistency, not interestingness: the author confirms the world is worth
 100+ emails before content generation (#84) freezes anything.
 
+## Stress switches
+
+The roster's `stress` list gates optional structures: `fork`, `broken`,
+`collision`, `french`, `ooo`, `list_post` switch their structures on;
+`chain` is **required** — the value-history queries (final value,
+value-before-last-change) read the value tables only the chain thread
+mints, so a chain-less roster is rejected at validation rather than
+failing the richness floor after generation.
+
+Structures the calibration math depends on — DSN bounces, the spam
+trio, ESP-receipt footers, revive pairs — mint automatically from
+roster shape; there are no switches for them. Flipping them off would
+break the census guarantees, so no tag may promise it.
+
+Partial-spectrum worlds (classification-only flooded inboxes, alias
+mazes with no evolving facts) were considered and are not supported:
+every world exercises all five eval dimensions. Revisit if the harness
+grows targeted runs — that would need a declared-axes field so the
+richness floor scales explicitly, never silently.
+
 ## Census as a planning and analysis tool
 
 The census projects every calibration verdict (shares, floors, singleton
