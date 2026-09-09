@@ -1,0 +1,647 @@
+use super::spec::{
+    AliasDirective, Anchor, ContextPack, EmailJob, ForbiddenAlias, ForbiddenReason, OtpDirective,
+    ParticipantRole, SpecCard, META_TERMS,
+};
+use crate::schema::{
+    Alias, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat, Person,
+    Thread, ValueTable, World,
+};
+use std::collections::{HashMap, HashSet};
+
+/// FNV-1a with the same constants as expand::skeleton::hash_seed; that
+/// fn is pub(super) and not importable here, and DefaultHasher output is
+/// not stable across Rust versions, so the hash lives locally.
+fn stable_hash(parts: &[&str]) -> u64 {
+    let mut h = 1469598103934665603u64;
+    for part in parts {
+        for byte in part.as_bytes() {
+            h = (h ^ *byte as u64).wrapping_mul(1099511628211);
+        }
+        h = (h ^ 0x1f).wrapping_mul(1099511628211);
+    }
+    h
+}
+
+const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+fn mint_otp(scenario_id: &str, email_id: &str, format: OtpFormat) -> String {
+    let mut h = stable_hash(&[scenario_id, email_id]);
+    match format {
+        OtpFormat::Digits6 => format!("{:06}", h % 1_000_000),
+        OtpFormat::Alnum8 => {
+            let mut code = String::new();
+            for _ in 0..8 {
+                code.push(
+                    NO_CONFUSION_ALPHABET[(h % NO_CONFUSION_ALPHABET.len() as u64) as usize]
+                        as char,
+                );
+                h = h
+                    .wrapping_mul(1099511628211)
+                    .wrapping_add(0x9e3779b97f4a7c15);
+            }
+            code
+        }
+    }
+}
+
+struct WorldIndex<'a> {
+    world: &'a World,
+    people: HashMap<&'a str, &'a Person>,
+    orgs: HashMap<&'a str, &'a Organization>,
+    events: HashMap<&'a str, &'a Event>,
+    threads: HashMap<&'a str, &'a Thread>,
+    emails: HashMap<&'a str, &'a Email>,
+    value_tables: Vec<&'a ValueTable>,
+}
+
+impl<'a> WorldIndex<'a> {
+    fn new(world: &'a World) -> Self {
+        WorldIndex {
+            world,
+            people: world
+                .cast
+                .people
+                .iter()
+                .map(|p| (p.id.as_str(), p))
+                .collect(),
+            orgs: world
+                .cast
+                .organizations
+                .iter()
+                .map(|o| (o.id.as_str(), o))
+                .collect(),
+            events: world
+                .timeline
+                .events
+                .iter()
+                .map(|e| (e.id.as_str(), e))
+                .collect(),
+            threads: world.threads.iter().map(|t| (t.id.as_str(), t)).collect(),
+            emails: world.emails.iter().map(|e| (e.id.as_str(), e)).collect(),
+            value_tables: world.value_tables.iter().collect(),
+        }
+    }
+
+    fn event(&self, event_id: &str) -> Option<&'a Event> {
+        self.events.get(event_id).copied()
+    }
+
+    fn entity_name(&self, entity_id: &str) -> Option<&'a str> {
+        match (self.people.get(entity_id), self.orgs.get(entity_id)) {
+            (Some(person), _) => Some(person.canonical.name.as_str()),
+            (None, Some(org)) => Some(org.name.as_str()),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Expand a frozen world into one self-contained generation job per
+/// email, in world order. Pure: the same world compiles to byte-identical
+/// serializations.
+pub fn compile(world: &World) -> Vec<EmailJob> {
+    let index = WorldIndex::new(world);
+    world
+        .emails
+        .iter()
+        .map(|email| {
+            let thread = index.threads.get(email.thread.as_str()).copied();
+            let position = thread
+                .and_then(|t| t.emails.iter().position(|id| id == &email.id))
+                .unwrap_or(0);
+            EmailJob {
+                email: email.clone(),
+                spec: compile_spec_card(world, &index, email, position),
+                context: compile_context_pack(&index, email, thread, position),
+            }
+        })
+        .collect()
+}
+
+fn compile_spec_card(
+    world: &World,
+    index: &WorldIndex,
+    email: &Email,
+    position: usize,
+) -> SpecCard {
+    let aliases = alias_directives(email);
+    let designated: HashSet<&str> = aliases
+        .iter()
+        .map(|d| d.entity_id.as_str())
+        .chain(email.mentions.iter().map(String::as_str))
+        .collect();
+    let otp = email.otp.as_ref().map(|shape| OtpDirective {
+        code: mint_otp(&world.meta.scenario_id, &email.id, shape.format),
+        format: shape.format,
+        placement: shape.placement,
+    });
+    SpecCard {
+        email_id: email.id.clone(),
+        thread_id: email.thread.clone(),
+        position_in_thread: position,
+        forbidden_aliases: compile_forbidden_aliases(world, email, &aliases, &designated),
+        required: required_anchors(index, email, &otp),
+        forbidden: forbidden_anchors(world, index, email, position),
+        otp,
+        body_guidance: body_guidance(email),
+        subject_brief: subject_brief(email),
+        meta_terms: META_TERMS.iter().map(|term| term.to_string()).collect(),
+        aliases,
+    }
+}
+
+fn alias_directives(email: &Email) -> Vec<AliasDirective> {
+    let sender = std::iter::once((ParticipantRole::Sender, &email.sender));
+    let to = email.to.iter().map(|p| (ParticipantRole::To, p));
+    let cc = email.cc.iter().map(|p| (ParticipantRole::Cc, p));
+    let reply_to = email.reply_to.iter().map(|p| (ParticipantRole::ReplyTo, p));
+    sender
+        .chain(to)
+        .chain(cc)
+        .chain(reply_to)
+        .map(|(role, participant)| AliasDirective {
+            role,
+            entity_id: participant
+                .person
+                .clone()
+                .or_else(|| participant.organization.clone())
+                .unwrap_or_default(),
+            display: participant.alias.clone(),
+            address: participant.address.clone(),
+        })
+        .collect()
+}
+
+fn compile_forbidden_aliases(
+    world: &World,
+    email: &Email,
+    aliases: &[AliasDirective],
+    designated: &HashSet<&str>,
+) -> Vec<ForbiddenAlias> {
+    let mut out: Vec<ForbiddenAlias> = Vec::new();
+    let required_displays: Vec<&str> = aliases.iter().map(|d| d.display.as_str()).collect();
+    let mut push = |surface: String, entity_id: &str, reason: ForbiddenReason| {
+        if required_displays.contains(&surface.as_str()) || out.iter().any(|f| f.surface == surface)
+        {
+            return;
+        }
+        out.push(ForbiddenAlias {
+            surface,
+            entity_id: entity_id.to_string(),
+            reason,
+        });
+    };
+
+    for directive in aliases {
+        for (surface, designated_here) in
+            forms_with_designation(world, &directive.entity_id, &email.id)
+        {
+            if surface != directive.display && !designated_here {
+                push(
+                    surface,
+                    &directive.entity_id,
+                    ForbiddenReason::WrongFormForParticipant,
+                );
+            }
+        }
+    }
+
+    for directive in aliases {
+        let Some(person) = world
+            .cast
+            .people
+            .iter()
+            .find(|p| p.id == directive.entity_id)
+        else {
+            continue;
+        };
+        let Some(group) = &person.collision_group else {
+            continue;
+        };
+        for twin in
+            world.cast.people.iter().filter(|p| {
+                p.collision_group.as_deref() == Some(group.as_str()) && p.id != person.id
+            })
+        {
+            for surface in surface_forms(world, &twin.id) {
+                push(surface, &twin.id, ForbiddenReason::CollisionTwin);
+            }
+        }
+    }
+
+    for person in world.cast.people.iter().filter(|p| p.trap) {
+        if designated.contains(person.id.as_str()) {
+            continue;
+        }
+        for surface in surface_forms(world, &person.id) {
+            push(surface, &person.id, ForbiddenReason::TrapNotDesignated);
+        }
+    }
+
+    for entity_id in world
+        .cast
+        .people
+        .iter()
+        .map(|p| p.id.as_str())
+        .chain(world.cast.organizations.iter().map(|o| o.id.as_str()))
+        .filter(|id| !designated.contains(id))
+    {
+        for surface in surface_forms(world, entity_id) {
+            push(surface, entity_id, ForbiddenReason::CastLeakage);
+        }
+    }
+    out
+}
+
+fn aliases_of<'a>(world: &'a World, entity_id: &str) -> &'a [Alias] {
+    if let Some(person) = world.cast.people.iter().find(|p| p.id == entity_id) {
+        return &person.aliases;
+    }
+    if let Some(org) = world.cast.organizations.iter().find(|o| o.id == entity_id) {
+        return &org.aliases;
+    }
+    &[]
+}
+
+/// Every surface form the cast declares for an entity: its alias forms
+/// plus the canonical/person or organization name, deduplicated in
+/// declaration order. The lint treats exactly these as the entity's
+/// legal participant forms.
+fn surface_forms(world: &World, entity_id: &str) -> Vec<String> {
+    let mut forms: Vec<String> = aliases_of(world, entity_id)
+        .iter()
+        .map(|alias| alias.form.clone())
+        .collect();
+    if let Some(name) = entity_canonical_name(world, entity_id) {
+        if !forms.contains(&name) {
+            forms.push(name);
+        }
+    }
+    forms
+}
+
+fn forms_with_designation(world: &World, entity_id: &str, email_id: &str) -> Vec<(String, bool)> {
+    aliases_of(world, entity_id)
+        .iter()
+        .map(|alias| {
+            (
+                alias.form.clone(),
+                alias.emails.iter().any(|pinned| pinned == email_id),
+            )
+        })
+        .collect()
+}
+
+fn entity_canonical_name(world: &World, entity_id: &str) -> Option<String> {
+    if let Some(person) = world.cast.people.iter().find(|p| p.id == entity_id) {
+        return Some(person.canonical.name.clone());
+    }
+    world
+        .cast
+        .organizations
+        .iter()
+        .find(|o| o.id == entity_id)
+        .map(|org| org.name.clone())
+}
+
+fn required_anchors(index: &WorldIndex, email: &Email, otp: &Option<OtpDirective>) -> Vec<Anchor> {
+    let mut anchors = Vec::new();
+    for value_ref in &email.value_refs {
+        if let Some(exact) = applicable_value(
+            &index.value_tables,
+            &value_ref.thread,
+            &value_ref.key,
+            value_ref.position,
+        ) {
+            anchors.push(Anchor::Value {
+                key: value_ref.key.clone(),
+                thread: value_ref.thread.clone(),
+                exact: exact.to_string(),
+            });
+        }
+    }
+    for event_id in &email.event_refs {
+        if let Some(event) = index.event(event_id) {
+            anchors.push(Anchor::EventDate {
+                event_id: event.id.clone(),
+                date: event.date,
+            });
+        }
+    }
+    if let Some(directive) = otp {
+        anchors.push(Anchor::OtpCode {
+            code: directive.code.clone(),
+        });
+    }
+    for attachment in &email.attachments {
+        anchors.push(Anchor::AttachmentName {
+            filename: attachment.filename.clone(),
+        });
+    }
+    for entity_id in &email.mentions {
+        if index.entity_name(entity_id).is_some() {
+            anchors.push(Anchor::Mention {
+                entity_id: entity_id.clone(),
+                accepted_forms: surface_forms(index.world, entity_id),
+            });
+        }
+    }
+    anchors
+}
+
+fn forbidden_anchors(
+    world: &World,
+    index: &WorldIndex,
+    email: &Email,
+    position: usize,
+) -> Vec<Anchor> {
+    let mut anchors = Vec::new();
+    for value_ref in &email.value_refs {
+        if let Some(table) = index
+            .value_tables
+            .iter()
+            .find(|t| t.thread == value_ref.thread && t.key == value_ref.key)
+        {
+            for entry in table.positions.iter().filter(|p| p.position > position) {
+                anchors.push(Anchor::Value {
+                    key: value_ref.key.clone(),
+                    thread: value_ref.thread.clone(),
+                    exact: entry.value.clone(),
+                });
+            }
+        }
+    }
+    let horizon = email.date.date_naive();
+    for event in world
+        .timeline
+        .events
+        .iter()
+        .filter(|event| event.date > horizon)
+    {
+        anchors.push(Anchor::EventDate {
+            event_id: event.id.clone(),
+            date: event.date,
+        });
+    }
+    anchors
+}
+
+/// The table value in force at a position: the last entry at or before it
+/// (a value applies from its position until the next change).
+fn applicable_value<'a>(
+    tables: &[&'a ValueTable],
+    thread: &str,
+    key: &str,
+    position: usize,
+) -> Option<&'a str> {
+    tables
+        .iter()
+        .find(|t| t.thread == thread && t.key == key)?
+        .positions
+        .iter()
+        .rfind(|p| p.position <= position)
+        .map(|p| p.value.as_str())
+}
+
+fn body_guidance(email: &Email) -> Vec<String> {
+    let mut lines = Vec::new();
+    let notes = email
+        .notes
+        .as_deref()
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    match email.class {
+        EmailClass::Newsletter => lines.push(
+            "Newsletter shape: a sectioned editorial issue closing with a marketing footer and an unsubscribe line."
+                .to_string(),
+        ),
+        EmailClass::Transactional => lines.push(
+            "Transactional shape: confirm the concrete facts plainly and close with a short receipt footer."
+                .to_string(),
+        ),
+        EmailClass::Notification => lines.push(
+            "Notification shape: a brief machine notice with no greeting and no signoff.".to_string(),
+        ),
+        EmailClass::Calendar => lines.push(
+            match email.method {
+                Some(CalendarMethod::Cancel) => {
+                    "Calendar cancellation: state that the event is cancelled in brief administrative wording."
+                }
+                _ => "Calendar invite: propose the event with its date, time and attendees in invitation wording.",
+            }
+            .to_string(),
+        ),
+        EmailClass::Personal | EmailClass::Automated => {}
+    }
+    if notes.contains("receipt") {
+        lines.push(
+            "Receipt body: name the transaction and its outcome in factual lines.".to_string(),
+        );
+    }
+    if notes.contains("digest") {
+        lines.push("Digest body: round up several items under short headings.".to_string());
+    }
+    if notes.contains("mention") {
+        lines
+            .push("Mention notice: say where and by whom the recipient was mentioned.".to_string());
+    }
+    if notes.contains("bounce")
+        || notes.contains("dsn")
+        || email.sender.address.starts_with("mailer-daemon")
+    {
+        lines.push(
+            "Bounce tone: a terse machine-generated delivery-status notice with a failure reason."
+                .to_string(),
+        );
+    }
+    if notes.contains("ooo") || notes.contains("out of office") || notes.contains("autoreply") {
+        lines.push("Auto-reply tone: an out-of-office notice that no human will read.".to_string());
+    }
+    if email.flags.spam {
+        lines.push(
+            "Phish shape: urgency and alarm pressing for immediate action; header tells stay out of the body."
+                .to_string(),
+        );
+    }
+    if email.flags.is_mailing_list {
+        lines.push("Mailing-list post: write to the whole list, not to one person.".to_string());
+    }
+    if let Some(shape) = &email.otp {
+        let placement = match shape.placement {
+            crate::schema::OtpPlacement::Subject => "subject line",
+            crate::schema::OtpPlacement::Body => "body",
+        };
+        let shape_word = match shape.format {
+            OtpFormat::Digits6 => "6-digit",
+            OtpFormat::Alnum8 => "8-character alphanumeric",
+        };
+        lines.push(format!(
+            "OTP mail: the code appears in the {placement} as a bare {shape_word} code with no neighboring digits."
+        ));
+    }
+    for attachment in &email.attachments {
+        let lead = if attachment.suspicious {
+            "Name the archive attachment casually by filename, see attached"
+        } else {
+            "Reference the attachment by filename, see attached"
+        };
+        lines.push(format!("{lead} {}.", attachment.filename));
+    }
+    if email.language == Language::Fr {
+        lines.push("Write the body in French.".to_string());
+    }
+    lines
+}
+
+fn subject_brief(email: &Email) -> String {
+    match email.notes.as_deref() {
+        Some(notes) if !notes.trim().is_empty() => notes.trim().to_string(),
+        _ => default_subject_brief(email.class).to_string(),
+    }
+}
+
+fn default_subject_brief(class: EmailClass) -> &'static str {
+    match class {
+        EmailClass::Personal => "a short personal note",
+        EmailClass::Newsletter => "this week's newsletter issue",
+        EmailClass::Transactional => "transaction confirmation",
+        EmailClass::Notification => "automated account notification",
+        EmailClass::Calendar => "calendar invitation",
+        EmailClass::Automated => "automated system message",
+    }
+}
+
+fn compile_context_pack(
+    index: &WorldIndex,
+    email: &Email,
+    thread: Option<&Thread>,
+    position: usize,
+) -> ContextPack {
+    ContextPack {
+        cast_directory: cast_directory(index),
+        matters: matter_lines(index, email),
+        timeline: timeline_lines(index, email),
+        thread_state: thread_state_lines(index, email, thread, position),
+    }
+}
+
+fn cast_directory(index: &WorldIndex) -> Vec<String> {
+    let mut lines = Vec::new();
+    for person in &index.world.cast.people {
+        let org = person
+            .canonical
+            .organization
+            .as_deref()
+            .and_then(|id| index.orgs.get(id).copied());
+        let affiliation = match (&person.canonical.role, org) {
+            (Some(role), Some(org)) => format!("{} at {}", role, org.name),
+            (Some(role), None) => role.clone(),
+            (None, Some(org)) => org.name.clone(),
+            (None, None) => "unaffiliated".to_string(),
+        };
+        let address = person
+            .addresses
+            .first()
+            .map(String::as_str)
+            .unwrap_or("no address");
+        lines.push(format!(
+            "{} · {} · {} · {}",
+            person.id, person.canonical.name, affiliation, address
+        ));
+    }
+    for org in &index.world.cast.organizations {
+        let address = org
+            .addresses
+            .first()
+            .map(String::as_str)
+            .unwrap_or("no address");
+        lines.push(format!(
+            "{} · {} · {} · {}",
+            org.id, org.name, org.domain, address
+        ));
+    }
+    lines
+}
+
+fn matter_lines(index: &WorldIndex, email: &Email) -> Vec<String> {
+    index
+        .world
+        .matters
+        .iter()
+        .filter(|matter| {
+            matter.threads.iter().any(|t| t == &email.thread)
+                || matter.emails.iter().any(|link| link.email == email.id)
+        })
+        .map(|matter| {
+            format!(
+                "{} · {} · threads: {}",
+                matter.id,
+                matter.name,
+                matter.threads.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn timeline_lines(index: &WorldIndex, email: &Email) -> Vec<String> {
+    let horizon = email.date.date_naive();
+    index
+        .world
+        .timeline
+        .events
+        .iter()
+        .filter(|event| event.date <= horizon)
+        .map(|event| format!("{} · {} · {}", event.date, event.id, event.description))
+        .collect()
+}
+
+fn thread_state_lines(
+    index: &WorldIndex,
+    email: &Email,
+    thread: Option<&Thread>,
+    position: usize,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let Some(thread) = thread else {
+        return lines;
+    };
+    for prior_id in thread.emails.iter().take(position) {
+        let Some(prior) = index.emails.get(prior_id.as_str()).copied() else {
+            continue;
+        };
+        let sender_name = prior
+            .sender
+            .person
+            .as_deref()
+            .or(prior.sender.organization.as_deref())
+            .and_then(|id| index.entity_name(id))
+            .unwrap_or(prior.sender.alias.as_str());
+        let note = prior
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("no authoring note");
+        lines.push(format!(
+            "{} · {} · from {} · {}",
+            prior.id,
+            prior.date.date_naive(),
+            sender_name,
+            note
+        ));
+    }
+    for table in index
+        .value_tables
+        .iter()
+        .filter(|t| t.thread == email.thread)
+    {
+        if let Some(current) =
+            applicable_value(&index.value_tables, &table.thread, &table.key, position)
+        {
+            lines.push(format!(
+                "{}/{} (current): {}",
+                table.thread, table.key, current
+            ));
+        }
+    }
+    lines
+}

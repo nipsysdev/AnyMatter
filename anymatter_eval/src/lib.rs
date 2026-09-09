@@ -1,7 +1,9 @@
 pub mod census;
 pub mod expand;
+pub mod generate;
 pub mod glm;
 pub mod lint;
+pub mod lookup;
 pub mod schema;
 
 use schema::World;
