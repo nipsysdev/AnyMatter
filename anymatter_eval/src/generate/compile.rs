@@ -186,9 +186,11 @@ fn alias_directives(world: &World, email: &Email) -> Vec<AliasDirective> {
         .collect()
 }
 
-/// The body must carry a pinned form only when it is one of the
-/// distinctive alias kinds; display names are header material and
-/// forcing them into prose makes mail read unnaturally.
+/// The body must carry a pinned form only when it is a distinctive
+/// alias kind that lives in prose: nicknames, formal titles, and
+/// initials appear in salutations and signatures. Display names are
+/// header material, and typo pins test header-level resolution — a
+/// misspelled surname in a greeting is something no one writes.
 fn distinctive_pin(world: &World, participant: &Participant) -> bool {
     let Some(person_id) = participant.person.as_deref() else {
         return false;
@@ -205,10 +207,7 @@ fn distinctive_pin(world: &World, participant: &Participant) -> bool {
                 .map(|alias| {
                     matches!(
                         alias.kind,
-                        AliasKind::Nickname
-                            | AliasKind::Formal
-                            | AliasKind::Initials
-                            | AliasKind::Typo
+                        AliasKind::Nickname | AliasKind::Formal | AliasKind::Initials
                     )
                 })
                 .unwrap_or(false)
