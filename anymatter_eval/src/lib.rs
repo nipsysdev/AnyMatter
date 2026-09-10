@@ -6,6 +6,7 @@ pub mod glm;
 pub mod lint;
 pub mod lookup;
 pub mod manifest;
+pub mod realify;
 pub mod schema;
 
 use schema::World;
