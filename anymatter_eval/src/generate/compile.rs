@@ -15,7 +15,9 @@ use chrono::NaiveDate;
 const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const FR_REGISTER_GUIDANCE: &str = "Match the closing register to the body — 'Bien à vous'/'Cordialement' only with vous; with tu use 'Merci', 'À bientôt', 'Bise' as fits";
 
-fn mint_otp(scenario_id: &str, email_id: &str, format: OtpFormat) -> String {
+/// The deterministic OTP code for an email; the generator bakes it
+/// into bodies and emission regenerates the identical value.
+pub fn mint_otp(scenario_id: &str, email_id: &str, format: OtpFormat) -> String {
     let mut h = stable_hash(&[scenario_id, email_id]);
     match format {
         OtpFormat::Digits6 => format!("{:06}", h % 1_000_000),

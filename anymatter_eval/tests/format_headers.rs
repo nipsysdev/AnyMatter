@@ -1,6 +1,6 @@
-//! The header-matrix fixture table (#13 test truth): class × flags ->
-//! the exact header set and MIME plan each combination produces, plus
-//! the frozen 149-email northlight-machine run asserting the matrix
+//! The header-matrix fixture table: class × flags -> the exact header
+//! set and MIME plan each combination produces, plus the frozen
+//! 149-email northlight-machine run asserting the matrix
 //! held for every email.
 
 use anymatter_eval::format::{
@@ -789,7 +789,7 @@ fn dsn_wrapper_replaces_identity_and_builds_a_report() {
     let by_id = by_id(&corpus);
     let bytes = &by_id["E11"].bytes;
     let text = String::from_utf8_lossy(bytes);
-    assert!(text.contains("From: MAILER-DAEMON@meridian.example\n"));
+    assert!(text.contains("From: mailer-daemon@meridian.example\n"));
     assert_eq!(by_id["E11"].subject, "Undelivered Mail Returned to Sender");
     assert_eq!(
         unfolded_header(bytes, "Auto-Submitted").as_deref(),
@@ -966,7 +966,7 @@ fn plan_shapes_and_envelopes_match_email_truth() {
         assert_eq!(plan.shape, expected_shape, "{}", email.id);
         let expected_envelope = match email.id.as_str() {
             "E11" => {
-                matches!(plan.envelope, Envelope::Daemon(ref a) if a == "MAILER-DAEMON@meridian.example")
+                matches!(plan.envelope, Envelope::Daemon(ref a) if a == "mailer-daemon@meridian.example")
             }
             "E05" | "E08" => {
                 matches!(plan.envelope, Envelope::Esp(ref a) if !a.ends_with("@meridian.example"))
@@ -1164,7 +1164,7 @@ fn frozen_dsn_wrappers_embed_the_bounced_original() {
         let bytes = &by_id[id].bytes;
         let text = String::from_utf8_lossy(bytes);
         assert!(
-            text.contains("From: MAILER-DAEMON@meridianbank.example\n"),
+            text.contains("From: mailer-daemon@meridianbank.example\n"),
             "{id}"
         );
         assert_eq!(

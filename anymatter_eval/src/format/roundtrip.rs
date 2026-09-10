@@ -10,9 +10,10 @@
 
 use super::emit::EmittedCorpus;
 use super::emit::EmittedMessage;
-use super::headers::{is_dsn, is_esp_mail, is_ooo, otp_code_present, pick_wrapped};
+use super::headers::{is_dsn, is_esp_mail, is_ooo, pick_wrapped};
 use super::mbox_io::read_mboxrd;
 use super::threading::{message_id_for, sender_domain, ThreadMap};
+use crate::generate::validate::otp_code_present;
 use crate::schema::{Email, OtpPlacement, ThreadKind, World};
 use mail_parser::{MessageParser, MimeHeaders};
 use std::collections::BTreeMap;
@@ -229,7 +230,7 @@ pub fn validate_structure(
         }
 
         if let Some(otp) = &email.otp {
-            let code = super::headers::mint_otp(scenario_id, &email.id, otp.format);
+            let code = crate::generate::compile::mint_otp(scenario_id, &email.id, otp.format);
             let target_ok = match otp.placement {
                 OtpPlacement::Subject => otp_code_present(&message.subject, &code, otp.format),
                 OtpPlacement::Body => otp_code_present(&message.body, &code, otp.format),

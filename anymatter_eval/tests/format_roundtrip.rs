@@ -285,8 +285,9 @@ fn transfer_encodings_vary_and_respect_eligibility() {
         TransferEncoding::SevenBit,
         "French body never 7bit"
     );
-    let text = std::str::from_utf8(&by_id["E010"].bytes).unwrap();
-    let _ = text; // E010's exact encoding is hash-chosen; eligibility is what is pinned
+    // E010's exact encoding is hash-chosen; UTF-8 validity and 7bit
+    // ineligibility are what is pinned.
+    let _ = std::str::from_utf8(&by_id["E010"].bytes).unwrap();
 }
 
 #[test]
@@ -517,17 +518,17 @@ fn minimal_dsn_report_anatomy_through_mail_parser() {
     );
 
     let text = String::from_utf8_lossy(bytes);
-    assert!(text.contains("From: MAILER-DAEMON@meridian.example\n"));
+    assert!(text.contains("From: mailer-daemon@meridian.example\n"));
     assert_eq!(by_id["E019"].subject, "Undelivered Mail Returned to Sender");
     assert!(text.contains("Auto-Submitted: auto-replied"));
     let read = format::read_mboxrd(&corpus.mbox).unwrap();
     let dsn_entry = read
         .iter()
-        .find(|m| m.bytes.starts_with(b"Date:") && m.envelope_sender.contains("MAILER-DAEMON"))
+        .find(|m| m.bytes.starts_with(b"Date:") && m.envelope_sender.contains("mailer-daemon"))
         .expect("DSN From_ envelope line");
     assert_eq!(
-        dsn_entry.envelope_sender, "MAILER-DAEMON@meridian.example",
-        "null envelope sender uses the daemon convention"
+        dsn_entry.envelope_sender, "mailer-daemon@meridian.example",
+        "the envelope carries the world's daemon address verbatim"
     );
 }
 

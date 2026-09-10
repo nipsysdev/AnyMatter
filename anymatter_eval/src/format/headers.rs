@@ -10,14 +10,15 @@ use std::collections::BTreeSet;
 
 /// Fictional ESP names an envelope split can pick from.
 const ESP_TABLE: [&str; 3] = ["postgrid", "relayhaus", "mailspan"];
-/// Fixed authservid: the corpus mimics mail as stored by Apple Mail.
-const AUTHSERVID: &str = "icloud.com";
+/// The receiving provider's authservid. A reserved world domain, not
+/// a real provider: the fiction stays hermetic and no real mail
+/// system is asserted to have authenticated anything.
+const AUTHSERVID: &str = "freemail.example";
 const DSN_SUBJECT: &str = "Undelivered Mail Returned to Sender";
 /// The Postfix-conventional DSN subject line.
 pub fn dsn_subject() -> &'static str {
     DSN_SUBJECT
 }
-const NO_CONFUSION_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Envelope {
@@ -112,13 +113,15 @@ fn is_machine_generated(email: &Email) -> bool {
 pub fn plan_for(world: &World, email: &Email) -> MailPlan {
     let scenario = world.meta.scenario_id.as_str();
     if is_dsn(email) {
-        let mta_domain = super::threading::sender_domain(&email.sender.address).to_string();
+        // The world's daemon address verbatim on the wire and in the
+        // envelope: the manifest stores the same form, so a harness
+        // comparing extracted From to ground truth matches exactly.
         return MailPlan {
             extra_headers: vec![
                 ("Auto-Submitted".into(), "auto-replied".into()),
                 ("Return-Path".into(), "<>".into()),
             ],
-            envelope: Envelope::Daemon(format!("MAILER-DAEMON@{mta_domain}")),
+            envelope: Envelope::Daemon(email.sender.address.clone()),
             subject: SubjectRule::DsnFixed,
             shape: pick_wrapped(world, email).map_or(BodyShape::Plain, |wrapped| {
                 BodyShape::DsnReport {
@@ -259,7 +262,7 @@ fn auth_results_header(pass: bool) -> (String, String) {
     let verdict = if pass { "pass" } else { "fail" };
     (
         "Authentication-Results".to_string(),
-        format!("{AUTHSERVID}; dkim={verdict}; dmarc={verdict}"),
+        format!("{AUTHSERVID}; spf={verdict}; dkim={verdict}; dmarc={verdict}"),
     )
 }
 
@@ -328,50 +331,4 @@ pub fn attachment_payload(size_kb: u32) -> Vec<u8> {
         payload.extend_from_slice(&pattern[..take]);
     }
     payload
-}
-
-/// Identical reimplementation of generate::compile::mint_otp (private
-/// there): the emission layer must regenerate the exact code the
-/// generator baked into frozen bodies.
-pub fn mint_otp(scenario_id: &str, email_id: &str, format: crate::schema::OtpFormat) -> String {
-    let mut h = stable_hash(&[scenario_id, email_id]);
-    match format {
-        crate::schema::OtpFormat::Digits6 => format!("{:06}", h % 1_000_000),
-        crate::schema::OtpFormat::Alnum8 => {
-            let mut code = String::new();
-            for _ in 0..8 {
-                code.push(
-                    NO_CONFUSION_ALPHABET[(h % NO_CONFUSION_ALPHABET.len() as u64) as usize]
-                        as char,
-                );
-                h = h
-                    .wrapping_mul(1099511628211)
-                    .wrapping_add(0x9e3779b97f4a7c15);
-            }
-            code
-        }
-    }
-}
-
-/// The generator's anchor rule: the code must appear as a bare run,
-/// not embedded in a longer alnum sequence.
-pub fn otp_code_present(text: &str, code: &str, format: crate::schema::OtpFormat) -> bool {
-    let extends_code = |c: char| match format {
-        crate::schema::OtpFormat::Digits6 => c.is_ascii_digit(),
-        crate::schema::OtpFormat::Alnum8 => c.is_ascii_alphanumeric(),
-    };
-    let mut rest = text;
-    while let Some(at) = rest.find(code) {
-        let before_ok = rest[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !extends_code(c));
-        let after = &rest[at + code.len()..];
-        let after_ok = after.chars().next().is_none_or(|c| !extends_code(c));
-        if before_ok && after_ok {
-            return true;
-        }
-        rest = &rest[at + 1..];
-    }
-    false
 }

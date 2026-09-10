@@ -2,15 +2,21 @@
 //! + `manifest_eval.db`, with round-trip validation gating the freeze.
 
 use crate::format::emit::{self, EmissionInputs, FrozenBody};
-use crate::format::headers;
 use crate::format::roundtrip;
 use crate::format::threading::ThreadMap;
-use crate::generate::stable_hash;
+use crate::generate::compile::mint_otp;
+use crate::generate::{bare_month_day_forms, prose_dates, stable_hash, GENERATOR_VINTAGE};
+use crate::lint;
 use crate::manifest::{self, ManifestMeta};
 use crate::realify::{self, RealifyContext, Severity};
 use crate::schema::{Email, OtpPlacement, World};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// Mirrors the `mail-parser = "=0.11.8"` pin in Cargo.toml — bump the
+/// pin and this string together or every frozen manifest carries a
+/// stale parser version.
+const MAIL_PARSER_VERSION: &str = "0.11.8";
 
 pub struct RenderOptions {
     pub severity: Severity,
@@ -26,11 +32,13 @@ impl Default for RenderOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
+    #[error("world has {0} lint errors; fix the world before freezing artifacts from it")]
+    Lint(usize),
     #[error("bodies directory: {0}")]
-    Bodies(String),
+    Bodies(#[source] std::io::Error),
     #[error("emission: {0}")]
     Emit(#[from] emit::EmitError),
-    #[error("round-trip validation: {0}")]
+    #[error("round-trip validation:\n{0}")]
     Roundtrip(String),
     #[error("manifest: {0}")]
     Manifest(#[from] manifest::ManifestError),
@@ -70,8 +78,19 @@ pub fn render(
     out_dir: &Path,
     options: &RenderOptions,
 ) -> Result<RenderReport, RenderError> {
-    let bodies =
-        emit::load_bodies_dir(bodies_dir).map_err(|err| RenderError::Bodies(err.to_string()))?;
+    let findings = lint::run(world);
+    if lint::has_errors(&findings) {
+        let errors = findings
+            .iter()
+            .filter(|finding| finding.severity == lint::Severity::Error)
+            .count();
+        return Err(RenderError::Lint(errors));
+    }
+    std::fs::create_dir_all(out_dir).map_err(|err| RenderError::Write {
+        path: out_dir.to_owned(),
+        err,
+    })?;
+    let bodies = emit::load_bodies_dir(bodies_dir).map_err(RenderError::Bodies)?;
     let realified = degrade(world, &bodies, options.severity);
     let corpus = emit::emit(&EmissionInputs {
         world,
@@ -79,10 +98,20 @@ pub fn render(
         envelope_senders: BTreeMap::new(),
     })?;
     if let Err(failures) = roundtrip::validate(world, &corpus.messages) {
-        return Err(RenderError::Roundtrip(format!("{failures:?}")));
+        let detail = failures
+            .iter()
+            .map(|failure| format!("- {}: {}", failure.email_id, failure.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(RenderError::Roundtrip(detail));
     }
     if let Err(failures) = roundtrip::validate_structure(world, &corpus.messages) {
-        return Err(RenderError::Roundtrip(format!("{failures:?}")));
+        let detail = failures
+            .iter()
+            .map(|failure| format!("- {}: {}", failure.email_id, failure.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(RenderError::Roundtrip(detail));
     }
     let subjects: BTreeMap<String, String> = corpus
         .messages
@@ -91,8 +120,8 @@ pub fn render(
         .collect();
     let meta = ManifestMeta {
         realifier_severity: Some(severity_label(options.severity).to_string()),
-        bodies_vintage: Some("2".to_string()),
-        mail_parser_version: Some("0.11.8".to_string()),
+        bodies_vintage: Some(GENERATOR_VINTAGE.to_string()),
+        mail_parser_version: Some(MAIL_PARSER_VERSION.to_string()),
     };
     let manifest_path = out_dir.join("manifest_eval.db");
     if manifest_path.exists() {
@@ -168,8 +197,10 @@ fn degrade(
 }
 
 /// Everything typo injection must never touch: participant surface
-/// forms, canonical names, the canonical values in force for this
-/// email, and a body-placed OTP code.
+/// forms, canonical names, mention surfaces (trap queries score on
+/// them), the canonical values in force for this email in every prose
+/// form the generator's anchor rule accepts, and a body-placed OTP
+/// code.
 fn protected_strings(world: &World, email: &Email) -> Vec<String> {
     let mut protected: Vec<String> = Vec::new();
     let mut push_participant = |alias: &str| {
@@ -194,6 +225,24 @@ fn protected_strings(world: &World, email: &Email) -> Vec<String> {
             }
         }
     }
+    for mention_id in &email.mentions {
+        if let Some(person) = world.cast.people.iter().find(|p| p.id == *mention_id) {
+            protected.push(person.canonical.name.clone());
+            for alias in &person.aliases {
+                protected.push(alias.form.clone());
+            }
+        } else if let Some(org) = world
+            .cast
+            .organizations
+            .iter()
+            .find(|o| o.id == *mention_id)
+        {
+            protected.push(org.name.clone());
+            for alias in &org.aliases {
+                protected.push(alias.form.clone());
+            }
+        }
+    }
     for value_ref in &email.value_refs {
         if let Some(table) = world
             .value_tables
@@ -206,14 +255,21 @@ fn protected_strings(world: &World, email: &Email) -> Vec<String> {
                 .filter(|at| at.position <= value_ref.position)
                 .collect();
             applicable.sort_by_key(|at| at.position);
-            if let Some(latest) = applicable.last() {
-                protected.push(latest.value.clone());
+            let Some(latest) = applicable.last() else {
+                continue;
+            };
+            // Bodies render prose dates, not the ISO table value, so
+            // every accepted prose form needs the same protection.
+            protected.push(latest.value.clone());
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(&latest.value, "%Y-%m-%d") {
+                protected.extend(prose_dates(date));
+                protected.extend(bare_month_day_forms(date));
             }
         }
     }
     if let Some(otp) = &email.otp {
         if otp.placement == OtpPlacement::Body {
-            protected.push(headers::mint_otp(
+            protected.push(mint_otp(
                 world.meta.scenario_id.as_str(),
                 &email.id,
                 otp.format,

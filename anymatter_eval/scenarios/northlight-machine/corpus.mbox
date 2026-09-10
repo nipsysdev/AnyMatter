@@ -823,10 +823,8 @@ Reply-To: IT Service Desk <billing.questions@freemail.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
 Subject: =?UTF-8?Q?Invoice_confirmation_=E2=80=94_Lumen_Health_project?=
 Message-ID: <e025.northlight-machine@freemail.example>
-Authentication-Results: icloud.com; dkim=fail; dmarc=fail
+Authentication-Results: freemail.example; spf=fail; dkim=fail; dmarc=fail
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_9a9fcd977dc46709"
-
 Content-Type: multipart/mixed; boundary="----=_Part_9a9fcd977dc46709"
 
 ------=_Part_9a9fcd977dc46709
@@ -3000,7 +2998,7 @@ Message-ID: <e027.northlight-machine@registrar-press.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
-Authentication-Results: icloud.com; dkim=fail; dmarc=fail
+Authentication-Results: freemail.example; spf=fail; dkim=fail; dmarc=fail
 
 ALERT: Verification for the domain associated with Lumen Health has
 FAILED. Immediate action is required within 24 hours to prevent
@@ -3113,8 +3111,6 @@ Subject: Your receipt - September 2024 studio invoice
 Message-ID: <e033.northlight-machine@northlightstudio.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_913661b771914e60"
-
 Content-Type: multipart/mixed; boundary="----=_Part_913661b771914e60"
 
 ------=_Part_913661b771914e60
@@ -4105,8 +4101,6 @@ Auto-Submitted: auto-generated
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="----=_Part_0e66c19fa1d8294e"
 
-Content-Type: multipart/mixed; boundary="----=_Part_0e66c19fa1d8294e"
-
 ------=_Part_0e66c19fa1d8294e
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
@@ -5054,8 +5048,6 @@ Auto-Submitted: auto-generated
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="----=_Part_f29b86e59edf61f4"
 
-Content-Type: multipart/mixed; boundary="----=_Part_f29b86e59edf61f4"
-
 ------=_Part_f29b86e59edf61f4
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -5955,7 +5947,7 @@ List-Unsubscribe: <https://meridianbank.example/unsubscribe?u=298bee53dc47361a>,
  <mailto:unsubscribe@meridianbank.example>
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Precedence: bulk
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 Hi Sarah,
 
@@ -5985,10 +5977,8 @@ List-Unsubscribe: <https://meridianbank.example/unsubscribe?u=298bee53dc47361a>,
  <mailto:unsubscribe@meridianbank.example>
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Precedence: bulk
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_db22edac69df60d2"
-
 Content-Type: multipart/mixed; boundary="----=_Part_db22edac69df60d2"
 
 ------=_Part_db22edac69df60d2
@@ -6853,10 +6843,8 @@ List-Unsubscribe: <https://meridianbank.example/unsubscribe?u=298bee53dc47361a>,
  <mailto:unsubscribe@meridianbank.example>
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Precedence: bulk
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_7bdd8bb601721ef2"
-
 Content-Type: multipart/mixed; boundary="----=_Part_7bdd8bb601721ef2"
 
 ------=_Part_7bdd8bb601721ef2
@@ -7644,7 +7632,7 @@ Content-Type: text/plain; charset=us-ascii
 Content-Transfer-Encoding: 7bit
 Auto-Submitted: auto-generated
 Return-Path: <bounces+notifications@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 This is an automated notice from Meridian Bank. Scheduled online banking
 maintenance affecting your business account profile was completed on 2024-11-13 at
@@ -7663,7 +7651,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 Return-Path: <bounces+alerts@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 This is an automated notice from Meridian Bank. Scheduled system maintenanc=
 e will briefly
@@ -7691,7 +7679,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 Hi Sarah,
 
@@ -7724,7 +7712,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 SGkgU2FyYWgsCgpXZWxjb21lIHRvIGlzc3VlICMyIG9mIE1lcmlkaWFuIEJhbmsncyBidWxsZXRp
 bi4KClJhdGVzOiBvdXIgYnVzaW5lc3Mgc2F2aW5ncyByYXRlIGhvbGRzIHN0ZWFkeSB0aGlzIHF1
@@ -7735,18 +7723,15 @@ aWwuCgpZb3UgYXJlIHJlY2VpdmluZyB0aGlzIGJlY2F1c2UgeW91IHN1YnNjcmliZWQgdG8gb3Vy
 IHVwZGF0ZXMuIFVuc3Vic2NyaWJlIGFueXRpbWUgYXQKYnVsbGV0aW4tbGlzdEBtZXJpZGlhbmJh
 bmsuZXhhbXBsZS4KCkJlc3QsIFRoZSBNZXJpZGlhbiBCYW5rIEJ1bGxldGluIFRlYW0=
 
-From MAILER-DAEMON@meridianbank.example Thu Dec 19 18:00:37 2024
+From mailer-daemon@meridianbank.example Thu Dec 19 18:00:37 2024
 Date: Thu, 19 Dec 2024 13:00:37 -0500
-From: MAILER-DAEMON@meridianbank.example
+From: mailer-daemon@meridianbank.example
 To: Sarah Chen <sarah.chen@northlightstudio.example>
 Subject: Undelivered Mail Returned to Sender
 Message-ID: <e045.northlight-machine@meridianbank.example>
 Auto-Submitted: auto-replied
 Return-Path: <>
 MIME-Version: 1.0
-Content-Type: multipart/report; boundary="----=_Part_87b0481245a17eae";
- report-type="delivery-status"
-
 Content-Type: multipart/report; boundary="----=_Part_87b0481245a17eae";
  report-type="delivery-status"
 
@@ -7784,7 +7769,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 SGkgU2FyYWgsCgpXZWxjb21lIHRvIGlzc3VlICMyIG9mIE1lcmlkaWFuIEJhbmsncyBidWxsZXRp
 bi4KClJhdGVzOiBvdXIgYnVzaW5lc3Mgc2F2aW5ncyByYXRlIGhvbGRzIHN0ZWFkeSB0aGlzIHF1
@@ -7796,18 +7781,15 @@ IHVwZGF0ZXMuIFVuc3Vic2NyaWJlIGFueXRpbWUgYXQKYnVsbGV0aW4tbGlzdEBtZXJpZGlhbmJh
 bmsuZXhhbXBsZS4KCkJlc3QsIFRoZSBNZXJpZGlhbiBCYW5rIEJ1bGxldGluIFRlYW0=
 ------=_Part_87b0481245a17eae--
 
-From MAILER-DAEMON@meridianbank.example Sat Dec 28 18:00:37 2024
+From mailer-daemon@meridianbank.example Sat Dec 28 18:00:37 2024
 Date: Sat, 28 Dec 2024 13:00:37 -0500
-From: MAILER-DAEMON@meridianbank.example
+From: mailer-daemon@meridianbank.example
 To: Sarah Chen <sarah.chen@northlightstudio.example>
 Subject: Undelivered Mail Returned to Sender
 Message-ID: <e046.northlight-machine@meridianbank.example>
 Auto-Submitted: auto-replied
 Return-Path: <>
 MIME-Version: 1.0
-Content-Type: multipart/report; boundary="----=_Part_e45fad26c199a5bb";
- report-type="delivery-status"
-
 Content-Type: multipart/report; boundary="----=_Part_e45fad26c199a5bb";
  report-type="delivery-status"
 
@@ -7848,7 +7830,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 SGkgU2FyYWgsCgpXZWxjb21lIHRvIGlzc3VlICMyIG9mIE1lcmlkaWFuIEJhbmsncyBidWxsZXRp
 bi4KClJhdGVzOiBvdXIgYnVzaW5lc3Mgc2F2aW5ncyByYXRlIGhvbGRzIHN0ZWFkeSB0aGlzIHF1
@@ -7860,18 +7842,15 @@ IHVwZGF0ZXMuIFVuc3Vic2NyaWJlIGFueXRpbWUgYXQKYnVsbGV0aW4tbGlzdEBtZXJpZGlhbmJh
 bmsuZXhhbXBsZS4KCkJlc3QsIFRoZSBNZXJpZGlhbiBCYW5rIEJ1bGxldGluIFRlYW0=
 ------=_Part_e45fad26c199a5bb--
 
-From MAILER-DAEMON@meridianbank.example Mon Jan  6 18:00:37 2025
+From mailer-daemon@meridianbank.example Mon Jan  6 18:00:37 2025
 Date: Mon, 06 Jan 2025 13:00:37 -0500
-From: MAILER-DAEMON@meridianbank.example
+From: mailer-daemon@meridianbank.example
 To: Sarah Chen <sarah.chen@northlightstudio.example>
 Subject: Undelivered Mail Returned to Sender
 Message-ID: <e047.northlight-machine@meridianbank.example>
 Auto-Submitted: auto-replied
 Return-Path: <>
 MIME-Version: 1.0
-Content-Type: multipart/report; boundary="----=_Part_bed30b48ca3b1ad4";
- report-type="delivery-status"
-
 Content-Type: multipart/report; boundary="----=_Part_bed30b48ca3b1ad4";
  report-type="delivery-status"
 
@@ -7912,7 +7891,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 SGkgU2FyYWgsCgpXZWxjb21lIHRvIGlzc3VlICMyIG9mIE1lcmlkaWFuIEJhbmsncyBidWxsZXRp
 bi4KClJhdGVzOiBvdXIgYnVzaW5lc3Mgc2F2aW5ncyByYXRlIGhvbGRzIHN0ZWFkeSB0aGlzIHF1
@@ -7932,8 +7911,6 @@ Subject: =?UTF-8?B?UGF5bWVudCByZWNlaXZlZCDigJQgcmVjZWlwdCBmb3IgSmFudWFyeSAyMDI1?
 Message-ID: <e048.northlight-machine@ledgerly.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_54c804802b61df6a"
-
 Content-Type: multipart/mixed; boundary="----=_Part_54c804802b61df6a"
 
 ------=_Part_54c804802b61df6a
@@ -8983,8 +8960,6 @@ Subject: Payment received - receipt for invoice NB-2025-0236
 Message-ID: <e055.northlight-machine@northbeam.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_35c6f86dc474450c"
-
 Content-Type: multipart/mixed; boundary="----=_Part_35c6f86dc474450c"
 
 ------=_Part_35c6f86dc474450c
@@ -10688,8 +10663,6 @@ Subject: Payment confirmed - receipt for Invoice NB-4482 (April 2025)
 Message-ID: <e057.northlight-machine@northbeam.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_fe73332cb24ee066"
-
 Content-Type: multipart/mixed; boundary="----=_Part_fe73332cb24ee066"
 
 ------=_Part_fe73332cb24ee066
@@ -12486,8 +12459,6 @@ Subject: =?UTF-8?Q?Payment_received_=E2=80=94_May_2025_print_order?=
 Message-ID: <e062.northlight-machine@atelierpresse.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_aeb3addb1e5981ca"
-
 Content-Type: multipart/mixed; boundary="----=_Part_aeb3addb1e5981ca"
 
 ------=_Part_aeb3addb1e5981ca
@@ -15110,8 +15081,6 @@ Message-ID: <e073.northlight-machine@edsmtl.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_7978b9017883bcb0"
 
-Content-Type: multipart/alternative; boundary="----=_Part_7978b9017883bcb0"
-
 ------=_Part_7978b9017883bcb0
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -15127,6 +15096,7 @@ Friday if you can attend.
 Best regards, Communications Office
 ------=_Part_7978b9017883bcb0
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -15156,8 +15126,6 @@ Message-ID: <e074.northlight-machine@edsmtl.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_5dda5c2eb7c10a07"
 
-Content-Type: multipart/alternative; boundary="----=_Part_5dda5c2eb7c10a07"
-
 ------=_Part_5dda5c2eb7c10a07
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -15176,6 +15144,7 @@ Best
 Communications Office
 ------=_Part_5dda5c2eb7c10a07
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -15420,10 +15389,8 @@ List-Unsubscribe: <https://meridianbank.example/unsubscribe?u=298bee53dc47361a>,
  <mailto:unsubscribe@meridianbank.example>
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Precedence: bulk
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="----=_Part_7b1d052eafd4e028"
-
 Content-Type: multipart/mixed; boundary="----=_Part_7b1d052eafd4e028"
 
 ------=_Part_7b1d052eafd4e028
@@ -18331,7 +18298,7 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 MERIDIAN BANK - SYSTEM NOTICE
 
@@ -18361,7 +18328,7 @@ List-Unsubscribe: <https://meridianbank.example/unsubscribe?u=298bee53dc47361a>,
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Precedence: bulk
 Return-Path: <bounces+bulletin@relayhaus.example>
-Authentication-Results: icloud.com; dkim=pass; dmarc=pass
+Authentication-Results: freemail.example; spf=pass; dkim=pass; dmarc=pass
 
 SGkgU2FyYWgsCgpXZWxjb21lIHRvIGlzc3VlICMzIG9mIHRoZSBNZXJpZGlhbiBCYW5rIGJ1bGxl
 dGluLgoKV2lyZSBjdXRvZmZzOiBhIHJlbWluZGVyIHRoYXQgb3V0Z29pbmcgd2lyZSByZXF1ZXN0
@@ -18436,8 +18403,6 @@ Message-ID: <e092.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_f8f49b8c2456fd1b"
 
-Content-Type: multipart/alternative; boundary="----=_Part_f8f49b8c2456fd1b"
-
 ------=_Part_f8f49b8c2456fd1b
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -18453,6 +18418,7 @@ on my end.
 Best, Daniel
 ------=_Part_f8f49b8c2456fd1b
 Content-Type: text/calendar; charset=utf-8; method=CANCEL
+Content-Transfer-Encoding: quoted-printable
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -18460,11 +18426,11 @@ VERSION:2.0
 METHOD:CANCEL
 BEGIN:VEVENT
 ORGANIZER:mailto:daniel.mbeki@freemail.example
-ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:sarah.chen@northlightstudio.example
+ATTENDEE;PARTSTAT=3DNEEDS-ACTION:mailto:sarah.chen@northlightstudio.example
 DTSTAMP:20260114T180037Z
 DTSTART:20260122T163000Z
 DTEND:20260122T180000Z
-SUMMARY:Portfolio review session on 22 January 2026 — cancellation
+SUMMARY:Portfolio review session on 22 January 2026 =E2=80=94 cancellation
 UID:ev12.northlight-machine@freemail.example
 SEQUENCE:1
 STATUS:CANCELLED
@@ -18637,8 +18603,6 @@ Message-ID: <e101.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_6957613146cfa93a"
 
-Content-Type: multipart/alternative; boundary="----=_Part_6957613146cfa93a"
-
 ------=_Part_6957613146cfa93a
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -18656,6 +18620,7 @@ and pastries on me. Please let me know if the time works.
 Best, Nathalie
 ------=_Part_6957613146cfa93a
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -18834,8 +18799,6 @@ Message-ID: <e110.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_401371aebb32ea8c"
 
-Content-Type: multipart/alternative; boundary="----=_Part_401371aebb32ea8c"
-
 ------=_Part_401371aebb32ea8c
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
@@ -18848,6 +18811,7 @@ ciBpZiB5b3UnZCBwcmVmZXIgYW4gZWFybGllciBzbG90IHRoYXQgZGF5LgoKQmVzdCwgU29waGll
 
 ------=_Part_401371aebb32ea8c
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -19044,8 +19008,6 @@ Message-ID: <e119.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_5f0c5a0c189441fd"
 
-Content-Type: multipart/alternative; boundary="----=_Part_5f0c5a0c189441fd"
-
 ------=_Part_5f0c5a0c189441fd
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -19061,6 +19023,7 @@ calendar invite.
 Best, Nathalie
 ------=_Part_5f0c5a0c189441fd
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -19255,8 +19218,6 @@ Message-ID: <e128.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_7cd606f6c981f365"
 
-Content-Type: multipart/alternative; boundary="----=_Part_7cd606f6c981f365"
-
 ------=_Part_7cd606f6c981f365
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -19271,6 +19232,7 @@ your availability at your earliest convenience.
 Best regards, Gr=C3=A9goire Achard
 ------=_Part_7cd606f6c981f365
 Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN
@@ -19453,8 +19415,6 @@ Message-ID: <e137.northlight-machine@freemail.example>
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="----=_Part_febd3666c6fcfce9"
 
-Content-Type: multipart/alternative; boundary="----=_Part_febd3666c6fcfce9"
-
 ------=_Part_febd3666c6fcfce9
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
@@ -19473,6 +19433,7 @@ Best,
 Damien
 ------=_Part_febd3666c6fcfce9
 Content-Type: text/calendar; charset=utf-8; method=CANCEL
+Content-Transfer-Encoding: 7bit
 
 BEGIN:VCALENDAR
 PRODID:-//AnyMatter Eval//Corpus 1.0//EN

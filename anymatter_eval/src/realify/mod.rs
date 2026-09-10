@@ -235,13 +235,21 @@ fn wrap_line(text: &str, width: usize) -> String {
     lines.join("\n")
 }
 
+const DESKTOP_WIDTH_MIN: u64 = 62;
+const DESKTOP_WIDTH_SPAN: u64 = 39;
+const PHONE_WIDTH_MIN: u64 = 60;
+const PHONE_WIDTH_SPAN: u64 = 11;
+/// Chance a phone-sent body has its paragraphs joined (no blank
+/// lines) — the run-on look of thumb-typed mail.
+const PHONE_JOIN_CHANCE_OUT_OF_TEN: u64 = 3;
+
 fn rewrap(body: &str, phone_sent: bool, rng: &mut Rng) -> String {
     let width = if phone_sent {
-        60 + rng.below(11)
+        PHONE_WIDTH_MIN + rng.below(PHONE_WIDTH_SPAN)
     } else {
-        62 + rng.below(39)
+        DESKTOP_WIDTH_MIN + rng.below(DESKTOP_WIDTH_SPAN)
     } as usize;
-    let join_paragraphs = phone_sent && rng.below(10) < 3;
+    let join_paragraphs = phone_sent && rng.below(10) < PHONE_JOIN_CHANCE_OUT_OF_TEN;
     let mut out: Vec<String> = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
     for line in body.lines() {

@@ -241,7 +241,7 @@ impl Message {
         }
         out.push('\n');
         match &self.root_part {
-            Some(part) => out.push_str(&render_part(part)),
+            Some(part) => out.push_str(&render_part(part, true)),
             None => {
                 out.push_str(&encode_body(&self.body, self.encoding));
             }
@@ -253,8 +253,11 @@ impl Message {
 /// Render one part: per-part headers, blank line, body content. Never
 /// ends with a trailing LF — the enclosing multipart (or the message
 /// container) supplies the line terminator that precedes the next
-/// boundary, which keeps decoded bodies byte-exact.
-fn render_part(part: &Part) -> String {
+/// boundary, which keeps decoded bodies byte-exact. The root part's
+/// Content-Type lives in the message header block (pushed by
+/// `body_part`), so `root` suppresses the duplicate MIME-preamble
+/// copy a real MTA never emits.
+fn render_part(part: &Part, root: bool) -> String {
     match part {
         Part::Text { body, encoding } => format!(
             "{}\n{}\n\n{}",
@@ -262,11 +265,21 @@ fn render_part(part: &Part) -> String {
             fold_header("Content-Transfer-Encoding", encoding.header_value()),
             encode_body(body, *encoding)
         ),
-        Part::Calendar { body, .. } => format!(
-            "{}\n\n{}",
-            fold_header("Content-Type", &part.content_type()),
-            trim_trailing_lf(body)
-        ),
+        Part::Calendar { body, .. } => {
+            // A non-ASCII calendar body under implicit 7bit is invalid
+            // (RFC 2045 §6.1), so the encoding follows the content.
+            let encoding = if is_seven_bit_safe(body) {
+                TransferEncoding::SevenBit
+            } else {
+                TransferEncoding::QuotedPrintable
+            };
+            format!(
+                "{}\n{}\n\n{}",
+                fold_header("Content-Type", &part.content_type()),
+                fold_header("Content-Transfer-Encoding", encoding.header_value()),
+                encode_body(trim_trailing_lf(body), encoding)
+            )
+        }
         Part::DeliveryStatus { body } => format!(
             "{}\n{}\n\n{}",
             fold_header("Content-Type", "message/delivery-status"),
@@ -299,10 +312,16 @@ fn render_part(part: &Part) -> String {
         Part::Multipart {
             boundary, parts, ..
         } => {
-            let mut out = format!("{}\n\n", fold_header("Content-Type", &part.content_type()));
+            let mut out = String::new();
+            if !root {
+                out.push_str(&format!(
+                    "{}\n\n",
+                    fold_header("Content-Type", &part.content_type())
+                ));
+            }
             for child in parts {
                 out.push_str(&format!("--{boundary}\n"));
-                out.push_str(&render_part(child));
+                out.push_str(&render_part(child, false));
                 out.push('\n');
             }
             out.push_str(&format!("--{boundary}--"));

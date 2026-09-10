@@ -19,18 +19,19 @@ pub mod message;
 pub mod roundtrip;
 pub mod threading;
 
+pub use crate::generate::compile::mint_otp;
+pub use crate::generate::validate::otp_code_present;
 pub use dates::{domain_offset, rfc5322_date};
 pub use emit::{
-    build_email_message, emit, load_bodies_dir, EmissionInputs, EmitError, EmittedCorpus,
-    EmittedMessage, FrozenBody,
+    emit, load_bodies_dir, EmissionInputs, EmitError, EmittedCorpus, EmittedMessage, FrozenBody,
 };
 pub use encode::{
     base64_encode, base64_wrap, choose_transfer, encode_words, is_seven_bit_safe,
     needs_word_encoding, quoted_printable, TransferEncoding,
 };
 pub use headers::{
-    attachment_payload, boundary, delivery_status_body, is_dsn, is_esp_mail, is_ooo, mint_otp,
-    otp_code_present, pick_wrapped, plan_for, BodyShape, Envelope, MailPlan, SubjectRule,
+    attachment_payload, boundary, delivery_status_body, is_dsn, is_esp_mail, is_ooo, pick_wrapped,
+    plan_for, BodyShape, Envelope, MailPlan, SubjectRule,
 };
 pub use ical::{method_word, render as render_ical};
 pub use mbox_io::{

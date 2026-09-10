@@ -25,6 +25,18 @@ fn answers_rows(db: &Path) -> Vec<(String, String, i64)> {
         .unwrap()
 }
 
+fn meta_rows(db: &Path) -> Vec<(String, String)> {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let mut statement = conn
+        .prepare("SELECT key, value FROM meta ORDER BY key")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
 #[test]
 fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
@@ -61,10 +73,33 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         "the committed corpus must be reproducible from world + bodies alone"
     );
 
+    // The committed manifest is ratcheted too: an edit that changes
+    // answer derivation without touching emission bytes must fail
+    // here instead of passing with a stale db.
+    let committed_db = scenario.join("manifest_eval.db");
+    assert_eq!(
+        answers_rows(&report_a.manifest_path),
+        answers_rows(&committed_db)
+    );
+    assert_eq!(meta_rows(&report_a.manifest_path), meta_rows(&committed_db));
     assert_eq!(
         answers_rows(&report_a.manifest_path),
         answers_rows(&report_b.manifest_path)
     );
+
+    // Exactly one bare RFC 3676 delimiter per message: quoted
+    // separators carry the "> " prefix, so "\n-- \n" may appear at
+    // most once no matter how deep the quote chain nests.
+    let corpus_text = String::from_utf8_lossy(&mbox_a).into_owned();
+    for message in corpus_text.split("\nFrom ").skip(1) {
+        let delimiters = message.match_indices("\n-- \n").count();
+        assert!(
+            delimiters <= 1,
+            "message carries {delimiters} bare signature delimiters: {}",
+            &message[..message.len().min(120)]
+        );
+    }
+
     assert_eq!(report_a.email_count, 149);
     assert_eq!(report_a.query_count, 10);
 

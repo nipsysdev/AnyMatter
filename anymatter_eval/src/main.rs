@@ -105,6 +105,11 @@ fn render_command(args: &[String]) -> ExitCode {
         eprintln!("usage: anymatter_eval {RENDER_USAGE}");
         return ExitCode::from(2);
     };
+    let severity_label = parsed.severity.as_deref().unwrap_or("moderate");
+    let Some(severity) = anymatter_eval::render::severity_from_label(severity_label) else {
+        eprintln!("error: --severity must be none, light, moderate, or heavy");
+        return ExitCode::from(2);
+    };
     let Some(world) = load_world(&world_path) else {
         return ExitCode::from(2);
     };
@@ -117,11 +122,6 @@ fn render_command(args: &[String]) -> ExitCode {
     let bodies_dir = parsed
         .bodies_dir
         .unwrap_or_else(|| format!("{world_dir}/bodies"));
-    let severity_label = parsed.severity.as_deref().unwrap_or("moderate");
-    let Some(severity) = anymatter_eval::render::severity_from_label(severity_label) else {
-        eprintln!("error: --severity must be none, light, moderate, or heavy");
-        return ExitCode::from(2);
-    };
     let options = anymatter_eval::render::RenderOptions { severity };
     println!(
         "rendering {} emails ({severity_label}) -> {out_dir}/corpus.mbox + manifest_eval.db",
@@ -497,10 +497,13 @@ fn expand_command(args: &[String]) -> ExitCode {
 }
 
 fn load_world(path: &str) -> Option<anymatter_eval::schema::World> {
-    let yaml = std::fs::read_to_string(path).unwrap_or_else(|err| {
-        eprintln!("error: cannot read {path}: {err}");
-        String::new()
-    });
+    let yaml = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("error: cannot read {path}: {err}");
+            return None;
+        }
+    };
     match parse_world(&yaml) {
         Ok(world) => Some(world),
         Err(err) => {

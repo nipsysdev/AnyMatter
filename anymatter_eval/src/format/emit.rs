@@ -7,13 +7,15 @@
 use super::dates;
 use super::encode::choose_transfer;
 use super::headers::{
-    self, attachment_payload, boundary, delivery_status_body, is_dsn, mint_otp, otp_code_present,
-    BodyShape, Envelope, MailPlan, SubjectRule,
+    self, attachment_payload, boundary, delivery_status_body, is_dsn, BodyShape, Envelope,
+    MailPlan, SubjectRule,
 };
 use super::ical;
 use super::mbox_io::{write_mboxrd, MboxEntry};
 use super::message::{Address, Message, MultipartSubtype, Part};
 use super::threading::{message_id_for, sender_domain, subject_plan, ThreadMap};
+use crate::generate::compile::mint_otp;
+use crate::generate::validate::otp_code_present;
 use crate::schema::{CalendarMethod, Email, Participant, World};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -171,27 +173,6 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
     })
 }
 
-/// Build one message from the world truth. Public so a later
-/// per-type header matrix (List-*, Auto-Submitted, A-R, …) can inject
-/// extra headers and reuse the identical core rendering.
-pub fn build_email_message(
-    world: &World,
-    thread_map: &ThreadMap,
-    subjects: &BTreeMap<String, String>,
-    email: &Email,
-    body: &FrozenBody,
-    extra_headers: &[(String, String)],
-) -> EmittedMessage {
-    let plan = MailPlan {
-        extra_headers: extra_headers.to_vec(),
-        envelope: Envelope::Sender,
-        subject: SubjectRule::Planned,
-        shape: BodyShape::Plain,
-    };
-    let empty = BTreeMap::new();
-    build_planned(world, thread_map, subjects, email, body, &plan, &empty)
-}
-
 fn build_planned(
     world: &World,
     thread_map: &ThreadMap,
@@ -232,7 +213,9 @@ fn build_planned(
     let mut message = Message::new();
     message.date(email.date, &domain);
     if is_dsn(email) {
-        message.from(&Address::bare(format!("MAILER-DAEMON@{domain}")));
+        // The world's daemon address verbatim: the manifest stores the
+        // same form, so wire and ground truth compare byte-for-byte.
+        message.from(&Address::bare(email.sender.address.clone()));
     } else {
         message.from(&participant_address(&email.sender));
     }
@@ -413,7 +396,9 @@ fn ensure_otp(composed: String, code: &str, format: crate::schema::OtpFormat) ->
 }
 
 /// Body text plus the RFC 3676 signature delimiter when a signature
-/// exists.
+/// exists. The degraded pipeline folds the signature into the body
+/// (realify's debris variants) and passes `signature: None` here —
+/// exactly one delimiter may ever reach the wire per message.
 fn compose_body(body: &FrozenBody) -> String {
     match body.signature.as_deref() {
         Some(signature) if !signature.is_empty() => {

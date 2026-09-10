@@ -190,7 +190,7 @@ fn encode_qp_line(line: &str, out: &mut String) {
             continue;
         }
         let piece_len = if qp_literal(byte) { 1 } else { 3 };
-        if col > 0 && col + pending_ws.len() + piece_len > 75 {
+        if col + pending_ws.len() + piece_len > 75 {
             for &ws in &pending_ws {
                 push_qp_encoded(out, &mut col, ws);
             }
