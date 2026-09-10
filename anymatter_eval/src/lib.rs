@@ -4,6 +4,7 @@ pub mod generate;
 pub mod glm;
 pub mod lint;
 pub mod lookup;
+pub mod manifest;
 pub mod schema;
 
 use schema::World;
