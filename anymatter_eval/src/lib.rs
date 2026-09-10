@@ -1,5 +1,6 @@
 pub mod census;
 pub mod expand;
+pub mod format;
 pub mod generate;
 pub mod glm;
 pub mod lint;
