@@ -1349,7 +1349,9 @@ fn value_present(text: &str, exact: &str, automated: bool) -> bool {
     }
 }
 
-fn otp_code_present(text: &str, code: &str, format: OtpFormat) -> bool {
+/// The anchor rule shared with emission: the code must appear as a
+/// bare run, not embedded in a longer alnum sequence.
+pub fn otp_code_present(text: &str, code: &str, format: OtpFormat) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let needle: Vec<char> = code.chars().collect();
     if needle.is_empty() || chars.len() < needle.len() {

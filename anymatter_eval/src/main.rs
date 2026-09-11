@@ -31,6 +31,10 @@ fn main() -> ExitCode {
             args.remove(0);
             generate_command(&args)
         }
+        Some("render") => {
+            args.remove(0);
+            render_command(&args)
+        }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
             eprintln!("       anymatter_eval census <world.yaml> <plan.tsv>");
@@ -38,7 +42,109 @@ fn main() -> ExitCode {
                 "       anymatter_eval expand <outline.md> --name <scenario-id> [--out <dir>]"
             );
             eprintln!("       anymatter_eval {GENERATE_USAGE}");
+            eprintln!("       anymatter_eval {RENDER_USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+const RENDER_USAGE: &str =
+    "render <world.yaml> [--bodies <dir>] [--out <dir>] [--severity <none|light|moderate|heavy>]";
+
+struct RenderArgs {
+    world_path: Option<String>,
+    bodies_dir: Option<String>,
+    out_dir: Option<String>,
+    severity: Option<String>,
+}
+
+fn parse_render_args(args: &[String]) -> Result<RenderArgs, String> {
+    let mut parsed = RenderArgs {
+        world_path: None,
+        bodies_dir: None,
+        out_dir: None,
+        severity: None,
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--bodies" => {
+                parsed.bodies_dir = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--bodies needs a directory path")?,
+                )
+            }
+            "--out" => {
+                parsed.out_dir = Some(args.next().cloned().ok_or("--out needs a directory path")?)
+            }
+            "--severity" => {
+                let value = args
+                    .next()
+                    .cloned()
+                    .ok_or("--severity needs none, light, moderate, or heavy")?;
+                parsed.severity = Some(value);
+            }
+            path if !path.starts_with("--") => parsed.world_path = Some(path.to_string()),
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    Ok(parsed)
+}
+
+fn render_command(args: &[String]) -> ExitCode {
+    let parsed = match parse_render_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {RENDER_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(world_path) = parsed.world_path else {
+        eprintln!("usage: anymatter_eval {RENDER_USAGE}");
+        return ExitCode::from(2);
+    };
+    let severity_label = parsed.severity.as_deref().unwrap_or("moderate");
+    let Some(severity) = anymatter_eval::render::severity_from_label(severity_label) else {
+        eprintln!("error: --severity must be none, light, moderate, or heavy");
+        return ExitCode::from(2);
+    };
+    let Some(world) = load_world(&world_path) else {
+        return ExitCode::from(2);
+    };
+    let world_dir = Path::new(&world_path)
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .filter(|parent| !parent.is_empty())
+        .unwrap_or_else(|| ".".to_string());
+    let out_dir = parsed.out_dir.unwrap_or_else(|| world_dir.clone());
+    let bodies_dir = parsed
+        .bodies_dir
+        .unwrap_or_else(|| format!("{world_dir}/bodies"));
+    let options = anymatter_eval::render::RenderOptions { severity };
+    println!(
+        "rendering {} emails ({severity_label}) -> {out_dir}/corpus.mbox + manifest_eval.db",
+        world.emails.len()
+    );
+    match anymatter_eval::render::render(
+        &world,
+        Path::new(&bodies_dir),
+        Path::new(&out_dir),
+        &options,
+    ) {
+        Ok(report) => {
+            println!(
+                "rendered {} emails; {} queries answered; round-trip validated",
+                report.email_count, report.query_count
+            );
+            println!("mbox: {}", report.mbox_path.display());
+            println!("manifest: {}", report.manifest_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -391,10 +497,13 @@ fn expand_command(args: &[String]) -> ExitCode {
 }
 
 fn load_world(path: &str) -> Option<anymatter_eval::schema::World> {
-    let yaml = std::fs::read_to_string(path).unwrap_or_else(|err| {
-        eprintln!("error: cannot read {path}: {err}");
-        String::new()
-    });
+    let yaml = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("error: cannot read {path}: {err}");
+            return None;
+        }
+    };
     match parse_world(&yaml) {
         Ok(world) => Some(world),
         Err(err) => {

@@ -1,0 +1,120 @@
+//! Ground-truth SQLite manifest: world file -> `manifest_eval.db`.
+//! Answers about the world, derived from these tables — never the
+//! expected shape of AnyMatter's own database.
+//!
+//! Subjects: the world pins subjects only where collisions demand it;
+//! every other email takes its subject from `subjects` (envelope
+//! subjects supplied by the render stage) or, absent an entry, from the
+//! visible `[unrendered:{email_id}]` placeholder, so a manifest written
+//! from the world alone cannot pass as a finished artifact.
+
+mod answers;
+mod tables;
+
+pub use answers::answer_json;
+
+use crate::lookup::LookupError;
+use crate::schema::World;
+use rusqlite::Connection;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Render-stage metadata stamped into `meta` on top of the fixed rows
+/// (scenario_id, world_hash, schema_version, generator).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManifestMeta {
+    pub realifier_severity: Option<String>,
+    pub bodies_vintage: Option<String>,
+    pub mail_parser_version: Option<String>,
+}
+
+/// Summary of a written manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    pub path: PathBuf,
+    pub world_hash: String,
+    pub email_count: usize,
+    pub query_count: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ManifestError {
+    #[error("refusing to write into {0}: the database already has tables; delete it first")]
+    TargetNotEmpty(PathBuf),
+    #[error("sqlite: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{email_id}: {detail}")]
+    EmailProjection { email_id: String, detail: String },
+    #[error("address '{0}' belongs to more than one entity")]
+    SharedAddress(String),
+    #[error("dangling {what} '{id}' in the world's matter, alias, or value links")]
+    Dangling { what: &'static str, id: String },
+    #[error("query {query_id} failed at step {step}: {cause}")]
+    Derivation {
+        query_id: String,
+        step: String,
+        cause: LookupError,
+    },
+    #[error("query {query_id}: expected a refusal but the lookup resolved")]
+    RefusalExpected { query_id: String },
+    #[error("query {query_id}: resolved trap entity {entity} without expected_refusal")]
+    TrapWithoutRefusal { query_id: String, entity: String },
+    #[error("answer_shape key '{0}' is missing from the projected fields")]
+    ShapeKey(String),
+}
+
+/// Create a fresh single-file SQLite manifest at `out_path` and derive
+/// the `answers` table by executing every query's lookup against these
+/// tables via SQL. Fails if the file already holds tables (callers
+/// delete first), and fails loudly — naming the query and step — when
+/// any lookup does not resolve.
+pub fn write(
+    world: &World,
+    out_path: &Path,
+    subjects: &BTreeMap<String, String>,
+    meta: ManifestMeta,
+) -> Result<Manifest, ManifestError> {
+    let world_hash = stable_world_hash(world)?;
+    let mut conn = Connection::open(out_path)?;
+    ensure_fresh(&conn, out_path)?;
+    // Rollback journal, never WAL: a frozen artifact must stay a single
+    // file with no -wal/-shm sidecars. The pragma returns the new mode,
+    // so it is set before the transaction opens (journal mode cannot
+    // change inside one).
+    let _: String = conn.query_row("PRAGMA journal_mode = delete", [], |row| row.get(0))?;
+    let tx = conn.transaction()?;
+    tables::create(&tx)?;
+    let fill = tables::fill(&tx, world, subjects, &meta, &world_hash)?;
+    answers::derive_answers(&tx)?;
+    tx.commit()?;
+    Ok(Manifest {
+        path: out_path.to_owned(),
+        world_hash,
+        email_count: fill.email_count,
+        query_count: fill.query_count,
+    })
+}
+
+fn ensure_fresh(conn: &Connection, path: &Path) -> Result<(), ManifestError> {
+    let tables: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        [],
+        |row| row.get(0),
+    )?;
+    if tables > 0 {
+        return Err(ManifestError::TargetNotEmpty(path.to_owned()));
+    }
+    Ok(())
+}
+
+/// Stable hash of the serialized world (serde JSON is deterministic:
+/// fixed field order, sorted maps), via the crate's shared FNV-1a.
+fn stable_world_hash(world: &World) -> Result<String, ManifestError> {
+    let serialized = serde_json::to_string(world)?;
+    Ok(format!(
+        "{:016x}",
+        crate::generate::stable_hash(&[&serialized])
+    ))
+}
