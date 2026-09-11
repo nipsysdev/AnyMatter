@@ -1,0 +1,728 @@
+use anymatter_eval::format::{
+    self, emit, load_bodies_dir, validate, validate_mbox_roundtrip, validate_structure,
+    EmissionInputs, EmitError, FrozenBody, TransferEncoding,
+};
+use anymatter_eval::parse_world;
+use anymatter_eval::schema::{ThreadKind, World};
+use mail_parser::{MessageParser, MimeHeaders};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn minimal_world() -> World {
+    parse_world(include_str!("fixtures/minimal.yaml")).expect("minimal fixture parses")
+}
+
+fn fixture_bodies() -> BTreeMap<String, FrozenBody> {
+    let mut bodies = BTreeMap::new();
+    let mut add = |id: &str, subject: &str, body: String, signature: Option<&str>| {
+        bodies.insert(
+            id.to_string(),
+            FrozenBody {
+                subject: subject.to_string(),
+                body,
+                signature: signature.map(str::to_string),
+            },
+        );
+    };
+    add(
+        "E001",
+        "Wire follow-up",
+        "Hi Marc,\n\nThe kickoff went well. Wire details follow.".to_string(),
+        Some("Sarah"),
+    );
+    add(
+        "E002",
+        "Re: Re: Wire follow-up",
+        "Sarah,\n\nConfirmed for the 27th.\n\nFrom the desk of Marc".to_string(),
+        None,
+    );
+    add(
+        "E003",
+        "Palette variants",
+        "Devi,\n\nCould you prep two palette variants?".to_string(),
+        Some("Sarah"),
+    );
+    add(
+        "E004",
+        "Re: Palette variants",
+        "On it — phone-typing this one.".to_string(),
+        None,
+    );
+    add(
+        "E005",
+        "Quick take on the notes",
+        "I can scaffold the preview today.".to_string(),
+        None,
+    );
+    add(
+        "E006",
+        "Staging preview",
+        "The staging preview is up.".to_string(),
+        Some("Sarah"),
+    );
+    add(
+        "E007",
+        "Re: Staging preview",
+        "Looks good from here.".to_string(),
+        None,
+    );
+    add(
+        "E008",
+        "model wrote something",
+        "Circling back on planning.".to_string(),
+        Some("Sarah"),
+    );
+    add(
+        "E009",
+        "model wrote something else",
+        "As discussed separately.".to_string(),
+        None,
+    );
+    add(
+        "E010",
+        "Sujet français accentué",
+        "Bonjour,\n\nVoici un message très accentué — pièce jointe bientôt.\n\nCafé au lait et crème glacée à reviewer: éàçùû.".to_string(),
+        Some("Marc"),
+    );
+    add(
+        "E011",
+        "Your March statement is ready",
+        format!("Your statement for March is attached.\n{}", "x".repeat(120)).to_string(),
+        None,
+    );
+    add(
+        "E012",
+        "Fieldnotes Weekly #41",
+        "This week in field notes.".to_string(),
+        None,
+    );
+    add(
+        "E013",
+        "You were mentioned",
+        "Sarah mentioned you.".to_string(),
+        None,
+    );
+    add(
+        "E014",
+        "Invite: design review",
+        "Please join the review.".to_string(),
+        None,
+    );
+    add(
+        "E015",
+        "Out of office",
+        "Away until Friday.".to_string(),
+        None,
+    );
+    add(
+        "E016",
+        "URGENT verify your mailbox",
+        "Your mailbox will be deleted.".to_string(),
+        None,
+    );
+    add("E017", "Your code", "Code follows.".to_string(), None);
+    add(
+        "E018",
+        "Weekly digest",
+        "The week in banking.".to_string(),
+        None,
+    );
+    add(
+        "E019",
+        "Undeliverable mail",
+        "The message could not be delivered.".to_string(),
+        None,
+    );
+    add(
+        "E020",
+        "List: staging refresh",
+        "Deployed the refresh.".to_string(),
+        None,
+    );
+    bodies
+}
+
+fn emit_fixture() -> format::EmittedCorpus {
+    let world = minimal_world();
+    let inputs = EmissionInputs {
+        world: &world,
+        bodies: fixture_bodies(),
+        envelope_senders: BTreeMap::new(),
+    };
+    emit(&inputs).expect("fixture emission succeeds")
+}
+
+#[test]
+fn minimal_world_emits_and_round_trips_completely() {
+    let corpus = emit_fixture();
+    let world = minimal_world();
+    assert_eq!(corpus.messages.len(), 20);
+    validate(&world, &corpus.messages).expect("every message round-trips");
+    validate_mbox_roundtrip(&corpus).expect("mbox layer round-trips");
+}
+
+#[test]
+fn emission_is_byte_deterministic() {
+    assert_eq!(emit_fixture().mbox, emit_fixture().mbox);
+}
+
+#[test]
+fn message_ids_follow_the_locked_format() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    assert_eq!(
+        by_id["E003"].message_id,
+        "<e003.minimal-fixture@northlight.studio>"
+    );
+    assert_eq!(
+        by_id["E001"].message_id, "<e001.minimal-fixture@northlight.studio>",
+        "email id lowercased"
+    );
+    assert_eq!(
+        by_id["E011"].message_id, "<e011.minimal-fixture@meridian.example>",
+        "domain comes from the From address"
+    );
+}
+
+#[test]
+fn threading_headers_match_the_truth_graph() {
+    let corpus = emit_fixture();
+    let bytes: BTreeMap<&str, &[u8]> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m.bytes.as_slice()))
+        .collect();
+
+    let header = |id: &str, name: &str| -> Option<String> {
+        let text = std::str::from_utf8(bytes[id]).unwrap();
+        text.split("\n\n")
+            .next()
+            .unwrap()
+            .split('\n')
+            .find(|line| line.starts_with(&format!("{name}:")))
+            .map(|line| line.split_once(": ").unwrap().1.to_string())
+    };
+
+    // Chain: E002 replies to root E001 — In-Reply-To exactly one id,
+    // References = parent's references + parent = [E001].
+    assert_eq!(
+        header("E002", "In-Reply-To").as_deref(),
+        Some("<e001.minimal-fixture@northlight.studio>")
+    );
+    assert_eq!(
+        header("E002", "References").as_deref(),
+        Some("<e001.minimal-fixture@northlight.studio>")
+    );
+
+    // Fork: both children point at E005's twin E003 with References [E003].
+    for id in ["E004", "E005"] {
+        assert_eq!(
+            header(id, "In-Reply-To").as_deref(),
+            Some("<e003.minimal-fixture@northlight.studio>")
+        );
+        assert_eq!(
+            header(id, "References").as_deref(),
+            Some("<e003.minimal-fixture@northlight.studio>")
+        );
+    }
+
+    // Broken: E007's edge is omit_references — nothing on the wire.
+    assert_eq!(header("E007", "In-Reply-To"), None);
+    assert_eq!(header("E007", "References"), None);
+
+    // Roots, singletons, and both collision sides carry no threading.
+    for id in ["E001", "E003", "E006", "E008", "E009", "E010", "E011"] {
+        assert_eq!(header(id, "In-Reply-To"), None, "{id} root");
+        assert_eq!(header(id, "References"), None, "{id} root");
+    }
+}
+
+#[test]
+fn subject_lines_follow_the_plan_on_the_wire() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    assert_eq!(by_id["E002"].subject, "Re: Wire follow-up");
+    assert_eq!(
+        by_id["E004"].subject, "Palette variants",
+        "fork keeps the parent line"
+    );
+    assert_eq!(
+        by_id["E005"].subject, "Palette variants",
+        "fork discards its own subject"
+    );
+    assert_eq!(by_id["E007"].subject, "Re: Staging preview");
+    assert_eq!(
+        by_id["E008"].subject, "RE: Meeting",
+        "collision pin verbatim"
+    );
+    assert_eq!(by_id["E009"].subject, "RE: Meeting");
+}
+
+#[test]
+fn transfer_encodings_vary_and_respect_eligibility() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    let distinct: std::collections::BTreeSet<_> =
+        corpus.messages.iter().map(|m| m.transfer).collect();
+    assert!(
+        distinct.len() >= 2,
+        "more than one encoding across the corpus"
+    );
+    assert_ne!(
+        by_id["E010"].transfer,
+        TransferEncoding::SevenBit,
+        "French body never 7bit"
+    );
+    // E010's exact encoding is hash-chosen; UTF-8 validity and 7bit
+    // ineligibility are what is pinned.
+    let _ = std::str::from_utf8(&by_id["E010"].bytes).unwrap();
+}
+
+#[test]
+fn signature_composition_uses_the_standard_delimiter() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    assert_eq!(
+        by_id["E001"].body,
+        "Hi Marc,\n\nThe kickoff went well. Wire details follow.\n-- \nSarah"
+    );
+    assert_eq!(
+        by_id["E002"].body,
+        "Sarah,\n\nConfirmed for the 27th.\n\nFrom the desk of Marc"
+    );
+}
+
+#[test]
+fn missing_body_is_an_error_naming_the_email() {
+    let world = minimal_world();
+    let inputs = EmissionInputs {
+        world: &world,
+        bodies: BTreeMap::new(),
+        envelope_senders: BTreeMap::new(),
+    };
+    match emit(&inputs) {
+        Err(EmitError::MissingBody(id)) => assert_eq!(id, "E001"),
+        other => panic!("expected MissingBody(E001), got {other:?}"),
+    }
+}
+
+#[test]
+fn envelope_sender_override_reaches_the_from_line() {
+    let world = minimal_world();
+    let mut envelope_senders = BTreeMap::new();
+    envelope_senders.insert("E002".to_string(), "bounce@halcyon.example".to_string());
+    let inputs = EmissionInputs {
+        world: &world,
+        bodies: fixture_bodies(),
+        envelope_senders,
+    };
+    let corpus = emit(&inputs).expect("emits");
+    let read = format::read_mboxrd(&corpus.mbox).unwrap();
+    assert!(corpus.mbox.starts_with(b"From sarah@northlight.studio "));
+    assert!(
+        std::str::from_utf8(&corpus.mbox)
+            .unwrap()
+            .contains("\n\nFrom bounce@halcyon.example "),
+        "override used for E002's From_ line"
+    );
+    assert!(read
+        .iter()
+        .any(|m| m.envelope_sender == "bounce@halcyon.example"));
+}
+
+#[test]
+fn frozen_body_json_parses_runner_files_and_bare_envelopes() {
+    let wrapped =
+        r#"{"envelope": {"subject": "s", "body": "b", "signature": null}, "attempts": 4}"#;
+    assert_eq!(
+        FrozenBody::from_json(wrapped).unwrap(),
+        FrozenBody {
+            subject: "s".into(),
+            body: "b".into(),
+            signature: None
+        }
+    );
+    let bare = r#"{"subject": "s", "body": "b", "signature": "sig"}"#;
+    assert_eq!(
+        FrozenBody::from_json(bare).unwrap().signature.as_deref(),
+        Some("sig")
+    );
+    assert!(FrozenBody::from_json("{}").is_err());
+}
+
+#[test]
+fn frozen_northlight_machine_round_trips_end_to_end() {
+    let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml"))
+        .expect("frozen world parses");
+    let bodies =
+        load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
+    assert_eq!(bodies.len(), 149, "index.json excluded from the body map");
+    let inputs = EmissionInputs {
+        world: &world,
+        bodies,
+        envelope_senders: BTreeMap::new(),
+    };
+    let corpus = emit(&inputs).expect("frozen scenario emits");
+    assert_eq!(corpus.messages.len(), 149);
+
+    let failures = validate(&world, &corpus.messages).err().unwrap_or_default();
+    assert!(
+        failures.is_empty(),
+        "round-trip failures: {:#?}",
+        failures.iter().take(5).collect::<Vec<_>>()
+    );
+    validate_mbox_roundtrip(&corpus).expect("mbox layer round-trips");
+
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    assert_eq!(
+        by_id["E002"].subject, "Re: Rebrand delivery timing + wire cutoff today",
+        "stacked model prefixes collapse"
+    );
+    assert_eq!(
+        by_id["E006"].subject, "Quick feedback on the rebrand notes",
+        "fork keeps the parent line"
+    );
+    assert_eq!(
+        by_id["E005"].subject, by_id["E006"].subject,
+        "fork child matches its parent exactly"
+    );
+
+    let broken: Vec<&str> = world
+        .threads
+        .iter()
+        .flat_map(|thread| {
+            let broken_children = thread
+                .structure
+                .iter()
+                .flatten()
+                .filter(|edge| edge.omit_references)
+                .map(|edge| edge.email.as_str())
+                .collect::<Vec<_>>();
+            broken_children
+                .into_iter()
+                .filter(|_| matches!(thread.kind, ThreadKind::Broken))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        !broken.is_empty(),
+        "the frozen world has a broken-thread email"
+    );
+    for email_id in broken {
+        let text = std::str::from_utf8(&by_id[email_id].bytes).unwrap();
+        let header_block = text.split("\n\n").next().unwrap();
+        assert!(
+            !header_block.contains("References:") && !header_block.contains("In-Reply-To:"),
+            "{email_id} (omit_references) carries no threading headers"
+        );
+    }
+
+    let collision_subjects: Vec<&str> = world
+        .threads
+        .iter()
+        .filter(|t| t.kind == ThreadKind::SubjectCollision)
+        .filter_map(|t| t.subject_pinned.as_deref())
+        .collect();
+    assert_eq!(collision_subjects, ["Planning meeting Thursday"; 2]);
+    for (id, message) in by_id.iter() {
+        if world
+            .threads
+            .iter()
+            .any(|t| t.kind == ThreadKind::SubjectCollision && t.emails.contains(&id.to_string()))
+        {
+            assert_eq!(message.subject, "Planning meeting Thursday");
+        }
+    }
+
+    let non_ascii_subjects = corpus
+        .messages
+        .iter()
+        .filter(|m| !m.subject.is_ascii())
+        .count();
+    assert!(
+        non_ascii_subjects >= 20,
+        "encoded-word coverage: {non_ascii_subjects}"
+    );
+    let encodings: std::collections::BTreeSet<_> =
+        corpus.messages.iter().map(|m| m.transfer).collect();
+    assert_eq!(encodings.len(), 3, "all transfer encodings exercised");
+}
+
+#[test]
+fn minimal_fixture_holds_matrix_structure() {
+    let corpus = emit_fixture();
+    let world = minimal_world();
+    validate_structure(&world, &corpus.messages).expect("minimal matrix structure holds");
+}
+
+#[test]
+fn minimal_dsn_report_anatomy_through_mail_parser() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    let bytes = &by_id["E019"].bytes;
+    let parsed = MessageParser::default().parse(bytes).expect("DSN parses");
+
+    // message/delivery-status is NOT nested-parsed: assert on the raw
+    // part bytes.
+    let delivery = parsed
+        .attachments()
+        .find(|part| part.is_content_type("message", "delivery-status"))
+        .expect("delivery-status part present");
+    let status = String::from_utf8_lossy(delivery.contents());
+    assert!(status.contains("Reporting-MTA: dns; meridian.example"));
+    assert!(status.contains("Action: failed"));
+    assert!(status.contains("Status: 5.1.1"));
+    assert!(status.contains("Diagnostic-Code: smtp; 550 5.1.1"));
+
+    // the message/rfc822 inner IS parsed via .message(): the wrapped
+    // Fieldnotes newsletter keeps its identity and its List-Id inside.
+    let inner_part = parsed
+        .attachments()
+        .find(|part| part.is_message())
+        .expect("rfc822 part present");
+    let inner = inner_part.message().expect("inner parses");
+    assert_eq!(inner.subject(), Some(by_id["E012"].subject.as_str()));
+    let inner_from = match inner.from() {
+        Some(mail_parser::Address::List(list)) => list.first().and_then(|a| a.address.clone()),
+        _ => None,
+    };
+    assert_eq!(inner_from.as_deref(), Some("hello@fieldnotes.example"));
+    assert_eq!(
+        inner.header_raw("List-Id").map(str::trim),
+        Some("<announce.fieldnotes.example>"),
+        "the wrapped newsletter's List-Id survives inside"
+    );
+
+    let text = String::from_utf8_lossy(bytes);
+    assert!(text.contains("From: mailer-daemon@meridian.example\n"));
+    assert_eq!(by_id["E019"].subject, "Undelivered Mail Returned to Sender");
+    assert!(text.contains("Auto-Submitted: auto-replied"));
+    let read = format::read_mboxrd(&corpus.mbox).unwrap();
+    let dsn_entry = read
+        .iter()
+        .find(|m| m.bytes.starts_with(b"Date:") && m.envelope_sender.contains("mailer-daemon"))
+        .expect("DSN From_ envelope line");
+    assert_eq!(
+        dsn_entry.envelope_sender, "mailer-daemon@meridian.example",
+        "the envelope carries the world's daemon address verbatim"
+    );
+}
+
+#[test]
+fn minimal_calendar_part_matches_method_property() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    let parsed = MessageParser::default()
+        .parse(&by_id["E014"].bytes)
+        .expect("invite parses");
+    let calendar = parsed
+        .attachments()
+        .find(|part| part.is_content_type("text", "calendar"))
+        .expect("calendar part present");
+    assert_eq!(
+        calendar
+            .content_type()
+            .and_then(|ct| ct.attribute("method")),
+        Some("REQUEST")
+    );
+    let body = String::from_utf8_lossy(calendar.contents());
+    assert!(body.contains("METHOD:REQUEST"));
+    assert!(body.contains("BEGIN:VEVENT"));
+    assert!(body.contains("STATUS:CONFIRMED"));
+    for line in body.split('\n') {
+        assert!(line.len() <= 75, "folded at 75 octets: {line:?}");
+    }
+    // text/plain remains the decoded body (body_text(0) equality is
+    // already pinned by validate()).
+    assert_eq!(
+        parsed.body_text(0).as_deref(),
+        Some(by_id["E014"].body.as_str())
+    );
+}
+
+#[test]
+fn minimal_esp_split_and_authentication_results() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+
+    let esp = MessageParser::default()
+        .parse(&by_id["E011"].bytes)
+        .expect("ESP receipt parses");
+    let from_domain = match esp.from() {
+        Some(mail_parser::Address::List(list)) => list
+            .first()
+            .and_then(|a| a.address.as_deref())
+            .and_then(|a| a.rsplit_once('@').map(|(_, d)| d.to_string())),
+        _ => None,
+    }
+    .unwrap();
+    let return_path = esp
+        .header_raw("Return-Path")
+        .map(str::trim)
+        .expect("ESP mail carries Return-Path");
+    let rp_domain = return_path
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .rsplit_once('@')
+        .map(|(_, d)| d.to_string())
+        .unwrap();
+    assert_eq!(from_domain, "meridian.example");
+    assert_ne!(
+        rp_domain, from_domain,
+        "ESP stress mail splits envelope from From"
+    );
+    let ar = esp
+        .header_raw("Authentication-Results")
+        .map(str::trim)
+        .expect("ESP mail carries A-R");
+    assert!(
+        ar.contains("dkim=pass") && ar.contains("dmarc=pass"),
+        "{ar}"
+    );
+    assert!(
+        esp.header_raw("DKIM-Signature").is_none(),
+        "no DKIM-Signature ever"
+    );
+
+    // Every non-ESP, non-DSN mail keeps envelope == From domain.
+    let world = minimal_world();
+    for message in &corpus.messages {
+        let email = world
+            .emails
+            .iter()
+            .find(|e| e.id == message.email_id)
+            .unwrap();
+        if format::is_esp_mail(&world, email) || format::is_dsn(email) {
+            continue;
+        }
+        let parsed = MessageParser::default()
+            .parse(&message.bytes)
+            .expect("parses");
+        let from_domain = match parsed.from() {
+            Some(mail_parser::Address::List(list)) => list
+                .first()
+                .and_then(|a| a.address.as_deref())
+                .and_then(|a| a.rsplit_once('@').map(|(_, d)| d.to_string())),
+            _ => None,
+        };
+        let return_path = parsed.header_raw("Return-Path").map(str::trim);
+        if let (Some(from), Some(rp)) = (
+            from_domain,
+            return_path.map(|rp| {
+                rp.trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .rsplit_once('@')
+                    .map(|(_, d)| d.to_string())
+            }),
+        ) {
+            assert_eq!(
+                from,
+                rp.unwrap(),
+                "{} envelope equals From",
+                message.email_id
+            );
+        }
+    }
+
+    // The spam leg's A-R is deterministic fail-or-absent.
+    let spam = MessageParser::default()
+        .parse(&by_id["E016"].bytes)
+        .expect("spam parses");
+    if let Some(ar) = spam.header_raw("Authentication-Results").map(str::trim) {
+        assert!(
+            ar.contains("dkim=fail") && ar.contains("dmarc=fail"),
+            "{ar}"
+        );
+    }
+}
+
+#[test]
+fn minimal_one_click_string_is_exact_on_list_mail() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    let text = String::from_utf8_lossy(&by_id["E020"].bytes);
+    assert!(
+        text.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click\n"),
+        "RFC 8058 exact pair, not a bare One-Click"
+    );
+    assert!(text.contains("List-Id: <studio-team.lists.example>"));
+    assert!(text.contains("Precedence: list"));
+    assert!(text.contains("X-Mailman-Version:"));
+}
+
+#[test]
+fn minimal_ooo_and_otp_surface() {
+    let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
+    let ooo = String::from_utf8_lossy(&by_id["E015"].bytes);
+    assert!(ooo.contains("Auto-Submitted: auto-replied"));
+    assert!(by_id["E015"].subject.starts_with("Auto: "));
+
+    let code = format::mint_otp(
+        "minimal-fixture",
+        "E017",
+        anymatter_eval::schema::OtpFormat::Digits6,
+    );
+    assert!(
+        by_id["E017"].subject.contains(&code),
+        "OTP code {code} embedded in subject {:?}",
+        by_id["E017"].subject
+    );
+    let otp = String::from_utf8_lossy(&by_id["E017"].bytes);
+    assert!(otp.contains("Auto-Submitted: auto-generated"));
+}
+
+#[test]
+fn frozen_world_holds_matrix_structure_too() {
+    let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml"))
+        .expect("frozen world parses");
+    let bodies =
+        load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
+    let corpus = emit(&EmissionInputs {
+        world: &world,
+        bodies,
+        envelope_senders: BTreeMap::new(),
+    })
+    .expect("frozen scenario emits");
+    validate_structure(&world, &corpus.messages).expect("frozen matrix structure holds");
+}

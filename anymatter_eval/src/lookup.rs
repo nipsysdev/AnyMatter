@@ -8,6 +8,54 @@ use crate::schema::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The data access the lookup steps run against. The world-backed
+/// [`Views`] and the manifest's SQLite reader implement it, so both
+/// executors share one step semantics and answers cannot drift between
+/// the world and the frozen manifest.
+pub trait LookupSource {
+    /// Entity ids an exact surface form resolves to, in cast order.
+    fn alias_candidates(&self, form: &str) -> Vec<String>;
+    /// None when the id is neither a person nor an organization.
+    fn entity_kind(&self, id: &str) -> Option<EntityKind>;
+    /// Only called for ids that resolved to a person.
+    fn person_trap(&self, id: &str) -> bool;
+    /// Sender entity id, or None when the email names no participant.
+    /// Errors when the email id is unknown.
+    fn email_sender(&self, email_id: &str) -> Result<Option<String>, LookupError>;
+    /// Emails of a matter in corpus order, deduped; errors on unknown
+    /// matter or dangling email link.
+    fn matter_emails(&self, matter_id: &str) -> Result<Vec<String>, LookupError>;
+    /// Threads of a matter in listed order, deduped; errors on unknown
+    /// matter or dangling thread link.
+    fn matter_threads(&self, matter_id: &str) -> Result<Vec<String>, LookupError>;
+    /// (position, value) entries sorted by position; None when the
+    /// thread carries no such table.
+    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, String)>>;
+    /// Errors when the email id is unknown.
+    fn email_date(&self, email_id: &str) -> Result<chrono::DateTime<chrono::Utc>, LookupError>;
+    /// Canonical projection fields; None when the entity is unknown.
+    fn projection(&self, id: &str) -> Option<Projection>;
+    /// Organization display name; None when the org id is unknown.
+    fn organization_name(&self, org_id: &str) -> Option<String>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityKind {
+    Person,
+    Organization,
+}
+
+/// The fields `project` renders. `role` and `organization` are
+/// person-only; organizations leave them None and the executor renders
+/// them as empty strings.
+#[derive(Debug, Clone)]
+pub struct Projection {
+    pub name: String,
+    pub role: Option<String>,
+    /// Organization entity id, resolved to its name by the executor.
+    pub organization: Option<String>,
+}
+
 /// World state indexed once for lookup execution. Pure derivation of
 /// `&World`; no ambient state.
 #[derive(Debug)]
@@ -79,6 +127,103 @@ impl Views {
                 .collect(),
             alias_index,
         }
+    }
+}
+
+impl LookupSource for Views {
+    fn alias_candidates(&self, form: &str) -> Vec<String> {
+        self.alias_index.get(form).cloned().unwrap_or_default()
+    }
+
+    fn entity_kind(&self, id: &str) -> Option<EntityKind> {
+        if self.people.contains_key(id) {
+            Some(EntityKind::Person)
+        } else if self.orgs.contains_key(id) {
+            Some(EntityKind::Organization)
+        } else {
+            None
+        }
+    }
+
+    fn person_trap(&self, id: &str) -> bool {
+        self.people.get(id).is_some_and(|person| person.trap)
+    }
+
+    fn email_sender(&self, email_id: &str) -> Result<Option<String>, LookupError> {
+        let email = email_ref(self, email_id)?;
+        Ok(email
+            .sender
+            .person
+            .clone()
+            .or_else(|| email.sender.organization.clone()))
+    }
+
+    fn matter_emails(&self, matter_id: &str) -> Result<Vec<String>, LookupError> {
+        let matter = matter_ref(self, matter_id)?;
+        let mut joined: HashSet<&str> = HashSet::new();
+        for link in &matter.emails {
+            email_ref(self, &link.email)?;
+            joined.insert(link.email.as_str());
+        }
+        Ok(self
+            .email_order
+            .iter()
+            .filter(|id| joined.contains(id.as_str()))
+            .cloned()
+            .collect())
+    }
+
+    fn matter_threads(&self, matter_id: &str) -> Result<Vec<String>, LookupError> {
+        let matter = matter_ref(self, matter_id)?;
+        let mut out = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for thread_id in &matter.threads {
+            if !self.threads.contains(thread_id.as_str()) {
+                return Err(LookupError::UnknownRef {
+                    what: "thread",
+                    id: thread_id.clone(),
+                });
+            }
+            if seen.insert(thread_id.as_str()) {
+                out.push(thread_id.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, String)>> {
+        self.value_tables
+            .get(&(thread.to_owned(), key.to_owned()))
+            .map(|table| {
+                table
+                    .positions
+                    .iter()
+                    .map(|entry| (entry.position, entry.value.clone()))
+                    .collect()
+            })
+    }
+
+    fn email_date(&self, email_id: &str) -> Result<chrono::DateTime<chrono::Utc>, LookupError> {
+        Ok(email_ref(self, email_id)?.date)
+    }
+
+    fn projection(&self, id: &str) -> Option<Projection> {
+        if let Some(person) = self.people.get(id) {
+            return Some(Projection {
+                name: person.canonical.name.clone(),
+                role: person.canonical.role.clone(),
+                organization: person.canonical.organization.clone(),
+            });
+        }
+        self.orgs.get(id).map(|org| Projection {
+            name: org.name.clone(),
+            role: None,
+            organization: None,
+        })
+    }
+
+    fn organization_name(&self, org_id: &str) -> Option<String> {
+        self.orgs.get(org_id).map(|org| org.name.clone())
     }
 }
 
@@ -163,10 +308,14 @@ impl std::error::Error for LookupError {}
 /// transforming steps (project, count, first_by_date) consume it.
 /// Reaching a trap entity short-circuits the chain: TrapResolved is the
 /// refusal answer, later steps never run.
-pub fn exec(views: &Views, lookup: &Lookup, tie_break: &TieBreak) -> Result<Value, LookupError> {
+pub fn exec<S: LookupSource + ?Sized>(
+    source: &S,
+    lookup: &Lookup,
+    tie_break: &TieBreak,
+) -> Result<Value, LookupError> {
     let mut current: Option<Value> = None;
     for step in &lookup.steps {
-        current = Some(apply_step(views, step, current, tie_break)?);
+        current = Some(apply_step(source, step, current, tie_break)?);
     }
     current.ok_or(LookupError::StepMismatch {
         step: "lookup",
@@ -174,42 +323,48 @@ pub fn exec(views: &Views, lookup: &Lookup, tie_break: &TieBreak) -> Result<Valu
     })
 }
 
-fn apply_step(
-    views: &Views,
+/// One step of [`exec`], exposed so manifest answer derivation can run
+/// a chain stepwise and blame the exact failing step.
+pub(crate) fn apply_step<S: LookupSource + ?Sized>(
+    source: &S,
     step: &LookupStep,
     input: Option<Value>,
     tie_break: &TieBreak,
 ) -> Result<Value, LookupError> {
     match step {
-        LookupStep::ResolveAlias { form } => resolve_alias(views, form, tie_break),
-        LookupStep::Project { fields } => project(views, input, fields),
-        LookupStep::SenderOf { email } => sender_of(views, email),
-        LookupStep::EmailsOfMatter { matter } => emails_of_matter(views, matter),
-        LookupStep::ThreadsOfMatter { matter } => threads_of_matter(views, matter),
+        LookupStep::ResolveAlias { form } => resolve_alias(source, form, tie_break),
+        LookupStep::Project { fields } => project(source, input, fields),
+        LookupStep::SenderOf { email } => sender_of(source, email),
+        LookupStep::EmailsOfMatter { matter } => emails_of_matter(source, matter),
+        LookupStep::ThreadsOfMatter { matter } => threads_of_matter(source, matter),
         LookupStep::ValueAt {
             thread,
             key,
             position,
-        } => value_at(views, thread, key, *position),
+        } => value_at(source, thread, key, *position),
         LookupStep::Count => count(input),
-        LookupStep::FirstByDate => first_by_date(views, input),
+        LookupStep::FirstByDate => first_by_date(source, input),
     }
 }
 
-fn resolve_alias(views: &Views, form: &str, tie_break: &TieBreak) -> Result<Value, LookupError> {
-    let candidates = views.alias_index.get(form).cloned().unwrap_or_default();
+fn resolve_alias<S: LookupSource + ?Sized>(
+    source: &S,
+    form: &str,
+    tie_break: &TieBreak,
+) -> Result<Value, LookupError> {
+    let candidates = source.alias_candidates(form);
     match candidates.as_slice() {
         [] => Err(LookupError::UnresolvableAlias {
             form: form.to_owned(),
         }),
-        [entity] => resolve_entity(views, entity),
+        [entity] => resolve_entity(source, entity),
         many => {
             let chosen = (tie_break.rule == TieBreakRule::Explicit)
                 .then_some(tie_break.entity.as_deref())
                 .flatten()
                 .filter(|entity| many.iter().any(|candidate| candidate.as_str() == *entity));
             match chosen {
-                Some(entity) => resolve_entity(views, entity),
+                Some(entity) => resolve_entity(source, entity),
                 None => Err(LookupError::AmbiguousAlias {
                     form: form.to_owned(),
                     candidates: many.to_vec(),
@@ -219,111 +374,97 @@ fn resolve_alias(views: &Views, form: &str, tie_break: &TieBreak) -> Result<Valu
     }
 }
 
-fn resolve_entity(views: &Views, id: &str) -> Result<Value, LookupError> {
-    if let Some(person) = views.people.get(id) {
-        if person.trap {
-            return Err(LookupError::TrapResolved {
-                entity: id.to_owned(),
-            });
-        }
-        return Ok(Value::Entity(id.to_owned()));
+fn resolve_entity<S: LookupSource + ?Sized>(source: &S, id: &str) -> Result<Value, LookupError> {
+    match source.entity_kind(id) {
+        Some(EntityKind::Person) if source.person_trap(id) => Err(LookupError::TrapResolved {
+            entity: id.to_owned(),
+        }),
+        Some(_) => Ok(Value::Entity(id.to_owned())),
+        None => Err(LookupError::UnknownRef {
+            what: "entity",
+            id: id.to_owned(),
+        }),
     }
-    if views.orgs.contains_key(id) {
-        return Ok(Value::Entity(id.to_owned()));
-    }
-    Err(LookupError::UnknownRef {
-        what: "entity",
-        id: id.to_owned(),
-    })
 }
 
-fn sender_of(views: &Views, email_id: &str) -> Result<Value, LookupError> {
-    let email = email_ref(views, email_id)?;
-    let sender = email
-        .sender
-        .person
-        .as_deref()
-        .or(email.sender.organization.as_deref())
+fn sender_of<S: LookupSource + ?Sized>(source: &S, email_id: &str) -> Result<Value, LookupError> {
+    let sender = source
+        .email_sender(email_id)?
         .ok_or_else(|| LookupError::UnknownRef {
             what: "participant",
             id: email_id.to_owned(),
         })?;
-    resolve_entity(views, sender)
+    resolve_entity(source, &sender)
 }
 
-fn email_ref<'a>(views: &'a Views, id: &str) -> Result<&'a Email, LookupError> {
-    views.emails.get(id).ok_or_else(|| LookupError::UnknownRef {
-        what: "email",
-        id: id.to_owned(),
-    })
+fn email_ref<'a>(source: &'a Views, id: &str) -> Result<&'a Email, LookupError> {
+    source
+        .emails
+        .get(id)
+        .ok_or_else(|| LookupError::UnknownRef {
+            what: "email",
+            id: id.to_owned(),
+        })
+}
+
+fn matter_ref<'a>(views: &'a Views, id: &str) -> Result<&'a Matter, LookupError> {
+    views
+        .matters
+        .get(id)
+        .ok_or_else(|| LookupError::UnknownRef {
+            what: "matter",
+            id: id.to_owned(),
+        })
 }
 
 /// Emails of a matter in world-emails order, deduped by construction;
 /// a dangling matter->email link is an error, never a silent drop.
-fn emails_of_matter(views: &Views, matter_id: &str) -> Result<Value, LookupError> {
-    let matter = views
-        .matters
-        .get(matter_id)
-        .ok_or_else(|| LookupError::UnknownRef {
-            what: "matter",
-            id: matter_id.to_owned(),
-        })?;
-    let mut joined: HashSet<&str> = HashSet::new();
-    for link in &matter.emails {
-        email_ref(views, &link.email)?;
-        joined.insert(link.email.as_str());
-    }
+fn emails_of_matter<S: LookupSource + ?Sized>(
+    source: &S,
+    matter_id: &str,
+) -> Result<Value, LookupError> {
     Ok(Value::List(
-        views
-            .email_order
-            .iter()
-            .filter(|id| joined.contains(id.as_str()))
-            .map(|id| Value::Email(id.clone()))
+        source
+            .matter_emails(matter_id)?
+            .into_iter()
+            .map(Value::Email)
             .collect(),
     ))
 }
 
-fn threads_of_matter(views: &Views, matter_id: &str) -> Result<Value, LookupError> {
-    let matter = views
-        .matters
-        .get(matter_id)
-        .ok_or_else(|| LookupError::UnknownRef {
-            what: "matter",
-            id: matter_id.to_owned(),
-        })?;
-    let mut out = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    for thread_id in &matter.threads {
-        if !views.threads.contains(thread_id.as_str()) {
-            return Err(LookupError::UnknownRef {
-                what: "thread",
-                id: thread_id.clone(),
-            });
-        }
-        if seen.insert(thread_id.as_str()) {
-            out.push(Value::Thread(thread_id.clone()));
-        }
-    }
-    Ok(Value::List(out))
+fn threads_of_matter<S: LookupSource + ?Sized>(
+    source: &S,
+    matter_id: &str,
+) -> Result<Value, LookupError> {
+    Ok(Value::List(
+        source
+            .matter_threads(matter_id)?
+            .into_iter()
+            .map(Value::Thread)
+            .collect(),
+    ))
 }
 
 /// Same range semantics as the compiler's `applicable_value`: the entry
 /// with the greatest position at or before the queried one (a value
 /// applies from its position until the next change). Only a query
 /// preceding every entry has no value.
-fn value_at(views: &Views, thread: &str, key: &str, position: usize) -> Result<Value, LookupError> {
-    let table = views
-        .value_tables
-        .get(&(thread.to_owned(), key.to_owned()))
+fn value_at<S: LookupSource + ?Sized>(
+    source: &S,
+    thread: &str,
+    key: &str,
+    position: usize,
+) -> Result<Value, LookupError> {
+    let entries = source
+        .value_entries(thread, key)
         .ok_or_else(|| LookupError::UnknownRef {
             what: "value_table",
             id: format!("{thread}/{key}"),
         })?;
-    table
-        .positions
+    entries
         .iter()
-        .rfind(|entry| entry.position <= position)
-        .map(|entry| Value::Str(entry.value.clone()))
+        .rfind(|(at, _)| *at <= position)
+        .map(|(_, value)| Value::Str(value.clone()))
         .ok_or_else(|| LookupError::NoValueAt {
             thread: thread.to_owned(),
             key: key.to_owned(),
@@ -345,7 +486,10 @@ fn count(input: Option<Value>) -> Result<Value, LookupError> {
     }
 }
 
-fn first_by_date(views: &Views, input: Option<Value>) -> Result<Value, LookupError> {
+fn first_by_date<S: LookupSource + ?Sized>(
+    source: &S,
+    input: Option<Value>,
+) -> Result<Value, LookupError> {
     let items = match input {
         Some(Value::List(items)) => items,
         Some(value) => {
@@ -369,7 +513,7 @@ fn first_by_date(views: &Views, input: Option<Value>) -> Result<Value, LookupErr
                 got: "list",
             });
         };
-        let date = email_ref(views, &id)?.date;
+        let date = source.email_date(&id)?;
         let better = earliest
             .as_ref()
             .is_none_or(|(_, earliest_date)| date < *earliest_date);
@@ -385,8 +529,8 @@ fn first_by_date(views: &Views, input: Option<Value>) -> Result<Value, LookupErr
         })
 }
 
-fn project(
-    views: &Views,
+fn project<S: LookupSource + ?Sized>(
+    source: &S,
     input: Option<Value>,
     fields: &[ProjectField],
 ) -> Result<Value, LookupError> {
@@ -407,7 +551,7 @@ fn project(
     };
     let rendered = fields
         .iter()
-        .map(|field| Ok((field_key(field), render_field(views, &entity_id, field)?)))
+        .map(|field| Ok((field_key(field), render_field(source, &entity_id, field)?)))
         .collect::<Result<BTreeMap<_, _>, LookupError>>()?;
     Ok(Value::Fields(rendered))
 }
@@ -423,39 +567,32 @@ fn field_key(field: &ProjectField) -> String {
 
 /// Projection is total: an absent organization or role renders as the
 /// empty string so every requested field is present in the output.
-fn render_field(
-    views: &Views,
+fn render_field<S: LookupSource + ?Sized>(
+    source: &S,
     entity_id: &str,
     field: &ProjectField,
 ) -> Result<String, LookupError> {
-    if let Some(person) = views.people.get(entity_id) {
-        return match field {
-            ProjectField::Name => Ok(person.canonical.name.clone()),
-            ProjectField::Role => Ok(person.canonical.role.clone().unwrap_or_default()),
-            ProjectField::Organization => match person.canonical.organization.as_deref() {
-                Some(org_id) => views
-                    .orgs
-                    .get(org_id)
-                    .map(|org| org.name.clone())
+    let Some(record) = source.projection(entity_id) else {
+        return Err(LookupError::UnknownRef {
+            what: "entity",
+            id: entity_id.to_owned(),
+        });
+    };
+    match field {
+        ProjectField::Name => Ok(record.name),
+        ProjectField::Role => Ok(record.role.unwrap_or_default()),
+        ProjectField::Organization => match record.organization.as_deref() {
+            Some(org_id) => {
+                source
+                    .organization_name(org_id)
                     .ok_or_else(|| LookupError::UnknownRef {
                         what: "organization",
                         id: org_id.to_owned(),
-                    }),
-                None => Ok(String::new()),
-            },
-        };
+                    })
+            }
+            None => Ok(String::new()),
+        },
     }
-    let org = views
-        .orgs
-        .get(entity_id)
-        .ok_or_else(|| LookupError::UnknownRef {
-            what: "entity",
-            id: entity_id.to_owned(),
-        })?;
-    Ok(match field {
-        ProjectField::Name => org.name.clone(),
-        ProjectField::Organization | ProjectField::Role => String::new(),
-    })
 }
 
 fn value_kind(value: &Value) -> &'static str {

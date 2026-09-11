@@ -1,9 +1,13 @@
 pub mod census;
 pub mod expand;
+pub mod format;
 pub mod generate;
 pub mod glm;
 pub mod lint;
 pub mod lookup;
+pub mod manifest;
+pub mod realify;
+pub mod render;
 pub mod schema;
 
 use schema::World;
