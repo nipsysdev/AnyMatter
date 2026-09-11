@@ -228,4 +228,29 @@ mod tests {
         let threads = group_threads(&messages);
         assert_eq!(threads.groups.len(), 2);
     }
+
+    /// A message citing its own mid in References introduces no
+    /// phantom sibling: it stays a singleton.
+    #[test]
+    fn self_referencing_mid_stays_singleton() {
+        let messages = [
+            thread(Some("a@x.test"), None, &["a@x.test"]),
+            singleton(Some("b@x.test")),
+        ];
+        let threads = group_threads(&messages);
+        assert_eq!(threads.groups.len(), 2);
+        assert_eq!(threads.groups[0], vec![0]);
+    }
+
+    #[test]
+    fn duplicate_mid_merges_into_one_conversation() {
+        let messages = [
+            singleton(Some("dup@x.test")),
+            singleton(Some("dup@x.test")),
+            singleton(Some("other@x.test")),
+        ];
+        let threads = group_threads(&messages);
+        assert_eq!(threads.groups.len(), 2);
+        assert_eq!(threads.groups[0], vec![0, 1]);
+    }
 }

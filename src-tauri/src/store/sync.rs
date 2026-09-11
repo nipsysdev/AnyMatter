@@ -917,6 +917,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The mirror never writes rfc_message_id (it has no RFC
+    /// Message-ID source): the column stays NULL for synced rows —
+    /// only mbox imports fill it.
+    #[test]
+    fn mirror_rows_leave_rfc_message_id_null() {
+        let dir = scratch("rfc-null");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+        let stamped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE rfc_message_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamped, 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn reset_mirror_wipes_mirror_but_preserves_ledger_and_resyncs() {
         let dir = scratch("rebuild");

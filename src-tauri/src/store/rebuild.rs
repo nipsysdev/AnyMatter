@@ -24,6 +24,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
+use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
 
 pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
@@ -174,15 +175,28 @@ fn wipe_and_stamp(
     Ok(())
 }
 
-/// Wipe the derived mirror tables and job cursors in the caller's
-/// transaction. The classification ledger and `meta` are never
-/// touched.
+/// Wipe the Apple-mirrored rows and job cursors in the caller's
+/// transaction. Imported rows are not re-derivable from any source,
+/// so they survive: messages keep their origin='import' mailboxes,
+/// conversations and members keep the reserved band. The
+/// classification ledger and `meta` are never touched.
 fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
-    tx.execute("DELETE FROM conversation_members", [])?;
-    tx.execute("DELETE FROM messages", [])?;
-    tx.execute("DELETE FROM conversations", [])?;
+    tx.execute(
+        "DELETE FROM conversation_members WHERE conversation_id < ?1",
+        params![IMPORT_CONVERSATION_BAND_BASE],
+    )?;
+    tx.execute(
+        "DELETE FROM messages
+          WHERE mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')
+             OR mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes)",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM conversations WHERE conversation_id < ?1",
+        params![IMPORT_CONVERSATION_BAND_BASE],
+    )?;
     tx.execute("DELETE FROM contacts", [])?;
-    tx.execute("DELETE FROM mailboxes", [])?;
+    tx.execute("DELETE FROM mailboxes WHERE origin = 'apple'", [])?;
     tx.execute("DELETE FROM sync_state", [])?;
     Ok(())
 }
@@ -231,11 +245,12 @@ fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), SyncError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::import_mbox_bytes;
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationSource};
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::sync::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
     use crate::store::Store;
 
@@ -317,7 +332,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            10
+            11
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         drop(raw);
@@ -329,7 +344,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 10);
+        assert_eq!(store.status().schema_version, 11);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -355,7 +370,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                10
+                11
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -392,6 +407,100 @@ mod tests {
         assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
         drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn wipe_scope_mbox() -> Vec<u8> {
+        "From ann@example.test Thu Feb 20 14:04:05 2025\n\
+         From: ann@example.test\n\
+         To: ben@example.test\n\
+         Subject: Scope root\n\
+         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+         Message-ID: <root@example.test>\n\
+         \n\
+         Root body.\n\
+         \n\
+         From bob@example.test Fri Feb 21 09:00:00 2025\n\
+         From: bob@example.test\n\
+         Subject: Re: Scope root\n\
+         Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+         Message-ID: <reply@example.test>\n\
+         In-Reply-To: <root@example.test>\n\
+         \n\
+         Reply body.\n\
+         \n\
+         From news@example.test Sat Feb 22 10:00:00 2025\n\
+         From: newsletter@example.test\n\
+         Subject: Scope digest\n\
+         \n\
+         Digest body.\n"
+            .to_string()
+            .into_bytes()
+    }
+
+    /// The derivation wipe is origin-scoped: Apple rows are
+    /// re-derivable by re-syncing and go; imported rows have no
+    /// source path and stay, band conversations and members included.
+    #[test]
+    fn derivation_wipe_removes_apple_rows_but_imports_survive() {
+        let dir = scratch("wipe-scope");
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert_eq!(store.status().messages, 4);
+
+        let report = import_mbox_bytes(&store, &wipe_scope_mbox(), "wipe-scope").unwrap();
+        assert_eq!(report.messages, 3);
+        assert_eq!(report.conversations, 2);
+
+        store
+            .with_conn(|conn| meta_set(conn, META_MIRROR_STAMP, "0"))
+            .unwrap()
+            .unwrap();
+        let outcome = store
+            .with_conn(|conn| reconcile_derivation_versions(conn, 20_000))
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome, DerivationReconcile::Wiped);
+
+        store
+            .with_conn(|conn| {
+                let apple_messages: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE mailbox_id IN
+                           (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(apple_messages, 0);
+                assert_eq!(count(conn, "messages"), 3);
+                assert_eq!(count(conn, "conversation_members"), 3);
+                let band_conversations: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM conversations WHERE conversation_id >= ?1",
+                        [IMPORT_CONVERSATION_BAND_BASE],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(band_conversations, 2);
+                assert_eq!(count(conn, "conversations"), 2);
+                let import_mailboxes: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM mailboxes WHERE origin = 'import'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(import_mailboxes, 1);
+                assert_eq!(count(conn, "contacts"), 0);
+            })
+            .unwrap();
+
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert_eq!(store.status().messages, 7);
+        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -3,7 +3,9 @@
 //! `>` from `^>+From `-escaped body lines, and normalize each message
 //! to exactly one trailing LF. A line qualifies as a delimiter only
 //! when its remainder parses as `sender + asctime date`, so prose
-//! like "From the desk of…" stays body text.
+//! like "From the desk of…" stays body text. A trailing CR (CRLF
+//! files) is accepted on delimiters for the check only — message
+//! bytes keep their bytes as-is.
 
 use super::ImportError;
 
@@ -21,7 +23,7 @@ pub(crate) fn read_mboxrd(data: &[u8]) -> Result<Vec<MboxMessage>, ImportError> 
     for line in lines_inclusive(data) {
         if let Some(sender) = parse_from_line(line) {
             if let Some((sender, bytes)) = current.take() {
-                messages.push(finish(sender, bytes));
+                push_nonblank(&mut messages, sender, bytes);
             }
             current = Some((sender.to_string(), Vec::new()));
         } else if let Some((_, bytes)) = current.as_mut() {
@@ -31,9 +33,19 @@ pub(crate) fn read_mboxrd(data: &[u8]) -> Result<Vec<MboxMessage>, ImportError> 
         }
     }
     if let Some((sender, bytes)) = current {
-        messages.push(finish(sender, bytes));
+        push_nonblank(&mut messages, sender, bytes);
     }
     Ok(messages)
+}
+
+/// A trailing delimiter with nothing after it, back-to-back
+/// delimiters, or nothing but blank lines between them is not a
+/// message: emit nothing instead of an all-NULL row.
+fn push_nonblank(messages: &mut Vec<MboxMessage>, envelope_sender: String, bytes: Vec<u8>) {
+    let message = finish(envelope_sender, bytes);
+    if message.bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+        messages.push(message);
+    }
 }
 
 fn finish(envelope_sender: String, bytes: Vec<u8>) -> MboxMessage {
@@ -68,9 +80,11 @@ const MONTHS: [&str; 12] = [
 
 /// A delimiter From_ line: `From {sender} {Wkd Mon DD HH:MM:SS YYYY}`.
 /// At least six tokens — sender plus the five date fields — so bare
-/// prose never matches.
+/// prose never matches. A single trailing CR (CRLF files) is part of
+/// the line ending, not the year token.
 fn parse_from_line(line: &[u8]) -> Option<&str> {
     let line = line.strip_suffix(b"\n").unwrap_or(line);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
     let rest = std::str::from_utf8(line.strip_prefix(b"From ")?).ok()?;
     let tokens: Vec<&str> = rest.split_whitespace().collect();
     if tokens.len() < 6 {
@@ -197,6 +211,9 @@ mod tests {
         assert_eq!(sender("alice@example.test Fed 20 14:04:05 2025"), None);
         assert_eq!(sender("alice@example.test Thu Xxy 20 14:04:05 2025"), None);
         assert_eq!(sender("alice@example.test Thu Feb 200 14:04:05 2025"), None);
+        assert_eq!(sender("alice@example.test Thu Feb 0 14:04:05 2025"), None);
+        assert_eq!(sender("alice@example.test Thu Feb 00 14:04:05 2025"), None);
+        assert_eq!(sender("alice@example.test Thu Feb 32 14:04:05 2025"), None);
         assert_eq!(sender("alice@example.test Thu Feb 20 14:04 2025"), None);
         assert_eq!(sender("alice@example.test Thu Feb 20 14:04:0x 2025"), None);
         assert_eq!(sender("alice@example.test Thu Feb 20 14:04:05 25"), None);
@@ -239,5 +256,59 @@ mod tests {
     fn empty_input_is_no_messages() {
         assert!(read_mboxrd(b"").unwrap().is_empty());
         assert!(read_mboxrd(b"\n\n\n").unwrap().is_empty());
+    }
+
+    /// A trailing delimiter with nothing after it, back-to-back
+    /// delimiters, or only blank lines between delimiters yield no
+    /// phantom empty message.
+    #[test]
+    fn blank_messages_are_skipped() {
+        let trailing = mbox(
+            "From a@x.test Thu Feb 20 14:04:05 2025\n\
+             Subject: one\n\nbody one\n\
+             From b@x.test Fri Feb 21 09:00:00 2025\n",
+        );
+        let messages = read_mboxrd(&trailing).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].envelope_sender, "a@x.test");
+
+        let consecutive = mbox(
+            "From a@x.test Thu Feb 20 14:04:05 2025\n\
+             Subject: one\n\nbody one\n\
+             From b@x.test Fri Feb 21 09:00:00 2025\n\
+             From c@x.test Sat Feb 22 10:00:00 2025\n\
+             Subject: three\n\nbody three\n",
+        );
+        let messages = read_mboxrd(&consecutive).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].envelope_sender, "a@x.test");
+        assert_eq!(messages[1].envelope_sender, "c@x.test");
+
+        let blanks_only = mbox("From a@x.test Thu Feb 20 14:04:05 2025\n\n\n\n");
+        assert!(read_mboxrd(&blanks_only).unwrap().is_empty());
+    }
+
+    /// CRLF files: the delimiter check tolerates the CR, and message
+    /// bytes keep their CRs for the RFC 5322 parser.
+    #[test]
+    fn crlf_delimiters_split_and_message_bytes_keep_crs() {
+        let data = mbox(
+            "From alice@example.test Thu Feb 20 14:04:05 2025\r\n\
+             Subject: one\r\n\r\nbody one\r\n\
+             From bob@example.test Fri Feb 21 09:00:00 2025\r\n\
+             Subject: two\r\n\r\nbody two\r\n",
+        );
+        let messages = read_mboxrd(&data).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].envelope_sender, "alice@example.test");
+        assert_eq!(messages[1].envelope_sender, "bob@example.test");
+        assert_eq!(
+            messages[0].bytes,
+            b"Subject: one\r\n\r\nbody one\r\n".to_vec()
+        );
+        assert_eq!(
+            messages[1].bytes,
+            b"Subject: two\r\n\r\nbody two\r\n".to_vec()
+        );
     }
 }

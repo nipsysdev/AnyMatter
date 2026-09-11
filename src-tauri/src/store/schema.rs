@@ -23,12 +23,16 @@ use rusqlite_migration::{Migrations, M};
 /// unknown provenance), stale rows are simply claimable again by the
 /// backfill, and no open-time bodies wipe exists.
 ///
-/// DERIVED (wiped by derivation rebuilds, recomputable by jobs):
-/// `mailboxes`; `messages` (both derivations above share one row);
-/// `conversations`; `conversation_members`; `contacts`; `messages_fts`
+/// DERIVED (recomputable by jobs): `mailboxes`; `messages` (both
+/// derivations above share one row); `conversations`;
+/// `conversation_members`; `contacts`; `messages_fts`
 /// (external-content FTS5, follows messages via triggers);
 /// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
-/// body_cursor).
+/// body_cursor). Derivation wipes are origin-scoped: Apple-mirrored
+/// rows are deleted and re-mirrored, while imported rows (mailboxes
+/// with origin='import' and conversations at or above
+/// `IMPORT_CONVERSATION_BAND_BASE`) have no source to re-derive from
+/// and survive; `contacts` and `sync_state` wipe fully.
 ///
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
@@ -47,6 +51,13 @@ use rusqlite_migration::{Migrations, M};
 /// same law: no FK to the mirror so they survive wipes, per-row
 /// extraction_version enables selective distrust, and re-extraction
 /// supersedes displaced model rows without ever touching user rows.
+/// Bottom of the reserved conversation-id band for mbox imports:
+/// import conversations allocate ascending from here and stay far
+/// above Apple's sequentially-assigned ids, so origin-scoped wipes
+/// target everything below the band. Single home — import and
+/// rebuild both reference it.
+pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
+
 const MIGRATION_ARRAY: &[M] = &[
     M::up(
         r#"
@@ -279,6 +290,11 @@ CREATE INDEX idx_messages_date_received ON messages(date_received);
     M::up(
         "
 ALTER TABLE mailboxes ADD COLUMN origin TEXT NOT NULL DEFAULT 'apple';
+",
+    ),
+    M::up(
+        "
+ALTER TABLE messages ADD COLUMN rfc_message_id TEXT;
 ",
     ),
 ];
@@ -565,7 +581,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 10);
+        assert_eq!(user_version(&conn), 11);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -898,6 +914,42 @@ mod tests {
             )
             .unwrap();
         assert_eq!(origin, "apple");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v11 adds the eval join key on messages: an upgraded store keeps
+    /// its rows, which arrive NULL — only mbox imports write it.
+    #[test]
+    fn v10_upgrade_adds_rfc_message_id_null_for_existing_rows() {
+        let dir = scratch("v10-upgrade-rfc");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 10).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id)
+             VALUES (10, 1, 1001)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 11).unwrap();
+        assert_eq!(user_version(&conn), 11);
+
+        let rfc: Option<String> = conn
+            .query_row(
+                "SELECT rfc_message_id FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rfc, None);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -145,6 +145,34 @@ mod tests {
     }
 
     #[test]
+    fn date_half_hour_offset_converts() {
+        let parsed =
+            parse_message(b"From: a@x.test\nDate: Thu, 20 Feb 2025 14:34:45 +0530\n\nbody\n");
+        assert_eq!(parsed.date_sent, Some(1_740_042_285));
+    }
+
+    /// A quoted display name with a comma is one display name, not
+    /// two addresses; the JSON round-trips it quoted.
+    #[test]
+    fn quoted_display_names_round_trip() {
+        let parsed = parse_message(
+            b"From: \"Tremblay, Marc\" <marc@x.test>\n\
+               To: \"Smith, Jane\" <jane@y.test>\n\
+               Subject: names\n\nbody\n",
+        );
+        assert_eq!(parsed.sender.as_deref(), Some("marc@x.test"));
+        assert_eq!(parsed.sender_name.as_deref(), Some("Tremblay, Marc"));
+        assert_eq!(parsed.to_names, r#"{"jane@y.test":"Smith, Jane"}"#);
+    }
+
+    #[test]
+    fn multi_address_from_takes_first() {
+        let parsed = parse_message(b"From: Ann One <ann@x.test>, Ben Two <ben@x.test>\n\nbody\n");
+        assert_eq!(parsed.sender.as_deref(), Some("ann@x.test"));
+        assert_eq!(parsed.sender_name.as_deref(), Some("Ann One"));
+    }
+
+    #[test]
     fn thread_mids_come_through_bracketless() {
         let parsed = parse_message(MESSAGE.as_bytes());
         assert_eq!(

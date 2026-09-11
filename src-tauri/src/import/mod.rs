@@ -26,18 +26,24 @@ use rusqlite::{params, Connection};
 
 use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
+use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::Store;
 use mboxrd::read_mboxrd;
 use parse::{parse_message, ParsedMessage};
 use threading::{group_threads, ThreadMessage, Threads};
 
-/// Top of the reserved conversation-id band for imports: ids descend
-/// from here and stay far above Apple's sequentially-assigned ids.
-const CONVERSATION_RESERVE_BASE: i64 = 1 << 62;
+/// mbox files beyond this would spike memory several times their
+/// size during parse and body cleaning — refused up front instead.
+const MAX_MBOX_BYTES: usize = 256 * 1024 * 1024;
+
+fn mbox_too_large(len: usize) -> bool {
+    len > MAX_MBOX_BYTES
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImportError {
     Read,
+    TooLarge,
     LeadingGarbage,
     NoMessages,
     StoreInactive,
@@ -48,6 +54,7 @@ impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read => write!(f, "mbox file unreadable"),
+            Self::TooLarge => write!(f, "mbox file too large"),
             Self::LeadingGarbage => write!(f, "mbox has content before the first From_ line"),
             Self::NoMessages => write!(f, "mbox contains no messages"),
             Self::StoreInactive => write!(f, "store inactive"),
@@ -68,6 +75,17 @@ pub(crate) struct ImportReport {
 }
 
 pub(crate) fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, ImportError> {
+    match std::fs::metadata(mbox_path) {
+        Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
+            eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
+            return Err(ImportError::TooLarge);
+        }
+        Err(_) => {
+            eprintln!("[anymatter:import] failed ({})", ImportError::Read);
+            return Err(ImportError::Read);
+        }
+        Ok(_) => {}
+    }
     let bytes = match std::fs::read(mbox_path) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -87,6 +105,10 @@ pub(crate) fn import_mbox_bytes(
     bytes: &[u8],
     name: &str,
 ) -> Result<ImportReport, ImportError> {
+    if mbox_too_large(bytes.len()) {
+        eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
+        return Err(ImportError::TooLarge);
+    }
     let messages = match read_mboxrd(bytes) {
         Ok(messages) => messages,
         Err(e) => {
@@ -151,8 +173,9 @@ fn write_import(
     // can never collide with or be swept by a sync. Conversation ids
     // are the opposite case: consumers treat id <= 0 as "unthreaded",
     // so imports allocate from a reserved high band, ascending from
-    // 2^62 — ids Apple's sequential assignments can never reach, and
-    // every band member satisfies `>= base` by construction.
+    // IMPORT_CONVERSATION_BAND_BASE — ids Apple's sequential
+    // assignments can never reach, and every band member satisfies
+    // `>= base` by construction.
     let mailbox_rowid = next_id(
         "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
     )?;
@@ -163,8 +186,8 @@ fn write_import(
         "SELECT COALESCE(MIN(CASE WHEN message_id < 0 THEN message_id END), 0) - 1 FROM messages",
     )?;
     let first_conversation_id = next_id(&format!(
-        "SELECT COALESCE(MAX(CASE WHEN conversation_id >= {CONVERSATION_RESERVE_BASE} THEN conversation_id END), {}) + 1 FROM conversations",
-        CONVERSATION_RESERVE_BASE - 1
+        "SELECT COALESCE(MAX(CASE WHEN conversation_id >= {IMPORT_CONVERSATION_BAND_BASE} THEN conversation_id END), {}) + 1 FROM conversations",
+        IMPORT_CONVERSATION_BAND_BASE - 1
     ))?;
 
     tx.execute(
@@ -199,9 +222,10 @@ fn write_import(
                 "INSERT INTO messages
                    (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender,
                     recipients, sender_name, to_names, date_sent, date_received, read, flagged,
-                    deleted, conversation_id, body_text, body_state, body_version)
-                 VALUES (?1, ?2, ?3, NULL, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11,
-                         ?12, ?13, {BODIES_DERIVATION_VERSION})"
+                    deleted, conversation_id, body_text, body_state, body_version,
+                    rfc_message_id)
+                  VALUES (?1, ?2, ?3, NULL, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11,
+                          ?12, ?13, {BODIES_DERIVATION_VERSION}, ?14)"
             ))
             .map_err(|_| ImportError::Store)?;
         let mut insert_member = tx
@@ -232,7 +256,8 @@ fn write_import(
                     row.date_sent,
                     conversation_id,
                     body_text,
-                    body_state
+                    body_state,
+                    row.threading.message_id.as_deref()
                 ])
                 .map_err(|_| ImportError::Store)?;
             insert_member
@@ -483,7 +508,7 @@ mod tests {
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .unwrap();
-                assert_eq!(conversation_id, Some(CONVERSATION_RESERVE_BASE));
+                assert_eq!(conversation_id, Some(IMPORT_CONVERSATION_BAND_BASE));
                 assert_eq!(version, BODIES_DERIVATION_VERSION as i64);
 
                 let body: (String, String) = conn
@@ -518,7 +543,23 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!((news.0, news.1), (None, None));
-                assert_eq!(news.2, Some(CONVERSATION_RESERVE_BASE + 1));
+                assert_eq!(news.2, Some(IMPORT_CONVERSATION_BAND_BASE + 1));
+
+                let rfc: Vec<Option<String>> = conn
+                    .prepare("SELECT rfc_message_id FROM messages ORDER BY mail_rowid DESC")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    rfc,
+                    vec![
+                        Some("root@example.test".to_string()),
+                        Some("reply@example.test".to_string()),
+                        None
+                    ]
+                );
             })
             .unwrap();
 
@@ -547,12 +588,12 @@ mod tests {
                     threads,
                     vec![
                         (
-                            CONVERSATION_RESERVE_BASE,
+                            IMPORT_CONVERSATION_BAND_BASE,
                             2,
                             Some(REPLY_DATE)
                         ),
                         (
-                            CONVERSATION_RESERVE_BASE + 1,
+                            IMPORT_CONVERSATION_BAND_BASE + 1,
                             1,
                             None
                         )
@@ -573,9 +614,9 @@ mod tests {
                 assert_eq!(
                     members,
                     vec![
-                        (CONVERSATION_RESERVE_BASE, -2, Some(REPLY_DATE)),
-                        (CONVERSATION_RESERVE_BASE, -1, Some(ROOT_DATE)),
-                        (CONVERSATION_RESERVE_BASE + 1, -3, None)
+                        (IMPORT_CONVERSATION_BAND_BASE, -2, Some(REPLY_DATE)),
+                        (IMPORT_CONVERSATION_BAND_BASE, -1, Some(ROOT_DATE)),
+                        (IMPORT_CONVERSATION_BAND_BASE + 1, -3, None)
                     ]
                 );
             })
@@ -696,6 +737,155 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn table_counts(conn: &Connection) -> [i64; 5] {
+        let mut counts = [0i64; 5];
+        for (slot, table) in [
+            "messages",
+            "conversations",
+            "conversation_members",
+            "mailboxes",
+            "contacts",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            counts[slot] = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+        }
+        counts
+    }
+
+    /// The whole import is one transaction: a mid-flow failure (the
+    /// UNIQUE(url) mailbox collision) leaves zero partial rows.
+    #[test]
+    fn failed_import_leaves_store_unchanged() {
+        let (store, dir) = store_with("atomic");
+        import_mbox_bytes(&store, &parity_mbox(), "atomic").unwrap();
+        let before = store.with_conn(table_counts).unwrap();
+        assert_eq!(
+            import_mbox_bytes(&store, &parity_mbox(), "atomic"),
+            Err(ImportError::Store)
+        );
+        assert_eq!(store.with_conn(table_counts).unwrap(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn second_import_into_synced_store_descends_below_first() {
+        let (store, dir) = store_with("synced-twice");
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+
+        import_mbox_bytes(&store, &parity_mbox(), "one").unwrap();
+        let second = import_mbox_bytes(&store, &parity_mbox(), "two").unwrap();
+        assert_eq!(second.mailbox_mail_rowid, -2);
+
+        store
+            .with_conn(|conn| {
+                let import_mailboxes: Vec<i64> = conn
+                    .prepare(
+                        "SELECT mail_rowid FROM mailboxes WHERE origin = 'import'
+                          ORDER BY mail_rowid",
+                    )
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(import_mailboxes, vec![-2, -1]);
+                let second_rowids: Vec<i64> = conn
+                    .prepare("SELECT mail_rowid FROM messages WHERE mailbox_id = -2")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(second_rowids, vec![-6, -5, -4]);
+                let apple: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE mailbox_id > 0",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(apple, 4);
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An import sender matching an Apple contact merges into it:
+    /// counts accumulate and seen windows min/max across origins.
+    #[test]
+    fn import_sender_merges_into_existing_apple_contact() {
+        let (store, dir) = store_with("contact-merge");
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+
+        let mbox = b"From a@example.test Fri Feb 21 09:00:00 2025\n\
+                     From: a@example.test\n\
+                     To: x@example.test\n\
+                     Subject: later reply\n\
+                     Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+                     Message-ID: <later@example.test>\n\
+                     \n\
+                     Later body words.\n";
+        import_mbox_bytes(&store, mbox, "merge").unwrap();
+
+        store
+            .with_conn(|conn| {
+                let (first, last, count): (i64, i64, i64) = conn
+                    .query_row(
+                        "SELECT first_seen, last_seen, message_count
+                           FROM contacts WHERE address = 'a@example.test'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!((first, last, count), (1_740_000_300, REPLY_DATE, 2));
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn crlf_mbox_imports() {
+        let (store, dir) = store_with("crlf");
+        let crlf: Vec<u8> = parity_mbox()
+            .into_iter()
+            .flat_map(|byte| {
+                if byte == b'\n' {
+                    vec![b'\r', b'\n']
+                } else {
+                    vec![byte]
+                }
+            })
+            .collect();
+        let report = import_mbox_bytes(&store, &crlf, "crlf").unwrap();
+        assert_eq!(report.messages, 3);
+        assert_eq!(report.conversations, 2);
+        assert_eq!(report.bodies_ready, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mbox_size_cap_decision_is_the_constant() {
+        assert!(!mbox_too_large(MAX_MBOX_BYTES));
+        assert!(mbox_too_large(MAX_MBOX_BYTES + 1));
+    }
+
+    #[test]
+    fn oversized_mbox_is_refused_before_reading() {
+        let (store, dir) = store_with("too-large");
+        let path = dir.join("huge.mbox");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_MBOX_BYTES as u64 + 1).unwrap();
+        drop(file);
+        assert_eq!(import_mbox(&store, &path), Err(ImportError::TooLarge));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn unparseable_body_is_unavailable_and_not_claimable() {
         let (store, dir) = store_with("unavailable");
@@ -761,6 +951,17 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(imported_messages, 3);
+                let imported_ready: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages
+                          WHERE mailbox_id IN
+                            (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')
+                            AND body_state = 'ready'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(imported_ready, 3);
                 let apple_messages: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM messages WHERE mailbox_id IN
@@ -824,6 +1025,7 @@ mod tests {
     fn error_display_is_fixed_strings() {
         let all = [
             ImportError::Read,
+            ImportError::TooLarge,
             ImportError::LeadingGarbage,
             ImportError::NoMessages,
             ImportError::StoreInactive,
