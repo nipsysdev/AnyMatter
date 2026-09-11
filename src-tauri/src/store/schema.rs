@@ -276,6 +276,11 @@ CREATE INDEX idx_messages_conversation ON messages(conversation_id);
 CREATE INDEX idx_messages_date_received ON messages(date_received);
 ",
     ),
+    M::up(
+        "
+ALTER TABLE mailboxes ADD COLUMN origin TEXT NOT NULL DEFAULT 'apple';
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -560,7 +565,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 9);
+        assert_eq!(user_version(&conn), 10);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -862,6 +867,37 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sender, "a@example.test");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v10 adds the mailbox origin marker: existing rows default to
+    /// 'apple', so an upgraded store keeps its rows and the mirror
+    /// sweeps treat them exactly as before.
+    #[test]
+    fn v9_upgrade_adds_mailboxes_origin_defaulting_apple() {
+        let dir = scratch("v9-upgrade-origin");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 9).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 10).unwrap();
+        assert_eq!(user_version(&conn), 10);
+
+        let origin: String = conn
+            .query_row(
+                "SELECT origin FROM mailboxes WHERE mail_rowid = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(origin, "apple");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

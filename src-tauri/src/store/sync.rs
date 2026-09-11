@@ -156,12 +156,17 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     drop(select);
+    // The sweeps clear only Apple-mirrored rows: mailboxes with a
+    // non-apple origin (mbox imports) own their rows and survive.
     conn.execute(
-        "DELETE FROM messages WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        "DELETE FROM messages
+          WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)
+            AND mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes WHERE origin != 'apple')",
         [],
     )?;
     conn.execute(
-        "DELETE FROM mailboxes WHERE mail_rowid NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        "DELETE FROM mailboxes
+          WHERE mail_rowid NOT IN (SELECT ROWID FROM mail.mailboxes) AND origin = 'apple'",
         [],
     )?;
     let mut upsert = conn.prepare(
