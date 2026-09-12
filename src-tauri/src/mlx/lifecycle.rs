@@ -12,7 +12,7 @@ use super::MlxServer;
 
 pub(super) const KILL_GRACE: Duration = Duration::from_secs(2);
 
-pub(super) fn spawn_server(
+pub(crate) fn spawn_server(
     sidecar: &Path,
     model: &str,
     port: u16,
@@ -64,7 +64,7 @@ pub(super) fn spawn_server(
 
 // ---- helpers ----
 
-pub(super) fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
+pub(crate) fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
     let text = fs::read_to_string(pidfile).ok()?;
     let mut lines = text.lines();
     let pid: i32 = lines.next()?.trim().parse().ok()?;
@@ -103,7 +103,7 @@ pub(super) fn try_adopt(pidfile: &Path) -> Option<(i32, String, String)> {
 /// adopted pid is not our child (its original parent died — it was reparented
 /// to launchd, which reaps it).
 #[cfg(unix)]
-pub(super) fn kill_group(pid: i32) {
+pub(crate) fn kill_group(pid: i32) {
     let gone = || unsafe { libc::killpg(pid, 0) != 0 };
     unsafe {
         libc::killpg(pid, libc::SIGTERM);
@@ -124,7 +124,7 @@ pub(super) fn kill_group(pid: i32) {
 }
 
 #[cfg(not(unix))]
-pub(super) fn kill_group(_pid: i32) {}
+pub(crate) fn kill_group(_pid: i32) {}
 
 fn pid_alive(pid: i32) -> bool {
     // signal 0 = existence check, no delivery.

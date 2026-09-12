@@ -34,13 +34,13 @@ const HIT_LIMIT: u32 = 8;
 /// sender, so the cap counts senders, not messages — and a window can
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
-const ROUTER_MAX_TOKENS: u32 = 96;
+pub(crate) const ROUTER_MAX_TOKENS: u32 = 96;
 /// Router decode is ~96 tokens plus prefill; anything beyond this is
 /// a wedged sidecar, not a slow one — fall back to keyword search
 /// instead of freezing the chat panel.
-const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
-const RESPONDER_MAX_TOKENS: u32 = 512;
-const MAX_QUESTION_CHARS: usize = 1000;
+pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
+pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
 const NO_MATCH_REPLY: &str = "I couldn't find any matching mail.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -146,7 +146,7 @@ pub async fn ask(
 /// Streams the responder call over the shared mlx SSE path. A trait
 /// (not a closure) because closures taking `&mut dyn FnMut` arguments
 /// cannot coerce to the higher-ranked trait object ask_once needs.
-trait Responder {
+pub(crate) trait Responder {
     fn respond(
         &mut self,
         system: &str,
@@ -180,7 +180,7 @@ impl Responder for StreamResponder {
     }
 }
 
-enum Retrieval {
+pub(crate) enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         total_matched: usize,
@@ -409,7 +409,7 @@ fn conversation_retrieval(
     search_with_term_fallback(conn, decision, scopes, now_unix)
 }
 
-fn execute(
+pub(crate) fn execute(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
     now_unix: i64,
@@ -463,7 +463,7 @@ fn execute(
 /// LLM calls, and event emission. Router errors and unparseable
 /// router output fall back to plain keyword search — bounded control
 /// flow, one decision step.
-fn ask_once(
+pub(crate) fn ask_once(
     question: &str,
     exec: &mut dyn FnMut(&RouterDecision) -> Result<Retrieval, String>,
     router: &mut dyn FnMut() -> Result<String, String>,

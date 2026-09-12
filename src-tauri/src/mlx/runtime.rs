@@ -8,13 +8,13 @@ use tauri::{AppHandle, Manager};
 
 use super::{set_phase, MlxPhase};
 
-const DEFAULT_MODEL: &str = "mlx-community/Qwen3.5-4B-4bit";
+pub(crate) const DEFAULT_MODEL: &str = "mlx-community/Qwen3.5-4B-4bit";
 // Bundled SwiftLM sidecar artifact (staged by scripts/build-swift.sh). The
 // `mlx.metallib` ships in the same resource dir and is located by the binary
 // via CWD — see `spawn_server`.
 const SIDECAR_RESOURCE: &str = "resources/swiftlm";
 
-pub(super) enum Runtime {
+pub(crate) enum Runtime {
     External {
         base_url: String,
     },
@@ -26,7 +26,7 @@ pub(super) enum Runtime {
     },
 }
 
-pub(super) fn runtime_config() -> Runtime {
+pub(crate) fn runtime_config() -> Runtime {
     if let Ok(base) = std::env::var("ANYMATTER_MLX_BASE_URL") {
         let base = base.trim().trim_end_matches('/').to_string();
         return Runtime::External { base_url: base };
@@ -70,7 +70,7 @@ fn resource_sidecar(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub(super) fn free_port() -> io::Result<u16> {
+pub(crate) fn free_port() -> io::Result<u16> {
     let l = TcpListener::bind(("127.0.0.1", 0))?;
     Ok(l.local_addr()?.port())
 }

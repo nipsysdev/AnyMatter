@@ -41,7 +41,7 @@ fn mbox_too_large(len: usize) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ImportError {
+pub enum ImportError {
     Read,
     TooLarge,
     LeadingGarbage,
@@ -66,7 +66,7 @@ impl fmt::Display for ImportError {
 impl std::error::Error for ImportError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ImportReport {
+pub struct ImportReport {
     pub messages: u64,
     pub conversations: u64,
     pub bodies_ready: u64,
@@ -74,7 +74,7 @@ pub(crate) struct ImportReport {
     pub mailbox_mail_rowid: i64,
 }
 
-pub(crate) fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, ImportError> {
+pub fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, ImportError> {
     match std::fs::metadata(mbox_path) {
         Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
             eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);

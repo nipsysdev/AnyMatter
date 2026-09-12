@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 # preserve_order keeps serde_json::Map in insertion order — the extraction
 # claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
+rmcp = { version = "=3.3.0", features = ["transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "time", "sync"] }
 unicode-normalization = "0.1"
 tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }
 ureq = { version = "2", features = ["json"] }
@@ -34,6 +36,10 @@ window-vibrancy = "0.8"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+rmcp = { version = "=3.3.0", default-features = false, features = ["client", "transport-child-process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accessibility-sys = "0.2"

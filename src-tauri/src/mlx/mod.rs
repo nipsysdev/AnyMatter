@@ -192,7 +192,7 @@ impl MlxServer {
     fn set_child(&self, child: Child) {
         self.0.lock().unwrap().child = Some(child);
     }
-    fn set_adopted(&self, pid: i32) {
+    pub(crate) fn set_adopted(&self, pid: i32) {
         self.0.lock().unwrap().adopted_pid = Some(pid);
     }
 

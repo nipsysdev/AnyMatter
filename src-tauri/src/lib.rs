@@ -7,15 +7,12 @@ mod ask;
 mod body;
 mod detect;
 mod geometry;
-// The import provider ships with its full test coverage, but no
-// production caller exists yet — the CLI surface is its first
-// consumer.
-#[allow(dead_code)]
+pub mod headless;
 mod import;
 pub mod ingest;
 mod jobs;
 mod mlx;
-mod store;
+pub mod store;
 mod ui;
 
 /// Tear down the MLX server. Called from every exit path so we never leak it.
