@@ -48,8 +48,12 @@ pub struct MessageLabel {
     pub mail_rowid: i64,
     pub conversation_id: Option<i64>,
     pub origin: String,
+    pub subject: Option<String>,
+    pub sender: Option<String>,
+    pub date_sent: Option<i64>,
     pub body_state: String,
     pub extraction_state: Option<String>,
+    pub fail_reason: Option<String>,
     pub classification: Option<ClassificationLabel>,
 }
 
@@ -94,13 +98,14 @@ pub fn eval_labels_snapshot(store: &Store) -> Result<LabelsDoc, String> {
 fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
     let mut messages_stmt = conn.prepare(
         "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
-                COALESCE(mb.origin, 'apple'), m.body_state, me.state,
+                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
+                m.body_state, me.state, me.fail_reason,
                 cc.category, cc.source
            FROM messages m
            LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
            LEFT JOIN message_extractions me ON me.message_id = m.message_id
            LEFT JOIN classification_current cc ON cc.message_id = m.message_id
-          ORDER BY m.mail_rowid",
+           ORDER BY m.mail_rowid",
     )?;
     let messages = messages_stmt
         .query_map([], |row| {
@@ -110,12 +115,16 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
                 mail_rowid: row.get(2)?,
                 conversation_id: row.get(3)?,
                 origin: row.get(4)?,
-                body_state: row.get(5)?,
-                extraction_state: row.get(6)?,
-                classification: match row.get::<_, Option<String>>(7)? {
+                subject: row.get(5)?,
+                sender: row.get(6)?,
+                date_sent: row.get(7)?,
+                body_state: row.get(8)?,
+                extraction_state: row.get(9)?,
+                fail_reason: row.get(10)?,
+                classification: match row.get::<_, Option<String>>(11)? {
                     Some(category) => Some(ClassificationLabel {
                         category,
-                        source: row.get(8)?,
+                        source: row.get(12)?,
                     }),
                     None => None,
                 },
@@ -287,10 +296,17 @@ mod tests {
         assert!(root.mail_rowid > reply.mail_rowid, "ORDER BY mail_rowid");
         assert_eq!(root.rfc_message_id.as_deref(), Some("root@example.test"));
         assert_eq!(reply.rfc_message_id.as_deref(), Some("reply@example.test"));
+        assert_eq!(root.subject.as_deref(), Some("Root note"));
+        assert_eq!(reply.subject.as_deref(), Some("Re: Root note"));
+        assert_eq!(root.sender.as_deref(), Some("ann@example.test"));
+        assert_eq!(reply.sender.as_deref(), Some("bob@example.test"));
+        assert_eq!(root.date_sent, Some(1_740_060_245));
+        assert_eq!(reply.date_sent, Some(1_740_128_400));
         for message in [root, reply] {
             assert_eq!(message.origin, "import");
             assert_eq!(message.body_state, "ready");
             assert_eq!(message.extraction_state, None);
+            assert_eq!(message.fail_reason, None);
             assert!(message.message_id < 0, "import ids are negative");
             assert!(message.conversation_id.is_some());
         }
@@ -345,6 +361,45 @@ mod tests {
             .unwrap();
         let doc = eval_labels_snapshot(&store).unwrap();
         assert_eq!(doc.facts[0].evidence, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A terminal extraction surfaces both its state and its
+    /// fail_reason on the message label.
+    #[test]
+    fn terminal_extraction_surfaces_state_and_fail_reason() {
+        let (store, dir) = labeled_store("labels-fail-reason");
+        let root_message_id: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT message_id FROM messages
+                      WHERE rfc_message_id = 'root@example.test'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                       (message_id, state, extraction_version, fail_reason,
+                        created_at_unix_ms, updated_at_unix_ms)
+                     VALUES (?1, 'terminal_failed', 1, 'transport', 4_000, 4_000)",
+                    [root_message_id],
+                )
+                .unwrap();
+            })
+            .unwrap();
+        let doc = eval_labels_snapshot(&store).unwrap();
+        let root = doc
+            .messages
+            .iter()
+            .find(|message| message.rfc_message_id.as_deref() == Some("root@example.test"))
+            .unwrap();
+        assert_eq!(root.extraction_state.as_deref(), Some("terminal_failed"));
+        assert_eq!(root.fail_reason.as_deref(), Some("transport"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

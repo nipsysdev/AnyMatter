@@ -2,13 +2,17 @@
 //! OpenAI-compatible inference endpoint from the same env contract as
 //! the app (ANYMATTER_MLX_BASE_URL / ANYMATTER_MLX_SIDECAR /
 //! ANYMATTER_MLX_MODEL), spawning or adopting the SwiftLM sidecar when
-//! asked to. The spawned guard kills the process group on drop AND on
-//! explicit shutdown, so no sidecar survives CLI exit — including
-//! panic paths.
+//! asked to. Resolution runs on a background thread into a shared
+//! [`EndpointSlot`] so the MCP session serves immediately; the spawned
+//! guard kills the process group on drop AND on explicit shutdown, so
+//! no sidecar survives CLI exit — including panic paths and the
+//! spawn/health-wait windows.
 //!
 //! PRIVACY: log lines carry fixed codes only.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,58 +77,201 @@ impl ModelEndpoint {
     }
 }
 
-/// Resolve the endpoint per the env contract. BASE_URL wins (no
-/// spawn); otherwise SIDECAR spawns (adopt-if-healthy pidfile first);
-/// with neither, the CLI has no bundled-resource resolution and runs
-/// model-less. `spawn_wait` bounds the healthy-wait after a fresh
-/// spawn — on timeout the child is killed and None is returned.
-pub fn resolve_endpoint(pidfile: &Path, spawn_wait: Duration) -> ModelEndpoint {
-    match runtime_config() {
-        Runtime::External { base_url } => {
-            let model = read_model_id(&base_url)
-                .or_else(|| std::env::var("ANYMATTER_MLX_MODEL").ok())
-                .unwrap_or_else(|| DEFAULT_MODEL.to_string());
-            ModelEndpoint::External { base_url, model }
+/// The shared resolution state the tools consult. Warming →
+/// (Confirming) → Ready/Unavailable is the happy path; shutdown can
+/// interrupt any transition, and whatever it displaces is killed.
+enum SlotState {
+    /// Resolution started; no endpoint exists yet.
+    Warming,
+    /// A freshly spawned sidecar is registered but its health wait
+    /// has not confirmed it.
+    Confirming(Arc<ModelEndpoint>),
+    Ready(Arc<ModelEndpoint>),
+    Unavailable(&'static str),
+}
+
+/// What the tools see. `Confirming` and `Warming` both report the
+/// fixed "model warming" error; the endpoint inside `Confirming` is
+/// only for health's live probe.
+pub enum EndpointStatus {
+    Warming,
+    Confirming { endpoint: Arc<ModelEndpoint> },
+    Ready { endpoint: Arc<ModelEndpoint> },
+    Unavailable(&'static str),
+}
+
+pub struct EndpointSlot {
+    state: Mutex<SlotState>,
+    shutting_down: AtomicBool,
+}
+
+impl Default for EndpointSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EndpointSlot {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(SlotState::Warming),
+            shutting_down: AtomicBool::new(false),
         }
-        Runtime::Sidecar { model, sidecar } => {
-            let Some(sidecar) = sidecar else {
-                eprintln!("[anymatter:cli] model endpoint none (code=no-sidecar)");
-                return ModelEndpoint::None;
-            };
-            let server = MlxServer::new(pidfile.to_path_buf());
-            if let Some((pid, base, adopted_model)) = try_adopt(pidfile) {
-                server.set_adopted(pid);
-                return ModelEndpoint::Spawned {
-                    base_url: base,
-                    model: adopted_model,
-                    guard: SidecarGuard { server },
+    }
+
+    pub fn status(&self) -> EndpointStatus {
+        match &*self.state.lock().unwrap() {
+            SlotState::Warming => EndpointStatus::Warming,
+            SlotState::Confirming(endpoint) => EndpointStatus::Confirming {
+                endpoint: endpoint.clone(),
+            },
+            SlotState::Ready(endpoint) => EndpointStatus::Ready {
+                endpoint: endpoint.clone(),
+            },
+            SlotState::Unavailable(code) => EndpointStatus::Unavailable(code),
+        }
+    }
+
+    /// Swap `next` in unless shutdown already claimed the slot;
+    /// `None` means the caller still owns `next`'s endpoint and must
+    /// kill it itself.
+    fn claim(&self, next: SlotState) -> Option<SlotState> {
+        let mut state = self.state.lock().unwrap();
+        if self.shutting_down.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(std::mem::replace(&mut *state, next))
+    }
+
+    /// Stop resolution and kill any registered sidecar. Idempotent;
+    /// also ends a running health wait (the resolver observes the flag
+    /// between probes).
+    pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
+        let previous = {
+            let mut state = self.state.lock().unwrap();
+            std::mem::replace(&mut *state, SlotState::Unavailable("model shutdown"))
+        };
+        if let SlotState::Ready(endpoint) | SlotState::Confirming(endpoint) = previous {
+            endpoint.shutdown();
+        }
+    }
+
+    /// Run `resolve` on a background thread so the MCP session serves
+    /// immediately.
+    pub fn spawn_resolver(self: &Arc<Self>, pidfile: PathBuf, spawn_wait: Duration) {
+        let slot = Arc::clone(self);
+        thread::spawn(move || slot.resolve(&pidfile, spawn_wait));
+    }
+
+    /// Resolve the endpoint per the env contract, into this slot.
+    /// BASE_URL wins (no spawn); otherwise SIDECAR spawns (adopt-first
+    /// on a healthy pidfile); with neither, the CLI runs model-less.
+    /// `spawn_wait` bounds the healthy-wait after a fresh spawn — on
+    /// timeout the child is killed and the slot goes Unavailable.
+    pub fn resolve(&self, pidfile: &Path, spawn_wait: Duration) {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        match runtime_config() {
+            Runtime::External { base_url } => {
+                let model = read_model_id(&base_url)
+                    .or_else(|| std::env::var("ANYMATTER_MLX_MODEL").ok())
+                    .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+                self.store_ready(ModelEndpoint::External { base_url, model });
+            }
+            Runtime::Sidecar { model, sidecar } => {
+                let Some(sidecar) = sidecar else {
+                    eprintln!("[anymatter:cli] model endpoint none (code=no-sidecar)");
+                    let _ = self.claim(SlotState::Unavailable("model not configured"));
+                    return;
                 };
-            }
-            let Ok(port) = free_port() else {
-                eprintln!("[anymatter:cli] model spawn failed (code=port)");
-                return ModelEndpoint::None;
-            };
-            let base = format!("http://127.0.0.1:{port}");
-            if spawn_server(&sidecar, &model, port, pidfile, &server).is_err() {
-                eprintln!("[anymatter:cli] model spawn failed (code=spawn)");
-                return ModelEndpoint::None;
-            }
-            let deadline = Instant::now() + spawn_wait;
-            loop {
-                if probe_healthy(&base, "") {
-                    return ModelEndpoint::Spawned {
+                let server = MlxServer::new(pidfile.to_path_buf());
+                if let Some((pid, base, adopted_model)) = try_adopt(pidfile) {
+                    server.set_adopted(pid);
+                    self.store_ready(ModelEndpoint::Spawned {
                         base_url: base,
-                        model,
+                        model: adopted_model,
                         guard: SidecarGuard { server },
-                    };
+                    });
+                    return;
                 }
-                if Instant::now() > deadline {
-                    server.kill();
-                    eprintln!("[anymatter:cli] model spawn failed (code=unhealthy)");
-                    return ModelEndpoint::None;
+                let Ok(port) = free_port() else {
+                    eprintln!("[anymatter:cli] model spawn failed (code=port)");
+                    let _ = self.claim(SlotState::Unavailable("model spawn failed"));
+                    return;
+                };
+                let base = format!("http://127.0.0.1:{port}");
+                if spawn_server(&sidecar, &model, port, pidfile, &server).is_err() {
+                    eprintln!("[anymatter:cli] model spawn failed (code=spawn)");
+                    let _ = self.claim(SlotState::Unavailable("model spawn failed"));
+                    return;
                 }
-                thread::sleep(Duration::from_millis(500));
+                // SAFETY: the kill guard is registered in the slot
+                // BEFORE the health wait so shutdown can take-and-kill
+                // the sidecar even mid-wait. The check-flag → spawn →
+                // register window a hard exit can still orphan is
+                // closed at next launch by pidfile adoption.
+                let endpoint = Arc::new(ModelEndpoint::Spawned {
+                    base_url: base.clone(),
+                    model: model.clone(),
+                    guard: SidecarGuard { server },
+                });
+                if self
+                    .claim(SlotState::Confirming(endpoint.clone()))
+                    .is_none()
+                {
+                    endpoint.shutdown();
+                    return;
+                }
+                self.await_healthy(&endpoint, &base, spawn_wait);
             }
+        }
+    }
+
+    /// Poll the spawned sidecar until healthy, then promote the slot
+    /// to Ready; on timeout unregister and kill it. The displaced
+    /// Confirming holds this same endpoint, so a successful claim
+    /// kills nothing.
+    fn await_healthy(&self, endpoint: &Arc<ModelEndpoint>, base: &str, spawn_wait: Duration) {
+        let deadline = Instant::now() + spawn_wait;
+        loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
+            if probe_healthy(base, "") {
+                if self.claim(SlotState::Ready(endpoint.clone())).is_some() {
+                    eprintln!(
+                        "[anymatter:cli] model endpoint kind={}",
+                        endpoint.kind_code()
+                    );
+                } else {
+                    endpoint.shutdown();
+                }
+                return;
+            }
+            if Instant::now() > deadline {
+                eprintln!("[anymatter:cli] model spawn failed (code=unhealthy)");
+                let _ = self.claim(SlotState::Unavailable("model unhealthy"));
+                endpoint.shutdown();
+                return;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Store a fully resolved endpoint (external and adopt paths have
+    /// no health wait to honor); kills it instead if shutdown already
+    /// claimed the slot.
+    fn store_ready(&self, endpoint: ModelEndpoint) {
+        let endpoint = Arc::new(endpoint);
+        if self.claim(SlotState::Ready(endpoint.clone())).is_some() {
+            eprintln!(
+                "[anymatter:cli] model endpoint kind={}",
+                endpoint.kind_code()
+            );
+        } else {
+            endpoint.shutdown();
         }
     }
 }
@@ -159,7 +306,7 @@ mod tests {
         }
     }
 
-    fn scratch(tag: &str) -> std::path::PathBuf {
+    fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "anymatter-headless-model-{tag}-{}",
             std::process::id()
@@ -167,6 +314,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn fresh_slot_is_warming() {
+        let slot = EndpointSlot::new();
+        assert!(matches!(slot.status(), EndpointStatus::Warming));
     }
 
     #[test]
@@ -180,7 +333,11 @@ mod tests {
                 ("ANYMATTER_MLX_MODEL", Some("env-model")),
             ],
             || {
-                let endpoint = resolve_endpoint(&pidfile, Duration::from_millis(50));
+                let slot = EndpointSlot::new();
+                slot.resolve(&pidfile, Duration::from_millis(50));
+                let EndpointStatus::Ready { endpoint } = slot.status() else {
+                    panic!("external base URL must resolve to Ready");
+                };
                 assert_eq!(endpoint.kind_code(), "external");
                 assert_eq!(endpoint.base_url(), Some("http://127.0.0.1:9"));
                 assert_eq!(
@@ -194,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn no_env_resolves_to_none() {
+    fn no_env_resolves_to_unavailable() {
         let dir = scratch("none");
         let pidfile = dir.join("mlx.pid");
         with_env(
@@ -203,18 +360,19 @@ mod tests {
                 ("ANYMATTER_MLX_SIDECAR", None),
             ],
             || {
-                let endpoint = resolve_endpoint(&pidfile, Duration::from_millis(50));
-                assert!(matches!(endpoint, ModelEndpoint::None));
-                assert_eq!(endpoint.base_url(), None);
-                assert_eq!(endpoint.model(), None);
-                assert_eq!(endpoint.kind_code(), "none");
+                let slot = EndpointSlot::new();
+                slot.resolve(&pidfile, Duration::from_millis(50));
+                assert!(matches!(
+                    slot.status(),
+                    EndpointStatus::Unavailable("model not configured")
+                ));
             },
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn missing_sidecar_binary_falls_back_to_none() {
+    fn missing_sidecar_binary_is_a_fixed_unavailable() {
         let dir = scratch("spawn-fail");
         let pidfile = dir.join("mlx.pid");
         with_env(
@@ -223,11 +381,107 @@ mod tests {
                 ("ANYMATTER_MLX_SIDECAR", Some("/nonexistent/swiftlm")),
             ],
             || {
-                let endpoint = resolve_endpoint(&pidfile, Duration::from_millis(50));
-                assert!(matches!(endpoint, ModelEndpoint::None));
+                let slot = EndpointSlot::new();
+                slot.resolve(&pidfile, Duration::from_millis(50));
+                assert!(matches!(
+                    slot.status(),
+                    EndpointStatus::Unavailable("model spawn failed")
+                ));
             },
         );
         assert!(!pidfile.exists(), "failed spawn leaves no pidfile");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A spawned sidecar that never turns healthy is registered as
+    /// Confirming, then unregistered and reported Unavailable at the
+    /// wait deadline.
+    #[test]
+    fn spawned_but_never_healthy_times_out() {
+        let dir = scratch("unhealthy");
+        let pidfile = dir.join("mlx.pid");
+        with_env(
+            &[
+                ("ANYMATTER_MLX_BASE_URL", None),
+                ("ANYMATTER_MLX_SIDECAR", Some("/bin/sleep")),
+            ],
+            || {
+                let slot = EndpointSlot::new();
+                slot.resolve(&pidfile, Duration::from_millis(100));
+                assert!(matches!(
+                    slot.status(),
+                    EndpointStatus::Unavailable("model unhealthy")
+                ));
+            },
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// While the health wait runs the slot is Confirming (tools fail
+    /// "model warming"); shutdown interrupts the wait, reports the
+    /// shutdown code, and no resolution result lands after it.
+    #[test]
+    fn shutdown_interrupts_the_health_wait() {
+        let dir = scratch("confirming");
+        let pidfile = dir.join("mlx.pid");
+        with_env(
+            &[
+                ("ANYMATTER_MLX_BASE_URL", None),
+                ("ANYMATTER_MLX_SIDECAR", Some("/bin/sleep")),
+            ],
+            || {
+                let slot = Arc::new(EndpointSlot::new());
+                slot.spawn_resolver(pidfile, Duration::from_secs(30));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let confirming = loop {
+                    match slot.status() {
+                        EndpointStatus::Confirming { .. } => break true,
+                        EndpointStatus::Warming if Instant::now() < deadline => {}
+                        _ => break false,
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                };
+                assert!(
+                    confirming,
+                    "spawned sidecar registers before its health wait"
+                );
+                slot.shutdown();
+                assert!(matches!(
+                    slot.status(),
+                    EndpointStatus::Unavailable("model shutdown")
+                ));
+                thread::sleep(Duration::from_millis(700));
+                assert!(
+                    matches!(slot.status(), EndpointStatus::Unavailable("model shutdown")),
+                    "resolver stores nothing after shutdown"
+                );
+            },
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Shutdown before any resolution starts: the resolver must not
+    /// spawn at all (a spawn would leave a pidfile behind).
+    #[test]
+    fn shutdown_before_resolve_never_spawns() {
+        let dir = scratch("shutdown-first");
+        let pidfile = dir.join("mlx.pid");
+        with_env(
+            &[
+                ("ANYMATTER_MLX_BASE_URL", None),
+                ("ANYMATTER_MLX_SIDECAR", Some("/bin/sleep")),
+            ],
+            || {
+                let slot = EndpointSlot::new();
+                slot.shutdown();
+                slot.resolve(&pidfile, Duration::from_millis(50));
+                assert!(matches!(
+                    slot.status(),
+                    EndpointStatus::Unavailable("model shutdown")
+                ));
+            },
+        );
+        assert!(!pidfile.exists(), "no sidecar may spawn after shutdown");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

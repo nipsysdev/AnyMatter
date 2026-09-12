@@ -29,8 +29,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::lang::MultiKit;
 use super::layer0;
 use super::layer1::{
-    extract_with_retry, facts_for, ExtractionInput, ExtractionResult, ExtractionTelemetry,
-    LlmCallError, EXTRACTION_VERSION,
+    completion_to_llm_result, extract_with_retry, extraction_messages, facts_for, request_messages,
+    ExtractionInput, ExtractionResult, ExtractionTelemetry, LlmCallError, EXTRACTION_VERSION,
 };
 use super::{mark_extraction_terminal, record_model_facts_tx, Fact};
 use crate::jobs::JobPhase;
@@ -275,6 +275,30 @@ fn tick_prelude(conn: &Connection, now_unix_ms: u64) -> Result<bool, SyncError> 
     claimable_exists(conn)
 }
 
+/// The network adapter for layer-1 extraction: assemble the prompt
+/// from layer1's own pieces (the prompt contract lives there, never
+/// in callers) and translate the completion outcome through layer1's
+/// shared mapping.
+pub(crate) fn call_extraction_llm(
+    agent: &ureq::Agent,
+    base_url: &str,
+    model: &str,
+    input: &ExtractionInput,
+    retry: Option<&str>,
+) -> Result<String, LlmCallError> {
+    let (system, fewshots, document, extra) = extraction_messages(input, retry);
+    let messages = request_messages(system, fewshots, &document, extra.as_deref());
+    completion_to_llm_result(crate::mlx::complete::complete_with_messages(
+        agent,
+        base_url,
+        model,
+        &messages,
+        EXTRACTION_MAX_TOKENS,
+        EXTRACTION_TEMPERATURE,
+        false,
+    ))
+}
+
 fn bump_state_counter(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     let next = state_get(conn, key)? + 1;
     state_set(conn, key, next)?;
@@ -286,6 +310,16 @@ fn bump_state_counter(conn: &Connection, key: &str) -> Result<i64, SyncError> {
 #[allow(clippy::manual_is_multiple_of)]
 fn layer0_due(ticks: i64, interval: i64) -> bool {
     interval > 0 && ticks > 0 && ticks % interval == 0
+}
+
+/// One layer-0 pass outside the tick cadence, over the built-in
+/// language kit — for drains whose corpus never reaches the cadence
+/// interval. None means the pass failed (closed store or SQL error);
+/// callers log a fixed code.
+pub(crate) fn layer0_pass(store: &Store, now_unix_ms: u64) -> Option<layer0::Layer0Counts> {
+    store
+        .with_conn(|conn| layer0::run(conn, &*BUILTIN_LANGUAGE_KIT, now_unix_ms))
+        .and_then(|result| result.ok())
 }
 
 /// The one predicate: a message is claimable when its body is ready

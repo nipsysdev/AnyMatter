@@ -38,6 +38,9 @@ pub(crate) fn spawn_server(
         .arg(port.to_string())
         .arg("--model")
         .arg(model)
+        // The sidecar must not share the parent's stdin — the CLI's
+        // MCP transport owns that pipe.
+        .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
     // SwiftLM requires `mlx.metallib` next to the binary (same dir); MLX aborts

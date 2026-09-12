@@ -38,7 +38,7 @@ window-vibrancy = "0.8"
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
-rmcp = { version = "=3.3.0", default-features = false, features = ["client", "transport-child-process"] }
+rmcp = { version = "=3.3.0", features = ["client", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

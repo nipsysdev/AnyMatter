@@ -12,7 +12,7 @@ mod import;
 pub mod ingest;
 mod jobs;
 mod mlx;
-pub mod store;
+mod store;
 mod ui;
 
 /// Tear down the MLX server. Called from every exit path so we never leak it.

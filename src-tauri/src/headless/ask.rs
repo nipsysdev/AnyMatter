@@ -1,27 +1,23 @@
-//! The versioned ask envelope for the headless CLI: the same
-//! ask_once flow as the app command (router LLM call, Rust execution
-//! over the store, responder LLM call) with a non-streaming responder
-//! over complete()-style calls — no SSE over MCP v1. Enforces the
-//! same loopback-only base_url rule: retrieved mail may only reach a
+//! The versioned ask envelope for the headless CLI: the shared
+//! grounded_ask wiring (router LLM call, Rust execution over the
+//! store, responder LLM call) with a non-streaming responder over
+//! complete()-style calls — no SSE over MCP v1. Enforces the same
+//! loopback-only base_url rule: retrieved mail may only reach a
 //! loopback model.
 //!
 //! PRIVACY: status values are fixed codes; answers travel in the tool
 //! result only, never logs.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::ask::router::{router_prompt, RouterDecision};
-use crate::ask::{
-    ask_once, execute, AskEvent, Responder, Retrieval, MAX_QUESTION_CHARS, RESPONDER_MAX_TOKENS,
-    ROUTER_MAX_TOKENS, ROUTER_READ_TIMEOUT,
-};
-use crate::mlx::complete::{complete, complete_with_messages};
+use crate::ask::{grounded_ask, AskEvent, Responder, RESPONDER_MAX_TOKENS};
+use crate::mlx::complete::complete_with_messages;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::Store;
 
-use super::model::ModelEndpoint;
+use super::model::{EndpointStatus, ModelEndpoint};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AskEnvelope {
@@ -32,8 +28,22 @@ pub struct AskEnvelope {
     pub extraction_version: u64,
 }
 
-pub fn ask_envelope(store: &Store, endpoint: &ModelEndpoint, question: &str) -> AskEnvelope {
-    let configured = match endpoint {
+pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> AskEnvelope {
+    let failure = |status: &str| AskEnvelope {
+        schema_version: 1,
+        answer: None,
+        status: status.to_string(),
+        model: None,
+        extraction_version: EXTRACTION_VERSION,
+    };
+    let EndpointStatus::Ready { endpoint } = status else {
+        return failure(match status {
+            EndpointStatus::Warming | EndpointStatus::Confirming { .. } => "model warming",
+            EndpointStatus::Unavailable(code) => code,
+            EndpointStatus::Ready { .. } => unreachable!(),
+        });
+    };
+    let configured = match endpoint.as_ref() {
         ModelEndpoint::External { base_url, model }
         | ModelEndpoint::Spawned {
             base_url, model, ..
@@ -41,68 +51,37 @@ pub fn ask_envelope(store: &Store, endpoint: &ModelEndpoint, question: &str) -> 
         ModelEndpoint::None => None,
     };
     let Some((base_url, model)) = configured else {
-        return AskEnvelope {
-            schema_version: 1,
-            answer: None,
-            status: "model not configured".to_string(),
-            model: None,
-            extraction_version: EXTRACTION_VERSION,
-        };
-    };
-    let failure = |status: &str| AskEnvelope {
-        schema_version: 1,
-        answer: None,
-        status: status.to_string(),
-        model: Some(model.clone()),
-        extraction_version: EXTRACTION_VERSION,
-    };
-    // Retrieved mail may only reach a loopback model — the same rule
-    // as the app's ask command.
-    if !base_url.starts_with("http://127.0.0.1") && !base_url.starts_with("http://localhost") {
-        return failure("ask requires the local model");
-    }
-    let question: String = question.chars().take(MAX_QUESTION_CHARS).collect();
-    if question.trim().is_empty() {
-        return failure("empty question");
-    }
-    if store.with_conn(|_| ()).is_none() {
-        return failure("store inactive");
-    }
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
-
-    let mut router = || {
-        complete(
-            base_url,
-            model,
-            &router_prompt(&question),
-            ROUTER_MAX_TOKENS,
-            ROUTER_READ_TIMEOUT,
-            0.0,
-        )
+        return failure("model not configured");
     };
     let mut responder = CompleteResponder { base_url, model };
-    let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
-        store
-            .with_conn(|conn| execute(conn, decision, now_unix))
-            .ok_or_else(|| "store inactive".to_string())?
-            .map_err(|_| "search failed".to_string())
-    };
     let mut emit = |_event: AskEvent| {};
-    match ask_once(&question, &mut exec, &mut router, &mut responder, &mut emit) {
+    // grounded_ask's documented fixed errors pass through; anything
+    // else is transport text and collapses to a single code.
+    let outcome = grounded_ask(store, base_url, model, question, &mut responder, &mut emit);
+    match outcome {
         Ok(text) => AskEnvelope {
             schema_version: 1,
             answer: Some(text),
             status: "ok".to_string(),
-            model: Some(model.clone()),
+            model: Some(model.to_string()),
             extraction_version: EXTRACTION_VERSION,
         },
-        Err(e) => failure(match e.as_str() {
-            "store inactive" | "search failed" | "empty question" => e.as_str(),
-            _ => "ask failed",
-        }),
+        Err(e) => {
+            let status = match e.as_str() {
+                "store inactive"
+                | "search failed"
+                | "empty question"
+                | "ask requires the local model" => e,
+                _ => "ask failed".to_string(),
+            };
+            AskEnvelope {
+                schema_version: 1,
+                answer: None,
+                status: status.to_string(),
+                model: Some(model.to_string()),
+                extraction_version: EXTRACTION_VERSION,
+            }
+        }
     }
 }
 
@@ -144,8 +123,18 @@ mod tests {
     use crate::store::testutil::scratch;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+    use std::sync::Arc;
 
     const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"content":"{\"action\":\"counts\",\"sender\":null}"},"finish_reason":"stop"}]}"#;
+
+    fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {
+        EndpointStatus::Ready {
+            endpoint: Arc::new(ModelEndpoint::External {
+                base_url: base_url.to_string(),
+                model: model.to_string(),
+            }),
+        }
+    }
 
     /// One-shot POST responder on an ephemeral port answering every
     /// request with `body`.
@@ -193,7 +182,11 @@ mod tests {
     #[test]
     fn unconfigured_endpoint_is_a_fixed_error() {
         let (store, dir) = opened_store("ask-none");
-        let envelope = ask_envelope(&store, &ModelEndpoint::None, "anything?");
+        let envelope = ask_envelope(
+            &store,
+            &EndpointStatus::Unavailable("model not configured"),
+            "anything?",
+        );
         assert_eq!(envelope.status, "model not configured");
         assert_eq!(envelope.answer, None);
         assert_eq!(envelope.model, None);
@@ -203,13 +196,45 @@ mod tests {
     }
 
     #[test]
+    fn warming_and_confirming_report_model_warming() {
+        let (store, dir) = opened_store("ask-warming");
+        let envelope = ask_envelope(&store, &EndpointStatus::Warming, "anything?");
+        assert_eq!(envelope.status, "model warming");
+        assert_eq!(envelope.answer, None);
+        let confirming = EndpointStatus::Confirming {
+            endpoint: Arc::new(ModelEndpoint::External {
+                base_url: "http://127.0.0.1:9".to_string(),
+                model: "m".to_string(),
+            }),
+        };
+        assert_eq!(
+            ask_envelope(&store, &confirming, "anything?").status,
+            "model warming"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unavailable_codes_pass_through() {
+        let (store, dir) = opened_store("ask-unavailable");
+        let envelope = ask_envelope(
+            &store,
+            &EndpointStatus::Unavailable("model unhealthy"),
+            "anything?",
+        );
+        assert_eq!(envelope.status, "model unhealthy");
+        assert_eq!(envelope.answer, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn non_loopback_endpoint_is_rejected() {
         let (store, dir) = opened_store("ask-loopback");
-        let endpoint = ModelEndpoint::External {
-            base_url: "http://192.168.1.4:8080".to_string(),
-            model: "m".to_string(),
-        };
-        let envelope = ask_envelope(&store, &endpoint, "anything?");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint("http://192.168.1.4:8080", "m"),
+            "anything?",
+        );
         assert_eq!(envelope.status, "ask requires the local model");
         assert_eq!(envelope.answer, None);
         assert_eq!(envelope.model.as_deref(), Some("m"));
@@ -217,13 +242,21 @@ mod tests {
     }
 
     #[test]
+    fn loopback_lookalike_suffix_is_rejected() {
+        let (store, dir) = opened_store("ask-loopback-lookalike");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint("http://127.0.0.1.evil.com:8080", "m"),
+            "anything?",
+        );
+        assert_eq!(envelope.status, "ask requires the local model");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn empty_question_is_rejected_before_any_call() {
         let (store, dir) = opened_store("ask-empty");
-        let endpoint = ModelEndpoint::External {
-            base_url: "http://127.0.0.1:9".to_string(),
-            model: "m".to_string(),
-        };
-        let envelope = ask_envelope(&store, &endpoint, "   ");
+        let envelope = ask_envelope(&store, &ready_endpoint("http://127.0.0.1:9", "m"), "   ");
         assert_eq!(envelope.status, "empty question");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -232,11 +265,11 @@ mod tests {
     fn counts_question_answers_ok() {
         let port = spawn_responder(ROUTER_COUNTS);
         let (store, dir) = opened_store("ask-counts");
-        let endpoint = ModelEndpoint::External {
-            base_url: format!("http://127.0.0.1:{port}"),
-            model: "fake-model".to_string(),
-        };
-        let envelope = ask_envelope(&store, &endpoint, "how many messages do I have?");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint(&format!("http://127.0.0.1:{port}"), "fake-model"),
+            "how many messages do I have?",
+        );
         assert_eq!(envelope.status, "ok", "{:?}", envelope.answer);
         let answer = envelope.answer.unwrap();
         assert!(

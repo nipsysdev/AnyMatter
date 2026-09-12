@@ -60,6 +60,28 @@ async fn call_tool(client: &RunningService<RoleClient, ()>, name: &str, argument
     }
 }
 
+/// Call expecting a tool-level error; returns the fixed error text.
+async fn call_tool_error(
+    client: &RunningService<RoleClient, ()>,
+    name: &str,
+    arguments: Value,
+) -> String {
+    let mut params = CallToolRequestParams::new(name.to_string());
+    if let Some(map) = arguments.as_object() {
+        params = params.with_arguments(map.clone());
+    }
+    let result = client.call_tool(params).await.expect("call tool");
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "tool {name} should be a tool-level error"
+    );
+    match result.content.first() {
+        Some(ContentBlock::Text(text)) => text.text.clone(),
+        other => panic!("tool {name} returned non-text content: {other:?}"),
+    }
+}
+
 fn two_message_mbox() -> Vec<u8> {
     "From ann@example.test Thu Feb 20 14:04:05 2025\n\
      From: Ann One <ann@example.test>\n\
@@ -143,8 +165,16 @@ fn spawn_fake_swiftlm() -> u16 {
                     EXTRACTION_REPLY
                 } else if body.contains("You convert a question") {
                     ROUTER_COUNTS
-                } else {
+                } else if body.contains("You are AnyMatter") {
                     PLAIN_ANSWER
+                } else {
+                    // A misrouted request means the fake no longer
+                    // models the real prompt set — fail loudly
+                    // instead of answering garbage.
+                    panic!(
+                        "fake swiftlm: completion request matched no discriminator (len={})",
+                        body.len()
+                    );
                 };
                 json!({
                     "choices": [{
@@ -230,9 +260,32 @@ async fn ingest_corpus_then_eval_labels_round_trips() {
     assert!(messages
         .iter()
         .all(|message| message["origin"] == json!("import")));
+    assert!(messages
+        .iter()
+        .all(|message| message["sender"].is_string() && message["subject"].is_string()));
+    assert!(messages
+        .iter()
+        .all(|message| message["fail_reason"].is_null()));
     assert_eq!(labels["conversations"].as_array().unwrap().len(), 1);
     assert_eq!(labels["schema_version"], json!(1));
 
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Import failures surface as tool-level errors with the fixed
+/// string — not as JSON-RPC protocol errors.
+#[tokio::test]
+async fn ingest_failure_is_a_tool_error_not_a_protocol_error() {
+    let dir = scratch_dir("ingest-err");
+    let client = spawn_cli(&dir.join("m.db"), &[]).await;
+    let error = call_tool_error(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": "/nonexistent/anymatter-it-corpus.mbox" }),
+    )
+    .await;
+    assert_eq!(error, "mbox file unreadable");
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -253,10 +306,24 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     )
     .await;
 
-    let health = call_tool(&client, "health", json!({})).await;
-    assert_eq!(health["model"]["configured"], json!(true));
-    assert_eq!(health["model"]["healthy"], json!(true));
+    // The MCP session serves before model resolution finishes, so
+    // health may briefly report warming; wait for the external
+    // endpoint to land.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let health = loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            assert_eq!(health["model"]["healthy"], json!(true));
+            break health;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     assert_eq!(health["model"]["model"], json!("fake-model"));
+    assert_eq!(health["model"]["warming"], json!(false));
 
     let report = call_tool(
         &client,

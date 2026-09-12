@@ -2,7 +2,9 @@
 //! looping the layer-1 `extraction_tick` over the store until idle,
 //! stopped, or transport-dead. The LLM is injected as a boxed closure
 //! so tests drain with fakes; the CLI injects the complete()-based
-//! network adapter ([`network_llm`]).
+//! network adapter ([`network_llm`]). The drain's first idle runs one
+//! layer-0 pass, so corpora smaller than the tick cadence still land
+//! their deterministic facts.
 //!
 //! The tick already has per-message streak logic (3 retryables on one
 //! message trip a transport terminal); the runner adds a coarser
@@ -20,18 +22,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::mlx::complete::complete_with_messages;
 use crate::store::facts::extraction::{
-    extraction_tick, TickOutcome, EXTRACTION_MAX_TOKENS, EXTRACTION_READ_TIMEOUT,
-    EXTRACTION_TEMPERATURE,
+    call_extraction_llm, extraction_tick, layer0_pass, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
-use crate::store::facts::layer1::{
-    completion_to_llm_result, extraction_messages, request_messages, ExtractionInput,
-    ExtractionTelemetry, LlmCallError,
-};
+use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError};
 use crate::store::Store;
 
 const TRANSPORT_STREAK_LIMIT: u32 = 10;
+/// How long a graceful stop waits for an in-flight tick before
+/// detaching the worker.
+const JOIN_GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) type PipelineLlm =
     dyn FnMut(&ExtractionInput, Option<&str>) -> Result<String, LlmCallError> + Send + 'static;
@@ -100,10 +100,28 @@ impl PipelineRunner {
         )
     }
 
+    /// Signal stop, then join with [`JOIN_GRACE`]. On timeout the
+    /// worker is deliberately left detached — the CLI is exiting, and
+    /// process teardown kills it.
     pub fn stop_and_join(&self) {
+        self.stop_and_join_within(JOIN_GRACE);
+    }
+
+    pub(crate) fn stop_and_join_within(&self, grace: Duration) {
         self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.worker.lock().unwrap().take() {
+        let Some(handle) = self.worker.lock().unwrap().take() else {
+            return;
+        };
+        let (joined, waiter) = std::sync::mpsc::channel::<()>();
+        thread::spawn(move || {
             let _ = handle.join();
+            let _ = joined.send(());
+        });
+        if waiter.recv_timeout(grace).is_err() {
+            // SAFETY: the detached worker dies with the process at CLI
+            // exit; the store's transactions keep its in-flight tick
+            // atomic, so detachment cannot corrupt state.
+            eprintln!("[anymatter:cli] pipeline join timed out");
         }
     }
 
@@ -167,6 +185,8 @@ fn drain(
             TickOutcome::Idle => {
                 g.idle_done = true;
                 g.running = false;
+                drop(g);
+                run_layer0_at_drain_end(&store);
                 return;
             }
         }
@@ -188,27 +208,33 @@ fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
     g.running = false;
 }
 
-/// The real LLM adapter: layer1's own prompt pieces over
-/// `complete_with_messages`, identical to the app worker's network
-/// call. Owned agent + endpoint so the box is Send + 'static.
+/// The drain's single idle is the deterministic layer-0 moment: a
+/// corpus smaller than the tick cadence would otherwise never see a
+/// pass. Count-only log; failures collapse to a fixed code.
+fn run_layer0_at_drain_end(store: &Store) {
+    // SAFETY: layer0 is idempotent, so a panic here only skips the
+    // final pass — the same per-tick containment contract.
+    let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        layer0_pass(store, now_unix_ms())
+    }));
+    match pass {
+        Ok(Some(counts)) => eprintln!(
+            "[anymatter:cli] drain layer0 facts (addresses={} contacts={} identity={})",
+            counts.addresses_examined, counts.contact_facts, counts.own_identity_facts
+        ),
+        _ => eprintln!("[anymatter:cli] drain layer0 failed"),
+    }
+}
+
+/// The real LLM adapter over `call_extraction_llm`, with the
+/// extraction agent's timeouts. Owned agent + endpoint so the box is
+/// Send + 'static.
 pub(crate) fn network_llm(base_url: String, model: String) -> Box<PipelineLlm> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(EXTRACTION_READ_TIMEOUT)
         .build();
-    Box::new(move |input, retry| {
-        let (system, fewshots, document, extra) = extraction_messages(input, retry);
-        let messages = request_messages(system, fewshots, &document, extra.as_deref());
-        completion_to_llm_result(complete_with_messages(
-            &agent,
-            &base_url,
-            &model,
-            &messages,
-            EXTRACTION_MAX_TOKENS,
-            EXTRACTION_TEMPERATURE,
-            false,
-        ))
-    })
+    Box::new(move |input, retry| call_extraction_llm(&agent, &base_url, &model, input, retry))
 }
 
 fn now_unix_ms() -> u64 {
@@ -223,6 +249,7 @@ mod tests {
     use super::*;
     use crate::store::testutil::scratch;
     use rusqlite::params;
+    use std::time::Instant;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
@@ -292,6 +319,81 @@ mod tests {
         assert_eq!(state.processed, 2);
         assert_eq!(state.retryable, 0);
         assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A corpus far below the 150-tick layer-0 cadence still gets its
+    /// deterministic contact facts: the drain's first idle runs one
+    /// layer-0 pass.
+    #[test]
+    fn drain_runs_layer0_at_first_idle() {
+        let (store, dir) = crafted("pipeline-layer0");
+        ready_row(&store, 1, 101, "Hello,\n\nA body.");
+        ready_row(&store, 2, 102, "Hello,\n\nAnother body.");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET sender_name = 'Marie Curie'
+                      WHERE message_id IN (101, 102)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let runner = PipelineRunner::new(store.clone());
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        let contacts = store
+            .with_conn(|conn| {
+                crate::store::facts::live_facts(conn, "contact_name", "someone@example.test")
+            })
+            .unwrap()
+            .unwrap();
+        assert!(
+            !contacts.is_empty(),
+            "layer0 landed a display-name fact at drain idle"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A tick whose LLM call outlives the join grace must not stall
+    /// teardown: stop_and_join returns within the budget and the
+    /// worker is left detached.
+    #[test]
+    fn stop_and_join_returns_within_the_grace_despite_a_hung_tick() {
+        let (store, dir) = crafted("pipeline-join-timeout");
+        ready_row(&store, 1, 101, "Body.");
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                None,
+                Box::new(|_, _| {
+                    thread::sleep(Duration::from_millis(800));
+                    Ok(GOOD_JSON.to_string())
+                }),
+            )
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        runner.stop_and_join_within(Duration::from_millis(100));
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "join returned within ~2x grace, took {:?}",
+            started.elapsed()
+        );
+        // The detached worker finishes its tick on its own; wait it
+        // out before deleting the scratch dir it still writes to.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runner.snapshot().running {
+            assert!(Instant::now() < deadline, "detached worker never finished");
+            thread::sleep(Duration::from_millis(10));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -3,20 +3,26 @@
 //! synchronous; callers run it inside spawn_blocking. The synthetic
 //! eval harness is the first consumer.
 //!
+//! The additive-only versioning policy applies to all six tool result
+//! shapes (ingest report, pipeline started, pipeline status, ask
+//! envelope, labels document, health document): `schema_version`
+//! bumps only on breaking shape change — new fields keep the version.
+//!
 //! PRIVACY: errors and logs are fixed codes and counts only — never
 //! message-derived text. The labels document is the deliberate
 //! exception: it leaves the process only through the tool channel.
 
-pub mod ask;
-pub mod labels;
-pub mod model;
-pub mod pipeline;
+pub(crate) mod ask;
+pub(crate) mod labels;
+pub(crate) mod model;
+pub(crate) mod pipeline;
 
 pub use crate::import::import_mbox;
-pub use ask::ask_envelope;
-pub use labels::eval_labels_snapshot;
-pub use model::ModelEndpoint;
-pub use pipeline::PipelineRunner;
+pub use crate::store::Store;
+pub use ask::{ask_envelope, AskEnvelope};
+pub use labels::{eval_labels_snapshot, LabelsDoc, Versions};
+pub use model::{EndpointSlot, EndpointStatus, ModelEndpoint};
+pub use pipeline::{PipelineRunner, PipelineState};
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,7 +30,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::mlx::health::probe_healthy;
-use crate::store::Store;
 
 pub fn open_store(db_path: &Path) -> Result<Store, String> {
     let store = Store::new(db_path.to_path_buf());
@@ -43,6 +48,9 @@ pub struct ModelHealth {
     pub base_url: Option<String>,
     pub model: Option<String>,
     pub healthy: bool,
+    /// True while resolution or the spawned sidecar's health wait is
+    /// still running.
+    pub warming: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -53,22 +61,32 @@ pub struct HealthDoc {
     pub versions: labels::Versions,
 }
 
-pub fn health_snapshot(store: &Store, endpoint: &ModelEndpoint) -> HealthDoc {
-    let status = store.status();
+pub fn health_snapshot(store: &Store, status: &EndpointStatus) -> HealthDoc {
+    let store_status = store.status();
+    let endpoint = match status {
+        EndpointStatus::Ready { endpoint } | EndpointStatus::Confirming { endpoint } => {
+            Some(endpoint)
+        }
+        EndpointStatus::Warming | EndpointStatus::Unavailable(_) => None,
+    };
     HealthDoc {
         schema_version: 1,
         store: StoreHealth {
-            active: status.active,
-            messages: status.messages,
+            active: store_status.active,
+            messages: store_status.messages,
         },
         model: ModelHealth {
-            configured: endpoint.base_url().is_some(),
-            base_url: endpoint.base_url().map(str::to_string),
-            model: endpoint.model().map(str::to_string),
+            configured: endpoint.and_then(|e| e.base_url()).is_some(),
+            base_url: endpoint.and_then(|e| e.base_url()).map(str::to_string),
+            model: endpoint.and_then(|e| e.model()).map(str::to_string),
             healthy: endpoint
-                .base_url()
+                .and_then(|e| e.base_url())
                 .map(|base| probe_healthy(base, ""))
                 .unwrap_or(false),
+            warming: matches!(
+                status,
+                EndpointStatus::Warming | EndpointStatus::Confirming { .. }
+            ),
         },
         versions: labels::Versions::current(),
     }
@@ -107,14 +125,44 @@ mod tests {
     fn health_reports_unconfigured_model_and_versions() {
         let dir = crate::store::testutil::scratch("headless-health");
         let store = open_store(&dir.join("anymatter.db")).unwrap();
-        let doc = health_snapshot(&store, &ModelEndpoint::None);
+        let doc = health_snapshot(&store, &EndpointStatus::Unavailable("model not configured"));
         assert_eq!(doc.schema_version, 1);
         assert!(doc.store.active);
         assert_eq!(doc.store.messages, 0);
         assert!(!doc.model.configured);
         assert_eq!(doc.model.base_url, None);
         assert!(!doc.model.healthy);
+        assert!(!doc.model.warming);
         assert_eq!(doc.versions, labels::Versions::current());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn health_reports_warming_before_resolution_lands() {
+        let dir = crate::store::testutil::scratch("headless-health-warming");
+        let store = open_store(&dir.join("anymatter.db")).unwrap();
+        let doc = health_snapshot(&store, &EndpointStatus::Warming);
+        assert!(!doc.model.configured);
+        assert!(!doc.model.healthy);
+        assert!(doc.model.warming);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn health_reports_configured_but_warming_during_health_wait() {
+        let dir = crate::store::testutil::scratch("headless-health-confirming");
+        let store = open_store(&dir.join("anymatter.db")).unwrap();
+        let status = EndpointStatus::Confirming {
+            endpoint: std::sync::Arc::new(ModelEndpoint::External {
+                base_url: "http://127.0.0.1:9".to_string(),
+                model: "m".to_string(),
+            }),
+        };
+        let doc = health_snapshot(&store, &status);
+        assert!(doc.model.configured);
+        assert_eq!(doc.model.base_url.as_deref(), Some("http://127.0.0.1:9"));
+        assert!(!doc.model.healthy, "dead port probes unhealthy");
+        assert!(doc.model.warming);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
