@@ -61,7 +61,7 @@ pub struct HealthDoc {
     pub versions: labels::Versions,
 }
 
-pub fn health_snapshot(store: &Store, status: &EndpointStatus) -> HealthDoc {
+pub fn health_snapshot(store: &Store, status: &EndpointStatus, env_configured: bool) -> HealthDoc {
     let store_status = store.status();
     let endpoint = match status {
         EndpointStatus::Ready { endpoint } | EndpointStatus::Confirming { endpoint } => {
@@ -76,7 +76,7 @@ pub fn health_snapshot(store: &Store, status: &EndpointStatus) -> HealthDoc {
             messages: store_status.messages,
         },
         model: ModelHealth {
-            configured: endpoint.and_then(|e| e.base_url()).is_some(),
+            configured: env_configured || endpoint.and_then(|e| e.base_url()).is_some(),
             base_url: endpoint.and_then(|e| e.base_url()).map(str::to_string),
             model: endpoint.and_then(|e| e.model()).map(str::to_string),
             healthy: endpoint
@@ -125,7 +125,11 @@ mod tests {
     fn health_reports_unconfigured_model_and_versions() {
         let dir = crate::store::testutil::scratch("headless-health");
         let store = open_store(&dir.join("anymatter.db")).unwrap();
-        let doc = health_snapshot(&store, &EndpointStatus::Unavailable("model not configured"));
+        let doc = health_snapshot(
+            &store,
+            &EndpointStatus::Unavailable("model not configured"),
+            false,
+        );
         assert_eq!(doc.schema_version, 1);
         assert!(doc.store.active);
         assert_eq!(doc.store.messages, 0);
@@ -138,12 +142,25 @@ mod tests {
     }
 
     #[test]
-    fn health_reports_warming_before_resolution_lands() {
+    fn health_reports_configured_while_warming() {
         let dir = crate::store::testutil::scratch("headless-health-warming");
         let store = open_store(&dir.join("anymatter.db")).unwrap();
-        let doc = health_snapshot(&store, &EndpointStatus::Warming);
-        assert!(!doc.model.configured);
+        let doc = health_snapshot(&store, &EndpointStatus::Warming, true);
+        assert!(
+            doc.model.configured,
+            "env config exists during the warming window"
+        );
         assert!(!doc.model.healthy);
+        assert!(doc.model.warming);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn health_reports_warming_without_env_as_unconfigured() {
+        let dir = crate::store::testutil::scratch("headless-health-warming-bare");
+        let store = open_store(&dir.join("anymatter.db")).unwrap();
+        let doc = health_snapshot(&store, &EndpointStatus::Warming, false);
+        assert!(!doc.model.configured);
         assert!(doc.model.warming);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -158,7 +175,7 @@ mod tests {
                 model: "m".to_string(),
             }),
         };
-        let doc = health_snapshot(&store, &status);
+        let doc = health_snapshot(&store, &status, true);
         assert!(doc.model.configured);
         assert_eq!(doc.model.base_url.as_deref(), Some("http://127.0.0.1:9"));
         assert!(!doc.model.healthy, "dead port probes unhealthy");

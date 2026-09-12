@@ -103,6 +103,7 @@ pub enum EndpointStatus {
 pub struct EndpointSlot {
     state: Mutex<SlotState>,
     shutting_down: AtomicBool,
+    env_configured: AtomicBool,
 }
 
 impl Default for EndpointSlot {
@@ -116,7 +117,16 @@ impl EndpointSlot {
         Self {
             state: Mutex::new(SlotState::Warming),
             shutting_down: AtomicBool::new(false),
+            env_configured: AtomicBool::new(false),
         }
+    }
+
+    /// Whether env config for a model endpoint exists — set once,
+    /// synchronously, when resolution starts, so health can report
+    /// `configured: true` during the warming window instead of
+    /// masquerading as model-less.
+    pub fn env_configured(&self) -> bool {
+        self.env_configured.load(Ordering::Acquire)
     }
 
     pub fn status(&self) -> EndpointStatus {
@@ -160,6 +170,17 @@ impl EndpointSlot {
     /// Run `resolve` on a background thread so the MCP session serves
     /// immediately.
     pub fn spawn_resolver(self: &Arc<Self>, pidfile: PathBuf, spawn_wait: Duration) {
+        self.env_configured.store(
+            matches!(
+                runtime_config(),
+                Runtime::External { .. }
+                    | Runtime::Sidecar {
+                        sidecar: Some(_),
+                        ..
+                    }
+            ),
+            Ordering::Release,
+        );
         let slot = Arc::clone(self);
         thread::spawn(move || slot.resolve(&pidfile, spawn_wait));
     }

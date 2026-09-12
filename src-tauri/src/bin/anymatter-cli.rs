@@ -255,9 +255,11 @@ impl CliServer {
     async fn health(&self) -> Result<CallToolResult, ErrorData> {
         let store = self.store.clone();
         let status = self.slot.status();
-        let doc = tokio::task::spawn_blocking(move || health_snapshot(&store, &status))
-            .await
-            .map_err(|_| ErrorData::internal_error("health task failed", None))?;
+        let env_configured = self.slot.env_configured();
+        let doc =
+            tokio::task::spawn_blocking(move || health_snapshot(&store, &status, env_configured))
+                .await
+                .map_err(|_| ErrorData::internal_error("health task failed", None))?;
         json_result(doc)
     }
 }
