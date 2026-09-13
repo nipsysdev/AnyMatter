@@ -96,41 +96,7 @@ pub fn eval_labels_snapshot(store: &Store) -> Result<LabelsDoc, String> {
 }
 
 fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
-    let mut messages_stmt = conn.prepare(
-        "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
-                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
-                m.body_state, me.state, me.fail_reason,
-                cc.category, cc.source
-           FROM messages m
-           LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-           LEFT JOIN message_extractions me ON me.message_id = m.message_id
-           LEFT JOIN classification_current cc ON cc.message_id = m.message_id
-           ORDER BY m.mail_rowid",
-    )?;
-    let messages = messages_stmt
-        .query_map([], |row| {
-            Ok(MessageLabel {
-                rfc_message_id: row.get(0)?,
-                message_id: row.get(1)?,
-                mail_rowid: row.get(2)?,
-                conversation_id: row.get(3)?,
-                origin: row.get(4)?,
-                subject: row.get(5)?,
-                sender: row.get(6)?,
-                date_sent: row.get(7)?,
-                body_state: row.get(8)?,
-                extraction_state: row.get(9)?,
-                fail_reason: row.get(10)?,
-                classification: match row.get::<_, Option<String>>(11)? {
-                    Some(category) => Some(ClassificationLabel {
-                        category,
-                        source: row.get(12)?,
-                    }),
-                    None => None,
-                },
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let messages = message_labels(conn)?;
 
     let mut conversations_stmt = conn.prepare(
         "SELECT conversation_id, message_count, last_date_sent
@@ -182,40 +148,54 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
     })
 }
 
+fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLabel>> {
+    let mut messages_stmt = conn.prepare(
+        "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
+                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
+                m.body_state, me.state, me.fail_reason,
+                cc.category, cc.source
+           FROM messages m
+           LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+           LEFT JOIN message_extractions me ON me.message_id = m.message_id
+           LEFT JOIN classification_current cc ON cc.message_id = m.message_id
+           ORDER BY m.mail_rowid",
+    )?;
+    let labels = messages_stmt
+        .query_map([], |row| {
+            Ok(MessageLabel {
+                rfc_message_id: row.get(0)?,
+                message_id: row.get(1)?,
+                mail_rowid: row.get(2)?,
+                conversation_id: row.get(3)?,
+                origin: row.get(4)?,
+                subject: row.get(5)?,
+                sender: row.get(6)?,
+                date_sent: row.get(7)?,
+                body_state: row.get(8)?,
+                extraction_state: row.get(9)?,
+                fail_reason: row.get(10)?,
+                classification: match row.get::<_, Option<String>>(11)? {
+                    Some(category) => Some(ClassificationLabel {
+                        category,
+                        source: row.get(12)?,
+                    }),
+                    None => None,
+                },
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(labels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::import::import_mbox_bytes;
+    use crate::import::testdata::two_message_mbox;
     use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
     use crate::store::ledger::{set_classification, ClassificationSource};
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
-
-    fn two_message_mbox() -> Vec<u8> {
-        "From ann@example.test Thu Feb 20 14:04:05 2025\n\
-         From: Ann One <ann@example.test>\n\
-         To: Ben Two <ben@example.test>\n\
-         Subject: Root note\n\
-         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
-         Message-ID: <root@example.test>\n\
-         Content-Type: text/plain; charset=utf-8\n\
-         \n\
-         The root body words.\n\
-         \n\
-         From bob@example.test Fri Feb 21 09:00:00 2025\n\
-         From: bob@example.test\n\
-         To: ann@example.test\n\
-         Subject: Re: Root note\n\
-         Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
-         Message-ID: <reply@example.test>\n\
-         In-Reply-To: <root@example.test>\n\
-         References: <root@example.test>\n\
-         Content-Type: text/plain; charset=utf-8\n\
-         \n\
-         Reply body words.\n"
-            .to_string()
-            .into_bytes()
-    }
 
     fn labeled_store(tag: &str) -> (Store, PathBuf) {
         let dir = scratch(tag);

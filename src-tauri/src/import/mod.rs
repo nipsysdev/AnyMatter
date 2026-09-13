@@ -20,14 +20,13 @@ mod threading;
 
 use std::fmt;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 
 use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
-use crate::store::Store;
+use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
 use parse::{parse_message, ParsedMessage};
 use threading::{group_threads, ThreadMessage, Threads};
@@ -151,6 +150,69 @@ pub(crate) fn import_mbox_bytes(
     Ok(report)
 }
 
+/// Collapse a rusqlite failure to the fixed Store error, logging the
+/// SQLite code only — error text can embed SQL and message-derived
+/// values (PII bar).
+fn store_err(e: rusqlite::Error) -> ImportError {
+    let code = match e.sqlite_error_code() {
+        Some(code) => format!("{code:?}"),
+        None => "none".to_string(),
+    };
+    eprintln!("[anymatter:import] store error (code={code})");
+    ImportError::Store
+}
+
+/// The id block one import allocates up front; every row id written
+/// by the import derives from these four.
+struct ImportIds {
+    mailbox_rowid: i64,
+    first_mail_rowid: i64,
+    first_message_id: i64,
+    first_conversation_id: i64,
+}
+
+impl ImportIds {
+    fn allocate(tx: &Transaction) -> Result<Self, ImportError> {
+        let next_id = |sql: &str| -> Result<i64, ImportError> {
+            tx.query_row(sql, [], |r| r.get(0)).map_err(store_err)
+        };
+        // SAFETY: import mail_rowids/message_ids are strictly negative,
+        // continuing downward — the Apple mirror's watermark and range
+        // sweeps operate on positive ranges only, so these allocations
+        // can never collide with or be swept by a sync. Conversation ids
+        // are the opposite case: consumers treat id <= 0 as "unthreaded",
+        // so imports allocate from a reserved high band, ascending from
+        // IMPORT_CONVERSATION_BAND_BASE — ids Apple's sequential
+        // assignments can never reach, and every band member satisfies
+        // `>= base` by construction. Direction: mailbox, mail_rowid and
+        // message_ids DESCEND from the new minimum; conversation ids
+        // ASCEND from the band max.
+        let mailbox_rowid = next_id(
+            "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
+        )?;
+        let first_mail_rowid = next_id(
+            "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM messages",
+        )?;
+        let first_message_id = next_id(
+            "SELECT COALESCE(MIN(CASE WHEN message_id < 0 THEN message_id END), 0) - 1 FROM messages",
+        )?;
+        let first_conversation_id = next_id(&format!(
+            "SELECT COALESCE(MAX(CASE WHEN conversation_id >= {IMPORT_CONVERSATION_BAND_BASE} THEN conversation_id END), {}) + 1 FROM conversations",
+            IMPORT_CONVERSATION_BAND_BASE - 1
+        ))?;
+        Ok(Self {
+            mailbox_rowid,
+            first_mail_rowid,
+            first_message_id,
+            first_conversation_id,
+        })
+    }
+
+    fn conversation_id(&self, group: usize) -> i64 {
+        self.first_conversation_id + group as i64
+    }
+}
+
 /// The whole import lands in one transaction. Parse and body cleaning
 /// happened before the store lock was taken; this closure only writes.
 fn write_import(
@@ -160,42 +222,15 @@ fn write_import(
     bodies: &[Option<String>],
     threads: &Threads,
 ) -> Result<ImportReport, ImportError> {
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|_| ImportError::Store)?;
-    let next_id = |sql: &str| -> Result<i64, ImportError> {
-        tx.query_row(sql, [], |r| r.get(0))
-            .map_err(|_| ImportError::Store)
-    };
-    // SAFETY: import mail_rowids/message_ids are strictly negative,
-    // continuing downward — the Apple mirror's watermark and range
-    // sweeps operate on positive ranges only, so these allocations
-    // can never collide with or be swept by a sync. Conversation ids
-    // are the opposite case: consumers treat id <= 0 as "unthreaded",
-    // so imports allocate from a reserved high band, ascending from
-    // IMPORT_CONVERSATION_BAND_BASE — ids Apple's sequential
-    // assignments can never reach, and every band member satisfies
-    // `>= base` by construction.
-    let mailbox_rowid = next_id(
-        "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
-    )?;
-    let first_mail_rowid = next_id(
-        "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM messages",
-    )?;
-    let first_message_id = next_id(
-        "SELECT COALESCE(MIN(CASE WHEN message_id < 0 THEN message_id END), 0) - 1 FROM messages",
-    )?;
-    let first_conversation_id = next_id(&format!(
-        "SELECT COALESCE(MAX(CASE WHEN conversation_id >= {IMPORT_CONVERSATION_BAND_BASE} THEN conversation_id END), {}) + 1 FROM conversations",
-        IMPORT_CONVERSATION_BAND_BASE - 1
-    ))?;
+    let tx = conn.unchecked_transaction().map_err(store_err)?;
+    let ids = ImportIds::allocate(&tx)?;
 
     tx.execute(
         "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier, origin)
          VALUES (?1, ?2, 'mbox-import', ?3, 'archive', NULL, 'import')",
-        params![mailbox_rowid, format!("mbox-import://{stem}"), stem],
+        params![ids.mailbox_rowid, format!("mbox-import://{stem}"), stem],
     )
-    .map_err(|_| ImportError::Store)?;
+    .map_err(store_err)?;
 
     {
         let mut insert_conversation = tx
@@ -203,16 +238,16 @@ fn write_import(
                 "INSERT INTO conversations (conversation_id, message_count, last_date_sent)
                  VALUES (?1, ?2, ?3)",
             )
-            .map_err(|_| ImportError::Store)?;
+            .map_err(store_err)?;
         for (group_index, members) in threads.groups.iter().enumerate() {
             let last_date_sent = members.iter().filter_map(|&i| parsed[i].date_sent).max();
             insert_conversation
                 .execute(params![
-                    first_conversation_id + group_index as i64,
+                    ids.conversation_id(group_index),
                     members.len() as i64,
                     last_date_sent
                 ])
-                .map_err(|_| ImportError::Store)?;
+                .map_err(store_err)?;
         }
     }
 
@@ -227,46 +262,49 @@ fn write_import(
                   VALUES (?1, ?2, ?3, NULL, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11,
                           ?12, ?13, {BODIES_DERIVATION_VERSION}, ?14)"
             ))
-            .map_err(|_| ImportError::Store)?;
+            .map_err(store_err)?;
         let mut insert_member = tx
             .prepare(
                 "INSERT INTO conversation_members (conversation_id, message_id, date_sent)
                  VALUES (?1, ?2, ?3)",
             )
-            .map_err(|_| ImportError::Store)?;
+            .map_err(store_err)?;
         for (i, row) in parsed.iter().enumerate() {
-            let mail_rowid = first_mail_rowid - i as i64;
-            let message_id = first_message_id - i as i64;
-            let conversation_id = first_conversation_id + threads.group_of[i] as i64;
+            let mail_rowid = ids.first_mail_rowid - i as i64;
+            let message_id = ids.first_message_id - i as i64;
+            let conversation_id = ids.conversation_id(threads.group_of[i]);
             let (body_text, body_state) = match bodies[i] {
                 Some(ref text) => (Some(text.as_str()), "ready"),
                 None => (None, "unavailable"),
             };
+            // date_received mirrors date_sent — an mbox carries no
+            // separate arrival time.
+            let date = row.date_sent;
             insert_message
                 .execute(params![
                     mail_rowid,
-                    mailbox_rowid,
+                    ids.mailbox_rowid,
                     message_id,
                     row.subject,
                     row.sender,
                     row.recipients,
                     row.sender_name,
                     row.to_names,
-                    row.date_sent,
-                    row.date_sent,
+                    date,
+                    date,
                     conversation_id,
                     body_text,
                     body_state,
                     row.threading.message_id.as_deref()
                 ])
-                .map_err(|_| ImportError::Store)?;
+                .map_err(store_err)?;
             insert_member
-                .execute(params![conversation_id, message_id, row.date_sent])
-                .map_err(|_| ImportError::Store)?;
+                .execute(params![conversation_id, message_id, date])
+                .map_err(store_err)?;
         }
     }
 
-    let last_mail_rowid = first_mail_rowid - parsed.len() as i64 + 1;
+    let last_mail_rowid = ids.first_mail_rowid - parsed.len() as i64 + 1;
     tx.execute(
         "INSERT INTO contacts (address, first_seen, last_seen, message_count)
          SELECT sender,
@@ -281,18 +319,18 @@ fn write_import(
            last_seen = MAX(last_seen, excluded.last_seen),
            first_seen = MIN(first_seen, excluded.first_seen),
            message_count = message_count + excluded.message_count",
-        params![last_mail_rowid, first_mail_rowid],
+        params![last_mail_rowid, ids.first_mail_rowid],
     )
-    .map_err(|_| ImportError::Store)?;
+    .map_err(store_err)?;
 
-    tx.commit().map_err(|_| ImportError::Store)?;
+    tx.commit().map_err(store_err)?;
     let bodies_ready = bodies.iter().filter(|body| body.is_some()).count() as u64;
     Ok(ImportReport {
         messages: parsed.len() as u64,
         conversations: threads.groups.len() as u64,
         bodies_ready,
         bodies_unavailable: bodies.len() as u64 - bodies_ready,
-        mailbox_mail_rowid: mailbox_rowid,
+        mailbox_mail_rowid: ids.mailbox_rowid,
     })
 }
 
@@ -319,25 +357,15 @@ fn sanitize_stem(name: &str) -> String {
     }
 }
 
-fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
+/// Canonical small mbox builders for tests across the crate. The
+/// integration test in tests/cli_mcp.rs keeps its own copy (external
+/// integration tests cannot see cfg(test) items); drift there must
+/// mirror these bytes deliberately.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ingest::fixture;
-    use crate::store::sync::{sync_tick, SyncTick};
-    use crate::store::testutil::scratch;
-    use std::path::PathBuf;
-
-    const ROOT_DATE: i64 = 1_740_060_245;
-    const REPLY_DATE: i64 = 1_740_128_400;
-
-    fn parity_mbox() -> Vec<u8> {
+pub(crate) mod testdata {
+    /// Root+reply thread plus one unthreaded newsletter; the root
+    /// carries Cc and multiple To recipients.
+    pub(crate) fn parity_mbox() -> Vec<u8> {
         "From ann@example.test Thu Feb 20 14:04:05 2025\n\
          From: Ann One <ann@example.test>\n\
          To: Ben Two <ben@example.test>, cid@example.test\n\
@@ -370,6 +398,75 @@ mod tests {
             .to_string()
             .into_bytes()
     }
+
+    /// A two-message root+reply thread.
+    pub(crate) fn two_message_mbox() -> Vec<u8> {
+        "From ann@example.test Thu Feb 20 14:04:05 2025\n\
+         From: Ann One <ann@example.test>\n\
+         To: Ben Two <ben@example.test>\n\
+         Subject: Root note\n\
+         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+         Message-ID: <root@example.test>\n\
+         Content-Type: text/plain; charset=utf-8\n\
+         \n\
+         The root body words.\n\
+         \n\
+         From bob@example.test Fri Feb 21 09:00:00 2025\n\
+         From: bob@example.test\n\
+         To: ann@example.test\n\
+         Subject: Re: Root note\n\
+         Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+         Message-ID: <reply@example.test>\n\
+         In-Reply-To: <root@example.test>\n\
+         References: <root@example.test>\n\
+         Content-Type: text/plain; charset=utf-8\n\
+         \n\
+         Reply body words.\n"
+            .to_string()
+            .into_bytes()
+    }
+
+    /// Root+reply thread plus one unthreaded digest message.
+    pub(crate) fn three_message_mbox() -> Vec<u8> {
+        "From ann@example.test Thu Feb 20 14:04:05 2025\n\
+         From: ann@example.test\n\
+         To: ben@example.test\n\
+         Subject: Scope root\n\
+         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+         Message-ID: <root@example.test>\n\
+         \n\
+         Root body.\n\
+         \n\
+         From bob@example.test Fri Feb 21 09:00:00 2025\n\
+         From: bob@example.test\n\
+         Subject: Re: Scope root\n\
+         Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+         Message-ID: <reply@example.test>\n\
+         In-Reply-To: <root@example.test>\n\
+         \n\
+         Reply body.\n\
+         \n\
+         From news@example.test Sat Feb 22 10:00:00 2025\n\
+         From: newsletter@example.test\n\
+         Subject: Scope digest\n\
+         \n\
+         Digest body.\n"
+            .to_string()
+            .into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testdata::parity_mbox;
+    use super::*;
+    use crate::ingest::fixture;
+    use crate::store::sync::{sync_tick, SyncTick};
+    use crate::store::testutil::scratch;
+    use std::path::PathBuf;
+
+    const ROOT_DATE: i64 = 1_740_060_245;
+    const REPLY_DATE: i64 = 1_740_128_400;
 
     fn store_with(tag: &str) -> (Store, PathBuf) {
         let dir = scratch(tag);

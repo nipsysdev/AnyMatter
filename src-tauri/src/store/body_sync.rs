@@ -455,7 +455,7 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::rebuild::wipe_derived;
     use crate::store::sync::{sync_tick, SyncTick};
-    use crate::store::testutil::scratch;
+    use crate::store::testutil::{crafted, scratch};
     use std::path::PathBuf;
 
     const PLIST: &[u8] = b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict></dict></plist>";
@@ -940,25 +940,6 @@ mod tests {
         let healed = h.store.with_conn(claim_batch).unwrap().unwrap();
         assert_eq!(healed.len(), 4);
         cleanup(h);
-    }
-
-    /// A store with one mailbox and hand-crafted message rows for
-    /// predicate-level tests — no fixture, no files.
-    fn crafted(tag: &str) -> (Store, std::path::PathBuf) {
-        let dir = scratch(tag);
-        let store = Store::new(dir.join("anymatter.db"));
-        store.ensure_open(1_000).unwrap();
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
-                    [],
-                )
-            })
-            .unwrap()
-            .unwrap();
-        (store, dir)
     }
 
     fn craft_row(store: &Store, rowid: i64, message_id: i64, state: &str, version: Option<i64>) {

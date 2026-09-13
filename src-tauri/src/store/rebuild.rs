@@ -185,6 +185,7 @@ fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
         "DELETE FROM conversation_members WHERE conversation_id < ?1",
         params![IMPORT_CONVERSATION_BAND_BASE],
     )?;
+    // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
     tx.execute(
         "DELETE FROM messages
           WHERE mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')
@@ -246,6 +247,7 @@ fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), SyncError> 
 mod tests {
     use super::*;
     use crate::import::import_mbox_bytes;
+    use crate::import::testdata::three_message_mbox;
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationSource};
@@ -410,34 +412,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn wipe_scope_mbox() -> Vec<u8> {
-        "From ann@example.test Thu Feb 20 14:04:05 2025\n\
-         From: ann@example.test\n\
-         To: ben@example.test\n\
-         Subject: Scope root\n\
-         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
-         Message-ID: <root@example.test>\n\
-         \n\
-         Root body.\n\
-         \n\
-         From bob@example.test Fri Feb 21 09:00:00 2025\n\
-         From: bob@example.test\n\
-         Subject: Re: Scope root\n\
-         Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
-         Message-ID: <reply@example.test>\n\
-         In-Reply-To: <root@example.test>\n\
-         \n\
-         Reply body.\n\
-         \n\
-         From news@example.test Sat Feb 22 10:00:00 2025\n\
-         From: newsletter@example.test\n\
-         Subject: Scope digest\n\
-         \n\
-         Digest body.\n"
-            .to_string()
-            .into_bytes()
-    }
-
     /// The derivation wipe is origin-scoped: Apple rows are
     /// re-derivable by re-syncing and go; imported rows have no
     /// source path and stay, band conversations and members included.
@@ -450,7 +424,7 @@ mod tests {
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
-        let report = import_mbox_bytes(&store, &wipe_scope_mbox(), "wipe-scope").unwrap();
+        let report = import_mbox_bytes(&store, &three_message_mbox(), "wipe-scope").unwrap();
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
 

@@ -158,6 +158,7 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
     drop(select);
     // The sweeps clear only Apple-mirrored rows: mailboxes with a
     // non-apple origin (mbox imports) own their rows and survive.
+    // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
     conn.execute(
         "DELETE FROM messages
           WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)

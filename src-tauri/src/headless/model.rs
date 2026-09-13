@@ -44,29 +44,31 @@ pub enum ModelEndpoint {
         model: String,
         guard: SidecarGuard,
     },
-    None,
 }
 
 impl ModelEndpoint {
-    pub fn base_url(&self) -> Option<&str> {
+    /// The (base_url, model) pair every consumer needs.
+    pub fn config(&self) -> (&str, &str) {
         match self {
-            Self::External { base_url, .. } | Self::Spawned { base_url, .. } => Some(base_url),
-            Self::None => None,
+            Self::External { base_url, model }
+            | Self::Spawned {
+                base_url, model, ..
+            } => (base_url, model),
         }
     }
 
+    pub fn base_url(&self) -> Option<&str> {
+        Some(self.config().0)
+    }
+
     pub fn model(&self) -> Option<&str> {
-        match self {
-            Self::External { model, .. } | Self::Spawned { model, .. } => Some(model),
-            Self::None => None,
-        }
+        Some(self.config().1)
     }
 
     pub fn kind_code(&self) -> &'static str {
         match self {
             Self::External { .. } => "external",
             Self::Spawned { .. } => "spawned",
-            Self::None => "none",
         }
     }
 
@@ -77,31 +79,40 @@ impl ModelEndpoint {
     }
 }
 
-/// The shared resolution state the tools consult. Warming →
-/// (Confirming) → Ready/Unavailable is the happy path; shutdown can
-/// interrupt any transition, and whatever it displaces is killed.
-enum SlotState {
+/// The shared resolution state the tools see. Warming → (Confirming) →
+/// Ready/Unavailable is the happy path; shutdown can interrupt any
+/// transition, and whatever it displaces is killed. `Confirming` and
+/// `Warming` both report the fixed "model warming" error; the endpoint
+/// inside `Confirming` is only for health's live probe.
+#[derive(Clone)]
+pub enum EndpointStatus {
     /// Resolution started; no endpoint exists yet.
     Warming,
     /// A freshly spawned sidecar is registered but its health wait
     /// has not confirmed it.
-    Confirming(Arc<ModelEndpoint>),
-    Ready(Arc<ModelEndpoint>),
+    Confirming {
+        endpoint: Arc<ModelEndpoint>,
+    },
+    Ready {
+        endpoint: Arc<ModelEndpoint>,
+    },
     Unavailable(&'static str),
 }
 
-/// What the tools see. `Confirming` and `Warming` both report the
-/// fixed "model warming" error; the endpoint inside `Confirming` is
-/// only for health's live probe.
-pub enum EndpointStatus {
-    Warming,
-    Confirming { endpoint: Arc<ModelEndpoint> },
-    Ready { endpoint: Arc<ModelEndpoint> },
-    Unavailable(&'static str),
+impl EndpointStatus {
+    /// Ready passes the endpoint; Warming and Confirming report the
+    /// fixed "model warming" code, Unavailable its own code.
+    pub fn ready(&self) -> Result<&Arc<ModelEndpoint>, &'static str> {
+        match self {
+            Self::Ready { endpoint } => Ok(endpoint),
+            Self::Warming | Self::Confirming { .. } => Err("model warming"),
+            Self::Unavailable(code) => Err(code),
+        }
+    }
 }
 
 pub struct EndpointSlot {
-    state: Mutex<SlotState>,
+    state: Mutex<EndpointStatus>,
     shutting_down: AtomicBool,
     env_configured: AtomicBool,
 }
@@ -115,7 +126,7 @@ impl Default for EndpointSlot {
 impl EndpointSlot {
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(SlotState::Warming),
+            state: Mutex::new(EndpointStatus::Warming),
             shutting_down: AtomicBool::new(false),
             env_configured: AtomicBool::new(false),
         }
@@ -130,27 +141,20 @@ impl EndpointSlot {
     }
 
     pub fn status(&self) -> EndpointStatus {
-        match &*self.state.lock().unwrap() {
-            SlotState::Warming => EndpointStatus::Warming,
-            SlotState::Confirming(endpoint) => EndpointStatus::Confirming {
-                endpoint: endpoint.clone(),
-            },
-            SlotState::Ready(endpoint) => EndpointStatus::Ready {
-                endpoint: endpoint.clone(),
-            },
-            SlotState::Unavailable(code) => EndpointStatus::Unavailable(code),
-        }
+        self.state.lock().unwrap().clone()
     }
 
-    /// Swap `next` in unless shutdown already claimed the slot;
-    /// `None` means the caller still owns `next`'s endpoint and must
-    /// kill it itself.
-    fn claim(&self, next: SlotState) -> Option<SlotState> {
+    /// Swap `next` in unless shutdown already claimed the slot. Ok
+    /// returns the displaced status — the caller owns it, and DROPPING
+    /// a displaced Ready/Confirming is what kills its sidecar. Err
+    /// returns `next` itself: shutdown owns the slot, and the caller
+    /// discharges its kill obligation the same way, by dropping it.
+    fn install_if_live(&self, next: EndpointStatus) -> Result<EndpointStatus, EndpointStatus> {
         let mut state = self.state.lock().unwrap();
         if self.shutting_down.load(Ordering::Acquire) {
-            return None;
+            return Err(next);
         }
-        Some(std::mem::replace(&mut *state, next))
+        Ok(std::mem::replace(&mut *state, next))
     }
 
     /// Stop resolution and kill any registered sidecar. Idempotent;
@@ -160,9 +164,11 @@ impl EndpointSlot {
         self.shutting_down.store(true, Ordering::Release);
         let previous = {
             let mut state = self.state.lock().unwrap();
-            std::mem::replace(&mut *state, SlotState::Unavailable("model shutdown"))
+            std::mem::replace(&mut *state, EndpointStatus::Unavailable("model shutdown"))
         };
-        if let SlotState::Ready(endpoint) | SlotState::Confirming(endpoint) = previous {
+        if let EndpointStatus::Ready { endpoint } | EndpointStatus::Confirming { endpoint } =
+            previous
+        {
             endpoint.shutdown();
         }
     }
@@ -201,58 +207,61 @@ impl EndpointSlot {
                     .unwrap_or_else(|| DEFAULT_MODEL.to_string());
                 self.store_ready(ModelEndpoint::External { base_url, model });
             }
-            Runtime::Sidecar { model, sidecar } => {
-                let Some(sidecar) = sidecar else {
+            Runtime::Sidecar { model, sidecar } => match sidecar {
+                Some(sidecar) => self.resolve_sidecar(pidfile, &model, &sidecar, spawn_wait),
+                None => {
                     eprintln!("[anymatter:cli] model endpoint none (code=no-sidecar)");
-                    let _ = self.claim(SlotState::Unavailable("model not configured"));
-                    return;
-                };
-                let server = MlxServer::new(pidfile.to_path_buf());
-                if let Some((pid, base, adopted_model)) = try_adopt(pidfile) {
-                    server.set_adopted(pid);
-                    self.store_ready(ModelEndpoint::Spawned {
-                        base_url: base,
-                        model: adopted_model,
-                        guard: SidecarGuard { server },
-                    });
-                    return;
+                    let _ =
+                        self.install_if_live(EndpointStatus::Unavailable("model not configured"));
                 }
-                let Ok(port) = free_port() else {
-                    eprintln!("[anymatter:cli] model spawn failed (code=port)");
-                    let _ = self.claim(SlotState::Unavailable("model spawn failed"));
-                    return;
-                };
-                let base = format!("http://127.0.0.1:{port}");
-                if spawn_server(&sidecar, &model, port, pidfile, &server).is_err() {
-                    eprintln!("[anymatter:cli] model spawn failed (code=spawn)");
-                    let _ = self.claim(SlotState::Unavailable("model spawn failed"));
-                    return;
-                }
-                // SAFETY: the kill guard is registered in the slot
-                // BEFORE the health wait so shutdown can take-and-kill
-                // the sidecar even mid-wait. The check-flag → spawn →
-                // register window a hard exit can still orphan is
-                // closed at next launch by pidfile adoption.
-                let endpoint = Arc::new(ModelEndpoint::Spawned {
-                    base_url: base.clone(),
-                    model: model.clone(),
-                    guard: SidecarGuard { server },
-                });
-                if self
-                    .claim(SlotState::Confirming(endpoint.clone()))
-                    .is_none()
-                {
-                    endpoint.shutdown();
-                    return;
-                }
-                self.await_healthy(&endpoint, &base, spawn_wait);
-            }
+            },
         }
+    }
+
+    fn resolve_sidecar(&self, pidfile: &Path, model: &str, sidecar: &Path, spawn_wait: Duration) {
+        let server = MlxServer::new(pidfile.to_path_buf());
+        if let Some((pid, base, adopted_model)) = try_adopt(pidfile) {
+            server.set_adopted(pid);
+            self.store_ready(ModelEndpoint::Spawned {
+                base_url: base,
+                model: adopted_model,
+                guard: SidecarGuard { server },
+            });
+            return;
+        }
+        let Ok(port) = free_port() else {
+            eprintln!("[anymatter:cli] model spawn failed (code=port)");
+            let _ = self.install_if_live(EndpointStatus::Unavailable("model spawn failed"));
+            return;
+        };
+        let base = format!("http://127.0.0.1:{port}");
+        if spawn_server(sidecar, model, port, pidfile, &server).is_err() {
+            eprintln!("[anymatter:cli] model spawn failed (code=spawn)");
+            let _ = self.install_if_live(EndpointStatus::Unavailable("model spawn failed"));
+            return;
+        }
+        // SAFETY: the kill guard is registered in the slot
+        // BEFORE the health wait so shutdown can take-and-kill
+        // the sidecar even mid-wait. The check-flag → spawn →
+        // register window a hard exit can still orphan is
+        // closed at next launch by pidfile adoption.
+        let endpoint = Arc::new(ModelEndpoint::Spawned {
+            base_url: base.clone(),
+            model: model.to_string(),
+            guard: SidecarGuard { server },
+        });
+        if let Err(next) = self.install_if_live(EndpointStatus::Confirming {
+            endpoint: endpoint.clone(),
+        }) {
+            drop(next);
+            return;
+        }
+        self.await_healthy(&endpoint, &base, spawn_wait);
     }
 
     /// Poll the spawned sidecar until healthy, then promote the slot
     /// to Ready; on timeout unregister and kill it. The displaced
-    /// Confirming holds this same endpoint, so a successful claim
+    /// Confirming holds this same endpoint, so a successful install
     /// kills nothing.
     fn await_healthy(&self, endpoint: &Arc<ModelEndpoint>, base: &str, spawn_wait: Duration) {
         let deadline = Instant::now() + spawn_wait;
@@ -261,19 +270,20 @@ impl EndpointSlot {
                 return;
             }
             if probe_healthy(base, "") {
-                if self.claim(SlotState::Ready(endpoint.clone())).is_some() {
-                    eprintln!(
+                match self.install_if_live(EndpointStatus::Ready {
+                    endpoint: endpoint.clone(),
+                }) {
+                    Ok(_displaced) => eprintln!(
                         "[anymatter:cli] model endpoint kind={}",
                         endpoint.kind_code()
-                    );
-                } else {
-                    endpoint.shutdown();
+                    ),
+                    Err(next) => drop(next),
                 }
                 return;
             }
             if Instant::now() > deadline {
                 eprintln!("[anymatter:cli] model spawn failed (code=unhealthy)");
-                let _ = self.claim(SlotState::Unavailable("model unhealthy"));
+                let _ = self.install_if_live(EndpointStatus::Unavailable("model unhealthy"));
                 endpoint.shutdown();
                 return;
             }
@@ -286,13 +296,14 @@ impl EndpointSlot {
     /// claimed the slot.
     fn store_ready(&self, endpoint: ModelEndpoint) {
         let endpoint = Arc::new(endpoint);
-        if self.claim(SlotState::Ready(endpoint.clone())).is_some() {
-            eprintln!(
+        match self.install_if_live(EndpointStatus::Ready {
+            endpoint: endpoint.clone(),
+        }) {
+            Ok(_displaced) => eprintln!(
                 "[anymatter:cli] model endpoint kind={}",
                 endpoint.kind_code()
-            );
-        } else {
-            endpoint.shutdown();
+            ),
+            Err(next) => drop(next),
         }
     }
 }
@@ -300,6 +311,7 @@ impl EndpointSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::testutil::scratch;
     use std::sync::Mutex;
 
     /// Env mutation is process-global: the resolver tests serialize on
@@ -327,16 +339,6 @@ mod tests {
         }
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "anymatter-headless-model-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn fresh_slot_is_warming() {
         let slot = EndpointSlot::new();
@@ -345,7 +347,7 @@ mod tests {
 
     #[test]
     fn base_url_wins_and_needs_no_sidecar() {
-        let dir = scratch("external");
+        let dir = scratch("anymatter-headless-model-external");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[
@@ -360,10 +362,10 @@ mod tests {
                     panic!("external base URL must resolve to Ready");
                 };
                 assert_eq!(endpoint.kind_code(), "external");
-                assert_eq!(endpoint.base_url(), Some("http://127.0.0.1:9"));
+                assert_eq!(endpoint.config().0, "http://127.0.0.1:9");
                 assert_eq!(
-                    endpoint.model(),
-                    Some("env-model"),
+                    endpoint.config().1,
+                    "env-model",
                     "health probe failed (dead port) so the env model is the fallback"
                 );
             },
@@ -373,7 +375,7 @@ mod tests {
 
     #[test]
     fn no_env_resolves_to_unavailable() {
-        let dir = scratch("none");
+        let dir = scratch("anymatter-headless-model-none");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[
@@ -394,7 +396,7 @@ mod tests {
 
     #[test]
     fn missing_sidecar_binary_is_a_fixed_unavailable() {
-        let dir = scratch("spawn-fail");
+        let dir = scratch("anymatter-headless-model-spawn-fail");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[
@@ -419,7 +421,7 @@ mod tests {
     /// wait deadline.
     #[test]
     fn spawned_but_never_healthy_times_out() {
-        let dir = scratch("unhealthy");
+        let dir = scratch("anymatter-headless-model-unhealthy");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[
@@ -443,7 +445,7 @@ mod tests {
     /// shutdown code, and no resolution result lands after it.
     #[test]
     fn shutdown_interrupts_the_health_wait() {
-        let dir = scratch("confirming");
+        let dir = scratch("anymatter-headless-model-confirming");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[
@@ -485,7 +487,7 @@ mod tests {
     /// spawn at all (a spawn would leave a pidfile behind).
     #[test]
     fn shutdown_before_resolve_never_spawns() {
-        let dir = scratch("shutdown-first");
+        let dir = scratch("anymatter-headless-model-shutdown-first");
         let pidfile = dir.join("mlx.pid");
         with_env(
             &[

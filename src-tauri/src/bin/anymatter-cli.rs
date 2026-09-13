@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use anymatter_lib::headless::{
     ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store, EndpointSlot,
-    EndpointStatus, ModelEndpoint, PipelineRunner, PipelineState, Store, Versions,
+    PipelineRunner, PipelineState, Store, Versions,
 };
 
 /// How long a freshly spawned sidecar has to become healthy before
@@ -137,6 +137,8 @@ struct StartedDoc {
 struct PipelineStatusDoc {
     schema_version: u32,
     versions: Versions,
+    /// Flattened into one flat status object for the eval client's
+    /// polling.
     #[serde(flatten)]
     state: PipelineState,
 }
@@ -147,6 +149,19 @@ fn json_result<T: Serialize>(doc: T) -> Result<CallToolResult, ErrorData> {
 
 fn fixed_error(code: &str) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::error(vec![ContentBlock::text(code)]))
+}
+
+/// The per-tool spawn_blocking wrapper: a panicked task surfaces as
+/// the tool's fixed internal error. Callers keep their specific
+/// result-shape mapping.
+async fn blocking_tool<T, F>(task: &'static str, work: F) -> Result<T, ErrorData>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| ErrorData::internal_error(task, None))
 }
 
 #[derive(Clone)]
@@ -167,7 +182,7 @@ impl CliServer {
     ) -> Result<CallToolResult, ErrorData> {
         let store = self.store.clone();
         let path = PathBuf::from(mbox_path);
-        match tokio::task::spawn_blocking(move || import_mbox(&store, &path)).await {
+        match blocking_tool("ingest task failed", move || import_mbox(&store, &path)).await {
             Ok(Ok(report)) => json_result(IngestDoc {
                 schema_version: 1,
                 messages: report.messages,
@@ -177,7 +192,7 @@ impl CliServer {
             }),
             // Import errors are fixed strings by contract.
             Ok(Err(e)) => fixed_error(&e.to_string()),
-            Err(_) => Err(ErrorData::internal_error("ingest task failed", None)),
+            Err(e) => Err(e),
         }
     }
 
@@ -185,21 +200,13 @@ impl CliServer {
         description = "Start the extraction pipeline drain (layer-1 LLM extraction over body-ready messages, one layer-0 pass at idle) until idle. Requires a usable model endpoint; returns the fixed error 'model warming' while the sidecar is still starting. Primary use: synthetic eval fact extraction."
     )]
     async fn run_pipeline(&self) -> Result<CallToolResult, ErrorData> {
-        let endpoint = match self.slot.status() {
-            EndpointStatus::Warming | EndpointStatus::Confirming { .. } => {
-                return fixed_error("model warming");
-            }
-            EndpointStatus::Unavailable(code) => return fixed_error(code),
-            EndpointStatus::Ready { endpoint } => endpoint,
+        let status = self.slot.status();
+        let endpoint = match status.ready() {
+            Ok(endpoint) => endpoint,
+            Err(code) => return fixed_error(code),
         };
-        let (base_url, model) = match endpoint.as_ref() {
-            ModelEndpoint::External { base_url, model }
-            | ModelEndpoint::Spawned {
-                base_url, model, ..
-            } => (base_url.clone(), model.clone()),
-            ModelEndpoint::None => return fixed_error("model not configured"),
-        };
-        match self.pipeline.start_network(&base_url, &model) {
+        let (base_url, model) = endpoint.config();
+        match self.pipeline.start_network(base_url, model) {
             Ok(()) => json_result(StartedDoc {
                 schema_version: 1,
                 started: true,
@@ -228,10 +235,10 @@ impl CliServer {
     ) -> Result<CallToolResult, ErrorData> {
         let store = self.store.clone();
         let status = self.slot.status();
-        let envelope =
-            tokio::task::spawn_blocking(move || ask_envelope(&store, &status, &question))
-                .await
-                .map_err(|_| ErrorData::internal_error("ask task failed", None))?;
+        let envelope = blocking_tool("ask task failed", move || {
+            ask_envelope(&store, &status, &question)
+        })
+        .await?;
         json_result(envelope)
     }
 
@@ -240,12 +247,10 @@ impl CliServer {
     )]
     async fn eval_labels(&self) -> Result<CallToolResult, ErrorData> {
         let store = self.store.clone();
-        let doc = tokio::task::spawn_blocking(move || eval_labels_snapshot(&store))
-            .await
-            .map_err(|_| ErrorData::internal_error("labels task failed", None))?;
-        match doc {
-            Ok(doc) => json_result(doc),
-            Err(code) => fixed_error(&code),
+        match blocking_tool("labels task failed", move || eval_labels_snapshot(&store)).await {
+            Ok(Ok(doc)) => json_result(doc),
+            Ok(Err(code)) => fixed_error(&code),
+            Err(e) => Err(e),
         }
     }
 
@@ -256,10 +261,10 @@ impl CliServer {
         let store = self.store.clone();
         let status = self.slot.status();
         let env_configured = self.slot.env_configured();
-        let doc =
-            tokio::task::spawn_blocking(move || health_snapshot(&store, &status, env_configured))
-                .await
-                .map_err(|_| ErrorData::internal_error("health task failed", None))?;
+        let doc = blocking_tool("health task failed", move || {
+            health_snapshot(&store, &status, env_configured)
+        })
+        .await?;
         json_result(doc)
     }
 }

@@ -18,7 +18,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -26,7 +26,7 @@ use crate::store::facts::extraction::{
     call_extraction_llm, extraction_tick, layer0_pass, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError};
-use crate::store::Store;
+use crate::store::{now_unix_ms, Store};
 
 const TRANSPORT_STREAK_LIMIT: u32 = 10;
 /// How long a graceful stop waits for an in-flight tick before
@@ -39,6 +39,8 @@ pub(crate) type PipelineLlm =
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PipelineState {
     pub running: bool,
+    /// Settled messages only: extracted plus terminal_failed;
+    /// retryable ticks and the in-flight tick are excluded.
     pub processed: u64,
     pub extracted: u64,
     pub terminal_failed: u64,
@@ -130,6 +132,9 @@ impl PipelineRunner {
     }
 }
 
+/// The drain loop. Two deliberate divergences from the GUI extraction
+/// loop: no yield guard (asks do not preempt the drain) and no
+/// inter-tick pacing (the batch drain runs back-to-back).
 fn drain(
     store: Arc<Store>,
     state: Arc<Mutex<PipelineState>>,
@@ -138,66 +143,70 @@ fn drain(
     mut llm: Box<PipelineLlm>,
 ) {
     let mut telemetry = ExtractionTelemetry::default();
-    let mut transport_streak = 0u32;
-    while !stop.load(Ordering::Acquire) {
-        // SAFETY: a panic anywhere in one tick must not kill this
-        // thread — nothing was committed, so the next tick re-claims
-        // the same message (same containment contract as the app's
-        // extraction loop).
-        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            extraction_tick(
-                &store,
-                model_id.as_deref(),
-                &mut llm,
-                &mut telemetry,
-                now_unix_ms(),
-            )
-        }));
-        let outcome = match tick {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => {
-                finish(&state, Some("pipeline store error"));
-                return;
+    'drain: {
+        let mut transport_streak = 0u32;
+        while !stop.load(Ordering::Acquire) {
+            // SAFETY: a panic anywhere in one tick must not kill this
+            // thread — nothing was committed, so the next tick re-claims
+            // the same message (same containment contract as the app's
+            // extraction loop).
+            let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                extraction_tick(
+                    &store,
+                    model_id.as_deref(),
+                    &mut llm,
+                    &mut telemetry,
+                    now_unix_ms(),
+                )
+            }));
+            let outcome = match tick {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(_)) => {
+                    finish(&state, Some("pipeline store error"));
+                    break 'drain;
+                }
+                Err(_) => {
+                    finish(&state, Some("pipeline panic"));
+                    break 'drain;
+                }
+            };
+            let mut g = state.lock().unwrap();
+            match outcome {
+                TickOutcome::Extracted => {
+                    g.extracted += 1;
+                    transport_streak = 0;
+                }
+                TickOutcome::TerminalLength | TickOutcome::TerminalParse => {
+                    g.terminal_failed += 1;
+                    transport_streak = 0;
+                }
+                TickOutcome::TransportTerminal => {
+                    g.terminal_failed += 1;
+                    transport_streak += 1;
+                }
+                TickOutcome::Retryable => {
+                    g.retryable += 1;
+                    transport_streak += 1;
+                }
+                TickOutcome::Idle => {
+                    g.idle_done = true;
+                    g.running = false;
+                    drop(g);
+                    run_layer0_at_drain_end(&store);
+                    break 'drain;
+                }
             }
-            Err(_) => {
-                finish(&state, Some("pipeline panic"));
-                return;
-            }
-        };
-        let mut g = state.lock().unwrap();
-        match outcome {
-            TickOutcome::Extracted => {
-                g.extracted += 1;
-                transport_streak = 0;
-            }
-            TickOutcome::TerminalLength | TickOutcome::TerminalParse => {
-                g.terminal_failed += 1;
-                transport_streak = 0;
-            }
-            TickOutcome::TransportTerminal => {
-                g.terminal_failed += 1;
-                transport_streak += 1;
-            }
-            TickOutcome::Retryable => {
-                g.retryable += 1;
-                transport_streak += 1;
-            }
-            TickOutcome::Idle => {
-                g.idle_done = true;
+            g.processed = g.extracted + g.terminal_failed;
+            if transport_streak >= TRANSPORT_STREAK_LIMIT {
+                g.last_error = Some("pipeline endpoint unavailable".to_string());
                 g.running = false;
-                drop(g);
-                run_layer0_at_drain_end(&store);
-                return;
+                break 'drain;
             }
         }
-        g.processed = g.extracted + g.terminal_failed;
-        if transport_streak >= TRANSPORT_STREAK_LIMIT {
-            g.last_error = Some("pipeline endpoint unavailable".to_string());
-            g.running = false;
-            return;
-        }
+        finish(&state, None);
     }
-    finish(&state, None);
+    // Counts only — safe under the PII rule.
+    eprintln!("[anymatter:cli] pipeline telemetry ({})", telemetry.line());
 }
 
 fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
@@ -237,53 +246,17 @@ pub(crate) fn network_llm(base_url: String, model: String) -> Box<PipelineLlm> {
     Box::new(move |input, retry| call_extraction_llm(&agent, &base_url, &model, input, retry))
 }
 
-fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::testutil::scratch;
-    use rusqlite::params;
+    use crate::store::testutil::{crafted, ready_row};
     use std::time::Instant;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
-    fn crafted(tag: &str) -> (Arc<Store>, std::path::PathBuf) {
-        let dir = scratch(tag);
-        let store = Store::new(dir.join("anymatter.db"));
-        store.ensure_open(1_000).unwrap();
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
-                    [],
-                )
-            })
-            .unwrap()
-            .unwrap();
+    fn crafted_arc(tag: &str) -> (Arc<Store>, std::path::PathBuf) {
+        let (store, dir) = crafted(tag);
         (Arc::new(store), dir)
-    }
-
-    fn ready_row(store: &Store, rowid: i64, message_id: i64, body: &str) {
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO messages
-                       (mail_rowid, mailbox_id, message_id, sender, subject,
-                        body_text, body_state, body_version)
-                     VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
-                        ?3, 'ready', 1)",
-                    params![rowid, message_id, body],
-                )
-            })
-            .unwrap()
-            .unwrap();
     }
 
     fn wait_until_done(runner: &PipelineRunner) -> PipelineState {
@@ -302,7 +275,7 @@ mod tests {
 
     #[test]
     fn drain_extracts_all_messages_then_goes_idle() {
-        let (store, dir) = crafted("pipeline-idle");
+        let (store, dir) = crafted_arc("pipeline-idle");
         ready_row(&store, 1, 101, "Hello,\n\nOne.");
         ready_row(&store, 2, 102, "Hello,\n\nTwo.");
         let runner = PipelineRunner::new(store);
@@ -327,7 +300,7 @@ mod tests {
     /// layer-0 pass.
     #[test]
     fn drain_runs_layer0_at_first_idle() {
-        let (store, dir) = crafted("pipeline-layer0");
+        let (store, dir) = crafted_arc("pipeline-layer0");
         ready_row(&store, 1, 101, "Hello,\n\nA body.");
         ready_row(&store, 2, 102, "Hello,\n\nAnother body.");
         store
@@ -367,7 +340,7 @@ mod tests {
     /// worker is left detached.
     #[test]
     fn stop_and_join_returns_within_the_grace_despite_a_hung_tick() {
-        let (store, dir) = crafted("pipeline-join-timeout");
+        let (store, dir) = crafted_arc("pipeline-join-timeout");
         ready_row(&store, 1, 101, "Body.");
         let runner = PipelineRunner::new(store);
         runner
@@ -399,7 +372,7 @@ mod tests {
 
     #[test]
     fn stop_flag_halts_before_idle() {
-        let (store, dir) = crafted("pipeline-stop");
+        let (store, dir) = crafted_arc("pipeline-stop");
         for rowid in 1..=20 {
             ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
         }
@@ -424,7 +397,7 @@ mod tests {
 
     #[test]
     fn dead_endpoint_stops_at_the_transport_streak_limit() {
-        let (store, dir) = crafted("pipeline-dead");
+        let (store, dir) = crafted_arc("pipeline-dead");
         for rowid in 1..=4 {
             ready_row(&store, rowid, 100 + rowid, "Body.");
         }
@@ -448,7 +421,7 @@ mod tests {
 
     #[test]
     fn second_start_while_running_is_rejected() {
-        let (store, dir) = crafted("pipeline-double");
+        let (store, dir) = crafted_arc("pipeline-double");
         ready_row(&store, 1, 101, "Body.");
         let runner = PipelineRunner::new(store);
         runner

@@ -8,6 +8,9 @@
 //! envelope, labels document, health document): `schema_version`
 //! bumps only on breaking shape change — new fields keep the version.
 //!
+//! Library code logs under [anymatter:cli] because the CLI is
+//! headless's only consumer today.
+//!
 //! PRIVACY: errors and logs are fixed codes and counts only — never
 //! message-derived text. The labels document is the deliberate
 //! exception: it leaves the process only through the tool channel.
@@ -25,11 +28,11 @@ pub use model::{EndpointSlot, EndpointStatus, ModelEndpoint};
 pub use pipeline::{PipelineRunner, PipelineState};
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::mlx::health::probe_healthy;
+use crate::store::now_unix_ms;
 
 pub fn open_store(db_path: &Path) -> Result<Store, String> {
     let store = Store::new(db_path.to_path_buf());
@@ -90,13 +93,6 @@ pub fn health_snapshot(store: &Store, status: &EndpointStatus, env_configured: b
         },
         versions: labels::Versions::current(),
     }
-}
-
-fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 #[cfg(test)]

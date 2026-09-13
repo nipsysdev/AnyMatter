@@ -42,6 +42,20 @@ pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
 pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
 const NO_MATCH_REPLY: &str = "I couldn't find any matching mail.";
+const ERR_LOCAL_MODEL: &str = "ask requires the local model";
+const ERR_EMPTY_QUESTION: &str = "empty question";
+const ERR_STORE_INACTIVE: &str = "store inactive";
+const ERR_SEARCH_FAILED: &str = "search failed";
+
+/// The fixed error strings grounded_ask may return, byte-pinned by
+/// tests and matched on by callers; any other error is transport
+/// text.
+pub(crate) const GROUNDED_ASK_FIXED_ERRORS: [&str; 4] = [
+    ERR_LOCAL_MODEL,
+    ERR_EMPTY_QUESTION,
+    ERR_STORE_INACTIVE,
+    ERR_SEARCH_FAILED,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,9 +118,8 @@ pub async fn ask(
 /// Every ask after readiness: the loopback gate, question truncation
 /// and empty check, store check, router and retrieval wiring, and the
 /// ask_once call — the wiring shared by the app command and the
-/// headless CLI. Fixed error strings callers may match on: "ask
-/// requires the local model", "empty question", "store inactive",
-/// "search failed"; any other error is transport text.
+/// headless CLI. Fixed error strings callers may match on are
+/// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
 pub(crate) fn grounded_ask(
     store: &crate::store::Store,
     base_url: &str,
@@ -119,14 +132,14 @@ pub(crate) fn grounded_ask(
         // Retrieved mail may only reach a loopback model — an
         // external base URL (dev override) must never receive a
         // grounding card.
-        return Err("ask requires the local model".to_string());
+        return Err(ERR_LOCAL_MODEL.to_string());
     }
     let question: String = question.chars().take(MAX_QUESTION_CHARS).collect();
     if question.trim().is_empty() {
-        return Err("empty question".to_string());
+        return Err(ERR_EMPTY_QUESTION.to_string());
     }
     if store.with_conn(|_| ()).is_none() {
-        return Err("store inactive".to_string());
+        return Err(ERR_STORE_INACTIVE.to_string());
     }
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -146,8 +159,8 @@ pub(crate) fn grounded_ask(
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
         store
             .with_conn(|conn| execute(conn, decision, now_unix))
-            .ok_or_else(|| "store inactive".to_string())?
-            .map_err(|_| "search failed".to_string())
+            .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
+            .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
     ask_once(&question, &mut exec, &mut router, responder, emit)
 }

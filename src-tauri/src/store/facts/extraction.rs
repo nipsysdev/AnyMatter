@@ -515,45 +515,10 @@ fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> 
 mod tests {
     use super::*;
     use crate::store::facts::live_facts;
-    use crate::store::testutil::scratch;
+    use crate::store::testutil::{crafted, ready_row};
     use rusqlite::params;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-
-    /// A store with one inbox and hand-crafted message rows — no
-    /// fixture, no files.
-    fn crafted(tag: &str) -> (Store, std::path::PathBuf) {
-        let dir = scratch(tag);
-        let store = Store::new(dir.join("anymatter.db"));
-        store.ensure_open(1_000).unwrap();
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
-                    [],
-                )
-            })
-            .unwrap()
-            .unwrap();
-        (store, dir)
-    }
-
-    fn ready_row(store: &Store, rowid: i64, message_id: i64, body: &str) {
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO messages
-                       (mail_rowid, mailbox_id, message_id, sender, subject,
-                        body_text, body_state, body_version)
-                     VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
-                        ?3, 'ready', 1)",
-                    params![rowid, message_id, body],
-                )
-            })
-            .unwrap()
-            .unwrap();
-    }
 
     fn ready_row_with_recipients(
         store: &Store,

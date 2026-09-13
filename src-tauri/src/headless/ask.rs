@@ -12,12 +12,14 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::ask::{grounded_ask, AskEvent, Responder, RESPONDER_MAX_TOKENS};
+use crate::ask::{
+    grounded_ask, AskEvent, Responder, GROUNDED_ASK_FIXED_ERRORS, RESPONDER_MAX_TOKENS,
+};
 use crate::mlx::complete::complete_with_messages;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::Store;
 
-use super::model::{EndpointStatus, ModelEndpoint};
+use super::model::EndpointStatus;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AskEnvelope {
@@ -29,31 +31,24 @@ pub struct AskEnvelope {
 }
 
 pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> AskEnvelope {
-    let failure = |status: &str| AskEnvelope {
+    let failure = |code: &str| AskEnvelope {
         schema_version: 1,
         answer: None,
-        status: status.to_string(),
+        status: code.to_string(),
         model: None,
         extraction_version: EXTRACTION_VERSION,
     };
-    let EndpointStatus::Ready { endpoint } = status else {
-        return failure(match status {
-            EndpointStatus::Warming | EndpointStatus::Confirming { .. } => "model warming",
-            EndpointStatus::Unavailable(code) => code,
-            EndpointStatus::Ready { .. } => unreachable!(),
-        });
+    let endpoint = match status.ready() {
+        Ok(endpoint) => endpoint,
+        Err(code) => return failure(code),
     };
-    let configured = match endpoint.as_ref() {
-        ModelEndpoint::External { base_url, model }
-        | ModelEndpoint::Spawned {
-            base_url, model, ..
-        } => Some((base_url, model)),
-        ModelEndpoint::None => None,
+    let (base_url, model) = endpoint.config();
+    let agent = complete_agent();
+    let mut responder = CompleteResponder {
+        agent: &agent,
+        base_url,
+        model,
     };
-    let Some((base_url, model)) = configured else {
-        return failure("model not configured");
-    };
-    let mut responder = CompleteResponder { base_url, model };
     let mut emit = |_event: AskEvent| {};
     // grounded_ask's documented fixed errors pass through; anything
     // else is transport text and collapses to a single code.
@@ -67,17 +62,15 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
             extraction_version: EXTRACTION_VERSION,
         },
         Err(e) => {
-            let status = match e.as_str() {
-                "store inactive"
-                | "search failed"
-                | "empty question"
-                | "ask requires the local model" => e,
-                _ => "ask failed".to_string(),
+            let code = if GROUNDED_ASK_FIXED_ERRORS.contains(&e.as_str()) {
+                e
+            } else {
+                "ask failed".to_string()
             };
             AskEnvelope {
                 schema_version: 1,
                 answer: None,
-                status: status.to_string(),
+                status: code,
                 model: Some(model.to_string()),
                 extraction_version: EXTRACTION_VERSION,
             }
@@ -85,10 +78,19 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
     }
 }
 
+/// One agent per ask call — the house one-agent-per-loop pattern.
+fn complete_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .build()
+}
+
 /// Non-streaming responder over complete_with_messages; deltas are
 /// ignored (no streaming over MCP v1). Temperature 0 for eval
 /// determinism.
 struct CompleteResponder<'a> {
+    agent: &'a ureq::Agent,
     base_url: &'a str,
     model: &'a str,
 }
@@ -100,12 +102,8 @@ impl Responder for CompleteResponder<'_> {
         user: &str,
         _on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(120))
-            .build();
         complete_with_messages(
-            &agent,
+            self.agent,
             self.base_url,
             self.model,
             &[("system", system), ("user", user)],
@@ -120,6 +118,7 @@ impl Responder for CompleteResponder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::headless::model::ModelEndpoint;
     use crate::store::testutil::scratch;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;

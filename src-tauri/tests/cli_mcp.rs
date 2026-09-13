@@ -32,7 +32,7 @@ fn cli_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_anymatter-cli"))
 }
 
-async fn spawn_cli(db: &Path, extra_env: &[(&str, &str)]) -> RunningService<RoleClient, ()> {
+async fn spawn_cli(db: &Path, extra_env: &[(String, String)]) -> RunningService<RoleClient, ()> {
     let mut cmd = tokio::process::Command::new(cli_bin());
     cmd.arg("--db").arg(db);
     cmd.env_clear();
@@ -82,6 +82,9 @@ async fn call_tool_error(
     }
 }
 
+// Local copy of import::testdata::two_message_mbox — integration
+// tests cannot see #[cfg(test)] items, so drift here is deliberate
+// and must mirror the canonical home.
 fn two_message_mbox() -> Vec<u8> {
     "From ann@example.test Thu Feb 20 14:04:05 2025\n\
      From: Ann One <ann@example.test>\n\
@@ -122,75 +125,77 @@ const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
 fn spawn_fake_swiftlm() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for _ in 0..64 {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let Ok(sock) = stream.try_clone() else {
-                continue;
-            };
-            let mut reader = BufReader::new(sock);
-            let mut request_line = String::new();
-            if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
-                continue;
-            }
-            let is_health = request_line.starts_with("GET /health");
-            let mut content_length = 0usize;
-            loop {
-                let mut header = String::new();
-                match reader.read_line(&mut header) {
-                    Ok(0) => break,
-                    Ok(_) if header.trim_end().is_empty() => break,
-                    Ok(_) => {
-                        if let Some((name, value)) = header.split_once(':') {
-                            if name.eq_ignore_ascii_case("content-length") {
-                                content_length = value.trim().parse().unwrap_or(0);
-                            }
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
                         }
                     }
-                    Err(_) => break,
                 }
+                Err(_) => break,
             }
-            let mut body = vec![0u8; content_length];
-            if content_length > 0 {
-                let _ = reader.read_exact(&mut body);
-            }
-            let response = if is_health {
-                HEALTH_OK.to_string()
-            } else {
-                let body = String::from_utf8_lossy(&body);
-                let content = if body.contains("You extract structured facts") {
-                    EXTRACTION_REPLY
-                } else if body.contains("You convert a question") {
-                    ROUTER_COUNTS
-                } else if body.contains("You are AnyMatter") {
-                    PLAIN_ANSWER
-                } else {
-                    // A misrouted request means the fake no longer
-                    // models the real prompt set — fail loudly
-                    // instead of answering garbage.
-                    panic!(
-                        "fake swiftlm: completion request matched no discriminator (len={})",
-                        body.len()
-                    );
-                };
-                json!({
-                    "choices": [{
-                        "message": {"role": "assistant", "content": content},
-                        "finish_reason": "stop"
-                    }]
-                })
-                .to_string()
-            };
-            let http = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-                response.len()
-            );
-            let _ = stream.write_all(http.as_bytes());
-            let _ = stream.flush();
         }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            // Discriminators must match the system prompts at
+            // their sources: facts/layer1.rs ("You extract
+            // structured facts"), ask/router.rs ("You convert a
+            // question"), ask/context.rs ("You are AnyMatter").
+            let content = if body.contains("You extract structured facts") {
+                EXTRACTION_REPLY
+            } else if body.contains("You convert a question") {
+                ROUTER_COUNTS
+            } else if body.contains("You are AnyMatter") {
+                PLAIN_ANSWER
+            } else {
+                // A misrouted request means the fake no longer
+                // models the real prompt set — fail loudly
+                // instead of answering garbage.
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    body.len()
+                );
+            };
+            json!({
+                "choices": [{
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop"
+                }]
+            })
+            .to_string()
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
     });
     port
 }
@@ -300,8 +305,8 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     let client = spawn_cli(
         &db,
         &[(
-            "ANYMATTER_MLX_BASE_URL",
-            Box::leak(format!("http://127.0.0.1:{port}").into_boxed_str()),
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
         )],
     )
     .await;
