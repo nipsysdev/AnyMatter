@@ -156,12 +156,18 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     drop(select);
+    // The sweeps clear only Apple-mirrored rows: mailboxes with a
+    // non-apple origin (mbox imports) own their rows and survive.
+    // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
     conn.execute(
-        "DELETE FROM messages WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        "DELETE FROM messages
+          WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)
+            AND mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes WHERE origin != 'apple')",
         [],
     )?;
     conn.execute(
-        "DELETE FROM mailboxes WHERE mail_rowid NOT IN (SELECT ROWID FROM mail.mailboxes)",
+        "DELETE FROM mailboxes
+          WHERE mail_rowid NOT IN (SELECT ROWID FROM mail.mailboxes) AND origin = 'apple'",
         [],
     )?;
     let mut upsert = conn.prepare(
@@ -908,6 +914,27 @@ mod tests {
             .unwrap();
         assert_eq!((c2_count, c2_last), (1, 1_740_000_400));
 
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The mirror never writes rfc_message_id (it has no RFC
+    /// Message-ID source): the column stays NULL for synced rows —
+    /// only mbox imports fill it.
+    #[test]
+    fn mirror_rows_leave_rfc_message_id_null() {
+        let dir = scratch("rfc-null");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        let fix = fixture::build();
+        backfill(&conn, &fix.db);
+        let stamped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE rfc_message_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamped, 0);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

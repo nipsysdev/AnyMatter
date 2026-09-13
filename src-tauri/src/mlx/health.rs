@@ -81,7 +81,7 @@ fn app_try_child_alive(app: &AppHandle) -> bool {
 
 /// One-shot health check used by `try_adopt` to validate a pidfile claim before
 /// trusting it (defends against recycled PIDs / a stranger process on the port).
-pub(super) fn probe_healthy(base: &str, expected_model: &str) -> bool {
+pub(crate) fn probe_healthy(base: &str, expected_model: &str) -> bool {
     read_health(base)
         .map(|v| {
             // SwiftLM reports status "ok" once the model is loaded.
@@ -99,7 +99,7 @@ pub(super) fn probe_healthy(base: &str, expected_model: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn read_model_id(base: &str) -> Option<String> {
+pub(crate) fn read_model_id(base: &str) -> Option<String> {
     let v = read_health(base)?;
     v.get("model").and_then(|m| m.as_str()).map(String::from)
 }

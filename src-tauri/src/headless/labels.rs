@@ -1,0 +1,393 @@
+//! The eval labels snapshot: a versioned, all-rows view of the store
+//! (messages, conversations, facts) for the synthetic eval harness to
+//! grade against. Plain SQL over one connection; nothing here writes
+//! or calls the model. `schema_version` bumps ONLY on breaking shape
+//! change — additive fields keep the version.
+//!
+//! PRIVACY: this document is the deliberate exception to the
+//! never-emit-PII rule — it leaves the process only inside the eval
+//! harness's own tool channel, never logs. Errors stay fixed codes.
+
+use serde::Serialize;
+
+use crate::store::body_sync::BODIES_DERIVATION_VERSION;
+use crate::store::facts::layer0::LAYER0_VERSION;
+use crate::store::facts::layer1::EXTRACTION_VERSION;
+use crate::store::sync::MIRROR_DERIVATION_VERSION;
+use crate::store::Store;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Versions {
+    pub extraction_version: u64,
+    pub layer0_version: u64,
+    pub bodies_derivation_version: u64,
+    pub mirror_derivation_version: u64,
+}
+
+impl Versions {
+    pub fn current() -> Self {
+        Self {
+            extraction_version: EXTRACTION_VERSION,
+            layer0_version: LAYER0_VERSION,
+            bodies_derivation_version: BODIES_DERIVATION_VERSION,
+            mirror_derivation_version: MIRROR_DERIVATION_VERSION,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ClassificationLabel {
+    pub category: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MessageLabel {
+    pub rfc_message_id: Option<String>,
+    pub message_id: i64,
+    pub mail_rowid: i64,
+    pub conversation_id: Option<i64>,
+    pub origin: String,
+    pub subject: Option<String>,
+    pub sender: Option<String>,
+    pub date_sent: Option<i64>,
+    pub body_state: String,
+    pub extraction_state: Option<String>,
+    pub fail_reason: Option<String>,
+    pub classification: Option<ClassificationLabel>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ConversationLabel {
+    pub conversation_id: i64,
+    pub message_count: i64,
+    pub last_date_sent: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FactLabel {
+    pub kind: String,
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+    pub status: String,
+    pub source: String,
+    pub model_id: Option<String>,
+    pub extraction_version: i64,
+    pub message_id: Option<i64>,
+    pub evidence: Option<serde_json::Value>,
+    pub created_at_unix_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LabelsDoc {
+    pub schema_version: u32,
+    pub versions: Versions,
+    pub messages: Vec<MessageLabel>,
+    pub conversations: Vec<ConversationLabel>,
+    pub facts: Vec<FactLabel>,
+}
+
+pub fn eval_labels_snapshot(store: &Store) -> Result<LabelsDoc, String> {
+    store
+        .with_conn(|conn| build(conn).map_err(|_| "labels query failed"))
+        .ok_or("store inactive")?
+        .map_err(str::to_string)
+}
+
+fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
+    let messages = message_labels(conn)?;
+
+    let mut conversations_stmt = conn.prepare(
+        "SELECT conversation_id, message_count, last_date_sent
+           FROM conversations ORDER BY conversation_id",
+    )?;
+    let conversations = conversations_stmt
+        .query_map([], |row| {
+            Ok(ConversationLabel {
+                conversation_id: row.get(0)?,
+                message_count: row.get(1)?,
+                last_date_sent: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut facts_stmt = conn.prepare(
+        "SELECT kind, subject, predicate, value, status, source, model_id,
+                extraction_version, message_id, evidence, created_at_unix_ms
+           FROM facts ORDER BY id",
+    )?;
+    let facts = facts_stmt
+        .query_map([], |row| {
+            let evidence: Option<serde_json::Value> = row
+                .get::<_, String>(9)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok());
+            Ok(FactLabel {
+                kind: row.get(0)?,
+                subject: row.get(1)?,
+                predicate: row.get(2)?,
+                value: row.get(3)?,
+                status: row.get(4)?,
+                source: row.get(5)?,
+                model_id: row.get(6)?,
+                extraction_version: row.get(7)?,
+                message_id: row.get(8)?,
+                evidence,
+                created_at_unix_ms: row.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(LabelsDoc {
+        schema_version: 1,
+        versions: Versions::current(),
+        messages,
+        conversations,
+        facts,
+    })
+}
+
+fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLabel>> {
+    let mut messages_stmt = conn.prepare(
+        "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
+                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
+                m.body_state, me.state, me.fail_reason,
+                cc.category, cc.source
+           FROM messages m
+           LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+           LEFT JOIN message_extractions me ON me.message_id = m.message_id
+           LEFT JOIN classification_current cc ON cc.message_id = m.message_id
+           ORDER BY m.mail_rowid",
+    )?;
+    let labels = messages_stmt
+        .query_map([], |row| {
+            Ok(MessageLabel {
+                rfc_message_id: row.get(0)?,
+                message_id: row.get(1)?,
+                mail_rowid: row.get(2)?,
+                conversation_id: row.get(3)?,
+                origin: row.get(4)?,
+                subject: row.get(5)?,
+                sender: row.get(6)?,
+                date_sent: row.get(7)?,
+                body_state: row.get(8)?,
+                extraction_state: row.get(9)?,
+                fail_reason: row.get(10)?,
+                classification: match row.get::<_, Option<String>>(11)? {
+                    Some(category) => Some(ClassificationLabel {
+                        category,
+                        source: row.get(12)?,
+                    }),
+                    None => None,
+                },
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(labels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::import_mbox_bytes;
+    use crate::import::testdata::two_message_mbox;
+    use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
+    use crate::store::ledger::{set_classification, ClassificationSource};
+    use crate::store::testutil::scratch;
+    use std::path::PathBuf;
+
+    fn labeled_store(tag: &str) -> (Store, PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        import_mbox_bytes(&store, &two_message_mbox(), tag).unwrap();
+        let reply_message_id: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT message_id FROM messages
+                      WHERE rfc_message_id = 'reply@example.test'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                set_classification(
+                    conn,
+                    reply_message_id,
+                    "receipts",
+                    ClassificationSource::Model,
+                    Some("gemma"),
+                    Some("v1"),
+                    Some(0.8),
+                    2_000,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                record_aggregate_facts(
+                    conn,
+                    "builtin/test-layer",
+                    1,
+                    &[Fact {
+                        kind: "contact_name".to_string(),
+                        subject: "ann@example.test".to_string(),
+                        predicate: "display_name".to_string(),
+                        value: "Ann One".to_string(),
+                        status: FactStatus::AutoAccepted,
+                        evidence: vec![EvidenceSpan {
+                            message_id: 1,
+                            span: "Ann One".to_string(),
+                        }],
+                    }],
+                    3_000,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn snapshot_covers_messages_conversations_and_versions() {
+        let (store, dir) = labeled_store("labels-shape");
+        let doc = eval_labels_snapshot(&store).unwrap();
+
+        assert_eq!(doc.schema_version, 1);
+        assert_eq!(
+            doc.versions,
+            Versions {
+                extraction_version: EXTRACTION_VERSION,
+                layer0_version: LAYER0_VERSION,
+                bodies_derivation_version: BODIES_DERIVATION_VERSION,
+                mirror_derivation_version: MIRROR_DERIVATION_VERSION,
+            }
+        );
+
+        assert_eq!(doc.messages.len(), 2);
+        // Import allocates mail_rowids descending, so ascending order
+        // lists the reply (-2) before the root (-1).
+        let (reply, root) = (&doc.messages[0], &doc.messages[1]);
+        assert!(root.mail_rowid > reply.mail_rowid, "ORDER BY mail_rowid");
+        assert_eq!(root.rfc_message_id.as_deref(), Some("root@example.test"));
+        assert_eq!(reply.rfc_message_id.as_deref(), Some("reply@example.test"));
+        assert_eq!(root.subject.as_deref(), Some("Root note"));
+        assert_eq!(reply.subject.as_deref(), Some("Re: Root note"));
+        assert_eq!(root.sender.as_deref(), Some("ann@example.test"));
+        assert_eq!(reply.sender.as_deref(), Some("bob@example.test"));
+        assert_eq!(root.date_sent, Some(1_740_060_245));
+        assert_eq!(reply.date_sent, Some(1_740_128_400));
+        for message in [root, reply] {
+            assert_eq!(message.origin, "import");
+            assert_eq!(message.body_state, "ready");
+            assert_eq!(message.extraction_state, None);
+            assert_eq!(message.fail_reason, None);
+            assert!(message.message_id < 0, "import ids are negative");
+            assert!(message.conversation_id.is_some());
+        }
+        assert_eq!(root.classification, None);
+        assert_eq!(
+            reply.classification,
+            Some(ClassificationLabel {
+                category: "receipts".to_string(),
+                source: "model".to_string(),
+            })
+        );
+
+        assert_eq!(doc.conversations.len(), 1, "reply threads under root");
+        let conversation = &doc.conversations[0];
+        assert_eq!(conversation.message_count, 2);
+        assert_eq!(conversation.last_date_sent, Some(1_740_128_400));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn snapshot_round_trips_fact_rows_with_parsed_evidence() {
+        let (store, dir) = labeled_store("labels-facts");
+        let doc = eval_labels_snapshot(&store).unwrap();
+        assert_eq!(doc.facts.len(), 1);
+        let fact = &doc.facts[0];
+        assert_eq!(fact.kind, "contact_name");
+        assert_eq!(fact.subject, "ann@example.test");
+        assert_eq!(fact.predicate, "display_name");
+        assert_eq!(fact.value, "Ann One");
+        assert_eq!(fact.status, "auto_accepted");
+        assert_eq!(fact.source, "model");
+        assert_eq!(fact.model_id.as_deref(), Some("builtin/test-layer"));
+        assert_eq!(fact.extraction_version, 1);
+        assert_eq!(fact.message_id, None, "aggregate rows carry no stamp");
+        assert_eq!(fact.created_at_unix_ms, 3_000);
+        assert_eq!(
+            fact.evidence,
+            Some(serde_json::json!([{ "message_id": 1, "span": "Ann One" }]))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unparseable_evidence_degrades_to_null() {
+        let (store, dir) = labeled_store("labels-evidence");
+        store
+            .with_conn(|conn| {
+                conn.execute("UPDATE facts SET evidence = 'not json'", [])
+                    .unwrap();
+            })
+            .unwrap();
+        let doc = eval_labels_snapshot(&store).unwrap();
+        assert_eq!(doc.facts[0].evidence, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A terminal extraction surfaces both its state and its
+    /// fail_reason on the message label.
+    #[test]
+    fn terminal_extraction_surfaces_state_and_fail_reason() {
+        let (store, dir) = labeled_store("labels-fail-reason");
+        let root_message_id: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT message_id FROM messages
+                      WHERE rfc_message_id = 'root@example.test'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                       (message_id, state, extraction_version, fail_reason,
+                        created_at_unix_ms, updated_at_unix_ms)
+                     VALUES (?1, 'terminal_failed', 1, 'transport', 4_000, 4_000)",
+                    [root_message_id],
+                )
+                .unwrap();
+            })
+            .unwrap();
+        let doc = eval_labels_snapshot(&store).unwrap();
+        let root = doc
+            .messages
+            .iter()
+            .find(|message| message.rfc_message_id.as_deref() == Some("root@example.test"))
+            .unwrap();
+        assert_eq!(root.extraction_state.as_deref(), Some("terminal_failed"));
+        assert_eq!(root.fail_reason.as_deref(), Some("transport"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn closed_store_is_a_fixed_error() {
+        let dir = scratch("labels-closed");
+        let store = Store::new(dir.join("anymatter.db"));
+        assert_eq!(eval_labels_snapshot(&store).unwrap_err(), "store inactive");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -32,13 +32,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::jobs::{self, JobId};
 use crate::store::facts::extraction::{
-    extraction_progress, extraction_tick, TickOutcome, EXTRACTION_MAX_TOKENS,
-    EXTRACTION_READ_TIMEOUT, EXTRACTION_TEMPERATURE,
+    call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
-use crate::store::facts::layer1::{
-    completion_to_llm_result, extraction_messages, request_messages, ExtractionInput,
-    ExtractionTelemetry, LlmCallError,
-};
+use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry};
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -250,30 +246,6 @@ fn report_body_progress(app: &AppHandle, store: &Store) {
     jobs::update(app, JobId::BodyBackfill, phase, processed, total);
 }
 
-/// The network adapter for layer-1 extraction: assemble the prompt
-/// from layer1's own pieces (the prompt contract lives there, never
-/// here) and translate the completion outcome through layer1's shared
-/// mapping.
-fn network_llm(
-    agent: &ureq::Agent,
-    base_url: &str,
-    model: &str,
-    input: &ExtractionInput,
-    retry: Option<&str>,
-) -> Result<String, LlmCallError> {
-    let (system, fewshots, document, extra) = extraction_messages(input, retry);
-    let messages = request_messages(system, fewshots, &document, extra.as_deref());
-    completion_to_llm_result(crate::mlx::complete::complete_with_messages(
-        agent,
-        base_url,
-        model,
-        &messages,
-        EXTRACTION_MAX_TOKENS,
-        EXTRACTION_TEMPERATURE,
-        false,
-    ))
-}
-
 /// Extraction backfill loop: one layer-1 extraction per tick over
 /// body-ready messages. It skips whenever the model serves a
 /// user-facing ask (`extraction_yield`) so interactive latency always
@@ -310,7 +282,7 @@ fn spawn_extraction_backfill(app: AppHandle) {
             // re-claims the same message.
             let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut llm = |input: &ExtractionInput, retry: Option<&str>| {
-                    network_llm(&agent, &base, &model, input, retry)
+                    call_extraction_llm(&agent, &base, &model, input, retry)
                 };
                 extraction_tick(
                     &store,

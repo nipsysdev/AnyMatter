@@ -34,14 +34,28 @@ const HIT_LIMIT: u32 = 8;
 /// sender, so the cap counts senders, not messages — and a window can
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
-const ROUTER_MAX_TOKENS: u32 = 96;
+pub(crate) const ROUTER_MAX_TOKENS: u32 = 96;
 /// Router decode is ~96 tokens plus prefill; anything beyond this is
 /// a wedged sidecar, not a slow one — fall back to keyword search
 /// instead of freezing the chat panel.
-const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
-const RESPONDER_MAX_TOKENS: u32 = 512;
-const MAX_QUESTION_CHARS: usize = 1000;
+pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
+pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
 const NO_MATCH_REPLY: &str = "I couldn't find any matching mail.";
+const ERR_LOCAL_MODEL: &str = "ask requires the local model";
+const ERR_EMPTY_QUESTION: &str = "empty question";
+const ERR_STORE_INACTIVE: &str = "store inactive";
+const ERR_SEARCH_FAILED: &str = "search failed";
+
+/// The fixed error strings grounded_ask may return, byte-pinned by
+/// tests and matched on by callers; any other error is transport
+/// text.
+pub(crate) const GROUNDED_ASK_FIXED_ERRORS: [&str; 4] = [
+    ERR_LOCAL_MODEL,
+    ERR_EMPTY_QUESTION,
+    ERR_STORE_INACTIVE,
+    ERR_SEARCH_FAILED,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,47 +92,7 @@ pub async fn ask(
     let base = state
         .base_url()
         .ok_or_else(|| "MLX server has no base URL".to_string())?;
-    if !base.starts_with("http://127.0.0.1") && !base.starts_with("http://localhost") {
-        // Retrieved mail may only reach a loopback model — an
-        // external base URL (dev override) must never receive a
-        // grounding card.
-        return Err("ask requires the local model".into());
-    }
     let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
-    let question: String = question.chars().take(MAX_QUESTION_CHARS).collect();
-    if question.trim().is_empty() {
-        return Err("empty question".into());
-    }
-    if app
-        .state::<crate::store::Store>()
-        .with_conn(|_| ())
-        .is_none()
-    {
-        return Err("store inactive".to_string());
-    }
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
-
-    let router_base = base.clone();
-    let router_model = model.clone();
-    let router_question = question.clone();
-    let mut router = move || {
-        crate::mlx::complete::complete(
-            &router_base,
-            &router_model,
-            &router_prompt(&router_question),
-            ROUTER_MAX_TOKENS,
-            ROUTER_READ_TIMEOUT,
-            0.0,
-        )
-    };
-
-    let mut responder = StreamResponder {
-        base_url: base,
-        model,
-    };
 
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
@@ -126,14 +100,12 @@ pub async fn ask(
         let mut emit = |ev: AskEvent| {
             let _ = on_event.send(ev);
         };
-        let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
-            let store = app.state::<crate::store::Store>();
-            store
-                .with_conn(|conn| execute(conn, decision, now_unix))
-                .ok_or_else(|| "store inactive".to_string())?
-                .map_err(|_| "search failed".to_string())
+        let mut responder = StreamResponder {
+            base_url: base.clone(),
+            model: model.clone(),
         };
-        let result = ask_once(&question, &mut exec, &mut router, &mut responder, &mut emit);
+        let store = app.state::<crate::store::Store>();
+        let result = grounded_ask(&store, &base, &model, &question, &mut responder, &mut emit);
         if let Ok(text) = &result {
             emit(AskEvent::Done { text: text.clone() });
         }
@@ -143,10 +115,91 @@ pub async fn ask(
     .map_err(|e| format!("stream task failed: {e}"))?
 }
 
+/// Every ask after readiness: the loopback gate, question truncation
+/// and empty check, store check, router and retrieval wiring, and the
+/// ask_once call — the wiring shared by the app command and the
+/// headless CLI. Fixed error strings callers may match on are
+/// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
+pub(crate) fn grounded_ask(
+    store: &crate::store::Store,
+    base_url: &str,
+    model: &str,
+    question: &str,
+    responder: &mut dyn Responder,
+    emit: &mut dyn FnMut(AskEvent),
+) -> Result<String, String> {
+    if !is_loopback_base_url(base_url) {
+        // Retrieved mail may only reach a loopback model — an
+        // external base URL (dev override) must never receive a
+        // grounding card.
+        return Err(ERR_LOCAL_MODEL.to_string());
+    }
+    let question: String = question.chars().take(MAX_QUESTION_CHARS).collect();
+    if question.trim().is_empty() {
+        return Err(ERR_EMPTY_QUESTION.to_string());
+    }
+    if store.with_conn(|_| ()).is_none() {
+        return Err(ERR_STORE_INACTIVE.to_string());
+    }
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+
+    let mut router = || {
+        crate::mlx::complete::complete(
+            base_url,
+            model,
+            &router_prompt(&question),
+            ROUTER_MAX_TOKENS,
+            ROUTER_READ_TIMEOUT,
+            0.0,
+        )
+    };
+    let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
+        store
+            .with_conn(|conn| execute(conn, decision, now_unix))
+            .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
+            .map_err(|_| ERR_SEARCH_FAILED.to_string())
+    };
+    ask_once(&question, &mut exec, &mut router, responder, emit)
+}
+
+/// Loopback-only base URLs: http scheme, host exactly `127.0.0.1`,
+/// `localhost`, or `::1` (bracketed or bare), any port. A suffix or
+/// subdomain lookalike (`127.0.0.1.evil.com`) is a different host and
+/// rejected; https is rejected.
+pub(crate) fn is_loopback_base_url(base_url: &str) -> bool {
+    let Some(authority) = base_url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+    else {
+        return false;
+    };
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        return bracketed
+            .split_once(']')
+            .is_some_and(|(host, _)| host == "::1");
+    }
+    let host = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    match host.rsplit_once(':') {
+        // host:port with a colon-free host — an unbracketed IPv6
+        // literal (two or more colons) falls through as the whole
+        // host, since real host:port IPv6 is always bracketed.
+        Some((named, port)) if !named.is_empty() && !port.is_empty() && !named.contains(':') => {
+            matches!(named, "127.0.0.1" | "localhost")
+        }
+        _ => matches!(host, "127.0.0.1" | "localhost" | "::1"),
+    }
+}
+
 /// Streams the responder call over the shared mlx SSE path. A trait
 /// (not a closure) because closures taking `&mut dyn FnMut` arguments
 /// cannot coerce to the higher-ranked trait object ask_once needs.
-trait Responder {
+pub(crate) trait Responder {
     fn respond(
         &mut self,
         system: &str,
@@ -180,7 +233,7 @@ impl Responder for StreamResponder {
     }
 }
 
-enum Retrieval {
+pub(crate) enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         total_matched: usize,
@@ -409,7 +462,7 @@ fn conversation_retrieval(
     search_with_term_fallback(conn, decision, scopes, now_unix)
 }
 
-fn execute(
+pub(crate) fn execute(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
     now_unix: i64,
@@ -463,7 +516,7 @@ fn execute(
 /// LLM calls, and event emission. Router errors and unparseable
 /// router output fall back to plain keyword search — bounded control
 /// flow, one decision step.
-fn ask_once(
+pub(crate) fn ask_once(
     question: &str,
     exec: &mut dyn FnMut(&RouterDecision) -> Result<Retrieval, String>,
     router: &mut dyn FnMut() -> Result<String, String>,
@@ -1190,5 +1243,29 @@ mod tests {
             .unwrap(),
             r#"{"event":"done","data":{"text":"full answer"}}"#
         );
+    }
+
+    #[test]
+    fn loopback_gate_accepts_exactly_the_local_hosts() {
+        assert!(is_loopback_base_url("http://127.0.0.1:8080"));
+        assert!(is_loopback_base_url("http://127.0.0.1"));
+        assert!(is_loopback_base_url("http://localhost:9"));
+        assert!(is_loopback_base_url("http://localhost"));
+        assert!(is_loopback_base_url("http://[::1]:1234"));
+        assert!(is_loopback_base_url("http://[::1]"));
+        assert!(is_loopback_base_url("http://::1"));
+        assert!(is_loopback_base_url("http://127.0.0.1:8080/v1"));
+    }
+
+    #[test]
+    fn loopback_gate_rejects_lookalikes_and_https() {
+        // A prefix match would accept the evil suffix host.
+        assert!(!is_loopback_base_url("http://127.0.0.1.evil.com"));
+        assert!(!is_loopback_base_url("http://localhost.evil.com"));
+        assert!(!is_loopback_base_url("http://192.168.1.4:8080"));
+        assert!(!is_loopback_base_url("http://0.0.0.0:1"));
+        assert!(!is_loopback_base_url("http://[::2]:1"));
+        assert!(!is_loopback_base_url("https://127.0.0.1:8080"));
+        assert!(!is_loopback_base_url("localhost:8080"));
     }
 }

@@ -184,7 +184,9 @@ pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn now_unix_ms() -> u64 {
+/// Wall clock in unix milliseconds — the crate's one now() for store
+/// timestamps.
+pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -257,6 +259,10 @@ pub(crate) mod testutil {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use rusqlite::params;
+
+    use super::Store;
+
     /// Clock granularity on macOS is ~1µs, so pid+nanos alone collides
     /// when parallel test threads grab scratch dirs in the same tick —
     /// an atomic counter keeps every dir unique.
@@ -274,6 +280,42 @@ pub(crate) mod testutil {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A store with one inbox mailbox for hand-crafted message rows —
+    /// no fixture, no files.
+    pub(crate) fn crafted(tag: &str) -> (Store, PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        (store, dir)
+    }
+
+    /// A body-ready message row in mailbox 1.
+    pub(crate) fn ready_row(store: &Store, rowid: i64, message_id: i64, body: &str) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, sender, subject,
+                        body_text, body_state, body_version)
+                     VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
+                        ?3, 'ready', 1)",
+                    params![rowid, message_id, body],
+                )
+            })
+            .unwrap()
+            .unwrap();
     }
 }
 

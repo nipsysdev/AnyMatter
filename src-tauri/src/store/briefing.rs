@@ -443,13 +443,14 @@ fn active_conversation_ids(conn: &Connection, cutoff_ms: i64) -> rusqlite::Resul
 /// candidate first under one shared row ceiling: overflow trims the
 /// least-recent threads' oldest rows, never a whole most-recent
 /// thread. Within a conversation rows stay (date_received,
-/// mail_rowid)-ascending.
+/// mail_rowid)-ascending; an undated member (import-only shape)
+/// reads as epoch 0 — oldest, never a NULL crash.
 fn fetch_threads(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<(i64, ThreadMessage)>> {
     let mut stmt = conn.prepare(
-        "SELECT message_id, sender, subject, recipients, date_received
+        "SELECT message_id, sender, subject, recipients, COALESCE(date_received, 0)
            FROM messages
           WHERE deleted = 0 AND conversation_id = ?1
-          ORDER BY date_received, mail_rowid
+          ORDER BY COALESCE(date_received, 0), mail_rowid
           LIMIT ?2",
     )?;
     let mut out = Vec::new();
@@ -1447,6 +1448,41 @@ mod tests {
         assert_eq!(addresses, vec!["a@example.test", "c@example.test"]);
         assert_eq!(row.last_direction, "in");
         assert_eq!(row.last_date_unix_ms, 1_740_000_300_000);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A NULL date_received member (import-only shape; Apple always
+    /// writes dates) renders as epoch-0 instead of failing the whole
+    /// conversations command.
+    #[test]
+    fn null_date_member_renders_as_oldest_without_failing() {
+        let h = synced("conv-null-date");
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("nd@humans.example"),
+                subject: Some("null dated"),
+                conversation_id: Some(105),
+                ..at(9601, NOW_S - 100)
+            },
+        );
+        h.conn
+            .execute(
+                "INSERT INTO messages
+                   (mailbox_id, message_id, sender, conversation_id, date_received)
+                 VALUES (1, 9602, 'nd@humans.example', 105, NULL)",
+                [],
+            )
+            .unwrap();
+        let doc = conversations_doc(&h.conn, NOW_MS).unwrap();
+        let row = doc
+            .conversations
+            .iter()
+            .find(|row| row.conversation_id == "105")
+            .unwrap();
+        assert_eq!(row.message_count, 2);
+        assert_eq!(row.last_date_unix_ms, (NOW_S - 100) * 1000);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
