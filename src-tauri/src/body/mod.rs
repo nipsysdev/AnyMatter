@@ -34,9 +34,18 @@ const MAX_DOM_DEPTH: usize = 512;
 /// characters at wrap boundaries). A poison message unwinds to None
 /// here instead of killing the backfill thread.
 pub(crate) fn extract_clean_body(emlx: &[u8]) -> Option<String> {
+    let message_bytes = framing::split(emlx).ok()?;
+    clean_message_bytes(message_bytes)
+}
+
+/// Extract and clean a body from raw RFC 5322 message bytes (no emlx
+/// length prefix) — the seam non-Apple ingestion providers share with
+/// the `.emlx` path.
+///
+/// SAFETY: same poison-message containment as [`extract_clean_body`].
+pub(crate) fn clean_message_bytes(raw: &[u8]) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let message_bytes = framing::split(emlx).ok()?;
-        let message = MessageParser::default().parse(message_bytes)?;
+        let message = MessageParser::default().parse(raw)?;
         let text = first_plain_text(&message).or_else(|| html_body_text(&message))?;
         non_blank(reply::strip_quoted(&text)).map(truncate_chars)
     }))

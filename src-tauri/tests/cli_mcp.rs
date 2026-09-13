@@ -1,0 +1,422 @@
+//! Integration tests for the anymatter-cli MCP server: spawn the real
+//! binary over stdio, drive it with the rmcp client, and pin the
+//! EOF-exit contract. The SwiftLM sidecar is faked with a
+//! request-distinguishing std TcpListener server — no real model.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use rmcp::model::{CallToolRequestParams, ContentBlock};
+use rmcp::service::{RoleClient, RunningService};
+use rmcp::transport::TokioChildProcess;
+use rmcp::ServiceExt;
+use serde_json::{json, Value};
+
+static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "anymatter-cli-it-{tag}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn cli_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_anymatter-cli"))
+}
+
+async fn spawn_cli(db: &Path, extra_env: &[(String, String)]) -> RunningService<RoleClient, ()> {
+    let mut cmd = tokio::process::Command::new(cli_bin());
+    cmd.arg("--db").arg(db);
+    cmd.env_clear();
+    cmd.env("ANYMATTER_DB", db);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
+    let transport = TokioChildProcess::new(cmd).expect("spawn anymatter-cli");
+    ().serve(transport).await.expect("initialize anymatter-cli")
+}
+
+async fn call_tool(client: &RunningService<RoleClient, ()>, name: &str, arguments: Value) -> Value {
+    let mut params = CallToolRequestParams::new(name.to_string());
+    if let Some(map) = arguments.as_object() {
+        params = params.with_arguments(map.clone());
+    }
+    let result = client.call_tool(params).await.expect("call tool");
+    assert!(
+        !result.is_error.unwrap_or(false),
+        "tool {name} returned an error result"
+    );
+    match result.content.first() {
+        Some(ContentBlock::Text(text)) => serde_json::from_str(&text.text).unwrap(),
+        other => panic!("tool {name} returned non-text content: {other:?}"),
+    }
+}
+
+/// Call expecting a tool-level error; returns the fixed error text.
+async fn call_tool_error(
+    client: &RunningService<RoleClient, ()>,
+    name: &str,
+    arguments: Value,
+) -> String {
+    let mut params = CallToolRequestParams::new(name.to_string());
+    if let Some(map) = arguments.as_object() {
+        params = params.with_arguments(map.clone());
+    }
+    let result = client.call_tool(params).await.expect("call tool");
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "tool {name} should be a tool-level error"
+    );
+    match result.content.first() {
+        Some(ContentBlock::Text(text)) => text.text.clone(),
+        other => panic!("tool {name} returned non-text content: {other:?}"),
+    }
+}
+
+// Local copy of import::testdata::two_message_mbox — integration
+// tests cannot see #[cfg(test)] items, so drift here is deliberate
+// and must mirror the canonical home.
+fn two_message_mbox() -> Vec<u8> {
+    "From ann@example.test Thu Feb 20 14:04:05 2025\n\
+     From: Ann One <ann@example.test>\n\
+     To: Ben Two <ben@example.test>\n\
+     Subject: Root note\n\
+     Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+     Message-ID: <root@example.test>\n\
+     Content-Type: text/plain; charset=utf-8\n\
+     \n\
+     The root body words.\n\
+     \n\
+     From bob@example.test Fri Feb 21 09:00:00 2025\n\
+     From: bob@example.test\n\
+     To: ann@example.test\n\
+     Subject: Re: Root note\n\
+     Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+     Message-ID: <reply@example.test>\n\
+     In-Reply-To: <root@example.test>\n\
+     References: <root@example.test>\n\
+     Content-Type: text/plain; charset=utf-8\n\
+     \n\
+     Reply body words.\n"
+        .to_string()
+        .into_bytes()
+}
+
+// ---- fake SwiftLM ----
+
+const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
+const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+const ROUTER_COUNTS: &str = r#"{"action":"counts","terms":[],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false,"order":null,"conversation":false}"#;
+const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
+
+/// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
+/// the ready probe; POST /v1/chat/completions is classified by the
+/// prompt it carries (layer-1 extraction vs ask router vs ask
+/// responder) and answered with canned assistant content.
+fn spawn_fake_swiftlm() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            // Discriminators must match the system prompts at
+            // their sources: facts/layer1.rs ("You extract
+            // structured facts"), ask/router.rs ("You convert a
+            // question"), ask/context.rs ("You are AnyMatter").
+            let content = if body.contains("You extract structured facts") {
+                EXTRACTION_REPLY
+            } else if body.contains("You convert a question") {
+                ROUTER_COUNTS
+            } else if body.contains("You are AnyMatter") {
+                PLAIN_ANSWER
+            } else {
+                // A misrouted request means the fake no longer
+                // models the real prompt set — fail loudly
+                // instead of answering garbage.
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    body.len()
+                );
+            };
+            json!({
+                "choices": [{
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop"
+                }]
+            })
+            .to_string()
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}
+
+// ---- tests ----
+
+#[tokio::test]
+async fn lists_exactly_the_six_tools_and_reports_health() {
+    let dir = scratch_dir("tools");
+    let client = spawn_cli(&dir.join("m.db"), &[]).await;
+
+    let tools = client.list_all_tools().await.expect("list tools");
+    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec![
+            "ask_query",
+            "eval_labels",
+            "health",
+            "ingest_corpus",
+            "pipeline_status",
+            "run_pipeline",
+        ]
+    );
+
+    let health = call_tool(&client, "health", json!({})).await;
+    assert_eq!(health["schema_version"], json!(1));
+    assert_eq!(health["store"]["active"], json!(true));
+    assert_eq!(health["store"]["messages"], json!(0));
+    assert_eq!(health["model"]["configured"], json!(false));
+    assert_eq!(health["model"]["healthy"], json!(false));
+    assert_eq!(health["versions"]["extraction_version"], json!(1));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn ingest_corpus_then_eval_labels_round_trips() {
+    let dir = scratch_dir("ingest");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let client = spawn_cli(&dir.join("m.db"), &[]).await;
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["schema_version"], json!(1));
+    assert_eq!(report["messages"], json!(2));
+    assert_eq!(report["conversations"], json!(1));
+    assert_eq!(report["bodies_ready"], json!(2));
+    assert_eq!(report["bodies_unavailable"], json!(0));
+
+    let labels = call_tool(&client, "eval_labels", json!({})).await;
+    let messages = labels["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    let mut rfc_ids: Vec<&str> = messages
+        .iter()
+        .filter_map(|message| message["rfc_message_id"].as_str())
+        .collect();
+    rfc_ids.sort_unstable();
+    assert_eq!(rfc_ids, vec!["reply@example.test", "root@example.test"]);
+    assert!(messages
+        .iter()
+        .all(|message| message["origin"] == json!("import")));
+    assert!(messages
+        .iter()
+        .all(|message| message["sender"].is_string() && message["subject"].is_string()));
+    assert!(messages
+        .iter()
+        .all(|message| message["fail_reason"].is_null()));
+    assert_eq!(labels["conversations"].as_array().unwrap().len(), 1);
+    assert_eq!(labels["schema_version"], json!(1));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Import failures surface as tool-level errors with the fixed
+/// string — not as JSON-RPC protocol errors.
+#[tokio::test]
+async fn ingest_failure_is_a_tool_error_not_a_protocol_error() {
+    let dir = scratch_dir("ingest-err");
+    let client = spawn_cli(&dir.join("m.db"), &[]).await;
+    let error = call_tool_error(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": "/nonexistent/anymatter-it-corpus.mbox" }),
+    )
+    .await;
+    assert_eq!(error, "mbox file unreadable");
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn model_flow_drains_pipeline_and_answers_ask() {
+    let dir = scratch_dir("model");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let port = spawn_fake_swiftlm();
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    // The MCP session serves before model resolution finishes, so
+    // health may briefly report warming; wait for the external
+    // endpoint to land.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let health = loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            assert_eq!(health["model"]["healthy"], json!(true));
+            break health;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(health["model"]["model"], json!("fake-model"));
+    assert_eq!(health["model"]["warming"], json!(false));
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let started = call_tool(&client, "run_pipeline", json!({})).await;
+    assert_eq!(started["started"], json!(true));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        let status = call_tool(&client, "pipeline_status", json!({})).await;
+        if status["idle_done"] == json!(true) {
+            break status;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pipeline did not reach idle: {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(status["extracted"], json!(2));
+    assert_eq!(status["processed"], json!(2));
+    assert_eq!(status["last_error"], json!(null));
+
+    let labels = call_tool(&client, "eval_labels", json!({})).await;
+    let messages = labels["messages"].as_array().unwrap();
+    assert!(messages
+        .iter()
+        .all(|message| message["extraction_state"] == json!("extracted")));
+    let facts = labels["facts"].as_array().unwrap();
+    assert!(facts.len() >= 4, "meta facts for both messages: {facts:?}");
+    assert!(facts
+        .iter()
+        .all(|fact| fact["model_id"] == json!("fake-model")));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "how many messages?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    let answer = ask["answer"].as_str().unwrap();
+    assert!(!answer.is_empty());
+    assert_eq!(ask["model"], json!("fake-model"));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn stdin_eof_exits_with_code_zero() {
+    let dir = scratch_dir("eof");
+    let mut child = tokio::process::Command::new(cli_bin())
+        .arg("--db")
+        .arg(dir.join("m.db"))
+        .env_clear()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn anymatter-cli");
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    drop(child.stdin.take());
+    let status = tokio::time::timeout(Duration::from_secs(15), child.wait())
+        .await
+        .expect("exits after stdin EOF")
+        .expect("wait status");
+    assert_eq!(status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn bad_arguments_exit_with_code_two() {
+    let dir = scratch_dir("usage");
+    let status = tokio::process::Command::new(cli_bin())
+        .arg("nonsense")
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .expect("run anymatter-cli with bad args");
+    assert_eq!(status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
