@@ -1,0 +1,247 @@
+//! Client-side mirrors of anymatter-cli's tool result documents.
+//! `#[serde(default)]` on every struct: the CLI's evolution policy is
+//! additive fields at a fixed `schema_version`, so unknown or new
+//! fields must decode instead of breaking the eval client.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Versions {
+    pub extraction_version: u64,
+    pub layer0_version: u64,
+    pub bodies_derivation_version: u64,
+    pub mirror_derivation_version: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoreHealth {
+    pub active: bool,
+    pub messages: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelHealth {
+    pub configured: bool,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub healthy: bool,
+    pub warming: bool,
+}
+
+/// HealthDoc has no `ready` field: readiness is
+/// `configured && !warming && healthy`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HealthDoc {
+    pub schema_version: u32,
+    pub store: StoreHealth,
+    pub model: ModelHealth,
+    pub versions: Versions,
+}
+
+impl HealthDoc {
+    pub fn ready(&self) -> bool {
+        self.model.configured && !self.model.warming && self.model.healthy
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IngestDoc {
+    pub schema_version: u32,
+    pub messages: u64,
+    pub conversations: u64,
+    pub bodies_ready: u64,
+    pub bodies_unavailable: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartedDoc {
+    pub schema_version: u32,
+    pub started: bool,
+}
+
+/// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's
+/// fields sit next to schema_version/versions. Terminal ⟺ `!running`;
+/// success ⟺ `idle_done && last_error.is_none()`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineStatusDoc {
+    pub schema_version: u32,
+    pub versions: Versions,
+    pub running: bool,
+    pub processed: u64,
+    pub extracted: u64,
+    pub terminal_failed: u64,
+    pub retryable: u64,
+    pub idle_done: bool,
+    pub last_error: Option<String>,
+}
+
+impl PipelineStatusDoc {
+    pub fn succeeded(&self) -> bool {
+        !self.running && self.idle_done && self.last_error.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClassificationLabel {
+    pub category: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageLabel {
+    pub rfc_message_id: Option<String>,
+    pub message_id: i64,
+    pub mail_rowid: i64,
+    pub conversation_id: Option<i64>,
+    pub origin: String,
+    pub subject: Option<String>,
+    pub sender: Option<String>,
+    pub date_sent: Option<i64>,
+    pub body_state: String,
+    pub extraction_state: Option<String>,
+    pub fail_reason: Option<String>,
+    pub classification: Option<ClassificationLabel>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConversationLabel {
+    pub conversation_id: i64,
+    pub message_count: i64,
+    pub last_date_sent: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FactLabel {
+    pub kind: String,
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+    pub status: String,
+    pub source: String,
+    pub model_id: Option<String>,
+    pub extraction_version: i64,
+    pub message_id: Option<i64>,
+    pub evidence: Option<serde_json::Value>,
+    pub created_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabelsDoc {
+    pub schema_version: u32,
+    pub versions: Versions,
+    pub messages: Vec<MessageLabel>,
+    pub conversations: Vec<ConversationLabel>,
+    pub facts: Vec<FactLabel>,
+}
+
+/// ask_query NEVER sets is_error; failure arrives as `status != "ok"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskEnvelope {
+    pub schema_version: u32,
+    pub answer: Option<String>,
+    pub status: String,
+    pub model: Option<String>,
+    pub extraction_version: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_doc_decodes_and_derives_readiness() {
+        let doc: HealthDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "store":{"active":true,"messages":149},
+                "model":{"configured":true,"base_url":"http://127.0.0.1:8787","model":"m","healthy":true,"warming":false},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "some_future_field":true}"#,
+        )
+        .unwrap();
+        assert!(doc.ready());
+        assert_eq!(doc.store.messages, 149);
+        // configured stays true throughout warming — only ready() is
+        // the correct readiness signal.
+        let warming: HealthDoc = serde_json::from_str(
+            r#"{"schema_version":1,"store":{"active":true,"messages":0},
+                "model":{"configured":true,"healthy":false,"warming":true},
+                "versions":{}}"#,
+        )
+        .unwrap();
+        assert!(warming.model.configured);
+        assert!(!warming.ready());
+    }
+
+    #[test]
+    fn flattened_pipeline_status_decodes() {
+        let doc: PipelineStatusDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "running":false,"processed":2,"extracted":2,"terminal_failed":0,"retryable":0,
+                "idle_done":true,"last_error":null}"#,
+        )
+        .unwrap();
+        assert!(doc.succeeded());
+        let failed: PipelineStatusDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "running":false,"processed":0,"extracted":0,"terminal_failed":0,"retryable":7,
+                "idle_done":false,"last_error":"pipeline endpoint unavailable"}"#,
+        )
+        .unwrap();
+        assert!(!failed.succeeded());
+        assert_eq!(
+            failed.last_error.as_deref(),
+            Some("pipeline endpoint unavailable")
+        );
+    }
+
+    #[test]
+    fn labels_doc_decodes_message_and_fact_rows() {
+        let doc: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "messages":[{ "rfc_message_id":"e001.s@northlightstudio.example","message_id":-1,"mail_rowid":-1,
+                              "conversation_id":1,"origin":"import","subject":"S","sender":"a@b.example",
+                              "date_sent":100,"body_state":"ready","extraction_state":"extracted",
+                              "fail_reason":null,"classification":null}],
+                "conversations":[{ "conversation_id":1,"message_count":1,"last_date_sent":100}],
+                "facts":[{ "kind":"contact_name","subject":"a@b.example","predicate":"display_name",
+                           "value":"Ann","status":"auto_accepted","source":"model","model_id":"m",
+                           "extraction_version":1,"message_id":null,
+                           "evidence":[{"message_id":1,"span":"Ann"}],"created_at_unix_ms":3}]}"#,
+        )
+        .unwrap();
+        assert_eq!(doc.messages.len(), 1);
+        assert_eq!(
+            doc.messages[0].rfc_message_id.as_deref(),
+            Some("e001.s@northlightstudio.example")
+        );
+        assert_eq!(
+            doc.facts[0].evidence,
+            Some(serde_json::json!([{ "message_id": 1, "span": "Ann" }]))
+        );
+    }
+
+    #[test]
+    fn ask_envelope_decodes_failure_without_is_error() {
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":null,"status":"model warming","model":null,"extraction_version":1}"#,
+        )
+        .unwrap();
+        assert_eq!(envelope.status, "model warming");
+        assert_eq!(envelope.answer, None);
+    }
+}

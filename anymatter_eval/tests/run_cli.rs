@@ -1,0 +1,462 @@
+//! End-to-end tests for `anymatter_eval run`: the real eval binary as
+//! a subprocess, the real anymatter-cli built from src-tauri, and a
+//! fake SwiftLM HTTP server (request-discriminating, std-only — the
+//! proven pattern from src-tauri/tests/cli_mcp.rs). Every test keeps
+//! its state inside its own scratch dir: the runs-dir override env
+//! goes on the subprocess Command, never the test process.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use anymatter_eval::client::MODEL_ENV_KEYS;
+
+/// Hard ceiling for one eval invocation — the phase timeouts bound the
+/// child already; this catches a pathological hang in the harness.
+const EVAL_CAP: Duration = Duration::from_secs(300);
+
+fn scenario_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/northlight-machine")
+}
+
+fn eval_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_anymatter_eval"))
+}
+
+/// The eval measures the app, so the app binary must exist: resolve it
+/// from the repo layout and fail loudly with build instructions
+/// instead of skipping.
+fn cli_bin() -> PathBuf {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/target/debug/anymatter-cli");
+    assert!(
+        path.is_file(),
+        "anymatter-cli is not built: {}\nbuild it first: cd src-tauri && cargo build --bin anymatter-cli",
+        path.display()
+    );
+    path
+}
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("anymatter-eval-it-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ---- fake SwiftLM ----
+
+const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
+const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+const ROUTER_COUNTS: &str = r#"{"action":"counts","terms":[],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false,"order":null,"conversation":false}"#;
+const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
+
+/// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
+/// the ready probe (status must be exactly "ok"); POST
+/// /v1/chat/completions is classified by the prompt discriminator
+/// (layer-1 extraction vs ask router vs ask responder) and answered
+/// with canned assistant content. An unrecognized request panics — the
+/// fake no longer models the real prompt set, and answering garbage
+/// would be worse than dying loudly.
+fn spawn_fake_swiftlm() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            let content = if body.contains("You extract structured facts") {
+                EXTRACTION_REPLY
+            } else if body.contains("You convert a question") {
+                ROUTER_COUNTS
+            } else if body.contains("You are AnyMatter") {
+                PLAIN_ANSWER
+            } else {
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    body.len()
+                );
+            };
+            json!({
+                "choices": [{
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop"
+                }]
+            })
+            .to_string()
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}
+
+// ---- eval subprocess plumbing ----
+
+/// Build the `run` command with a deterministic model environment:
+/// every model var is stripped first (the parent test process might
+/// carry them), then the fake base URL is set when asked for. Records
+/// are redirected into the test's own runs dir.
+fn eval_run(cli: &Path, runs_dir: &Path, base_url: Option<&str>) -> Command {
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg(scenario_dir())
+        .arg("--cli")
+        .arg(cli)
+        .arg("--timeout-readiness-secs")
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180")
+        .arg("--timeout-repeat-secs")
+        .arg("300");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    if let Some(base_url) = base_url {
+        cmd.env("ANYMATTER_MLX_BASE_URL", base_url);
+    }
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", runs_dir);
+    cmd
+}
+
+struct EvalOutcome {
+    output: Output,
+    /// Pid of the eval subprocess — its repeat temp dirs are named
+    /// `anymatter-eval-run-<pid>-rN`, so leftovers are checkable
+    /// without racing against other tests' children.
+    child_pid: u32,
+}
+
+fn finish_eval(cmd: &mut Command) -> EvalOutcome {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn anymatter_eval");
+    let child_pid = child.id();
+    let deadline = Instant::now() + EVAL_CAP;
+    loop {
+        if child.try_wait().expect("poll anymatter_eval").is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "anymatter_eval did not finish within {}s",
+            EVAL_CAP.as_secs()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let output = child.wait_with_output().expect("collect eval output");
+    EvalOutcome { output, child_pid }
+}
+
+fn assert_success(outcome: &EvalOutcome) {
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        outcome.output.status.success(),
+        "eval failed ({:?})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        outcome.output.status.code()
+    );
+}
+
+/// Repeat temp dirs still on disk for one eval child pid.
+fn leftover_eval_dirs(child_pid: u32) -> Vec<PathBuf> {
+    let prefix = format!("anymatter-eval-run-{child_pid}-");
+    let mut leftovers = Vec::new();
+    let Ok(entries) = std::env::temp_dir().read_dir() else {
+        return leftovers;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            leftovers.push(entry.path());
+        }
+    }
+    leftovers
+}
+
+/// Exactly one run record in the (test-private) runs dir, parsed.
+fn single_record(runs_dir: &Path) -> (PathBuf, Value) {
+    let mut records: Vec<PathBuf> = std::fs::read_dir(runs_dir)
+        .expect("runs dir readable")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    records.sort();
+    assert_eq!(
+        records.len(),
+        1,
+        "expected exactly one run record, found: {records:?}"
+    );
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&records[0]).unwrap()).unwrap();
+    (records[0].clone(), record)
+}
+
+/// Labels with the one wall-clock field zeroed: fact rows carry the
+/// pipeline's insert timestamp, which legitimately differs between
+/// repeats. Everything content-bearing stays in the comparison.
+fn normalized_labels(labels: &Value) -> Value {
+    let mut labels = labels.clone();
+    if let Some(facts) = labels["facts"].as_array_mut() {
+        for fact in facts {
+            fact["created_at_unix_ms"] = json!(0);
+        }
+    }
+    labels
+}
+
+fn total_phase_ms(repeat: &Value) -> u64 {
+    repeat["phases_ms"]
+        .as_object()
+        .map(|phases| phases.values().filter_map(Value::as_u64).sum())
+        .unwrap_or(0)
+}
+
+// ---- tests ----
+
+#[test]
+fn happy_path_single_repeat() {
+    let dir = scratch_dir("happy");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
+            .args(["--repeats", "1"]),
+    );
+    assert_success(&outcome);
+
+    let (record_path, record) = single_record(&runs);
+    let expected =
+        anymatter_eval::expected::read(&scenario_dir().join("manifest_eval.db")).unwrap();
+    assert_eq!(record["scenario_id"], json!("northlight-machine"));
+    assert_eq!(record["manifest_sha256"], json!(expected.manifest_sha256));
+    assert_eq!(record["world_hash"], json!(expected.world_hash));
+    assert_eq!(record["config"]["repeats"], json!(1));
+    assert_eq!(record["config"]["model_mode"], json!("base-url"));
+    assert!(record["config"]["git_short_hash"]
+        .as_str()
+        .is_some_and(|hash| !hash.is_empty()));
+
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 1);
+    let repeat = &repeats[0];
+    assert_eq!(repeat["status"], json!("ok"));
+    assert_eq!(repeat["ingest"]["messages"], json!(149));
+    assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
+    assert_eq!(
+        repeat["labels"]["messages"].as_array().map(Vec::len),
+        Some(149),
+        "labels cover every fixture message"
+    );
+    let asks = repeat["asks"].as_array().unwrap();
+    assert_eq!(asks.len(), expected.queries.len());
+    for ask in asks {
+        assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
+        assert_eq!(ask["status"], json!("ok"));
+    }
+
+    let record_text = std::fs::read_to_string(&record_path).unwrap();
+    for query in &expected.queries {
+        assert!(
+            !record_text.contains(&query.answer_json),
+            "expected answer of {} leaked into the run record",
+            query.id
+        );
+    }
+
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn determinism_self_test_two_repeats() {
+    let dir = scratch_dir("determinism");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
+            .args(["--repeats", "2"]),
+    );
+    assert_success(&outcome);
+
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["config"]["repeats"], json!(2));
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 2);
+    let (first, second) = (&repeats[0], &repeats[1]);
+    assert_eq!(first["status"], json!("ok"));
+    assert_eq!(second["status"], json!("ok"));
+
+    assert_eq!(
+        normalized_labels(&first["labels"]),
+        normalized_labels(&second["labels"]),
+        "labels are identical across repeats (modulo the fact insert timestamp)"
+    );
+
+    let first_asks = first["asks"].as_array().unwrap();
+    let second_asks = second["asks"].as_array().unwrap();
+    assert_eq!(first_asks.len(), second_asks.len());
+    for (a, b) in first_asks.iter().zip(second_asks) {
+        assert_eq!(a["query_id"], b["query_id"]);
+        assert_eq!(a["question"], b["question"]);
+        assert_eq!(a["answer"], b["answer"]);
+        assert_eq!(a["status"], b["status"]);
+    }
+
+    for field in ["extracted", "processed", "terminal_failed"] {
+        assert_eq!(
+            first["pipeline_status"][field], second["pipeline_status"][field],
+            "pipeline counter {field} differs across repeats"
+        );
+    }
+    assert_eq!(
+        first["ingest"]["messages"], second["ingest"]["messages"],
+        "ingest count differs across repeats"
+    );
+
+    // Wall-clock fields are deliberately excluded above — prove they
+    // really are wall-clock by differing between the two repeats.
+    assert_ne!(
+        total_phase_ms(first),
+        total_phase_ms(second),
+        "phase timings were identical — the exclusion may be hiding a comparison bug"
+    );
+
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn missing_cli_flag_is_usage_error() {
+    let dir = scratch_dir("usage");
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run").arg(scenario_dir());
+    let outcome = finish_eval(&mut cmd);
+    assert_eq!(outcome.output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("usage: anymatter_eval run"),
+        "usage on stderr: {stderr}"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn bad_cli_path_fails_cleanly() {
+    let dir = scratch_dir("badcli");
+    let runs = dir.join("runs");
+    let outcome = finish_eval(
+        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None).args(["--repeats", "1"]),
+    );
+    assert_eq!(outcome.output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("--cli path is not a file"),
+        "clear failure message on stderr: {stderr}"
+    );
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "no repeat temp dirs survive a pre-spawn failure"
+    );
+    assert!(
+        !runs.exists(),
+        "no record is written for a pre-spawn failure"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn model_less_run_times_out_at_readiness() {
+    let dir = scratch_dir("modelless");
+    let runs = dir.join("runs");
+    // No model env at all: eval_run already strips the three model
+    // vars, and none is set back.
+    let outcome = finish_eval(eval_run(&cli_bin(), &runs, None).args([
+        "--repeats",
+        "1",
+        "--timeout-readiness-secs",
+        "2",
+    ]));
+    assert_eq!(outcome.output.status.code(), Some(1));
+
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["config"]["model_mode"], json!("none"));
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 1);
+    let repeat = &repeats[0];
+    assert_eq!(repeat["status"], json!("failed"));
+    let error = repeat["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("never became ready"),
+        "error names the readiness failure: {error}"
+    );
+    let tail = repeat["stderr_tail"].as_str().unwrap_or_default();
+    assert!(
+        tail.contains("[anymatter:cli]"),
+        "fixed-code CLI stderr captured in the tail: {tail}"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn no_orphan_temp_dirs_after_success() {
+    let dir = scratch_dir("orphans");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
+            .args(["--repeats", "1"]),
+    );
+    assert_success(&outcome);
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "repeat temp dirs must be cleaned up after a successful run"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
