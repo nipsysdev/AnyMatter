@@ -1,0 +1,211 @@
+//! The eval client for anymatter-cli's MCP surface: one spawned CLI
+//! child per repeat, the six-tool flow, and the sync run record.
+//! All async lives in this module tree; everything leaving it is
+//! plain serde structs and Results.
+
+pub mod docs;
+pub mod runner;
+pub mod session;
+
+pub use docs::{AskEnvelope, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, StartedDoc};
+pub use runner::run_all_repeats;
+pub use session::{CliSession, SessionError, SharedTail, StderrTail};
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// One ask to run per repeat, in query-id order. Expected answers stay
+/// in the manifest reader — the client only carries the question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskQuery {
+    pub id: String,
+    pub question: String,
+}
+
+/// Everything one repeat needs; cloned per repeat so each spawned
+/// repeat task owns its copy.
+#[derive(Debug, Clone)]
+pub struct RepeatSpec {
+    pub cli_path: PathBuf,
+    pub corpus_path: PathBuf,
+    pub queries: Vec<AskQuery>,
+    pub timeouts: Timeouts,
+}
+
+/// Model env forwarded to the CLI child, in the CLI's own resolution
+/// order (BASE_URL wins, then SIDECAR; MODEL rides along).
+pub const MODEL_ENV_KEYS: [&str; 3] = [
+    "ANYMATTER_MLX_BASE_URL",
+    "ANYMATTER_MLX_SIDECAR",
+    "ANYMATTER_MLX_MODEL",
+];
+
+pub const PHASES: [&str; 7] = [
+    "handshake",
+    "readiness",
+    "ingest",
+    "pipeline",
+    "labels",
+    "ask",
+    "repeat",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelMode {
+    BaseUrl,
+    Sidecar,
+    None,
+}
+
+impl ModelMode {
+    /// Mirrors the CLI's env priority for the run record.
+    pub fn from_parent_env() -> Self {
+        if env_set(MODEL_ENV_KEYS[0]) {
+            ModelMode::BaseUrl
+        } else if env_set(MODEL_ENV_KEYS[1]) {
+            ModelMode::Sidecar
+        } else {
+            ModelMode::None
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModelMode::BaseUrl => "base-url",
+            ModelMode::Sidecar => "sidecar",
+            ModelMode::None => "none",
+        }
+    }
+}
+
+fn env_set(key: &str) -> bool {
+    std::env::var_os(key).is_some_and(|value| !value.is_empty())
+}
+
+/// Deterministic child env: PATH + HOME + the model vars only, so a
+/// repeat never depends on ambient environment.
+pub fn apply_child_env(cmd: &mut tokio::process::Command) {
+    cmd.env_clear();
+    for key in ["PATH", "HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    for key in MODEL_ENV_KEYS {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub handshake: Duration,
+    pub readiness: Duration,
+    pub ingest: Duration,
+    pub pipeline: Duration,
+    pub labels: Duration,
+    pub ask: Duration,
+    pub repeat: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            handshake: Duration::from_secs(30),
+            readiness: Duration::from_secs(60),
+            ingest: Duration::from_secs(300),
+            pipeline: Duration::from_secs(30 * 60),
+            labels: Duration::from_secs(120),
+            ask: Duration::from_secs(150),
+            repeat: Duration::from_secs(45 * 60),
+        }
+    }
+}
+
+impl Timeouts {
+    /// Override one phase budget; `None` when the phase name is not in
+    /// [`PHASES`].
+    pub fn with_secs(mut self, phase: &str, secs: u64) -> Option<Self> {
+        match phase {
+            "handshake" => self.handshake = Duration::from_secs(secs),
+            "readiness" => self.readiness = Duration::from_secs(secs),
+            "ingest" => self.ingest = Duration::from_secs(secs),
+            "pipeline" => self.pipeline = Duration::from_secs(secs),
+            "labels" => self.labels = Duration::from_secs(secs),
+            "ask" => self.ask = Duration::from_secs(secs),
+            "repeat" => self.repeat = Duration::from_secs(secs),
+            _ => return None,
+        }
+        Some(self)
+    }
+
+    pub fn secs_map(&self) -> BTreeMap<String, u64> {
+        let mut map = BTreeMap::new();
+        for phase in PHASES {
+            let secs = match phase {
+                "handshake" => self.handshake,
+                "readiness" => self.readiness,
+                "ingest" => self.ingest,
+                "pipeline" => self.pipeline,
+                "labels" => self.labels,
+                "ask" => self.ask,
+                "repeat" => self.repeat,
+                _ => unreachable!("PHASES and the match stay in lockstep"),
+            };
+            map.insert(phase.to_string(), secs.as_secs());
+        }
+        map
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_env_carries_only_path_home_and_model_vars() {
+        let mut cmd = tokio::process::Command::new("unused");
+        apply_child_env(&mut cmd);
+        let keys: Vec<&str> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(key, _)| key.to_str().unwrap())
+            .collect();
+        for key in ["PATH", "HOME"] {
+            assert!(
+                std::env::var_os(key).is_some_and(|v| !v.is_empty()),
+                "{key} assumed present in the test env"
+            );
+            assert!(keys.contains(&key), "forwarded {key}");
+        }
+        assert!(
+            keys.len() <= 2 + MODEL_ENV_KEYS.len(),
+            "no ambient env leaks: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn timeout_overrides_apply_and_unknown_phases_reject() {
+        let timeouts = Timeouts::default().with_secs("pipeline", 60).unwrap();
+        let timeouts = timeouts.with_secs("ask", 7).unwrap();
+        assert_eq!(timeouts.pipeline, Duration::from_secs(60));
+        assert_eq!(timeouts.ask, Duration::from_secs(7));
+        assert_eq!(timeouts.readiness, Duration::from_secs(60), "default kept");
+        assert!(timeouts.with_secs("nonsense", 1).is_none());
+        let map = timeouts.secs_map();
+        assert_eq!(map.len(), PHASES.len());
+        assert_eq!(map["pipeline"], 60);
+        assert_eq!(map["repeat"], 2700);
+    }
+
+    #[test]
+    fn default_budgets_match_the_run_contract() {
+        let timeouts = Timeouts::default();
+        assert_eq!(timeouts.readiness, Duration::from_secs(60));
+        assert_eq!(timeouts.pipeline, Duration::from_secs(30 * 60));
+        assert_eq!(timeouts.ask, Duration::from_secs(150));
+        assert_eq!(timeouts.repeat, Duration::from_secs(45 * 60));
+    }
+}
