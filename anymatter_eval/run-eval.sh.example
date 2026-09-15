@@ -1,0 +1,81 @@
+#!/bin/sh
+# Example launcher for the AnyMatter eval client (`anymatter_eval run`).
+#
+# Copy to run-eval.sh next to this file and edit for the machine: the
+# real run-eval.sh is gitignored on purpose (machine-specific paths).
+#
+# What this does:
+#   1. resolves repo paths relative to itself,
+#   2. forwards the model env — if ANYMATTER_MLX_BASE_URL is already
+#      set it is used as-is; otherwise this script boots the bundled
+#      SwiftLM sidecar ONLY when nothing answers on its health port,
+#      and kills it on exit ONLY if this script started it,
+#   3. runs the eval client (N repeats against anymatter-cli), which
+#      writes the run record into anymatter_eval/runs/.
+#
+# Env overrides: EVAL_BIN, CLI_BIN, SWIFTLM, MODEL, PORT, REPEATS.
+# Usage: ./run-eval.sh [scenario-dir]   (default: the frozen northlight fixture)
+
+set -eu
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
+
+EVAL_BIN="${EVAL_BIN:-$REPO_ROOT/anymatter_eval/target/release/anymatter_eval}"
+CLI_BIN="${CLI_BIN:-$REPO_ROOT/src-tauri/target/release/anymatter-cli}"
+SWIFTLM="${SWIFTLM:-$REPO_ROOT/src-tauri/resources/swiftlm}"
+MODEL="${MODEL:-Qwen3.5-4B-4bit}"
+PORT="${PORT:-8787}"
+REPEATS="${REPEATS:-3}"
+SCENARIO_DIR="${1:-$SCRIPT_DIR/scenarios/northlight-machine}"
+
+for required in "$EVAL_BIN" "$CLI_BIN" "$SCENARIO_DIR"; do
+    if [ ! -e "$required" ]; then
+        echo "missing: $required (build anymatter_eval + anymatter-cli, or set the env override)" >&2
+        exit 1
+    fi
+done
+
+BASE_URL="http://127.0.0.1:$PORT"
+
+health_ok() {
+    curl -fsS --max-time 2 "$BASE_URL/health" >/dev/null 2>&1
+}
+
+STARTED_SIDECAR=0
+if [ -z "${ANYMATTER_MLX_BASE_URL:-}" ]; then
+    if ! health_ok; then
+        if [ ! -x "$SWIFTLM" ]; then
+            echo "SwiftLM sidecar not executable: $SWIFTLM (run scripts/build-swift.sh or export ANYMATTER_MLX_BASE_URL)" >&2
+            exit 1
+        fi
+        echo "booting SwiftLM on $BASE_URL (model $MODEL)"
+        # SwiftLM needs mlx.metallib beside the binary, so run it from
+        # the resources dir (see scripts/build-swift.sh).
+        (
+            cd "$(dirname "$SWIFTLM")"
+            exec "$SWIFTLM" --host 127.0.0.1 --port "$PORT" --model "$MODEL"
+        ) >/tmp/anymatter-eval-swiftlm.log 2>&1 &
+        SIDECAR_PID=$!
+        STARTED_SIDECAR=1
+        i=0
+        until health_ok; do
+            i=$((i + 1))
+            if [ "$i" -ge 300 ]; then
+                echo "SwiftLM did not become healthy within 300s (log: /tmp/anymatter-eval-swiftlm.log)" >&2
+                exit 1
+            fi
+            sleep 1
+        done
+    fi
+    export ANYMATTER_MLX_BASE_URL="$BASE_URL"
+fi
+
+cleanup() {
+    if [ "$STARTED_SIDECAR" -eq 1 ]; then
+        kill "$SIDECAR_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+"$EVAL_BIN" run "$SCENARIO_DIR" --cli "$CLI_BIN" --repeats "$REPEATS"

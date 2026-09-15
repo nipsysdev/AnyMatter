@@ -5,7 +5,7 @@ use anymatter_eval::lint::{self, Severity};
 use anymatter_eval::schema::World;
 use anymatter_eval::{census, expand, parse_world};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -35,6 +35,10 @@ fn main() -> ExitCode {
             args.remove(0);
             render_command(&args)
         }
+        Some("run") => {
+            args.remove(0);
+            run_command(&args)
+        }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
             eprintln!("       anymatter_eval census <world.yaml> <plan.tsv>");
@@ -43,8 +47,216 @@ fn main() -> ExitCode {
             );
             eprintln!("       anymatter_eval {GENERATE_USAGE}");
             eprintln!("       anymatter_eval {RENDER_USAGE}");
+            eprintln!("       anymatter_eval {RUN_USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+const RUN_USAGE: &str = "run <scenario-dir> --cli <PATH> [--manifest <PATH>] [--corpus <PATH>] \
+                         [--repeats N (default 3)] [--timeout-<phase>-secs N] \
+                         (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat)";
+
+/// The locked run contract: three repeats per invocation unless told
+/// otherwise.
+const DEFAULT_REPEATS: usize = 3;
+
+fn resolve_repeats(parsed: &RunArgs) -> usize {
+    parsed.repeats.unwrap_or(DEFAULT_REPEATS).max(1)
+}
+
+#[derive(Debug)]
+struct RunArgs {
+    scenario_dir: Option<String>,
+    cli_path: Option<String>,
+    manifest_path: Option<String>,
+    corpus_path: Option<String>,
+    repeats: Option<usize>,
+    timeout_secs: BTreeMap<String, u64>,
+}
+
+fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+    let mut parsed = RunArgs {
+        scenario_dir: None,
+        cli_path: None,
+        manifest_path: None,
+        corpus_path: None,
+        repeats: None,
+        timeout_secs: BTreeMap::new(),
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--cli" => {
+                parsed.cli_path = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--cli needs a path to anymatter-cli")?,
+                )
+            }
+            "--manifest" => {
+                parsed.manifest_path = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--manifest needs a database path")?,
+                )
+            }
+            "--corpus" => {
+                parsed.corpus_path =
+                    Some(args.next().cloned().ok_or("--corpus needs an mbox path")?)
+            }
+            "--repeats" => {
+                parsed.repeats = Some(
+                    args.next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .ok_or("--repeats needs a positive whole number")?,
+                )
+            }
+            flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
+                let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
+                if !anymatter_eval::client::PHASES.contains(&phase) {
+                    return Err(format!(
+                        "unknown timeout phase '{phase}' (phases: {})",
+                        anymatter_eval::client::PHASES.join(", ")
+                    ));
+                }
+                let secs = args
+                    .next()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .ok_or_else(|| format!("--timeout-{phase}-secs needs a whole number"))?;
+                parsed.timeout_secs.insert(phase.to_string(), secs);
+            }
+            path if !path.starts_with("--") => {
+                if parsed.scenario_dir.is_some() {
+                    return Err("expected exactly one scenario directory".to_string());
+                }
+                parsed.scenario_dir = Some(path.to_string());
+            }
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    Ok(parsed)
+}
+
+#[tokio::main]
+async fn run_command(args: &[String]) -> ExitCode {
+    let parsed = match parse_run_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {RUN_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let (Some(scenario_dir), Some(cli_path)) = (&parsed.scenario_dir, &parsed.cli_path) else {
+        eprintln!("usage: anymatter_eval {RUN_USAGE}");
+        return ExitCode::from(2);
+    };
+    let scenario = Path::new(scenario_dir);
+    let manifest_path = parsed
+        .manifest_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| scenario.join("manifest_eval.db"));
+    let corpus_path = parsed
+        .corpus_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| scenario.join("corpus.mbox"));
+    for (label, path) in [
+        ("--cli", Path::new(cli_path).to_path_buf()),
+        ("manifest", manifest_path.clone()),
+        ("corpus", corpus_path.clone()),
+    ] {
+        if !path.is_file() {
+            eprintln!("error: {label} path is not a file: {}", path.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    let expected = match anymatter_eval::expected::read(&manifest_path) {
+        Ok(expected) => expected,
+        Err(err) => {
+            eprintln!(
+                "error: cannot read manifest {}: {err}",
+                manifest_path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let corpus_abs = match std::fs::canonicalize(&corpus_path) {
+        Ok(path) => path,
+        Err(err) => {
+            eprintln!("error: cannot resolve {}: {err}", corpus_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let cli_abs = match std::fs::canonicalize(cli_path) {
+        Ok(path) => path,
+        Err(err) => {
+            eprintln!("error: cannot resolve {cli_path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let git = anymatter_eval::record::GitInfo::discover(None);
+    let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
+    let mode = anymatter_eval::client::ModelMode::from_parent_env();
+    let mut timeouts = anymatter_eval::client::Timeouts::default();
+    for (phase, secs) in &parsed.timeout_secs {
+        timeouts = timeouts
+            .with_secs(phase, *secs)
+            .expect("phase names validated at parse time");
+    }
+    let repeats = resolve_repeats(&parsed);
+    let spec = anymatter_eval::client::RepeatSpec {
+        cli_path: cli_abs.clone(),
+        corpus_path: corpus_abs,
+        queries: expected
+            .queries
+            .iter()
+            .map(|query| anymatter_eval::client::AskQuery {
+                id: query.id.clone(),
+                question: query.question.clone(),
+            })
+            .collect(),
+        timeouts,
+    };
+    println!(
+        "eval run: scenario {} ({} queries), {} repeats, model mode {}, cli {}",
+        expected.scenario_id,
+        spec.queries.len(),
+        repeats,
+        mode.as_str(),
+        cli_abs.display()
+    );
+    let repeat_records = anymatter_eval::client::run_all_repeats(&spec, repeats).await;
+    let record = anymatter_eval::record::RunRecord {
+        schema_version: anymatter_eval::record::RUN_RECORD_SCHEMA_VERSION,
+        scenario_id: expected.scenario_id.clone(),
+        world_hash: expected.world_hash.clone(),
+        manifest_sha256: expected.manifest_sha256.clone(),
+        created_utc: chrono::Utc::now().to_rfc3339(),
+        config: anymatter_eval::record::RunConfigRecord {
+            cli_path: cli_path.clone(),
+            cli_absolute_path: cli_abs.to_string_lossy().into_owned(),
+            repeats,
+            model_mode: mode.as_str().to_string(),
+            timeout_secs: timeouts.secs_map(),
+            git_short_hash: git.short_hash,
+            dirty: git.dirty,
+        },
+        repeats: repeat_records,
+    };
+    match anymatter_eval::record::write_record(&runs_dir, &record) {
+        Ok(path) => println!("run record: {}", path.display()),
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if record.any_repeat_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -592,5 +804,110 @@ fn lint_command(args: &[String]) -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arg_vec(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn run_args_default_to_scenario_siblings() {
+        let parsed = parse_run_args(&arg_vec(&[
+            "scenarios/northlight-machine",
+            "--cli",
+            "/bin/cli",
+        ]))
+        .unwrap();
+        assert_eq!(
+            parsed.scenario_dir.as_deref(),
+            Some("scenarios/northlight-machine")
+        );
+        assert_eq!(parsed.cli_path.as_deref(), Some("/bin/cli"));
+        assert_eq!(parsed.manifest_path, None);
+        assert_eq!(parsed.corpus_path, None);
+        assert_eq!(parsed.repeats, None);
+        assert!(parsed.timeout_secs.is_empty());
+    }
+
+    #[test]
+    fn run_args_require_cli() {
+        let parsed = parse_run_args(&arg_vec(&["scenarios/northlight-machine"])).unwrap();
+        assert!(parsed.cli_path.is_none());
+        let err = parse_run_args(&arg_vec(&["--cli"])).unwrap_err();
+        assert!(err.contains("--cli needs"));
+    }
+
+    #[test]
+    fn run_args_accept_overrides_and_timeouts() {
+        let parsed = parse_run_args(&arg_vec(&[
+            "dir",
+            "--cli",
+            "/bin/cli",
+            "--manifest",
+            "/m.db",
+            "--corpus",
+            "/c.mbox",
+            "--repeats",
+            "3",
+            "--timeout-pipeline-secs",
+            "600",
+            "--timeout-ask-secs",
+            "99",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.manifest_path.as_deref(), Some("/m.db"));
+        assert_eq!(parsed.corpus_path.as_deref(), Some("/c.mbox"));
+        assert_eq!(parsed.repeats, Some(3));
+        assert_eq!(
+            parsed.timeout_secs,
+            BTreeMap::from([("ask".to_string(), 99), ("pipeline".to_string(), 600)])
+        );
+    }
+
+    #[test]
+    fn run_repeats_default_to_three() {
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert_eq!(
+            parsed.repeats, None,
+            "the flag stays optional at parse time"
+        );
+        assert_eq!(resolve_repeats(&parsed), 3, "locked default is N=3");
+        let zero =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "0"])).unwrap();
+        assert_eq!(resolve_repeats(&zero), 1, "zero clamps to one repeat");
+        let five =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "5"])).unwrap();
+        assert_eq!(resolve_repeats(&five), 5);
+    }
+
+    #[test]
+    fn run_args_reject_unknown_phase_flag_and_value() {
+        let err = parse_run_args(&arg_vec(&[
+            "dir",
+            "--cli",
+            "/bin/cli",
+            "--timeout-nonsense-secs",
+            "5",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("unknown timeout phase 'nonsense'"));
+        let err = parse_run_args(&arg_vec(&[
+            "dir",
+            "--cli",
+            "/bin/cli",
+            "--timeout-ask-secs",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("--timeout-ask-secs needs"));
+        let err =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--wat", "x"])).unwrap_err();
+        assert!(err.contains("unknown flag --wat"));
+        let err = parse_run_args(&arg_vec(&["dir", "dir2", "--cli", "/bin/cli"])).unwrap_err();
+        assert!(err.contains("exactly one scenario directory"));
     }
 }

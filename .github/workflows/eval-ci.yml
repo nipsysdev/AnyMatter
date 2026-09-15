@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - "anymatter_eval/**"
+      - "src-tauri/**"
   pull_request:
     paths:
       - "anymatter_eval/**"
+      - "src-tauri/**"
 
 jobs:
-  eval:
+  lint:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -19,4 +21,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    # The eval drives the real anymatter-cli, which links the full app
+    # library including macOS-only window/AX code — it cannot build on
+    # Linux. Integration tests compile everywhere (lint job) but only
+    # run here, after the CLI binary is built.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # src-tauri/resources/ (SwiftLM sidecar + mlx.metallib) is gitignored
+      # and machine-local, but tauri-build validates its existence even for
+      # plain bin builds. The eval never uses bundled resources — model
+      # endpoints come from env — so empty stubs satisfy the check.
+      - run: |
+          mkdir -p resources/swiftlm
+          touch resources/mlx.metallib
+        working-directory: src-tauri
+      - run: cargo build --bin anymatter-cli
+        working-directory: src-tauri
       - run: cargo test
+        working-directory: anymatter_eval
