@@ -31,6 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # src-tauri/resources/ (SwiftLM sidecar + mlx.metallib) is gitignored
+      # and machine-local, but tauri-build validates its existence even for
+      # plain bin builds. The eval never uses bundled resources — model
+      # endpoints come from env — so empty stubs satisfy the check.
+      - run: |
+          mkdir -p resources/swiftlm
+          touch resources/mlx.metallib
+        working-directory: src-tauri
       - run: cargo build --bin anymatter-cli
         working-directory: src-tauri
       - run: cargo test
