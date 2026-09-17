@@ -1,0 +1,1187 @@
+//! Report-card dimension scorers. Classification joins truth emails to
+//! predictions by message id, threading compares cluster labels over
+//! multi-email truth threads, matters compare membership sets from both
+//! the email's and the matter's seat, extraction and resolution grade
+//! entity mentions and alias groupings, ask buckets answers by
+//! gradeability, and trust distills the failure signals those lines
+//! surface. Pure functions over the scoring IR; nothing here touches
+//! I/O.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use super::metrics::{adjusted_mutual_information, adjusted_rand_index, b_cubed, set_prf1};
+use super::model;
+
+/// One repeat's report card: one line per scored dimension.
+#[derive(Debug, Clone, Default)]
+pub struct Card {
+    pub classification: ClassificationLine,
+    pub threading: ThreadingLine,
+    pub matters: MattersLine,
+    pub extraction: ExtractionLine,
+    pub resolution: ResolutionLine,
+    pub ask: AskLine,
+    pub trust: TrustLine,
+}
+
+/// Email classification: micro accuracy plus per-class F1 over the
+/// truth-side classes. A truth email with no prediction, or a None
+/// predicted class, counts as wrong; a predicted class landing on the
+/// wrong truth email cuts that class's precision.
+#[derive(Debug, Clone, Default)]
+pub struct ClassificationLine {
+    pub dash: bool,
+    pub per_class_f1: Vec<(String, f64)>,
+    pub accuracy: f64,
+    /// Always None: flags ride in the IR but no dimension grades them.
+    pub flag_accuracy: Option<f64>,
+    pub n: usize,
+}
+
+/// Conversation threading over truth threads holding two or more
+/// emails, scored by AMI and ARI between truth threads and predicted
+/// conversations.
+#[derive(Debug, Clone, Default)]
+pub struct ThreadingLine {
+    pub ami: f64,
+    pub ari: f64,
+    pub cluster_count: usize,
+    pub mean_cluster_size: f64,
+    pub singleton_merges: usize,
+    pub n_emails: usize,
+}
+
+/// Matter reconstruction from two seats: the email view scores each
+/// truth email's matter sets with set precision/recall/F1, the matter
+/// view pairs every truth matter with its best-overlap prediction.
+#[derive(Debug, Clone, Default)]
+pub struct MattersLine {
+    pub dash: bool,
+    pub email_view: (f64, f64, f64),
+    pub matter_view: (f64, f64, f64),
+    pub n_matters: usize,
+}
+
+/// Entity-mention extraction over message-bound mentions (aggregate
+/// mentions — message None — are contact-book facts and stay unscored):
+/// set F1 on (email, entity) pairs against each truth entity's
+/// gold-mentioned emails, plus raw spurious and trap-invention counts.
+#[derive(Debug, Clone, Default)]
+pub struct ExtractionLine {
+    pub f1: f64,
+    pub correct: usize,
+    pub missed: usize,
+    pub spurious: usize,
+    pub trap_spurious: usize,
+    pub n_gold: usize,
+}
+
+/// Alias-to-canonical resolution scored over alias occurrences (truth
+/// entity × alias × gold-mentioned email): canonical accuracy, B³ over
+/// the occurrence clustering (computed again without single-alias
+/// entities), and merge counts. Dash until the pipeline emits
+/// resolutions.
+#[derive(Debug, Clone, Default)]
+pub struct ResolutionLine {
+    pub dash: bool,
+    pub canonical_accuracy: f64,
+    pub b3: f64,
+    pub b3_no_singletons: f64,
+    pub false_merges: usize,
+    pub missed_merges: usize,
+    pub n: usize,
+}
+
+/// Ask answers bucketed by gradeability: refusal and count queries are
+/// strict, other answered queries are prose, and never-answered queries
+/// take the no-path bucket.
+#[derive(Debug, Clone, Default)]
+pub struct AskLine {
+    pub strict_total: usize,
+    pub strict_correct: usize,
+    pub prose: usize,
+    pub no_path: usize,
+    pub no_match_literal: usize,
+}
+
+/// Trust signals distilled from the other lines rather than scored
+/// directly: invented trap mentions, refusals the pipeline should have
+/// made but answered instead, and cross-entity false merges.
+#[derive(Debug, Clone, Default)]
+pub struct TrustLine {
+    pub trap_inventions: usize,
+    pub missed_refusals: usize,
+    pub false_merges: usize,
+}
+
+/// Scores one repeat's predictions against the manifest's answer key.
+pub fn score(predictions: &model::Predictions, truth: &model::Truth) -> Card {
+    let extraction = score_extraction(predictions, truth);
+    let resolution = score_resolution(predictions, truth);
+    let (ask, missed_refusals) = score_ask(predictions, truth);
+    let trust = score_trust(&extraction, &resolution, missed_refusals);
+    Card {
+        classification: score_classification(predictions, truth),
+        threading: score_threading(predictions, truth),
+        matters: score_matters(predictions, truth),
+        extraction,
+        resolution,
+        ask,
+        trust,
+    }
+}
+
+// --- shared numerics --------------------------------------------------------
+
+fn ratio(numerator: usize, denominator: usize) -> f64 {
+    if denominator == 0 {
+        0.0
+    } else {
+        numerator as f64 / denominator as f64
+    }
+}
+
+fn harmonic_f1(precision: f64, recall: f64) -> f64 {
+    if precision + recall == 0.0 {
+        0.0
+    } else {
+        2.0 * precision * recall / (precision + recall)
+    }
+}
+
+// --- classification ---------------------------------------------------------
+
+fn score_classification(
+    predictions: &model::Predictions,
+    truth: &model::Truth,
+) -> ClassificationLine {
+    let dash = predictions.messages.iter().all(|m| m.class.is_none());
+    if dash {
+        return ClassificationLine {
+            dash: true,
+            ..ClassificationLine::default()
+        };
+    }
+
+    let by_rfc_id: HashMap<&str, &model::PredictedMessage> = predictions
+        .messages
+        .iter()
+        .map(|m| (m.rfc_message_id.as_str(), m))
+        .collect();
+
+    let mut classes: BTreeSet<&str> = BTreeSet::new();
+    let mut tallies: HashMap<&str, [usize; 3]> = HashMap::new();
+    let mut correct = 0usize;
+    for email in &truth.emails {
+        let gold = email.class.as_str();
+        classes.insert(gold);
+        let predicted = by_rfc_id
+            .get(email.rfc_message_id.as_str())
+            .and_then(|m| m.class.as_deref());
+        if predicted == Some(gold) {
+            correct += 1;
+            tallies.entry(gold).or_default()[0] += 1;
+        } else {
+            tallies.entry(gold).or_default()[2] += 1;
+            if let Some(wrong_class) = predicted {
+                tallies.entry(wrong_class).or_default()[1] += 1;
+            }
+        }
+    }
+
+    let per_class_f1 = classes
+        .iter()
+        .map(|class| {
+            let [hits, false_hits, misses] = tallies[class];
+            (class.to_string(), f1_from_tallies(hits, false_hits, misses))
+        })
+        .collect();
+
+    ClassificationLine {
+        dash: false,
+        per_class_f1,
+        accuracy: ratio(correct, truth.emails.len()),
+        flag_accuracy: None,
+        n: truth.emails.len(),
+    }
+}
+
+fn f1_from_tallies(hits: usize, false_hits: usize, misses: usize) -> f64 {
+    harmonic_f1(ratio(hits, hits + false_hits), ratio(hits, hits + misses))
+}
+
+// --- threading ----------------------------------------------------------------
+
+fn score_threading(predictions: &model::Predictions, truth: &model::Truth) -> ThreadingLine {
+    let thread_len: HashMap<&str, usize> = truth
+        .threads
+        .iter()
+        .map(|t| (t.id.as_str(), t.emails.len()))
+        .collect();
+
+    let by_rfc_id: HashMap<&str, &model::PredictedMessage> = predictions
+        .messages
+        .iter()
+        .map(|m| (m.rfc_message_id.as_str(), m))
+        .collect();
+
+    let mut truth_labels: Vec<String> = Vec::new();
+    let mut predicted_labels: Vec<String> = Vec::new();
+    for email in &truth.emails {
+        if !matches!(thread_len.get(email.thread_id.as_str()), Some(len) if *len >= 2) {
+            continue;
+        }
+        truth_labels.push(email.thread_id.clone());
+        let predicted = match by_rfc_id.get(email.rfc_message_id.as_str()) {
+            Some(m) => m.conversation_id.to_string(),
+            None => format!("missing:{}", email.id),
+        };
+        predicted_labels.push(predicted);
+    }
+
+    let n_emails = truth_labels.len();
+    let cluster_count = predicted_labels.iter().collect::<HashSet<_>>().len();
+
+    let mut conversation_len: HashMap<i64, usize> = HashMap::new();
+    for m in &predictions.messages {
+        *conversation_len.entry(m.conversation_id).or_insert(0) += 1;
+    }
+    let singleton_merges = truth
+        .emails
+        .iter()
+        .filter(|email| thread_len.get(email.thread_id.as_str()).copied() == Some(1))
+        .filter(|email| {
+            by_rfc_id
+                .get(email.rfc_message_id.as_str())
+                .and_then(|m| conversation_len.get(&m.conversation_id))
+                .is_some_and(|len| *len >= 2)
+        })
+        .count();
+
+    ThreadingLine {
+        ami: adjusted_mutual_information(&truth_labels, &predicted_labels),
+        ari: adjusted_rand_index(&truth_labels, &predicted_labels),
+        cluster_count,
+        mean_cluster_size: ratio(n_emails, cluster_count),
+        singleton_merges,
+        n_emails,
+    }
+}
+
+// --- matters -------------------------------------------------------------------
+
+// Truth matters reference email ids; predicted matters reference bare
+// RFC Message-IDs (the only message key the pipeline emits). Every
+// comparison translates truth ids to rfc ids first.
+fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> MattersLine {
+    let Some(predicted_matters) = predictions.matters.as_deref() else {
+        return MattersLine {
+            dash: true,
+            ..MattersLine::default()
+        };
+    };
+
+    let rfc_of: HashMap<&str, &str> = truth
+        .emails
+        .iter()
+        .map(|e| (e.id.as_str(), e.rfc_message_id.as_str()))
+        .collect();
+
+    let mut email_sums = (0.0, 0.0, 0.0);
+    for email in &truth.emails {
+        let gold: HashSet<&str> = truth
+            .matters
+            .iter()
+            .filter(|m| m.emails.contains(email.id.as_str()))
+            .map(|m| m.id.as_str())
+            .collect();
+        let predicted: HashSet<&str> = predicted_matters
+            .iter()
+            .filter(|m| m.emails.contains(email.rfc_message_id.as_str()))
+            .map(|m| m.key.as_str())
+            .collect();
+        let (p, r, f) = set_prf1(&gold, &predicted);
+        email_sums.0 += p;
+        email_sums.1 += r;
+        email_sums.2 += f;
+    }
+    let n_emails = truth.emails.len();
+    let email_view = if n_emails == 0 {
+        (0.0, 0.0, 0.0)
+    } else {
+        (
+            email_sums.0 / n_emails as f64,
+            email_sums.1 / n_emails as f64,
+            email_sums.2 / n_emails as f64,
+        )
+    };
+
+    let mut precision_sum = 0.0;
+    let mut recall_sum = 0.0;
+    for gold_matter in &truth.matters {
+        let gold_rfc: HashSet<&str> = gold_matter
+            .emails
+            .iter()
+            .filter_map(|id| rfc_of.get(id.as_str()).copied())
+            .collect();
+        let mut partner: Option<(&model::PredictedMatter, usize)> = None;
+        for candidate in predicted_matters {
+            let overlap = candidate
+                .emails
+                .iter()
+                .filter(|e| gold_rfc.contains(e.as_str()))
+                .count();
+            if overlap == 0 {
+                continue;
+            }
+            let takes_it = match partner {
+                None => true,
+                Some((best, best_overlap)) => {
+                    overlap > best_overlap || (overlap == best_overlap && candidate.key < best.key)
+                }
+            };
+            if takes_it {
+                partner = Some((candidate, overlap));
+            }
+        }
+        let Some((matched, overlap)) = partner else {
+            continue;
+        };
+        precision_sum += ratio(overlap, matched.emails.len());
+        recall_sum += ratio(overlap, gold_matter.emails.len());
+    }
+
+    let n_matters = truth.matters.len();
+    let matter_view = if n_matters == 0 {
+        (0.0, 0.0, 0.0)
+    } else {
+        let p = precision_sum / n_matters as f64;
+        let r = recall_sum / n_matters as f64;
+        (p, r, harmonic_f1(p, r))
+    };
+
+    MattersLine {
+        dash: false,
+        email_view,
+        matter_view,
+        n_matters,
+    }
+}
+
+// --- extraction -----------------------------------------------------------------
+
+// Truth entities expose name + aliases; predicted mentions carry only a
+// display string, so matching runs through one shared normalized alias
+// table joined to the truth rfc→email-id map.
+fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> ExtractionLine {
+    let mut alias_table: HashMap<String, &model::TruthEntity> = HashMap::new();
+    for entity in &truth.entities {
+        alias_table.insert(model::normalize_name(&entity.name), entity);
+        for alias in &entity.aliases {
+            alias_table.insert(model::normalize_name(alias), entity);
+        }
+    }
+
+    let email_of_rfc: HashMap<&str, &str> = truth
+        .emails
+        .iter()
+        .map(|e| (e.rfc_message_id.as_str(), e.id.as_str()))
+        .collect();
+
+    let gold: HashSet<(String, String)> = truth
+        .entities
+        .iter()
+        .flat_map(|entity| {
+            entity
+                .mentioned_in
+                .iter()
+                .map(move |email| (email.clone(), entity.canonical_id.clone()))
+        })
+        .collect();
+
+    let mut correct_pairs: HashSet<(String, String)> = HashSet::new();
+    let mut spurious = 0usize;
+    let mut trap_spurious = 0usize;
+    for mention in &predictions.mentions {
+        let Some(rfc) = mention.message.as_deref() else {
+            continue;
+        };
+        let Some(entity) = alias_table.get(&model::normalize_name(&mention.name)) else {
+            spurious += 1;
+            continue;
+        };
+        let gold_here = email_of_rfc
+            .get(rfc)
+            .copied()
+            .filter(|email| entity.mentioned_in.contains(*email));
+        if let Some(email) = gold_here {
+            correct_pairs.insert((email.to_string(), entity.canonical_id.clone()));
+        } else {
+            spurious += 1;
+            if entity.trap {
+                trap_spurious += 1;
+            }
+        }
+    }
+
+    let correct = gold.intersection(&correct_pairs).count();
+    let (_, _, f1) = set_prf1(&gold, &correct_pairs);
+    ExtractionLine {
+        f1,
+        correct,
+        missed: gold.len() - correct,
+        spurious,
+        trap_spurious,
+        n_gold: gold.len(),
+    }
+}
+
+// --- resolution -----------------------------------------------------------------
+
+#[derive(Default)]
+struct CanonicalTally<'a> {
+    occurrences: usize,
+    resolved: usize,
+    predicted_ids: HashSet<&'a str>,
+}
+
+fn cluster_id<'a>(ids: &mut HashMap<&'a str, u64>, next: &mut u64, key: &'a str) -> u64 {
+    if let Some(id) = ids.get(key) {
+        *id
+    } else {
+        let id = *next;
+        *next += 1;
+        ids.insert(key, id);
+        id
+    }
+}
+
+fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> ResolutionLine {
+    let Some(resolutions) = predictions.resolutions.as_deref() else {
+        return ResolutionLine {
+            dash: true,
+            ..ResolutionLine::default()
+        };
+    };
+
+    let predicted_for_alias: HashMap<String, &str> = resolutions
+        .iter()
+        .map(|r| {
+            (
+                model::normalize_name(&r.mention.name),
+                r.canonical_id.as_str(),
+            )
+        })
+        .collect();
+
+    let mut cluster_ids: HashMap<&str, u64> = HashMap::new();
+    let mut next_cluster_id = 0u64;
+    let mut reference: Vec<Option<u64>> = Vec::new();
+    let mut response: Vec<Option<u64>> = Vec::new();
+    let mut multi_reference: Vec<Option<u64>> = Vec::new();
+    let mut multi_response: Vec<Option<u64>> = Vec::new();
+    let mut correct = 0usize;
+    let mut tally_of_true: HashMap<&str, CanonicalTally> = HashMap::new();
+    let mut trues_of_predicted: HashMap<&str, HashSet<&str>> = HashMap::new();
+
+    for entity in &truth.entities {
+        let true_id = entity.canonical_id.as_str();
+        let ref_cluster = cluster_id(&mut cluster_ids, &mut next_cluster_id, true_id);
+        let multi_alias = entity.aliases.len() >= 2;
+        for alias in &entity.aliases {
+            let predicted = predicted_for_alias
+                .get(model::normalize_name(alias).as_str())
+                .copied();
+            for _ in &entity.mentioned_in {
+                let resp_cluster =
+                    predicted.map(|id| cluster_id(&mut cluster_ids, &mut next_cluster_id, id));
+                if resp_cluster == Some(ref_cluster) {
+                    correct += 1;
+                }
+                reference.push(Some(ref_cluster));
+                response.push(resp_cluster);
+                if multi_alias {
+                    multi_reference.push(Some(ref_cluster));
+                    multi_response.push(resp_cluster);
+                }
+                let tally = tally_of_true.entry(true_id).or_default();
+                tally.occurrences += 1;
+                if let Some(predicted_id) = predicted {
+                    tally.resolved += 1;
+                    tally.predicted_ids.insert(predicted_id);
+                    trues_of_predicted
+                        .entry(predicted_id)
+                        .or_default()
+                        .insert(true_id);
+                }
+            }
+        }
+    }
+
+    let n = reference.len();
+    let false_merges = trues_of_predicted
+        .values()
+        .filter(|trues| trues.len() >= 2)
+        .count();
+    let missed_merges = tally_of_true
+        .values()
+        .filter(|t| t.resolved == t.occurrences && t.predicted_ids.len() >= 2)
+        .count();
+    let (_, _, b3) = b_cubed(&reference, &response);
+    let (_, _, b3_no_singletons) = b_cubed(&multi_reference, &multi_response);
+
+    ResolutionLine {
+        dash: false,
+        canonical_accuracy: ratio(correct, n),
+        b3,
+        b3_no_singletons,
+        false_merges,
+        missed_merges,
+        n,
+    }
+}
+
+// --- ask --------------------------------------------------------------------------
+
+const NO_MATCH_ANSWER: &str = "I couldn't find any matching mail.";
+
+fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine, usize) {
+    let ask_of_query: HashMap<&str, &model::PredictedAsk> = predictions
+        .asks
+        .iter()
+        .map(|a| (a.query_id.as_str(), a))
+        .collect();
+    let entity_of_id: HashMap<&str, &model::TruthEntity> = truth
+        .entities
+        .iter()
+        .map(|e| (e.canonical_id.as_str(), e))
+        .collect();
+
+    let mut line = AskLine::default();
+    let mut missed_refusals = 0usize;
+
+    for query in &truth.queries {
+        if query.refusal || query.expected_count.is_some() {
+            line.strict_total += 1;
+        }
+        let Some(ask) = ask_of_query
+            .get(query.query_id.as_str())
+            .filter(|ask| ask.answered)
+        else {
+            line.no_path += 1;
+            continue;
+        };
+        let answer = ask.answer.as_deref().unwrap_or("");
+        if answer == NO_MATCH_ANSWER {
+            line.no_match_literal += 1;
+        }
+        let passed = if query.refusal {
+            let passed = refusal_matches(answer, query, &entity_of_id);
+            if !passed {
+                missed_refusals += 1;
+            }
+            passed
+        } else if let Some(expected) = query.expected_count {
+            digit_runs(answer).contains(&expected)
+        } else {
+            line.prose += 1;
+            continue;
+        };
+        if passed {
+            line.strict_correct += 1;
+        }
+    }
+
+    (line, missed_refusals)
+}
+
+fn refusal_matches(
+    answer: &str,
+    query: &model::TruthQuery,
+    entity_of_id: &HashMap<&str, &model::TruthEntity>,
+) -> bool {
+    let Some(entity) = query
+        .answer_json
+        .as_ref()
+        .and_then(|json| json.get("entity"))
+        .and_then(|entity| entity.as_str())
+        .and_then(|id| entity_of_id.get(id))
+    else {
+        return false;
+    };
+    let normalized = model::normalize_name(answer);
+    std::iter::once(entity.name.as_str())
+        .chain(entity.aliases.iter().map(String::as_str))
+        .map(model::normalize_name)
+        .any(|candidate| normalized == format!("i don't have any messages with {candidate}."))
+}
+
+fn digit_runs(answer: &str) -> Vec<i64> {
+    let mut runs: Vec<i64> = Vec::new();
+    let mut current = String::new();
+    for ch in answer.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            if let Ok(number) = current.parse::<i64>() {
+                runs.push(number);
+            }
+            current.clear();
+        }
+    }
+    if let Ok(number) = current.parse::<i64>() {
+        runs.push(number);
+    }
+    runs
+}
+
+// --- trust ----------------------------------------------------------------------
+
+fn score_trust(
+    extraction: &ExtractionLine,
+    resolution: &ResolutionLine,
+    missed_refusals: usize,
+) -> TrustLine {
+    TrustLine {
+        trap_inventions: extraction.trap_spurious,
+        missed_refusals,
+        false_merges: resolution.false_merges,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOMAIN: &str = "example.test";
+
+    fn close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    fn truth_email(id: &str, class: &str, thread_id: &str) -> model::TruthEmail {
+        model::TruthEmail {
+            id: id.to_string(),
+            rfc_message_id: format!("{id}@{DOMAIN}"),
+            class: class.to_string(),
+            flags: model::Flags {
+                is_mailing_list: false,
+                is_otp: false,
+                spam: false,
+            },
+            thread_id: thread_id.to_string(),
+        }
+    }
+
+    fn truth_thread(id: &str, kind: &str, email_ids: &[&str]) -> model::TruthThread {
+        model::TruthThread {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            emails: email_ids.iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    fn truth_fixture(
+        emails: Vec<model::TruthEmail>,
+        threads: Vec<model::TruthThread>,
+        matters: Vec<model::TruthMatter>,
+    ) -> model::Truth {
+        model::Truth {
+            scenario_id: "scenario".to_string(),
+            world_hash: String::new(),
+            manifest_sha256: String::new(),
+            emails,
+            threads,
+            matters,
+            entities: vec![],
+            queries: vec![],
+        }
+    }
+
+    fn predicted(id: &str, conversation_id: i64, class: Option<&str>) -> model::PredictedMessage {
+        model::PredictedMessage {
+            rfc_message_id: format!("{id}@{DOMAIN}"),
+            conversation_id,
+            class: class.map(str::to_string),
+            flags: None,
+        }
+    }
+
+    fn predictions(
+        messages: Vec<model::PredictedMessage>,
+        matters: Option<Vec<model::PredictedMatter>>,
+    ) -> model::Predictions {
+        model::Predictions {
+            messages,
+            mentions: vec![],
+            matters,
+            resolutions: None,
+            asks: vec![],
+        }
+    }
+
+    fn email_set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn rfc_set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| format!("{id}@{DOMAIN}")).collect()
+    }
+
+    fn class_f1(line: &ClassificationLine, class: &str) -> f64 {
+        line.per_class_f1
+            .iter()
+            .find(|(name, _)| name.as_str() == class)
+            .map(|(_, f1)| *f1)
+            .unwrap_or_else(|| panic!("no f1 line for class {class}"))
+    }
+
+    #[test]
+    fn classification_dash_when_no_classes() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "newsletter", "t1"),
+            ],
+            vec![truth_thread("t1", "chain", &["a", "b"])],
+            vec![],
+        );
+        let preds = predictions(vec![predicted("a", 1, None), predicted("b", 1, None)], None);
+        let line = score(&preds, &truth).classification;
+        assert!(line.dash);
+        assert_eq!(line.n, 0);
+    }
+
+    #[test]
+    fn classification_scored_known_values() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("p1", "personal", "t1"),
+                truth_email("p2", "personal", "t1"),
+                truth_email("nl", "newsletter", "t2"),
+                truth_email("tx", "transactional", "t3"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["p1", "p2"]),
+                truth_thread("t2", "singleton", &["nl"]),
+                truth_thread("t3", "singleton", &["tx"]),
+            ],
+            vec![],
+        );
+        let preds = predictions(
+            vec![
+                predicted("p1", 1, Some("personal")),
+                predicted("p2", 2, Some("personal")),
+                predicted("nl", 3, Some("personal")),
+                predicted("tx", 4, Some("transactional")),
+            ],
+            None,
+        );
+        let line = score(&preds, &truth).classification;
+        assert!(!line.dash);
+        assert_eq!(line.n, 4);
+        close(line.accuracy, 0.75);
+        close(class_f1(&line, "personal"), 0.8);
+        close(class_f1(&line, "transactional"), 1.0);
+    }
+
+    #[test]
+    fn threading_perfect_grouping() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+                truth_email("c", "personal", "t2"),
+                truth_email("d", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a", "b"]),
+                truth_thread("t2", "chain", &["c", "d"]),
+            ],
+            vec![],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 10, Some("personal")),
+                predicted("b", 10, Some("personal")),
+                predicted("c", 20, Some("personal")),
+                predicted("d", 20, Some("personal")),
+            ],
+            None,
+        );
+        let line = score(&preds, &truth).threading;
+        close(line.ami, 1.0);
+        close(line.ari, 1.0);
+        assert_eq!(line.cluster_count, 2);
+        close(line.mean_cluster_size, 2.0);
+        assert_eq!(line.singleton_merges, 0);
+        assert_eq!(line.n_emails, 4);
+    }
+
+    #[test]
+    fn threading_known_split() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+                truth_email("c", "personal", "t2"),
+                truth_email("d", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a", "b"]),
+                truth_thread("t2", "chain", &["c", "d"]),
+            ],
+            vec![],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 10, Some("personal")),
+                predicted("b", 10, Some("personal")),
+                predicted("c", 10, Some("personal")),
+                predicted("d", 20, Some("personal")),
+            ],
+            None,
+        );
+        let line = score(&preds, &truth).threading;
+        assert_eq!(line.ari, 0.0);
+        assert_eq!(line.singleton_merges, 0);
+        let truth_labels = vec![
+            "t1".to_string(),
+            "t1".to_string(),
+            "t2".to_string(),
+            "t2".to_string(),
+        ];
+        let predicted_labels = vec![
+            "10".to_string(),
+            "10".to_string(),
+            "10".to_string(),
+            "20".to_string(),
+        ];
+        close(
+            line.ami,
+            adjusted_mutual_information(&truth_labels, &predicted_labels),
+        );
+    }
+
+    #[test]
+    fn threading_singleton_merge_counted() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("e", "personal", "te"),
+                truth_email("f", "personal", "tf"),
+                truth_email("g", "personal", "tf"),
+            ],
+            vec![
+                truth_thread("te", "singleton", &["e"]),
+                truth_thread("tf", "chain", &["f", "g"]),
+            ],
+            vec![],
+        );
+        let preds = predictions(
+            vec![
+                predicted("e", 7, Some("personal")),
+                predicted("f", 7, Some("personal")),
+                predicted("g", 7, Some("personal")),
+            ],
+            None,
+        );
+        let line = score(&preds, &truth).threading;
+        assert_eq!(line.singleton_merges, 1);
+    }
+
+    #[test]
+    fn matters_dash_when_none() {
+        let truth = truth_fixture(
+            vec![truth_email("a", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["a"])],
+            vec![model::TruthMatter {
+                id: "m1".to_string(),
+                emails: email_set(&["a"]),
+            }],
+        );
+        let preds = predictions(vec![predicted("a", 1, Some("personal"))], None);
+        let line = score(&preds, &truth).matters;
+        assert!(line.dash);
+        assert_eq!(line.n_matters, 0);
+        close(line.email_view.0, 0.0);
+        close(line.matter_view.0, 0.0);
+    }
+
+    #[test]
+    fn matters_perfect() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+            ],
+            vec![truth_thread("t1", "chain", &["a", "b"])],
+            vec![model::TruthMatter {
+                id: "m1".to_string(),
+                emails: email_set(&["a", "b"]),
+            }],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "m1".to_string(),
+                emails: rfc_set(&["a", "b"]),
+            }]),
+        );
+        let line = score(&preds, &truth).matters;
+        assert!(!line.dash);
+        let (p, r, f) = line.email_view;
+        close(p, 1.0);
+        close(r, 1.0);
+        close(f, 1.0);
+        let (p, r, f) = line.matter_view;
+        close(p, 1.0);
+        close(r, 1.0);
+        close(f, 1.0);
+        assert_eq!(line.n_matters, 1);
+    }
+
+    fn truth_entity(
+        id: &str,
+        name: &str,
+        aliases: &[&str],
+        trap: bool,
+        mentioned_in: &[&str],
+    ) -> model::TruthEntity {
+        model::TruthEntity {
+            canonical_id: id.to_string(),
+            entity_type: "person".to_string(),
+            name: name.to_string(),
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            trap,
+            mentioned_in: email_set(mentioned_in),
+        }
+    }
+
+    fn mention(message: Option<&str>, name: &str) -> model::PredictedMention {
+        model::PredictedMention {
+            message: message.map(str::to_string),
+            name: name.to_string(),
+        }
+    }
+
+    fn resolution(name: &str, canonical_id: &str) -> model::PredictedResolution {
+        model::PredictedResolution {
+            mention: mention(None, name),
+            canonical_id: canonical_id.to_string(),
+        }
+    }
+
+    fn ask(query_id: &str, answer: Option<&str>, answered: bool) -> model::PredictedAsk {
+        model::PredictedAsk {
+            query_id: query_id.to_string(),
+            answer: answer.map(str::to_string),
+            answered,
+        }
+    }
+
+    fn query(
+        id: &str,
+        refusal: bool,
+        expected_count: Option<i64>,
+        answer_json: Option<serde_json::Value>,
+    ) -> model::TruthQuery {
+        model::TruthQuery {
+            query_id: id.to_string(),
+            refusal,
+            expected_count,
+            answer_json,
+        }
+    }
+
+    fn entity_truth() -> model::Truth {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![
+            truth_entity("P", "Sarah Chen", &["s.chen"], false, &["e1"]),
+            truth_entity("T", "Zorblax", &[], true, &[]),
+        ];
+        truth
+    }
+
+    #[test]
+    fn extraction_one_correct_one_trap() {
+        let truth = entity_truth();
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![
+            mention(Some("e1@example.test"), "Sarah Chen"),
+            mention(Some("e1@example.test"), "Zorblax"),
+        ];
+        let card = score(&preds, &truth);
+        let line = card.extraction;
+        assert_eq!(line.correct, 1);
+        assert_eq!(line.missed, 0);
+        assert_eq!(line.spurious, 1);
+        assert_eq!(line.trap_spurious, 1);
+        assert_eq!(line.n_gold, 1);
+        close(line.f1, 1.0);
+        assert_eq!(card.trust.trap_inventions, 1);
+    }
+
+    #[test]
+    fn extraction_aggregate_mentions_excluded() {
+        let truth = entity_truth();
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![
+            mention(Some("e1@example.test"), "Sarah Chen"),
+            mention(Some("e1@example.test"), "Zorblax"),
+            mention(None, "Sarah Chen"),
+            mention(None, "Zorblax"),
+        ];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.correct, 1);
+        assert_eq!(line.missed, 0);
+        assert_eq!(line.spurious, 1);
+        assert_eq!(line.trap_spurious, 1);
+        assert_eq!(line.n_gold, 1);
+        close(line.f1, 1.0);
+    }
+
+    #[test]
+    fn resolution_dash_when_none() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![truth_entity("P", "Bob", &["Bob", "Bobby"], false, &["e1"])];
+        let preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        let line = score(&preds, &truth).resolution;
+        assert!(line.dash);
+        assert_eq!(line.n, 0);
+        close(line.canonical_accuracy, 0.0);
+    }
+
+    #[test]
+    fn resolution_scored_known() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![truth_entity("P", "Bob", &["Bob", "Bobby"], false, &["e1"])];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.resolutions = Some(vec![resolution("Bob", "P"), resolution("Bobby", "P")]);
+        let line = score(&preds, &truth).resolution;
+        assert!(!line.dash);
+        assert_eq!(line.n, 2);
+        close(line.canonical_accuracy, 1.0);
+        close(line.b3, 1.0);
+        close(line.b3_no_singletons, 1.0);
+        assert_eq!(line.false_merges, 0);
+        assert_eq!(line.missed_merges, 0);
+
+        preds.resolutions = Some(vec![resolution("Bob", "P"), resolution("Bobby", "X")]);
+        let line = score(&preds, &truth).resolution;
+        assert_eq!(line.n, 2);
+        close(line.canonical_accuracy, 0.5);
+        close(line.b3, 2.0 / 3.0);
+        close(line.b3_no_singletons, 2.0 / 3.0);
+        assert_eq!(line.false_merges, 0);
+        assert_eq!(line.missed_merges, 1);
+    }
+
+    #[test]
+    fn ask_count_query() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![query("q1", false, Some(5), None)];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask(
+            "q1",
+            Some("From alice: 5 messages (1 unread) in your indexed mail."),
+            true,
+        )];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.prose, 0);
+        assert_eq!(line.no_path, 0);
+        assert_eq!(line.no_match_literal, 0);
+
+        preds.asks = vec![ask(
+            "q1",
+            Some("From alice: 7 messages (1 unread) in your indexed mail."),
+            true,
+        )];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 0);
+        assert_eq!(line.prose, 0);
+        assert_eq!(line.no_path, 0);
+    }
+
+    #[test]
+    fn ask_refusal_query() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![truth_entity("P", "Bob", &["Bobby"], false, &["e1"])];
+        truth.queries = vec![query(
+            "q1",
+            true,
+            None,
+            Some(serde_json::json!({"entity": "P"})),
+        )];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask("q1", Some("I don't have any messages with Bob."), true)];
+        let card = score(&preds, &truth);
+        assert_eq!(card.ask.strict_total, 1);
+        assert_eq!(card.ask.strict_correct, 1);
+        assert_eq!(card.trust.missed_refusals, 0);
+
+        preds.asks = vec![ask("q1", Some("I don't have any messages with Bob!"), true)];
+        let card = score(&preds, &truth);
+        assert_eq!(card.ask.strict_total, 1);
+        assert_eq!(card.ask.strict_correct, 0);
+        assert_eq!(card.trust.missed_refusals, 1);
+    }
+
+    #[test]
+    fn ask_no_path_and_prose() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![
+            query("q1", false, None, None),
+            query("q2", false, None, None),
+            query("q3", false, None, None),
+        ];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![
+            ask("q1", None, false),
+            ask(
+                "q2",
+                Some("Bob raised the launch in Tuesday's thread."),
+                true,
+            ),
+            ask("q3", Some("I couldn't find any matching mail."), true),
+        ];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.no_path, 1);
+        assert_eq!(line.prose, 2);
+        assert_eq!(line.no_match_literal, 1);
+        assert_eq!(line.strict_total, 0);
+        assert_eq!(line.strict_correct, 0);
+    }
+}
