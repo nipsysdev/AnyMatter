@@ -39,6 +39,10 @@ fn main() -> ExitCode {
             args.remove(0);
             run_command(&args)
         }
+        Some("score") => {
+            args.remove(0);
+            score_command(&args)
+        }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
             eprintln!("       anymatter_eval census <world.yaml> <plan.tsv>");
@@ -48,6 +52,7 @@ fn main() -> ExitCode {
             eprintln!("       anymatter_eval {GENERATE_USAGE}");
             eprintln!("       anymatter_eval {RENDER_USAGE}");
             eprintln!("       anymatter_eval {RUN_USAGE}");
+            eprintln!("       anymatter_eval {SCORE_USAGE}");
             ExitCode::from(2)
         }
     }
@@ -257,6 +262,116 @@ async fn run_command(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+const SCORE_USAGE: &str = "score <run-record.json> --manifest <PATH> \
+                            [--compare <run-record.json>] [--draws N (default 1000)] [--out <PATH>]";
+
+/// Paired re-draw count for version comparisons; fixed so the same pair of
+/// run records always produces the same report.
+const DEFAULT_DRAWS: usize = 1000;
+
+#[derive(Debug)]
+struct ScoreArgs {
+    run_path: Option<String>,
+    manifest_path: Option<String>,
+    compare_path: Option<String>,
+    draws: Option<usize>,
+    out_path: Option<String>,
+}
+
+fn parse_score_args(args: &[String]) -> Result<ScoreArgs, String> {
+    let mut parsed = ScoreArgs {
+        run_path: None,
+        manifest_path: None,
+        compare_path: None,
+        draws: None,
+        out_path: None,
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--manifest" => {
+                parsed.manifest_path = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--manifest needs a database path")?,
+                )
+            }
+            "--compare" => {
+                parsed.compare_path = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--compare needs a run-record path")?,
+                )
+            }
+            "--draws" => {
+                parsed.draws = Some(
+                    args.next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .ok_or("--draws needs a positive whole number")?,
+                )
+            }
+            "--out" => parsed.out_path = Some(args.next().cloned().ok_or("--out needs a path")?),
+            path if !path.starts_with("--") => {
+                if parsed.run_path.is_some() {
+                    return Err("expected exactly one run-record path".to_string());
+                }
+                parsed.run_path = Some(path.to_string());
+            }
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    Ok(parsed)
+}
+
+fn score_command(args: &[String]) -> ExitCode {
+    let parsed = match parse_score_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {SCORE_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let (Some(run_path), Some(manifest_path)) = (&parsed.run_path, &parsed.manifest_path) else {
+        eprintln!("usage: anymatter_eval {SCORE_USAGE}");
+        return ExitCode::from(2);
+    };
+    let compare = parsed.compare_path.as_ref().map(|path| {
+        match anymatter_eval::score::predicted::load_run(Path::new(path)) {
+            Ok(record) => record,
+            Err(err) => {
+                eprintln!("error: cannot read compare run {path}: {err}");
+                std::process::exit(2);
+            }
+        }
+    });
+    let options = anymatter_eval::score::run::ScoreOptions {
+        draws: parsed.draws.unwrap_or(DEFAULT_DRAWS).max(1),
+        compare,
+        out_path: parsed.out_path.clone().map(PathBuf::from),
+    };
+    match anymatter_eval::score::run::score_run(
+        Path::new(run_path),
+        Path::new(manifest_path),
+        &options,
+    ) {
+        Ok(outcome) => {
+            println!("{}", outcome.report);
+            println!("report: {}", outcome.report_path.display());
+            if outcome.oracle_pass {
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("error: oracle self-test FAILED — the scorer itself is broken");
+                ExitCode::FAILURE
+            }
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -883,6 +998,53 @@ mod tests {
         let five =
             parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "5"])).unwrap();
         assert_eq!(resolve_repeats(&five), 5);
+    }
+
+    #[test]
+    fn score_args_require_run_and_manifest() {
+        let parsed = parse_score_args(&arg_vec(&["runs/a.json"])).unwrap();
+        assert!(parsed.manifest_path.is_none());
+        let err = parse_score_args(&arg_vec(&["--manifest"])).unwrap_err();
+        assert!(err.contains("--manifest needs"));
+        let err = parse_score_args(&arg_vec(&[
+            "runs/a.json",
+            "runs/b.json",
+            "--manifest",
+            "m.db",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("exactly one run-record path"));
+    }
+
+    #[test]
+    fn score_args_accept_all_flags() {
+        let parsed = parse_score_args(&arg_vec(&[
+            "runs/a.json",
+            "--manifest",
+            "scenarios/x/manifest_eval.db",
+            "--compare",
+            "runs/b.json",
+            "--draws",
+            "500",
+            "--out",
+            "reports/card.txt",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.run_path.as_deref(), Some("runs/a.json"));
+        assert_eq!(
+            parsed.manifest_path.as_deref(),
+            Some("scenarios/x/manifest_eval.db")
+        );
+        assert_eq!(parsed.compare_path.as_deref(), Some("runs/b.json"));
+        assert_eq!(parsed.draws, Some(500));
+        assert_eq!(parsed.out_path.as_deref(), Some("reports/card.txt"));
+        assert_eq!(
+            parse_score_args(&arg_vec(&["r.json", "--manifest", "m.db"]))
+                .unwrap()
+                .draws,
+            None,
+            "unspecified draws fall back to the fixed default at command time"
+        );
     }
 
     #[test]

@@ -264,7 +264,10 @@ mod tests {
         for (_, f1) in &classification.per_class_f1 {
             close(*f1, 1.0);
         }
-        close(classification.flag_accuracy.expect("oracle predicts flags"), 1.0);
+        close(
+            classification.flag_accuracy.expect("oracle predicts flags"),
+            1.0,
+        );
 
         let threading = &card.threading;
         close(threading.ami, 1.0);

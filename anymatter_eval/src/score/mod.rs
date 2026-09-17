@@ -4,5 +4,9 @@
 pub mod dims;
 pub mod metrics;
 pub mod model;
+pub mod oracle;
 pub mod predicted;
+pub mod report;
+pub mod run;
+pub mod stats;
 pub mod truth;
