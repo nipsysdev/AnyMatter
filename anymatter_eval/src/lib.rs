@@ -12,6 +12,7 @@ pub mod realify;
 pub mod record;
 pub mod render;
 pub mod schema;
+pub mod score;
 
 use schema::World;
 
