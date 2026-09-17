@@ -197,11 +197,35 @@ fn score_classification(
         })
         .collect();
 
+    let joined_flags: Vec<(&model::Flags, &model::Flags)> = truth
+        .emails
+        .iter()
+        .filter_map(|email| {
+            by_rfc_id
+                .get(email.rfc_message_id.as_str())
+                .and_then(|m| m.flags.as_ref())
+                .map(|predicted| (&email.flags, predicted))
+        })
+        .collect();
+    let flag_accuracy = (!joined_flags.is_empty()).then(|| {
+        ratio(
+            joined_flags
+                .iter()
+                .filter(|(gold, predicted)| {
+                    gold.is_mailing_list == predicted.is_mailing_list
+                        && gold.is_otp == predicted.is_otp
+                        && gold.spam == predicted.spam
+                })
+                .count(),
+            joined_flags.len(),
+        )
+    });
+
     ClassificationLine {
         dash: false,
         per_class_f1,
         accuracy: ratio(correct, truth.emails.len()),
-        flag_accuracy: None,
+        flag_accuracy,
         n: truth.emails.len(),
     }
 }
