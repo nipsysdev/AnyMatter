@@ -34,6 +34,9 @@ pub struct ReportMeta {
     pub model_label: String,
     pub version_stamps: Vec<String>,
     pub git_hash: String,
+    /// Ok-status repeats whose labels could not be adapted; surfaced so a
+    /// partially corrupt record cannot look healthier than it is.
+    pub skipped_repeats: usize,
 }
 
 pub struct ReportInput {
@@ -55,6 +58,13 @@ pub fn render(input: &ReportInput) -> String {
     out.push_str(&format!("model: {}\n", meta.model_label));
     out.push_str(&format!("versions: {}\n", meta.version_stamps.join(" · ")));
     out.push_str(&format!("git: {}\n", meta.git_hash));
+    if meta.skipped_repeats > 0 {
+        out.push_str(&format!(
+            "repeats: {} scored · {} skipped (labels failed to adapt)\n",
+            input.cards.len(),
+            meta.skipped_repeats
+        ));
+    }
     out.push('\n');
     out.push_str(&dimension_rows(&input.cards));
     if let Some((draws, lines)) = &input.comparison {
@@ -345,6 +355,7 @@ mod tests {
             model_label: "Qwen3.5-4B-4bit (thinking off)".to_string(),
             version_stamps: vec!["extraction v3".to_string(), "layer0 v2".to_string()],
             git_hash: "abc1234".to_string(),
+            skipped_repeats: 0,
         }
     }
 

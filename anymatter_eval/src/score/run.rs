@@ -69,11 +69,13 @@ pub fn score_run(
     let oracle_pass = oracle_passes(&oracle_card);
 
     let mut cards = Vec::new();
+    let mut skipped_repeats = 0usize;
     let mut first_scoreable: Option<(model::Predictions, crate::client::docs::Versions)> = None;
     for repeat in run.repeats.iter().filter(|repeat| repeat.is_ok()) {
         // A repeat whose labels cannot be adapted is skipped, not fatal:
         // the report covers every repeat that did score.
         let Ok(predictions) = predicted::predictions_from_repeat(repeat) else {
+            skipped_repeats += 1;
             continue;
         };
         if first_scoreable.is_none() {
@@ -125,7 +127,9 @@ pub fn score_run(
     };
 
     let meta = report::ReportMeta {
-        scenario_id: run.scenario_id.clone(),
+        // The verified manifest names the scenario; the record's own label
+        // is untrusted input until the fingerprint check has passed.
+        scenario_id: truth.scenario_id.clone(),
         corpus_label: format!(
             "manifest sha {}",
             run.manifest_sha256.chars().take(8).collect::<String>()
@@ -137,6 +141,7 @@ pub fn score_run(
             run.config.git_short_hash,
             if run.config.dirty { "-dirty" } else { "" }
         ),
+        skipped_repeats,
     };
 
     let report_text = report::render(&report::ReportInput {

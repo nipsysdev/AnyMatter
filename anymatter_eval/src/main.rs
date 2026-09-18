@@ -339,15 +339,18 @@ fn score_command(args: &[String]) -> ExitCode {
         eprintln!("usage: anymatter_eval {SCORE_USAGE}");
         return ExitCode::from(2);
     };
-    let compare = parsed.compare_path.as_ref().map(|path| {
-        match anymatter_eval::score::predicted::load_run(Path::new(path)) {
-            Ok(record) => record,
-            Err(err) => {
-                eprintln!("error: cannot read compare run {path}: {err}");
-                std::process::exit(2);
-            }
+    let compare = match parsed.compare_path.as_ref().map(|path| {
+        anymatter_eval::score::predicted::load_run(Path::new(path))
+            .map_err(|err| format!("cannot read compare run {path}: {err}"))
+    }) {
+        Some(Ok(record)) => Some(record),
+        Some(Err(err)) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {SCORE_USAGE}");
+            return ExitCode::from(2);
         }
-    });
+        None => None,
+    };
     let options = anymatter_eval::score::run::ScoreOptions {
         draws: parsed.draws.unwrap_or(DEFAULT_DRAWS).max(1),
         compare,

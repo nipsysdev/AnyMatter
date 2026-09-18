@@ -64,8 +64,12 @@ pub struct MattersLine {
 
 /// Entity-mention extraction over message-bound mentions (aggregate
 /// mentions — message None — are contact-book facts and stay unscored):
-/// set F1 on (email, entity) pairs against each truth entity's
-/// gold-mentioned emails, plus raw spurious and trap-invention counts.
+/// set F1 on (email, entity) pairs — the prediction set holds every
+/// pair each alias-resolved mention resolves to — scored against each
+/// truth entity's gold-mentioned emails. Correct and missed count gold
+/// pairs covered and uncovered; spurious counts mentions with no
+/// gold-mentioned resolution (or no resolution at all), trap_spurious
+/// the spurious ones resolving even partly to a trap entity.
 #[derive(Debug, Clone, Default)]
 pub struct ExtractionLine {
     pub f1: f64,
@@ -396,14 +400,25 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
 
 // Truth entities expose name + aliases; predicted mentions carry only a
 // display string, so matching runs through one shared normalized alias
-// table joined to the truth rfc→email-id map.
+// table joined to the truth rfc→email-id map. A form several entities
+// share resolves to all of them (sorted by canonical id), so one
+// mention seeds one predicted pair per same-form entity.
 fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> ExtractionLine {
-    let mut alias_table: HashMap<String, &model::TruthEntity> = HashMap::new();
+    let mut alias_table: HashMap<String, Vec<&model::TruthEntity>> = HashMap::new();
     for entity in &truth.entities {
-        alias_table.insert(model::normalize_name(&entity.name), entity);
+        alias_table
+            .entry(model::normalize_name(&entity.name))
+            .or_default()
+            .push(entity);
         for alias in &entity.aliases {
-            alias_table.insert(model::normalize_name(alias), entity);
+            alias_table
+                .entry(model::normalize_name(alias))
+                .or_default()
+                .push(entity);
         }
+    }
+    for entities in alias_table.values_mut() {
+        entities.sort_by(|a, b| a.canonical_id.cmp(&b.canonical_id));
     }
 
     let email_of_rfc: HashMap<&str, &str> = truth
@@ -423,33 +438,36 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
         })
         .collect();
 
-    let mut correct_pairs: HashSet<(String, String)> = HashSet::new();
+    let mut predicted_pairs: HashSet<(String, String)> = HashSet::new();
     let mut spurious = 0usize;
     let mut trap_spurious = 0usize;
     for mention in &predictions.mentions {
         let Some(rfc) = mention.message.as_deref() else {
             continue;
         };
-        let Some(entity) = alias_table.get(&model::normalize_name(&mention.name)) else {
+        let Some(entities) = alias_table.get(&model::normalize_name(&mention.name)) else {
             spurious += 1;
             continue;
         };
-        let gold_here = email_of_rfc
-            .get(rfc)
-            .copied()
-            .filter(|email| entity.mentioned_in.contains(*email));
-        if let Some(email) = gold_here {
-            correct_pairs.insert((email.to_string(), entity.canonical_id.clone()));
-        } else {
+        let email = email_of_rfc.get(rfc).copied();
+        for entity in entities {
+            predicted_pairs.insert((
+                email.unwrap_or(rfc).to_string(),
+                entity.canonical_id.clone(),
+            ));
+        }
+        let gold_mentioned =
+            email.is_some_and(|email| entities.iter().any(|e| e.mentioned_in.contains(email)));
+        if !gold_mentioned {
             spurious += 1;
-            if entity.trap {
+            if entities.iter().any(|e| e.trap) {
                 trap_spurious += 1;
             }
         }
     }
 
-    let correct = gold.intersection(&correct_pairs).count();
-    let (_, _, f1) = set_prf1(&gold, &correct_pairs);
+    let correct = gold.intersection(&predicted_pairs).count();
+    let (_, _, f1) = set_prf1(&gold, &predicted_pairs);
     ExtractionLine {
         f1,
         correct,
@@ -488,14 +506,26 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
         };
     };
 
-    let predicted_for_alias: HashMap<String, &str> = resolutions
-        .iter()
-        .map(|r| {
+    // One alias form can be bound differently per message, so the
+    // resolution index keys by (message, normalized name) — distinct
+    // bindings never overwrite each other. An alias occurrence prefers
+    // the binding for its own email and falls back to the message-less
+    // aggregate binding.
+    let mut predicted_of: HashMap<(Option<String>, String), &str> = HashMap::new();
+    for r in resolutions {
+        predicted_of.insert(
             (
+                r.mention.message.clone(),
                 model::normalize_name(&r.mention.name),
-                r.canonical_id.as_str(),
-            )
-        })
+            ),
+            r.canonical_id.as_str(),
+        );
+    }
+
+    let rfc_of: HashMap<&str, &str> = truth
+        .emails
+        .iter()
+        .map(|e| (e.id.as_str(), e.rfc_message_id.as_str()))
         .collect();
 
     let mut cluster_ids: HashMap<&str, u64> = HashMap::new();
@@ -513,10 +543,13 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
         let ref_cluster = cluster_id(&mut cluster_ids, &mut next_cluster_id, true_id);
         let multi_alias = entity.aliases.len() >= 2;
         for alias in &entity.aliases {
-            let predicted = predicted_for_alias
-                .get(model::normalize_name(alias).as_str())
-                .copied();
-            for _ in &entity.mentioned_in {
+            let alias_key = model::normalize_name(alias);
+            for email in &entity.mentioned_in {
+                let predicted = rfc_of
+                    .get(email.as_str())
+                    .and_then(|rfc| predicted_of.get(&(Some(rfc.to_string()), alias_key.clone())))
+                    .or_else(|| predicted_of.get(&(None, alias_key.clone())))
+                    .copied();
                 let resp_cluster =
                     predicted.map(|id| cluster_id(&mut cluster_ids, &mut next_cluster_id, id));
                 if resp_cluster == Some(ref_cluster) {
@@ -606,7 +639,7 @@ fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine
             }
             passed
         } else if let Some(expected) = query.expected_count {
-            digit_runs(answer).contains(&expected)
+            first_digit_run(answer) == Some(expected)
         } else {
             line.prose += 1;
             continue;
@@ -640,23 +673,14 @@ fn refusal_matches(
         .any(|candidate| normalized == format!("i don't have any messages with {candidate}."))
 }
 
-fn digit_runs(answer: &str) -> Vec<i64> {
-    let mut runs: Vec<i64> = Vec::new();
-    let mut current = String::new();
-    for ch in answer.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if !current.is_empty() {
-            if let Ok(number) = current.parse::<i64>() {
-                runs.push(number);
-            }
-            current.clear();
-        }
-    }
-    if let Ok(number) = current.parse::<i64>() {
-        runs.push(number);
-    }
-    runs
+// Count answers pass only when the leading number is the expected one:
+// later digit runs ("3 messages (last 7 days)") are decoration, not
+// candidates.
+fn first_digit_run(answer: &str) -> Option<i64> {
+    answer
+        .split(|ch: char| !ch.is_ascii_digit())
+        .find(|run| !run.is_empty())
+        .and_then(|run| run.parse::<i64>().ok())
 }
 
 // --- trust ----------------------------------------------------------------------
@@ -731,6 +755,20 @@ mod tests {
             conversation_id,
             class: class.map(str::to_string),
             flags: None,
+        }
+    }
+
+    fn predicted_with_flags(
+        id: &str,
+        conversation_id: i64,
+        class: Option<&str>,
+        flags: Option<model::Flags>,
+    ) -> model::PredictedMessage {
+        model::PredictedMessage {
+            rfc_message_id: format!("{id}@{DOMAIN}"),
+            conversation_id,
+            class: class.map(str::to_string),
+            flags,
         }
     }
 
@@ -810,6 +848,42 @@ mod tests {
         close(line.accuracy, 0.75);
         close(class_f1(&line, "personal"), 0.8);
         close(class_f1(&line, "transactional"), 1.0);
+    }
+
+    #[test]
+    fn classification_flag_mismatch_halves_flag_accuracy_only() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "singleton", &["a"]),
+                truth_thread("t2", "singleton", &["b"]),
+            ],
+            vec![],
+        );
+        let matching = model::Flags {
+            is_mailing_list: false,
+            is_otp: false,
+            spam: false,
+        };
+        let flipped = model::Flags {
+            is_mailing_list: false,
+            is_otp: false,
+            spam: true,
+        };
+        let preds = predictions(
+            vec![
+                predicted_with_flags("a", 1, Some("personal"), Some(matching)),
+                predicted_with_flags("b", 2, Some("personal"), Some(flipped)),
+            ],
+            None,
+        );
+        let line = score(&preds, &truth).classification;
+        close(line.accuracy, 1.0);
+        close(class_f1(&line, "personal"), 1.0);
+        close(line.flag_accuracy.expect("both sides carry flags"), 0.5);
     }
 
     #[test]
@@ -994,11 +1068,19 @@ mod tests {
         }
     }
 
-    fn resolution(name: &str, canonical_id: &str) -> model::PredictedResolution {
+    fn resolution_in(
+        message: Option<&str>,
+        name: &str,
+        canonical_id: &str,
+    ) -> model::PredictedResolution {
         model::PredictedResolution {
-            mention: mention(None, name),
+            mention: mention(message, name),
             canonical_id: canonical_id.to_string(),
         }
+    }
+
+    fn resolution(name: &str, canonical_id: &str) -> model::PredictedResolution {
+        resolution_in(None, name, canonical_id)
     }
 
     fn ask(query_id: &str, answer: Option<&str>, answered: bool) -> model::PredictedAsk {
@@ -1051,7 +1133,9 @@ mod tests {
         assert_eq!(line.spurious, 1);
         assert_eq!(line.trap_spurious, 1);
         assert_eq!(line.n_gold, 1);
-        close(line.f1, 1.0);
+        // Pred set {(e1,P),(e1,T)} vs gold {(e1,P)}: precision 1/2,
+        // recall 1.
+        close(line.f1, 2.0 / 3.0);
         assert_eq!(card.trust.trap_inventions, 1);
     }
 
@@ -1071,7 +1155,30 @@ mod tests {
         assert_eq!(line.spurious, 1);
         assert_eq!(line.trap_spurious, 1);
         assert_eq!(line.n_gold, 1);
-        close(line.f1, 1.0);
+        close(line.f1, 2.0 / 3.0);
+    }
+
+    #[test]
+    fn extraction_shared_alias_form_resolves_every_entity() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![
+            truth_entity("P", "Bob Page", &["Bob"], false, &["e1"]),
+            truth_entity("Q", "Bob Reyes", &["Bob"], false, &[]),
+        ];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![mention(Some("e1@example.test"), "Bob")];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 1);
+        assert_eq!(line.correct, 1);
+        assert_eq!(line.missed, 0);
+        assert_eq!(line.spurious, 0);
+        assert_eq!(line.trap_spurious, 0);
+        // The shared form seeds both (e1,P) and (e1,Q): precision 1/2.
+        close(line.f1, 2.0 / 3.0);
     }
 
     #[test]
@@ -1119,6 +1226,73 @@ mod tests {
     }
 
     #[test]
+    fn resolution_same_name_distinct_messages_kept_apart() {
+        let mut truth = truth_fixture(
+            vec![
+                truth_email("e1", "personal", "t1"),
+                truth_email("e2", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "singleton", &["e1"]),
+                truth_thread("t2", "singleton", &["e2"]),
+            ],
+            vec![],
+        );
+        truth.entities = vec![
+            truth_entity("P", "Bob Page", &["Bob"], false, &["e1"]),
+            truth_entity("Q", "Bob Reyes", &["Bob"], false, &["e2"]),
+        ];
+        let mut preds = predictions(
+            vec![
+                predicted("e1", 1, Some("personal")),
+                predicted("e2", 2, Some("personal")),
+            ],
+            None,
+        );
+        preds.resolutions = Some(vec![
+            resolution_in(Some("e1@example.test"), "Bob", "P"),
+            resolution_in(None, "Bob", "Q"),
+        ]);
+        let line = score(&preds, &truth).resolution;
+        assert_eq!(line.n, 2);
+        close(line.canonical_accuracy, 1.0);
+        close(line.b3, 1.0);
+        assert_eq!(line.false_merges, 0);
+        assert_eq!(line.missed_merges, 0);
+    }
+
+    #[test]
+    fn resolution_false_merge_counted() {
+        let mut truth = truth_fixture(
+            vec![
+                truth_email("e1", "personal", "t1"),
+                truth_email("e2", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "singleton", &["e1"]),
+                truth_thread("t2", "singleton", &["e2"]),
+            ],
+            vec![],
+        );
+        truth.entities = vec![
+            truth_entity("P", "Bob", &["Bob"], false, &["e1"]),
+            truth_entity("Q", "Alice", &["Alice"], false, &["e2"]),
+        ];
+        let mut preds = predictions(
+            vec![
+                predicted("e1", 1, Some("personal")),
+                predicted("e2", 2, Some("personal")),
+            ],
+            None,
+        );
+        preds.resolutions = Some(vec![resolution("Bob", "X"), resolution("Alice", "X")]);
+        let card = score(&preds, &truth);
+        assert_eq!(card.resolution.false_merges, 1);
+        assert_eq!(card.trust.false_merges, 1);
+        close(card.resolution.canonical_accuracy, 0.0);
+    }
+
+    #[test]
     fn ask_count_query() {
         let mut truth = truth_fixture(
             vec![truth_email("e1", "personal", "t1")],
@@ -1149,6 +1323,26 @@ mod tests {
         assert_eq!(line.strict_correct, 0);
         assert_eq!(line.prose, 0);
         assert_eq!(line.no_path, 0);
+    }
+
+    #[test]
+    fn ask_count_grades_first_digit_run_only() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask("q1", Some("From b: 3 messages (last 7 days)"), true)];
+        truth.queries = vec![query("q1", false, Some(7), None)];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 0);
+
+        truth.queries = vec![query("q1", false, Some(3), None)];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
     }
 
     #[test]
