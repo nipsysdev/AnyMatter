@@ -244,4 +244,19 @@ mod tests {
         assert_eq!(envelope.status, "model warming");
         assert_eq!(envelope.answer, None);
     }
+
+    #[test]
+    fn ask_envelope_tolerates_the_router_trace_field() {
+        // Newer CLI builds add an optional router trace; the eval
+        // client reads answer/status only and must keep decoding.
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"ok text","status":"ok","model":"m","extraction_version":1,
+                "router":{"action":"search","sender":"Jean Perron","to":null,"mailbox":"any",
+                          "order":null,"since_days":null,"terms":[],
+                          "provenance":"model","degraded":false,"hit_count":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(envelope.status, "ok");
+        assert_eq!(envelope.answer.as_deref(), Some("ok text"));
+    }
 }

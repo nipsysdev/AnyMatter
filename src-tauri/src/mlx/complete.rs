@@ -52,20 +52,22 @@ fn send_completion(
 }
 
 /// Blocking POST to `{base_url}/v1/chat/completions` with `stream: false`,
-/// returning the assistant message content. Callers own threading (wrap in
-/// spawn_blocking).
+/// returning the assistant message content AND the finish_reason, so
+/// callers can treat "length" as a truncated source instead of feeding
+/// a cut reply to a parser as if it were whole. Callers own threading
+/// (wrap in spawn_blocking).
 ///
 /// Errors are FIXED STRINGS — never the prompt or response text, both of
 /// which carry user-derived content (PII rule: nothing logged, nothing
 /// echoed).
-pub(crate) fn complete(
+pub(crate) fn complete_outcome(
     base_url: &str,
     model: &str,
     prompt: &str,
     max_tokens: u32,
     read_timeout: Duration,
     temperature: f64,
-) -> Result<String, String> {
+) -> Result<CompletionOutcome, String> {
     let body = serde_json::json!({
         "model": model,
         "messages": [ { "role": "user", "content": prompt } ],
@@ -83,7 +85,7 @@ pub(crate) fn complete(
         .build();
 
     let parsed = send_completion(&agent, base_url, body)?;
-    extract_content(&parsed).ok_or_else(|| "completion parse failed".to_string())
+    extract_outcome(&parsed).ok_or_else(|| "completion parse failed".to_string())
 }
 
 /// What a non-streaming completion produced: the assistant content and
@@ -286,32 +288,32 @@ mod tests {
     // ---- complete (TCP-level) ----
 
     #[test]
-    fn complete_returns_content_from_server() {
+    fn complete_outcome_returns_content_and_reason_from_server() {
         let port = spawn_responder(
             "HTTP/1.1 200 OK",
-            r#"{"choices":[{"message":{"content":"router says hi"}}]}"#,
+            r#"{"choices":[{"message":{"content":"router says hi"},"finish_reason":"stop"}]}"#,
         );
-        assert_eq!(
-            complete(
-                &format!("http://127.0.0.1:{port}"),
-                "m",
-                "p",
-                64,
-                Duration::from_secs(5),
-                0.0
-            ),
-            Ok("router says hi".to_string())
-        );
+        let outcome = complete_outcome(
+            &format!("http://127.0.0.1:{port}"),
+            "m",
+            "p",
+            64,
+            Duration::from_secs(5),
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(outcome.content, "router says hi");
+        assert_eq!(outcome.finish_reason.as_deref(), Some("stop"));
     }
 
     #[test]
-    fn complete_non_200_returns_fixed_error() {
+    fn complete_outcome_non_200_returns_fixed_error() {
         let port = spawn_responder(
             "HTTP/1.1 500 Internal Server Error",
             r#"{"error":"internal"}"#,
         );
         assert_eq!(
-            complete(
+            complete_outcome(
                 &format!("http://127.0.0.1:{port}"),
                 "m",
                 "p",
@@ -324,10 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn complete_unparseable_body_returns_fixed_error() {
+    fn complete_outcome_unparseable_body_returns_fixed_error() {
         let port = spawn_responder("HTTP/1.1 200 OK", "not json at all");
         assert_eq!(
-            complete(
+            complete_outcome(
                 &format!("http://127.0.0.1:{port}"),
                 "m",
                 "p",
@@ -340,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_connection_refused_returns_fixed_error() {
+    fn complete_outcome_connection_refused_returns_fixed_error() {
         // Bind then immediately drop a listener: the port is (all but
         // certainly) still free, so connecting is refused.
         let port = {
@@ -348,7 +350,7 @@ mod tests {
             listener.local_addr().expect("local addr").port()
         };
         assert_eq!(
-            complete(
+            complete_outcome(
                 &format!("http://127.0.0.1:{port}"),
                 "m",
                 "p",
