@@ -34,7 +34,8 @@ Seam measured: `ToolsRouter` + `route_question` (the shipped tools-menu
 router path: 3-tool menu, `enable_thinking:false`, no tool_choice, one
 corrective retry on no-usable-tool-call), same sidecar, same battery,
 ROUTER_MAX_TOKENS=192. The instrument (`emission_rate.rs`) was updated to
-the tools seam before this run.
+the tools seam before this run. Numbers re-confirmed at the final branch
+HEAD (after the over-quote coercion fix) — identical counts.
 
 Buckets: `clean` = first-shot usable tool call, untruncated; `degraded` =
 decided but from a length-truncated reply; `retried` = decided on the
