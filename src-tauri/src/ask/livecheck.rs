@@ -333,7 +333,7 @@ fn run_question(
     let mut events: Vec<AskEvent> = Vec::new();
     let mut emit = |ev: AskEvent| events.push(ev);
     let mut router = || {
-        crate::mlx::complete::complete(
+        crate::mlx::complete::complete_outcome(
             base,
             model,
             &router_prompt(question),
@@ -372,6 +372,7 @@ fn run_question(
         &mut router,
         &mut responder,
         &mut emit,
+        &mut None,
     )?;
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
@@ -559,12 +560,14 @@ fn unknown_person_check(
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
         &mut || {
-            Ok(format!(
-                r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#
-            ))
+            Ok(crate::mlx::complete::CompletionOutcome {
+                content: format!(r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#),
+                finish_reason: None,
+            })
         },
         &mut responder,
         &mut |_| {},
+        &mut None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
     let invariants = vec![

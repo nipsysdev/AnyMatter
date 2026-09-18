@@ -23,8 +23,10 @@ use crate::ask::context::{
     answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
 };
 use crate::ask::router::{
-    fallback_decision, parse_router_output, router_prompt, Action, RouterDecision,
+    apply_who_is_backstop, fallback_decision, parse_router_output, router_prompt, Action, Mailbox,
+    RouterDecision,
 };
+use crate::mlx::complete::CompletionOutcome;
 use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — matches the card's record cap.
@@ -105,7 +107,27 @@ pub async fn ask(
             model: model.clone(),
         };
         let store = app.state::<crate::store::Store>();
-        let result = grounded_ask(&store, &base, &model, &question, &mut responder, &mut emit);
+        let mut trace = None;
+        let result = grounded_ask(
+            &store,
+            &base,
+            &model,
+            &question,
+            &mut responder,
+            &mut emit,
+            &mut trace,
+        );
+        if let Some(trace) = &trace {
+            // PII rule: shape fields only — never the question, terms,
+            // or contact names.
+            eprintln!(
+                "[anymatter:ask] router action={} provenance={} degraded={} hits={}",
+                trace.action,
+                trace.provenance,
+                trace.degraded,
+                trace.hit_count.unwrap_or(0)
+            );
+        }
         if let Ok(text) = &result {
             emit(AskEvent::Done { text: text.clone() });
         }
@@ -127,6 +149,7 @@ pub(crate) fn grounded_ask(
     question: &str,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
+    trace: &mut Option<RouterTrace>,
 ) -> Result<String, String> {
     if !is_loopback_base_url(base_url) {
         // Retrieved mail may only reach a loopback model — an
@@ -147,7 +170,7 @@ pub(crate) fn grounded_ask(
         .unwrap_or_default();
 
     let mut router = || {
-        crate::mlx::complete::complete(
+        crate::mlx::complete::complete_outcome(
             base_url,
             model,
             &router_prompt(&question),
@@ -162,7 +185,7 @@ pub(crate) fn grounded_ask(
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
             .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
-    ask_once(&question, &mut exec, &mut router, responder, emit)
+    ask_once(&question, &mut exec, &mut router, responder, emit, trace)
 }
 
 /// Loopback-only base URLs: http scheme, host exactly `127.0.0.1`,
@@ -243,6 +266,47 @@ pub(crate) enum Retrieval {
         order: context::CardOrder,
     },
     Counts(executor::CountsSummary),
+}
+
+/// Decision provenance: parsed model output, or the keyword fallback
+/// the flow degrades to on router error or unparseable output.
+pub(crate) const ROUTE_MODEL: &str = "model";
+pub(crate) const ROUTE_FALLBACK: &str = "fallback-degraded";
+
+/// The decision trace for one ask: what the router decided, where the
+/// decision came from, and what retrieval found. Travels in the
+/// headless envelope; the GUI logs only its non-PII shape fields
+/// (never question text, terms, or contact names).
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct RouterTrace {
+    pub(crate) action: &'static str,
+    pub(crate) sender: Option<String>,
+    pub(crate) to: Option<String>,
+    pub(crate) mailbox: &'static str,
+    pub(crate) order: Option<&'static str>,
+    pub(crate) since_days: Option<u32>,
+    pub(crate) terms: Vec<String>,
+    pub(crate) provenance: &'static str,
+    /// The decision should not be fully trusted: it came from the
+    /// fallback or from output the model truncated mid-decision.
+    pub(crate) degraded: bool,
+    pub(crate) hit_count: Option<usize>,
+}
+
+fn action_label(action: Action) -> &'static str {
+    match action {
+        Action::None => "none",
+        Action::Search => "search",
+        Action::Counts => "counts",
+    }
+}
+
+fn mailbox_label(mailbox: Mailbox) -> &'static str {
+    match mailbox {
+        Mailbox::Any => "any",
+        Mailbox::Inbox => "inbox",
+        Mailbox::Sent => "sent",
+    }
 }
 
 /// Which card shape the retrieval produced: conversations are
@@ -515,21 +579,46 @@ pub(crate) fn execute(
 /// The full ask flow with every effect injected: store access, both
 /// LLM calls, and event emission. Router errors and unparseable
 /// router output fall back to plain keyword search — bounded control
-/// flow, one decision step.
+/// flow, one decision step — and the fallback is recorded in the
+/// trace, never silent. A router reply that stopped at the token
+/// limit is truncated: repair may still close its JSON, but the trace
+/// keeps the degraded flag.
 pub(crate) fn ask_once(
     question: &str,
     exec: &mut dyn FnMut(&RouterDecision) -> Result<Retrieval, String>,
-    router: &mut dyn FnMut() -> Result<String, String>,
+    router: &mut dyn FnMut() -> Result<CompletionOutcome, String>,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
+    trace: &mut Option<RouterTrace>,
 ) -> Result<String, String> {
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
     });
-    let decision = router()
-        .ok()
-        .and_then(|raw| parse_router_output(&raw))
-        .unwrap_or_else(|| fallback_decision(question));
+    let reply = router().ok();
+    let truncated = reply
+        .as_ref()
+        .and_then(|reply| reply.finish_reason.as_deref())
+        == Some("length");
+    let (decision, provenance) = match reply
+        .as_ref()
+        .and_then(|reply| parse_router_output(&reply.content))
+    {
+        Some(decision) => (decision, ROUTE_MODEL),
+        None => (fallback_decision(question), ROUTE_FALLBACK),
+    };
+    let decision = apply_who_is_backstop(question, decision);
+    *trace = Some(RouterTrace {
+        action: action_label(decision.action),
+        sender: decision.sender.clone(),
+        to: decision.to.clone(),
+        mailbox: mailbox_label(decision.mailbox),
+        order: decision.order.map(|_| "recent"),
+        since_days: decision.since_days,
+        terms: decision.terms.clone(),
+        provenance,
+        degraded: provenance == ROUTE_FALLBACK || truncated,
+        hit_count: None,
+    });
     if decision.action == Action::None {
         emit(AskEvent::Status {
             phase: AskPhase::Generating,
@@ -537,7 +626,11 @@ pub(crate) fn ask_once(
         let messages = plain_messages(question);
         return stream_answer(&messages.system, &messages.user, responder, emit);
     }
-    match exec(&decision)? {
+    let retrieval = exec(&decision)?;
+    if let (Some(trace), Retrieval::Hits { total_matched, .. }) = (trace.as_mut(), &retrieval) {
+        trace.hit_count = Some(*total_matched);
+    }
+    match retrieval {
         Retrieval::Counts(c) => Ok(counts_sentence(
             c.total,
             c.unread,
@@ -604,6 +697,13 @@ fn stream_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reply(content: &str) -> CompletionOutcome {
+        CompletionOutcome {
+            content: content.to_string(),
+            finish_reason: None,
+        }
+    }
 
     fn hit(
         id: &str,
@@ -677,13 +777,13 @@ mod tests {
                 }))
             },
             &mut || {
-                Ok(
-                    r#"{"action":"counts","sender":null,"since_days":7,"unread_only":true}"#
-                        .to_string(),
-                )
+                Ok(reply(
+                    r#"{"action":"counts","sender":null,"since_days":7,"unread_only":true}"#,
+                ))
             },
             &mut responder,
             &mut emit,
+            &mut None,
         )
         .unwrap();
         assert_eq!(
@@ -739,9 +839,14 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#.to_string()),
+            &mut || {
+                Ok(reply(
+                    r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#,
+                ))
+            },
             &mut responder,
             &mut emit,
+            &mut None,
         )
         .unwrap();
         assert_eq!(result, "Two messages");
@@ -801,9 +906,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(r#"{"action":"search","terms":["ninjas"]}"#.to_string()),
+            &mut || Ok(reply(r#"{"action":"search","terms":["ninjas"]}"#)),
             &mut responder,
             &mut emit,
+            &mut None,
         )
         .unwrap();
         assert_eq!(result, "I couldn't find any matching mail.");
@@ -1066,15 +1172,102 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(r#"{"action":"search","terms":[],"sender":"Zorblax"}"#.to_string()),
+            &mut || {
+                Ok(reply(
+                    r#"{"action":"search","terms":[],"sender":"Zorblax"}"#,
+                ))
+            },
             &mut responder,
             &mut |_| {},
+            &mut None,
         )
         .unwrap();
         // The literal refusal sentence, straight from code — the
         // model is never asked, so it cannot confabulate.
         assert_eq!(result, "I don't have any messages with Zorblax.");
         assert!(!responder.called);
+    }
+
+    #[test]
+    fn who_is_trap_routes_to_the_person_refusal() {
+        // The observed failure shape: the router filed a who-is
+        // question as "none". The backstop rescopes it to the named
+        // person; zero hits then produce the literal refusal instead
+        // of an ungrounded responder answer.
+        let mut captured_decision = None;
+        let mut trace = None;
+        let mut responder = unused_responder();
+        let result = ask_once(
+            "Who is Jean Perron, mentioned in the newsletter?",
+            &mut |decision: &RouterDecision| {
+                captured_decision = Some(decision.clone());
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut || Ok(reply(r#"{"action":"none"}"#)),
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+        )
+        .unwrap();
+        assert_eq!(result, "I don't have any messages with Jean Perron.");
+        assert!(!responder.called);
+        let decision = captured_decision.unwrap();
+        assert_eq!(decision.action, Action::Search);
+        assert_eq!(decision.sender.as_deref(), Some("Jean Perron"));
+        let trace = trace.unwrap();
+        assert_eq!(trace.action, "search");
+        assert_eq!(trace.sender.as_deref(), Some("Jean Perron"));
+        assert_eq!(trace.provenance, ROUTE_MODEL);
+        assert!(!trace.degraded);
+        assert_eq!(trace.hit_count, Some(0));
+    }
+
+    #[test]
+    fn who_is_with_mail_stays_grounded() {
+        // The named person HAS mail: the same who-is routing must
+        // ground the responder on their messages, not refuse.
+        let mut responder = FakeResponder {
+            reply: "Sarah Chen sent the onboarding notes.",
+            deltas: &[],
+            called: false,
+            system: String::new(),
+            user: String::new(),
+        };
+        let result = ask_once(
+            "Who is Sarah Chen?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: vec![hit(
+                        "1",
+                        Some("sarah@x.test"),
+                        1_740_000_000,
+                        "Onboarding",
+                        None,
+                        false,
+                    )],
+                    total_matched: 1,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut || Ok(reply(r#"{"action":"none"}"#)),
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(result, "Sarah Chen sent the onboarding notes.");
+        assert!(responder.called);
+        assert!(responder.user.contains("Onboarding"));
     }
 
     #[test]
@@ -1100,9 +1293,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(r#"{"action":"none"}"#.to_string()),
+            &mut || Ok(reply(r#"{"action":"none"}"#)),
             &mut responder,
             &mut |_| {},
+            &mut None,
         )
         .unwrap();
         assert_eq!(result, "I am your local mail assistant.");
@@ -1116,6 +1310,7 @@ mod tests {
     #[test]
     fn unparseable_router_output_falls_back_to_keywords() {
         let mut captured_decision = None;
+        let mut trace = None;
         let mut responder = FakeResponder {
             reply: "answer",
             deltas: &[],
@@ -1143,9 +1338,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok("Sure! Here's the JSON you asked for: hope it helps!".to_string()),
+            &mut || Ok(reply("Sure! Here's the JSON you asked for: hope it helps!")),
             &mut responder,
             &mut |_| {},
+            &mut trace,
         )
         .unwrap();
         assert_eq!(result, "answer");
@@ -1159,10 +1355,15 @@ mod tests {
             ]
         );
         assert_eq!(decision.action, Action::Search);
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_FALLBACK);
+        assert!(trace.degraded);
+        assert_eq!(trace.hit_count, Some(1));
     }
 
     #[test]
     fn router_error_falls_back_to_keywords() {
+        let mut trace = None;
         let mut responder = FakeResponder {
             reply: "fallback answer",
             deltas: &[],
@@ -1192,9 +1393,54 @@ mod tests {
             &mut || Err("completion request failed".to_string()),
             &mut responder,
             &mut |_| {},
+            &mut trace,
         )
         .unwrap();
         assert_eq!(result, "fallback answer");
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_FALLBACK);
+        assert!(trace.degraded);
+    }
+
+    #[test]
+    fn truncated_router_reply_degrades_even_when_repaired() {
+        let mut captured_decision = None;
+        let mut trace = None;
+        let mut responder = unused_responder();
+        let result = ask_once(
+            "what did sarah send about the contract?",
+            &mut |decision: &RouterDecision| {
+                captured_decision = Some(decision.clone());
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut || {
+                Ok(CompletionOutcome {
+                    content: r#"{"action":"search","terms":["contract"],"sender":"sarah""#
+                        .to_string(),
+                    finish_reason: Some("length".to_string()),
+                })
+            },
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+        )
+        .unwrap();
+        assert_eq!(result, "I don't have any messages with sarah.");
+        // The repair rung closed the JSON, so the decision is the
+        // model's — but the trace records the truncated source.
+        let decision = captured_decision.unwrap();
+        assert_eq!(decision.sender.as_deref(), Some("sarah"));
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_MODEL);
+        assert!(trace.degraded);
+        assert_eq!(trace.hit_count, Some(0));
     }
 
     #[test]
@@ -1203,9 +1449,10 @@ mod tests {
         let err = ask_once(
             "anything?",
             &mut |_| Err("store inactive".to_string()),
-            &mut || Ok(r#"{"action":"search","terms":["anything"]}"#.to_string()),
+            &mut || Ok(reply(r#"{"action":"search","terms":["anything"]}"#)),
             &mut responder,
             &mut |_| {},
+            &mut None,
         )
         .unwrap_err();
         assert_eq!(err, "store inactive");

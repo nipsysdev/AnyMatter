@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::ask::{
-    grounded_ask, AskEvent, Responder, GROUNDED_ASK_FIXED_ERRORS, RESPONDER_MAX_TOKENS,
+    grounded_ask, AskEvent, Responder, RouterTrace, GROUNDED_ASK_FIXED_ERRORS, RESPONDER_MAX_TOKENS,
 };
 use crate::mlx::complete::complete_with_messages;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
@@ -28,6 +28,12 @@ pub struct AskEnvelope {
     pub status: String,
     pub model: Option<String>,
     pub extraction_version: u64,
+    /// Router decision trace: the parsed decision fields, the
+    /// provenance (model | fallback-degraded), a degraded flag, and
+    /// the retrieval hit count when a search ran. None when the ask
+    /// failed before routing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) router: Option<RouterTrace>,
 }
 
 pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> AskEnvelope {
@@ -37,6 +43,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         status: code.to_string(),
         model: None,
         extraction_version: EXTRACTION_VERSION,
+        router: None,
     };
     let endpoint = match status.ready() {
         Ok(endpoint) => endpoint,
@@ -50,9 +57,18 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         model,
     };
     let mut emit = |_event: AskEvent| {};
+    let mut trace = None;
     // grounded_ask's documented fixed errors pass through; anything
     // else is transport text and collapses to a single code.
-    let outcome = grounded_ask(store, base_url, model, question, &mut responder, &mut emit);
+    let outcome = grounded_ask(
+        store,
+        base_url,
+        model,
+        question,
+        &mut responder,
+        &mut emit,
+        &mut trace,
+    );
     match outcome {
         Ok(text) => AskEnvelope {
             schema_version: 1,
@@ -60,6 +76,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
             status: "ok".to_string(),
             model: Some(model.to_string()),
             extraction_version: EXTRACTION_VERSION,
+            router: trace,
         },
         Err(e) => {
             let code = if GROUNDED_ASK_FIXED_ERRORS.contains(&e.as_str()) {
@@ -73,6 +90,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
                 status: code,
                 model: Some(model.to_string()),
                 extraction_version: EXTRACTION_VERSION,
+                router: trace,
             }
         }
     }
@@ -276,6 +294,54 @@ mod tests {
             "counts sentence over the empty store: {answer}"
         );
         assert_eq!(envelope.model.as_deref(), Some("fake-model"));
+        let trace = envelope.router.as_ref().unwrap();
+        assert_eq!(trace.action, "counts");
+        assert_eq!(trace.provenance, "model");
+        assert!(!trace.degraded);
+        assert_eq!(trace.hit_count, None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn envelope_serializes_the_router_trace() {
+        let envelope = AskEnvelope {
+            schema_version: 1,
+            answer: Some("I don't have any messages with Jean Perron.".to_string()),
+            status: "ok".to_string(),
+            model: Some("m".to_string()),
+            extraction_version: 1,
+            router: Some(RouterTrace {
+                action: "search",
+                sender: Some("Jean Perron".to_string()),
+                to: None,
+                mailbox: "any",
+                order: None,
+                since_days: None,
+                terms: Vec::new(),
+                provenance: "model",
+                degraded: false,
+                hit_count: Some(0),
+            }),
+        };
+        let json = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(json["schema_version"], serde_json::json!(1));
+        assert_eq!(json["router"]["action"], serde_json::json!("search"));
+        assert_eq!(json["router"]["sender"], serde_json::json!("Jean Perron"));
+        assert_eq!(json["router"]["provenance"], serde_json::json!("model"));
+        assert_eq!(json["router"]["degraded"], serde_json::json!(false));
+        assert_eq!(json["router"]["hit_count"], serde_json::json!(0));
+
+        // Pre-trace clients (the eval envelope) decode envelopes with
+        // the field absent; failure envelopes omit it entirely.
+        let failure = AskEnvelope {
+            schema_version: 1,
+            answer: None,
+            status: "model warming".to_string(),
+            model: None,
+            extraction_version: 1,
+            router: None,
+        };
+        let json = serde_json::to_string(&failure).unwrap();
+        assert!(!json.contains("router"), "{json}");
     }
 }
