@@ -7,6 +7,8 @@
 //! local model — never logs, error strings, or events.
 
 pub(crate) mod context;
+#[cfg(test)]
+mod emission_rate;
 pub(crate) mod executor;
 pub(crate) mod greeting;
 pub(crate) mod identity;
