@@ -33,12 +33,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::{
-    ask_once, execute, AskEvent, Responder, RESPONDER_MAX_TOKENS, ROUTER_MAX_TOKENS,
-    ROUTER_READ_TIMEOUT,
-};
+use super::{ask_once, execute, AskEvent, Responder, ToolsRouter, RESPONDER_MAX_TOKENS};
 use crate::ask::greeting::greeting;
-use crate::ask::router::{router_prompt, RouterDecision};
+use crate::ask::router::RouterDecision;
 use crate::ingest::envelope::percent_encode_path;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -338,15 +335,9 @@ fn run_question(
         .unwrap_or_default();
     let mut events: Vec<AskEvent> = Vec::new();
     let mut emit = |ev: AskEvent| events.push(ev);
-    let mut router = || {
-        crate::mlx::complete::complete_outcome(
-            base,
-            model,
-            &router_prompt(question),
-            ROUTER_MAX_TOKENS,
-            ROUTER_READ_TIMEOUT,
-            0.0,
-        )
+    let mut router = ToolsRouter {
+        base_url: base,
+        model,
     };
     let mut responder = LiveResponder::new(base, model, legacy);
     let facts = std::cell::RefCell::new(RetrievalFacts::default());
@@ -565,12 +556,10 @@ fn unknown_person_check(
         &mut |decision: &RouterDecision| {
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
-        &mut || {
-            Ok(crate::mlx::complete::CompletionOutcome {
-                content: format!(r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#),
-                finish_reason: None,
-            })
-        },
+        &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
+            "search_mail",
+            &format!(r#"{{"sender":"{UNKNOWN_PERSON}"}}"#),
+        ))]),
         &mut responder,
         &mut |_| {},
         &mut None,
@@ -611,12 +600,7 @@ fn who_is_backstop_check(
             seen_sender = decision.sender.clone();
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
-        &mut || {
-            Ok(crate::mlx::complete::CompletionOutcome {
-                content: r#"{"action":"none","terms":[]}"#.to_string(),
-                finish_reason: None,
-            })
-        },
+        &mut super::FakeRouter::new(vec![Ok(super::tool_reply("answer_directly", "{}"))]),
         &mut responder,
         &mut |_| {},
         &mut None,

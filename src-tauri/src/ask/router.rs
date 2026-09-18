@@ -1,11 +1,15 @@
-//! Router stage of ask: the prompt that turns a user question into a
-//! small JSON lookup decision, defensive parsing of the model's reply,
-//! and a no-LLM fallback. Only the question itself ever enters the
-//! prompt — never mail content. Parse failures surface as `None`;
-//! raw model output is never logged or embedded in error strings.
+//! Router stage of ask: the prompt and function-calling tool menu
+//! that turn a user question into a lookup decision, plus defensive
+//! parsing of the tool-call arguments. Only the question itself ever
+//! enters the prompt — never mail content. The tool NAME selects the
+//! action; the arguments STRING is raw model output and climbs the
+//! strict→lenient→repair ladder with coercion for observed argument
+//! quirks. Parse failures surface as `None`; raw model output is
+//! never logged or embedded in error strings.
 
 use serde::Deserialize;
 
+use crate::mlx::complete::ToolSpec;
 use crate::mlx::json::{lenient_value, strip_markdown_fences, strip_think_spans};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -74,66 +78,185 @@ impl Default for RouterDecision {
 
 pub(crate) fn router_prompt(question: &str) -> String {
     format!(
-        "You convert a question about the user's email into a JSON lookup decision.
+        "You convert a question about the user's email into a lookup decision. Always call exactly one of the tools — search_mail, count_mail, or answer_directly. Never answer the question in prose: a reply that calls no tool is a failure.
 
-Reply with a single JSON object of exactly this shape:
-{{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+Choose the tool:
+- search_mail finds specific messages. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as search_mail with unread_only true. Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as search_mail with the person's name in sender and empty terms.
+- count_mail answers questions about how many messages there are.
+- answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
-Field semantics:
-- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as \"search\" with \"unread_only\": true, never as \"none\". Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as \"search\" with the person's name in \"sender\" and empty \"terms\", never as \"none\".
-- terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
-- sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
-- to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null. Same bare-name-or-address rule.
+Parameter semantics (shared by search_mail and count_mail):
+- terms: one to six search keywords taken from the question; empty for answer_directly, and usually empty for count_mail.
+- sender: the name or email address the mail is FROM, but only if the question names one; otherwise omit it. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
+- to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone. Same bare-name-or-address rule.
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
-- since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); null when no time range is implied.
-- unread_only: true only for questions about unread mail; otherwise false.
-- order: \"recent\" when the question asks for the last/most recent/latest mail; null otherwise.
-- conversation: true when the question asks about a conversation or thread as a whole; false otherwise.
+- since_days: an integer day window for an implied time range (\"this week\" is 7, \"this month\" is 30); omit it when no time range is implied.
+- unread_only: true only for questions about unread mail.
+- order: \"recent\" when the question asks for the last/most recent/latest mail; omit it otherwise. Only for search_mail.
+- conversation: true when the question asks about a conversation or thread as a whole. Only for search_mail.
 
 Example:
 Question: how many unread emails are from Alice this week?
-{{\"action\": \"counts\", \"terms\": [], \"sender\": \"Alice\", \"to\": null, \"mailbox\": \"any\", \"since_days\": 7, \"unread_only\": true, \"order\": null, \"conversation\": false}}
+count_mail with {{\"sender\": \"Alice\", \"since_days\": 7, \"unread_only\": true}}
 
 Example:
 Question: what did Sarah send me about the contract?
-{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": \"Sarah\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+search_mail with {{\"terms\": [\"contract\"], \"sender\": \"Sarah\"}}
 
 Example:
 Question: what did I send to Bob about the contract last month?
-{{\"action\": \"search\", \"terms\": [\"contract\"], \"sender\": null, \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+search_mail with {{\"terms\": [\"contract\"], \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30}}
 
 Example:
 Question: what was my most recent conversation with Bob about?
-{{\"action\": \"search\", \"terms\": [], \"sender\": \"Bob\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": \"recent\", \"conversation\": true}}
+search_mail with {{\"sender\": \"Bob\", \"order\": \"recent\", \"conversation\": true}}
 
 Example:
 Question: what's the weather tomorrow?
-{{\"action\": \"none\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+answer_directly with no parameters.
 
 Example:
 Question: who is Rollo Dupont?
-{{\"action\": \"search\", \"terms\": [], \"sender\": \"Rollo Dupont\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+search_mail with {{\"sender\": \"Rollo Dupont\"}}
 
 Question: {question}
-Respond with only the JSON object, no other text."
+Call exactly one tool now."
     )
 }
 
-/// Strict → lenient → repaired: strict serde, then think spans and
-/// fences stripped with the JSON substring coerced field-by-field,
-/// then a repair pass that can close truncated output. `None` only
-/// when every rung fails.
-pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
+/// The tools menu: one tool per action, so the action is the tool
+/// NAME and an empty/no-tool reply is unambiguously a failure, never
+/// a hidden \"none\". Parameter sets mirror the RouterDecision fields
+/// each action's executor actually consumes, so coerce/sanitize/
+/// normalize stay valid unchanged.
+pub(crate) fn router_tools() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "search_mail",
+            description: "Find specific messages in the user's mail: particular emails, conversations, mail from or to a named person, mail needing reply or attention.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "terms": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "One to six search keywords taken from the question."
+                    },
+                    "sender": {
+                        "type": "string",
+                        "description": "Bare name or email address the mail is FROM, only when the question names one."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Bare name or email address the mail was sent TO, for questions about mail the user sent."
+                    },
+                    "mailbox": {
+                        "type": "string", "enum": ["any", "inbox", "sent"],
+                        "description": "Folder hint: sent for mail the user sent, inbox when explicit, any otherwise."
+                    },
+                    "since_days": {
+                        "type": "integer",
+                        "description": "Day window for an implied time range (this week = 7, this month = 30); omit when none."
+                    },
+                    "unread_only": {
+                        "type": "boolean",
+                        "description": "True only for questions about unread mail."
+                    },
+                    "order": {
+                        "type": "string", "enum": ["recent"],
+                        "description": "Use when the question asks for the last/most recent/latest mail."
+                    },
+                    "conversation": {
+                        "type": "boolean",
+                        "description": "True when the question asks about a conversation or thread as a whole."
+                    }
+                }
+            }),
+        },
+        ToolSpec {
+            name: "count_mail",
+            description: "Answer questions about how many messages there are (totals, unread counts, per-person or per-topic counts).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "terms": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Keywords scoping the count (e.g. how many mention the contract); usually empty."
+                    },
+                    "sender": {
+                        "type": "string",
+                        "description": "Bare name or email address to count mail from."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Bare name or email address to count mail sent to."
+                    },
+                    "mailbox": {
+                        "type": "string", "enum": ["any", "inbox", "sent"],
+                        "description": "Folder hint: sent, inbox, or any."
+                    },
+                    "since_days": {
+                        "type": "integer",
+                        "description": "Day window for an implied time range; omit when none."
+                    },
+                    "unread_only": {
+                        "type": "boolean",
+                        "description": "True only when counting unread mail."
+                    }
+                }
+            }),
+        },
+        ToolSpec {
+            name: "answer_directly",
+            description: "The question is not about the user's email: chat, greetings, capabilities questions, weather. The answer is produced without a mail lookup.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {}
+            }),
+        },
+    ]
+}
+
+/// The action a tool name selects; unknown names are bad output
+/// (corrective-retry path), not a decision.
+pub(crate) fn tool_action(name: &str) -> Option<Action> {
+    match name {
+        "search_mail" => Some(Action::Search),
+        "count_mail" => Some(Action::Counts),
+        "answer_directly" => Some(Action::None),
+        _ => None,
+    }
+}
+
+/// The user turn sent back beside the failed assistant reply for the
+/// one corrective retry. Fixed string: no question or model text.
+pub(crate) fn corrective_instruction() -> &'static str {
+    "That reply did not call one of the tools. You must always call exactly one of the tools — search_mail, count_mail, or answer_directly — and never answer in prose. Call the right tool for the question above now."
+}
+
+/// Strict → lenient → repaired over the tool-call arguments STRING:
+/// strict JSON, then think spans and fences stripped with the JSON
+/// substring coerced field-by-field, then a repair pass that can
+/// close truncated output. The action comes from the tool name, not
+/// the arguments. `None` only when every rung fails.
+pub(crate) fn parse_tool_arguments(action: Action, raw: &str) -> Option<RouterDecision> {
+    if raw.trim().is_empty() {
+        // No parameters is valid tool usage — notably answer_directly,
+        // whose schema has none.
+        return Some(normalize(RouterDecision {
+            action,
+            ..Default::default()
+        }));
+    }
     let cleaned = strip_markdown_fences(&strip_think_spans(raw.trim()));
-    if let Ok(decision) = serde_json::from_str::<RouterDecision>(&cleaned) {
-        return Some(normalize(sanitize(decision)));
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&cleaned) {
+        return coerce(&value, action).map(normalize);
     }
     if let Some(value) = lenient_value(&cleaned) {
-        return coerce(&value).map(normalize);
+        return coerce(&value, action).map(normalize);
     }
     let repaired = jsonrepair_rs::jsonrepair(&cleaned).ok()?;
     let value: serde_json::Value = serde_json::from_str(&repaired).ok()?;
-    coerce(&value).map(normalize)
+    coerce(&value, action).map(normalize)
 }
 
 /// Time words the router copies into terms alongside a since_days
@@ -184,31 +307,23 @@ fn normalize(mut decision: RouterDecision) -> RouterDecision {
     decision
 }
 
-fn sanitize(decision: RouterDecision) -> RouterDecision {
-    RouterDecision {
-        action: decision.action,
-        terms: clean_terms(decision.terms.iter().map(String::as_str)),
-        sender: decision.sender.as_deref().and_then(clean_sender),
-        to: decision.to.as_deref().and_then(clean_sender),
-        mailbox: decision.mailbox,
-        since_days: decision.since_days.map(|d| clamp_since_days(d as f64)),
-        unread_only: decision.unread_only,
-        order: decision.order,
-        conversation: decision.conversation,
+/// Field-by-field extraction from a parsed arguments object. Local
+/// models emit argument quirks the coercion absorbs (each verified on
+/// the live router): arrays arriving as JSON-encoded strings, booleans
+/// as strings including capital-T "True", and singular/plural key
+/// drift ("term" for "terms"). Unknown values degrade the same way
+/// the prompt-JSON path always did (soft hints vanish, hard fields
+/// fail the decision).
+fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
+    // Only object-shaped arguments carry parameters; a repaired bare
+    // string or array is not a decision.
+    if !value.is_object() {
+        return None;
     }
-}
-
-fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
-    let action = match value.get("action")?.as_str()? {
-        "none" => Action::None,
-        "search" => Action::Search,
-        "counts" => Action::Counts,
-        _ => return None,
-    };
     let terms = value
         .get("terms")
-        .and_then(|v| v.as_array())
-        .map(|items| clean_terms(items.iter().filter_map(|item| item.as_str())))
+        .or_else(|| value.get("term"))
+        .map(coerce_terms)
         .unwrap_or_default();
     let sender = value
         .get("sender")
@@ -223,13 +338,10 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         Some("sent") => Mailbox::Sent,
         _ => Mailbox::Any,
     };
-    let since_days = value
-        .get("since_days")
-        .and_then(|v| v.as_f64())
-        .map(clamp_since_days);
+    let since_days = value.get("since_days").and_then(coerce_number);
     let unread_only = value
         .get("unread_only")
-        .and_then(|v| v.as_bool())
+        .and_then(coerce_bool)
         .unwrap_or(false);
     let order = match value.get("order").and_then(|v| v.as_str()) {
         Some("recent") => Some(Order::Recent),
@@ -237,7 +349,7 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
     };
     let conversation = value
         .get("conversation")
-        .and_then(|v| v.as_bool())
+        .and_then(coerce_bool)
         .unwrap_or(false);
     Some(RouterDecision {
         action,
@@ -250,6 +362,41 @@ fn coerce(value: &serde_json::Value) -> Option<RouterDecision> {
         order,
         conversation,
     })
+}
+
+fn coerce_terms(value: &serde_json::Value) -> Vec<String> {
+    if let Some(items) = value.as_array() {
+        return clean_terms(items.iter().filter_map(|item| item.as_str()));
+    }
+    let Some(text) = value.as_str() else {
+        return Vec::new();
+    };
+    let trimmed = text.trim();
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if let Ok(serde_json::Value::Array(items)) = serde_json::from_str(trimmed) {
+            return clean_terms(items.iter().filter_map(|item| item.as_str()));
+        }
+    }
+    clean_terms(std::iter::once(trimmed))
+}
+
+fn coerce_bool(value: &serde_json::Value) -> Option<bool> {
+    value.as_bool().or_else(|| {
+        value
+            .as_str()
+            .and_then(|text| match text.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => Some(true),
+                "false" | "0" => Some(false),
+                _ => None,
+            })
+    })
+}
+
+fn coerce_number(value: &serde_json::Value) -> Option<u32> {
+    let number = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|t| t.trim().parse::<f64>().ok()))?;
+    Some(clamp_since_days(number))
 }
 
 fn clean_terms<'a, I: IntoIterator<Item = &'a str>>(terms: I) -> Vec<String> {
@@ -320,33 +467,6 @@ const STOPWORDS: &[&str] = &[
 /// both.
 const RECENCY_TOKENS: &[&str] = &["last", "latest", "recent"];
 const CONVERSATION_TOKENS: &[&str] = &["conversation", "thread"];
-
-pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
-    let tokens: Vec<String> = question.split_whitespace().map(str::to_string).collect();
-    let terms = tokens
-        .iter()
-        .filter(|token| {
-            !STOPWORDS.contains(&token.to_lowercase().as_str())
-                && token
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '@' | '.' | '-' | '_'))
-        })
-        .take(6)
-        .map(String::to_string)
-        .collect();
-    let lower: Vec<String> = tokens.iter().map(|t| t.to_lowercase()).collect();
-    let recency = lower.iter().any(|t| RECENCY_TOKENS.contains(&t.as_str()));
-    let conversation = lower
-        .iter()
-        .any(|t| CONVERSATION_TOKENS.contains(&t.as_str()));
-    RouterDecision {
-        action: Action::Search,
-        terms,
-        order: recency.then_some(Order::Recent),
-        conversation,
-        ..Default::default()
-    }
-}
 
 /// Articles and fillers that can open a capitalized phrase after
 /// "who is" without naming a person ("Who is The Sender of the
@@ -443,9 +563,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_name_selects_the_action() {
+        assert_eq!(tool_action("search_mail"), Some(Action::Search));
+        assert_eq!(tool_action("count_mail"), Some(Action::Counts));
+        assert_eq!(tool_action("answer_directly"), Some(Action::None));
+        assert_eq!(tool_action("searchmail"), None);
+        assert_eq!(tool_action("delete_mail"), None);
+        assert_eq!(tool_action(""), None);
+    }
+
+    #[test]
     fn strict_json_parses_to_decision() {
-        let d = parse_router_output(
-            r#"{"action":"search","terms":["invoice","acme"],"sender":"billing@acme.com","to":null,"mailbox":"any","since_days":30,"unread_only":true,"order":"recent","conversation":true}"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["invoice","acme"],"sender":"billing@acme.com","mailbox":"any","since_days":30,"unread_only":true,"order":"recent","conversation":true}"#,
         )
         .unwrap();
         // since_days:30 is dropped: a recency order supersedes a window.
@@ -466,9 +597,22 @@ mod tests {
     }
 
     #[test]
+    fn arguments_carry_the_tool_action_not_their_own() {
+        // The tool name is the action; an action key inside arguments
+        // (old-model habit) is ignored, never trusted.
+        let d = parse_tool_arguments(
+            Action::Counts,
+            r#"{"action":"search","terms":[],"sender":null}"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Counts);
+    }
+
+    #[test]
     fn old_outputs_without_new_fields_parse_via_defaults() {
-        let d = parse_router_output(
-            r#"{"action":"search","terms":["invoice"],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false}"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["invoice"],"sender":null,"to":null,"unread_only":false}"#,
         )
         .unwrap();
         assert_eq!(d.order, None);
@@ -477,8 +621,9 @@ mod tests {
 
     #[test]
     fn unknown_order_value_coerces_to_none() {
-        let d = parse_router_output(
-            r#"Sure: {"action":"search","terms":["x"],"order":"oldest","conversation":"yes"} bye"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"Sure: {"terms":["x"],"order":"oldest","conversation":"yes"} bye"#,
         )
         .unwrap();
         assert_eq!(d.terms, vec!["x".to_string()]);
@@ -488,8 +633,9 @@ mod tests {
 
     #[test]
     fn to_and_mailbox_parse_and_coerce() {
-        let d = parse_router_output(
-            "Sure! {\"action\":\"search\",\"terms\":[\"contract\"],\"to\":\"Bob\",\"mailbox\":\"sent\"} done",
+        let d = parse_tool_arguments(
+            Action::Search,
+            "Sure! {\"terms\":[\"contract\"],\"to\":\"Bob\",\"mailbox\":\"sent\"} done",
         )
         .unwrap();
         assert_eq!(d.to.as_deref(), Some("Bob"));
@@ -497,14 +643,14 @@ mod tests {
 
         // Unknown mailbox values are a soft hint: coerce to Any.
         let d =
-            parse_router_output(r#"{"action":"search","terms":["x"],"mailbox":"drafts"}"#).unwrap();
+            parse_tool_arguments(Action::Search, r#"{"terms":["x"],"mailbox":"drafts"}"#).unwrap();
         assert_eq!(d.mailbox, Mailbox::Any);
     }
 
     #[test]
     fn json_fenced_with_language_tag_parses() {
-        let raw = "```json\n{\"action\":\"counts\"}\n```";
-        let d = parse_router_output(raw).unwrap();
+        let raw = "```json\n{\"terms\":[]}\n```";
+        let d = parse_tool_arguments(Action::Counts, raw).unwrap();
         assert_eq!(
             d,
             RouterDecision {
@@ -516,32 +662,51 @@ mod tests {
 
     #[test]
     fn json_in_bare_fences_parses() {
-        let raw = "```\n{\"action\":\"none\"}\n```";
-        assert_eq!(parse_router_output(raw).unwrap().action, Action::None);
+        let raw = "```\n{}\n```";
+        assert_eq!(
+            parse_tool_arguments(Action::None, raw).unwrap().action,
+            Action::None
+        );
     }
 
     #[test]
     fn json_wrapped_in_prose_parses() {
-        let raw =
-            "Sure, here it is: {\"action\":\"search\",\"terms\":[\"report\"]} Hope that helps!";
-        let d = parse_router_output(raw).unwrap();
+        let raw = "Sure, here it is: {\"terms\":[\"report\"]} Hope that helps!";
+        let d = parse_tool_arguments(Action::Search, raw).unwrap();
         assert_eq!(d.action, Action::Search);
         assert_eq!(d.terms, vec!["report".to_string()]);
     }
 
     #[test]
-    fn unknown_action_is_none() {
-        assert!(parse_router_output(r#"{"action":"delete"}"#).is_none());
+    fn non_object_arguments_are_none() {
+        assert!(parse_tool_arguments(Action::Search, r#"["not","an","object"]"#).is_none());
+        assert!(parse_tool_arguments(Action::Search, r#""just a string""#).is_none());
+        assert!(parse_tool_arguments(Action::Search, "42").is_none());
     }
 
     #[test]
-    fn missing_action_is_none() {
-        assert!(parse_router_output(r#"{"terms":["x"]}"#).is_none());
+    fn empty_arguments_are_valid_no_parameter_calls() {
+        for (action, raw) in [
+            (Action::None, ""),
+            (Action::None, "   \n  "),
+            (Action::Counts, ""),
+            (Action::Search, "{}"),
+        ] {
+            let d = parse_tool_arguments(action, raw).unwrap();
+            assert_eq!(d.action, action);
+            assert_eq!(d.terms, Vec::<String>::new());
+            assert_eq!(d.sender, None);
+        }
+    }
+
+    #[test]
+    fn garbage_arguments_are_none() {
+        assert!(parse_tool_arguments(Action::Search, "no json anywhere").is_none());
     }
 
     #[test]
     fn optional_fields_default() {
-        let d = parse_router_output(r#"{"action":"counts"}"#).unwrap();
+        let d = parse_tool_arguments(Action::Counts, "{}").unwrap();
         assert_eq!(
             d,
             RouterDecision {
@@ -553,22 +718,70 @@ mod tests {
 
     #[test]
     fn non_string_terms_are_dropped() {
-        let raw = r#"{"action":"search","terms":["keep",42,null,"also"]}"#;
-        let d = parse_router_output(raw).unwrap();
+        let raw = r#"{"terms":["keep",42,null,"also"]}"#;
+        let d = parse_tool_arguments(Action::Search, raw).unwrap();
         assert_eq!(d.terms, vec!["keep".to_string(), "also".to_string()]);
     }
 
     #[test]
+    fn terms_as_json_encoded_string_parses() {
+        // Live-router quirk: the array arrives as a string CONTAINING
+        // JSON, not as a JSON array.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":"[\"Acme Corp\", \"invoice\"]"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            d.terms,
+            vec!["Acme Corp".to_string(), "invoice".to_string()]
+        );
+    }
+
+    #[test]
+    fn singular_terms_key_and_bare_string_parse() {
+        let d = parse_tool_arguments(Action::Search, r#"{"term":"invoice"}"#).unwrap();
+        assert_eq!(d.terms, vec!["invoice".to_string()]);
+        let d = parse_tool_arguments(Action::Search, r#"{"terms":"invoice"}"#).unwrap();
+        assert_eq!(d.terms, vec!["invoice".to_string()]);
+    }
+
+    #[test]
+    fn booleans_as_strings_including_capital_true() {
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"unread_only":"True","conversation":"FALSE"}"#,
+        )
+        .unwrap();
+        assert!(d.unread_only);
+        assert!(!d.conversation);
+        let d = parse_tool_arguments(Action::Counts, r#"{"unread_only":"true"}"#).unwrap();
+        assert!(d.unread_only);
+    }
+
+    #[test]
+    fn unrecognized_boolean_strings_stay_false() {
+        let d = parse_tool_arguments(Action::Search, r#"{"unread_only":"maybe"}"#).unwrap();
+        assert!(!d.unread_only);
+    }
+
+    #[test]
+    fn since_days_as_string_parses() {
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":"30"}"#).unwrap();
+        assert_eq!(d.since_days, Some(30));
+    }
+
+    #[test]
     fn since_days_above_365_clamps() {
-        let d = parse_router_output(r#"{"action":"counts","since_days":400}"#).unwrap();
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":400}"#).unwrap();
         assert_eq!(d.since_days, Some(365));
     }
 
     #[test]
     fn fractional_since_days_rounds_instead_of_collapsing() {
-        let d = parse_router_output(r#"{"action":"counts","since_days":7.5}"#).unwrap();
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":7.5}"#).unwrap();
         assert_eq!(d.since_days, Some(8));
-        let d = parse_router_output(r#"{"action":"counts","since_days":0.4}"#).unwrap();
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":0.4}"#).unwrap();
         assert_eq!(d.since_days, Some(1));
     }
 
@@ -577,18 +790,19 @@ mod tests {
         // Repairable cut: the rung closes the string, array, and
         // object, so the decision survives (callers mark the source
         // truncated via finish_reason).
-        let d = parse_router_output("{\"action\": \"search\", \"terms\": [\"invo").unwrap();
+        let d = parse_tool_arguments(Action::Search, "{\"terms\": [\"invo").unwrap();
         assert_eq!(d.action, Action::Search);
         assert_eq!(d.terms, vec!["invo".to_string()]);
-        // Unrepairable into a decision: the repaired object parses but
-        // its action is garbage.
-        assert!(parse_router_output(r#"{"action":"sea"#).is_none());
+        // Unrepairable into a decision: garbage that never becomes an
+        // object.
+        assert!(parse_tool_arguments(Action::Search, "not json at all").is_none());
     }
 
     #[test]
     fn think_prefixed_json_parses() {
-        let raw = "<think>the user wants mail from Jean</think>\n{\"action\":\"search\",\"sender\":\"Jean Perron\",\"terms\":[]}";
-        let d = parse_router_output(raw).unwrap();
+        let raw =
+            "<think>the user wants mail from Jean</think>\n{\"sender\":\"Jean Perron\",\"terms\":[]}";
+        let d = parse_tool_arguments(Action::Search, raw).unwrap();
         assert_eq!(d.action, Action::Search);
         assert_eq!(d.sender.as_deref(), Some("Jean Perron"));
     }
@@ -597,111 +811,92 @@ mod tests {
     fn unterminated_think_span_is_none() {
         // Everything after an unclosed <think> is chain-of-thought,
         // never a decision — degrade rather than trust it.
-        assert!(parse_router_output("<think>maybe {\"action\":\"none\"}").is_none());
-    }
-
-    #[test]
-    fn empty_output_is_none() {
-        assert!(parse_router_output("").is_none());
-        assert!(parse_router_output("   \n  ").is_none());
+        assert!(parse_tool_arguments(Action::Search, "<think>maybe {\"terms\":[]}").is_none());
     }
 
     #[test]
     fn long_terms_are_truncated_to_64_chars() {
         let long = "x".repeat(80);
-        let raw = format!(r#"{{"action":"search","terms":["{long}"]}}"#);
-        let d = parse_router_output(&raw).unwrap();
+        let raw = format!(r#"{{"terms":["{long}"]}}"#);
+        let d = parse_tool_arguments(Action::Search, &raw).unwrap();
         assert_eq!(d.terms, vec!["x".repeat(64)]);
     }
 
     #[test]
     fn oversized_sender_becomes_none() {
         let long = "s".repeat(121);
-        let raw = format!(r#"{{"action":"search","sender":"{long}"}}"#);
-        let d = parse_router_output(&raw).unwrap();
+        let raw = format!(r#"{{"sender":"{long}"}}"#);
+        let d = parse_tool_arguments(Action::Search, &raw).unwrap();
         assert_eq!(d.sender, None);
     }
 
     #[test]
     fn router_prompt_places_question_and_final_instruction() {
         let p = router_prompt("what did Bob send me");
-        assert!(p.contains(
-            "You convert a question about the user's email into a JSON lookup decision."
-        ));
+        assert!(p.contains("You convert a question about the user's email into a lookup decision."));
+        assert!(p.contains("Always call exactly one of the tools"));
+        assert!(p.contains("Never answer the question in prose"));
         assert!(p.contains("what did Bob send me"));
-        assert!(p.ends_with("Respond with only the JSON object, no other text."));
+        assert!(p.ends_with("Call exactly one tool now."));
         assert_eq!(p.matches("Question:").count(), 7);
     }
 
     #[test]
-    fn fallback_extracts_terms_and_drops_stopwords() {
-        let d = fallback_decision("mail from alice about the q3 invoice");
-        assert_eq!(
-            d,
-            RouterDecision {
-                action: Action::Search,
-                terms: vec!["alice".to_string(), "q3".to_string(), "invoice".to_string()],
-                ..Default::default()
-            }
-        );
-    }
-
-    #[test]
-    fn fallback_caps_terms_at_six() {
-        let d = fallback_decision("t1 t2 t3 t4 t5 t6 t7 t8");
-        assert_eq!(
-            d.terms,
-            vec!["t1", "t2", "t3", "t4", "t5", "t6"]
-                .into_iter()
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn fallback_keeps_address_like_tokens_and_drops_punctuated_ones() {
-        let d = fallback_decision("from alice@example.com (urgent)");
-        assert_eq!(d.terms, vec!["alice@example.com".to_string()]);
-    }
-
-    #[test]
-    fn fallback_recency_keywords_set_order_recent() {
-        for question in [
-            "what was my last email to bob",
-            "show me the latest invoice",
-            "most recent message from alice",
-        ] {
-            let d = fallback_decision(question);
-            assert_eq!(d.order, Some(Order::Recent), "{question}");
+    fn router_menu_lists_exactly_the_three_tools() {
+        let tools = router_tools();
+        let names: Vec<&str> = tools.iter().map(|t| t.name).collect();
+        assert_eq!(names, vec!["search_mail", "count_mail", "answer_directly"]);
+        for tool in &tools {
+            assert!(!tool.description.is_empty());
+            assert_eq!(tool.parameters["type"], "object");
         }
-        // Recency words are structural: they never leak into terms
-        // (and "email" was always a stopword).
-        let d = fallback_decision("what was my last email to bob");
-        assert_eq!(d.terms, vec!["bob".to_string()]);
+        let props = |name: &str| {
+            tools.iter().find(|t| t.name == name).unwrap().parameters["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            props("search_mail"),
+            vec![
+                "terms",
+                "sender",
+                "to",
+                "mailbox",
+                "since_days",
+                "unread_only",
+                "order",
+                "conversation"
+            ]
+        );
+        assert_eq!(
+            props("count_mail"),
+            vec![
+                "terms",
+                "sender",
+                "to",
+                "mailbox",
+                "since_days",
+                "unread_only"
+            ]
+        );
+        assert_eq!(props("answer_directly"), Vec::<String>::new());
     }
 
     #[test]
-    fn fallback_conversation_keywords_set_conversation_flag() {
-        let d = fallback_decision("most recent conversation with zorbia");
-        assert!(d.conversation);
-        assert_eq!(d.order, Some(Order::Recent));
-        assert_eq!(d.terms, vec!["zorbia".to_string()]);
-        let d = fallback_decision("show the thread about the house");
-        assert!(d.conversation);
-        assert!(!d.order.is_some());
-    }
-
-    #[test]
-    fn fallback_without_keywords_leaves_order_and_conversation_unset() {
-        let d = fallback_decision("mail from alice about the q3 invoice");
-        assert_eq!(d.order, None);
-        assert!(!d.conversation);
+    fn corrective_instruction_demands_a_tool_call() {
+        let instruction = corrective_instruction();
+        assert!(instruction.contains("exactly one of the tools"));
+        assert!(instruction.contains("never answer in prose"));
     }
 
     #[test]
     fn structural_words_never_leak_into_router_terms() {
-        let d = parse_router_output(
-            r#"{"action":"search","terms":["conversation","zorbia","latest"],"order":"recent"}"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["conversation","zorbia","latest"],"order":"recent"}"#,
         )
         .unwrap();
         assert_eq!(d.terms, vec!["zorbia".to_string()]);
@@ -710,15 +905,14 @@ mod tests {
 
     #[test]
     fn recency_order_supersedes_a_time_window() {
-        let d = parse_router_output(
-            r#"{"action":"search","terms":[],"sender":"zorbia","since_days":7,"order":"recent"}"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":[],"sender":"zorbia","since_days":7,"order":"recent"}"#,
         )
         .unwrap();
         assert_eq!(d.since_days, None);
         // Without the order, an explicit window survives.
-        let d =
-            parse_router_output(r#"{"action":"counts","terms":[],"sender":null,"since_days":7}"#)
-                .unwrap();
+        let d = parse_tool_arguments(Action::Counts, r#"{"terms":[],"since_days":7}"#).unwrap();
         assert_eq!(d.since_days, Some(7));
     }
 
@@ -726,21 +920,24 @@ mod tests {
     fn question_stopwords_and_windowed_time_words_drop_from_terms() {
         // "who emailed me this week": the window carries the time
         // meaning; "this" is a stopword; neither ANDs the query.
-        let d =
-            parse_router_output(r#"{"action":"search","terms":["this","week"],"since_days":7}"#)
-                .unwrap();
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["this","week"],"since_days":7}"#,
+        )
+        .unwrap();
         assert_eq!(d.terms, Vec::<String>::new());
         assert_eq!(d.since_days, Some(7));
 
         // Real keywords survive, window or not.
-        let d = parse_router_output(
-            r#"{"action":"search","terms":["acme","invoice","week"],"since_days":30}"#,
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["acme","invoice","week"],"since_days":30}"#,
         )
         .unwrap();
         assert_eq!(d.terms, vec!["acme".to_string(), "invoice".to_string()]);
 
         // A time word with NO window may be a genuine keyword.
-        let d = parse_router_output(r#"{"action":"search","terms":["weekly","digest"]}"#).unwrap();
+        let d = parse_tool_arguments(Action::Search, r#"{"terms":["weekly","digest"]}"#).unwrap();
         assert_eq!(d.terms, vec!["weekly".to_string(), "digest".to_string()]);
     }
 
@@ -749,12 +946,12 @@ mod tests {
         // "last 2 weeks": the "2" is a count word, not a keyword — as
         // an FTS token it silently erases messages lacking a literal
         // digit in their text.
-        let d = parse_router_output(r#"{"action":"search","terms":["2","weeks"],"since_days":14}"#)
+        let d = parse_tool_arguments(Action::Search, r#"{"terms":["2","weeks"],"since_days":14}"#)
             .unwrap();
         assert_eq!(d.terms, Vec::<String>::new());
 
         // "September 2026" has no window: both are real keywords.
-        let d = parse_router_output(r#"{"action":"search","terms":["september","2026"]}"#).unwrap();
+        let d = parse_tool_arguments(Action::Search, r#"{"terms":["september","2026"]}"#).unwrap();
         assert_eq!(d.terms, vec!["september".to_string(), "2026".to_string()]);
     }
 

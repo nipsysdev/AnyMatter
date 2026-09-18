@@ -30,9 +30,9 @@ pub struct AskEnvelope {
     pub extraction_version: u64,
     /// Router decision trace: the parsed decision fields (including
     /// unread_only/conversation and the backstop rescue flag), the
-    /// provenance (model | fallback-degraded), a degraded flag, and
-    /// the retrieval hit count when a search ran. None when the ask
-    /// failed before routing.
+    /// provenance (model | retried | unavailable | undecided), a
+    /// degraded flag, and the retrieval hit count when a search ran.
+    /// None when the ask failed before routing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) router: Option<RouterTrace>,
 }
@@ -143,7 +143,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
 
-    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"content":"{\"action\":\"counts\",\"sender\":null}"},"finish_reason":"stop"}]}"#;
+    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
 
     fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {
         EndpointStatus::Ready {

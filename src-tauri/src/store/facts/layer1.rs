@@ -725,10 +725,12 @@ mod tests {
         let ok = CompletionOutcome {
             content: "payload".to_string(),
             finish_reason: Some("stop".to_string()),
+            tool_calls: None,
         };
         let truncated = CompletionOutcome {
             content: "payl".to_string(),
             finish_reason: Some("length".to_string()),
+            tool_calls: None,
         };
         assert_eq!(completion_to_llm_result(Ok(ok)), Ok("payload".to_string()));
         assert_eq!(

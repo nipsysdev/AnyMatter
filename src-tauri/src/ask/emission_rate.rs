@@ -1,9 +1,9 @@
 //! Malformed-emission measurement for the ask router (story AC):
 //! a fixed question battery — the ten northlight eval queries plus
 //! five chit-chat questions, three repeats each — driven through the
-//! CURRENT router seam against the live sidecar, reporting only
-//! outcome counts. Questions are synthetic scenario text, so ids may
-//! print; answers and raw model output never do (PII rule).
+//! router seam against the live sidecar, reporting only outcome
+//! counts. Questions are synthetic scenario text, so ids may print;
+//! answers and raw model output never do (PII rule).
 //!
 //! Usage (from src-tauri/, sidecar already serving):
 //! ```text
@@ -41,16 +41,19 @@ const CHAT: [&str; 5] = [
 
 const REPEATS: usize = 3;
 
-/// One outcome bucket per router call.
+/// One outcome bucket per routed question.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Emission {
-    /// The model's reply parsed into a decision, untruncated.
+    /// First-shot usable tool call, untruncated.
     Clean,
-    /// Parsed, but finish_reason was "length" (truncated source).
+    /// Decided, but from a length-truncated reply.
     Degraded,
-    /// Unparseable output or transport error — today's flow would
-    /// degrade to the keyword fallback.
-    FallbackNeeded,
+    /// Decided on the corrective retry.
+    Retried,
+    /// No usable tool call twice — honest couldn't-decide.
+    Undecided,
+    /// Transport failure — honest unavailability.
+    Unavailable,
 }
 
 impl Emission {
@@ -58,7 +61,9 @@ impl Emission {
         match self {
             Emission::Clean => "clean",
             Emission::Degraded => "degraded",
-            Emission::FallbackNeeded => "fallback-needed",
+            Emission::Retried => "retried",
+            Emission::Undecided => "undecided",
+            Emission::Unavailable => "unavailable",
         }
     }
 }
@@ -81,20 +86,19 @@ fn health_model(base: &str) -> Option<String> {
     }
 }
 
-fn classify(reply: &Result<crate::mlx::complete::CompletionOutcome, String>) -> Emission {
-    match reply {
-        Err(_) => Emission::FallbackNeeded,
-        Ok(outcome) => {
-            let truncated = outcome.finish_reason.as_deref() == Some("length");
-            match (
-                super::router::parse_router_output(&outcome.content),
-                truncated,
-            ) {
-                (Some(_), false) => Emission::Clean,
-                (Some(_), true) => Emission::Degraded,
-                (None, _) => Emission::FallbackNeeded,
-            }
-        }
+fn classify(outcome: &super::RouteOutcome) -> Emission {
+    match outcome {
+        super::RouteOutcome::Unavailable => Emission::Unavailable,
+        super::RouteOutcome::Undecided => Emission::Undecided,
+        super::RouteOutcome::Decided {
+            provenance,
+            degraded,
+            ..
+        } => match (*degraded, *provenance) {
+            (true, _) => Emission::Degraded,
+            (false, super::ROUTE_RETRIED) => Emission::Retried,
+            (false, _) => Emission::Clean,
+        },
     }
 }
 
@@ -109,15 +113,12 @@ fn emission_rate_run() {
     for (group, battery) in [("northlight", &NORTHLIGHT[..]), ("chat", &CHAT[..])] {
         for (qi, question) in battery.iter().enumerate() {
             for repeat in 1..=REPEATS {
-                let reply = crate::mlx::complete::complete_outcome(
-                    &base,
-                    &model,
-                    &super::router::router_prompt(question),
-                    super::ROUTER_MAX_TOKENS,
-                    super::ROUTER_READ_TIMEOUT,
-                    0.0,
-                );
-                let emission = classify(&reply);
+                let mut router = super::ToolsRouter {
+                    base_url: &base,
+                    model: &model,
+                };
+                let outcome = super::route_question(question, &mut router);
+                let emission = classify(&outcome);
                 println!("{group}-Q{qi:02}#{repeat} {}", emission.label());
                 *counts.entry((group, emission)).or_insert(0usize) += 1;
             }
@@ -128,7 +129,9 @@ fn emission_rate_run() {
         for e in [
             Emission::Clean,
             Emission::Degraded,
-            Emission::FallbackNeeded,
+            Emission::Retried,
+            Emission::Undecided,
+            Emission::Unavailable,
         ] {
             println!(
                 "emission-rate: {group} {} = {}",

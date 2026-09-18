@@ -1,10 +1,13 @@
 //! Grounded Q&A over the local mail store: a router LLM call turns
-//! the question into a lookup decision, Rust executes it against the
-//! mirror, and a responder LLM answers from the retrieved messages.
-//! Deterministic short-circuits — empty retrieval and counts
-//! questions — skip the responder entirely. PII rule: the question,
-//! prompts, and retrieved content stay in process and reach only the
-//! local model — never logs, error strings, or events.
+//! the question into a lookup decision via native function calling,
+//! Rust executes it against the mirror, and a responder LLM answers
+//! from the retrieved messages. Deterministic short-circuits — empty
+//! retrieval and counts questions — skip the responder entirely.
+//! Router failures are honest: a transport failure answers with an
+//! unavailability message, a reply with no usable tool call gets one
+//! corrective retry and then a couldn't-decide message. PII rule: the
+//! question, prompts, and retrieved content stay in process and reach
+//! only the local model — never logs, error strings, or events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -25,10 +28,10 @@ use crate::ask::context::{
     answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
 };
 use crate::ask::router::{
-    apply_who_is_backstop, fallback_decision, parse_router_output, router_prompt, Action, Mailbox,
-    RouterDecision,
+    apply_who_is_backstop, corrective_instruction, parse_tool_arguments, router_prompt,
+    router_tools, tool_action, Action, Mailbox, RouterDecision,
 };
-use crate::mlx::complete::CompletionOutcome;
+use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
 use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — matches the card's record cap.
@@ -38,10 +41,12 @@ const HIT_LIMIT: u32 = 8;
 /// sender, so the cap counts senders, not messages — and a window can
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
-pub(crate) const ROUTER_MAX_TOKENS: u32 = 96;
-/// Router decode is ~96 tokens plus prefill; anything beyond this is
-/// a wedged sidecar, not a slow one — fall back to keyword search
-/// instead of freezing the chat panel.
+/// Sized for the tool-call envelope (name + arguments JSON), not bare
+/// JSON — probe-verified on the live router (96 clipped envelopes).
+pub(crate) const ROUTER_MAX_TOKENS: u32 = 192;
+/// Router decode is ~192 tokens plus prefill; anything beyond this is
+/// a wedged sidecar, not a slow one — answer honestly instead of
+/// freezing the chat panel.
 pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
 pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
@@ -50,6 +55,15 @@ const ERR_LOCAL_MODEL: &str = "ask requires the local model";
 const ERR_EMPTY_QUESTION: &str = "empty question";
 const ERR_STORE_INACTIVE: &str = "store inactive";
 const ERR_SEARCH_FAILED: &str = "search failed";
+/// Transport failure on the router call: no retry, an honest
+/// availability message instead (the sidecar may be warming up
+/// again or down).
+const ROUTER_UNAVAILABLE_REPLY: &str =
+    "The local model isn't available right now — it may still be warming up. Please try again in a moment.";
+/// The model answered twice without a usable tool call: no decision
+/// was made, and saying so beats guessing a lookup.
+const ROUTER_UNDECIDED_REPLY: &str =
+    "I couldn't decide how to look that up — please try rephrasing the question.";
 
 /// The fixed error strings grounded_ask may return, byte-pinned by
 /// tests and matched on by callers; any other error is transport
@@ -81,8 +95,9 @@ pub enum AskEvent {
     Done { text: String },
 }
 
-/// Grounded chat over the mirror. Router failures degrade to keyword
-/// search, never error; only readiness and store state fail hard.
+/// Grounded chat over the mirror. Router failures answer honestly
+/// (unavailability / couldn't-decide messages), never error; only
+/// readiness and store state fail hard.
 #[tauri::command]
 pub async fn ask(
     app: tauri::AppHandle,
@@ -173,16 +188,7 @@ pub(crate) fn grounded_ask(
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
 
-    let mut router = || {
-        crate::mlx::complete::complete_outcome(
-            base_url,
-            model,
-            &router_prompt(&question),
-            ROUTER_MAX_TOKENS,
-            ROUTER_READ_TIMEOUT,
-            0.0,
-        )
-    };
+    let mut router = ToolsRouter { base_url, model };
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
         store
             .with_conn(|conn| execute(conn, decision, now_unix))
@@ -272,10 +278,124 @@ pub(crate) enum Retrieval {
     Counts(executor::CountsSummary),
 }
 
-/// Decision provenance: parsed model output, or the keyword fallback
-/// the flow degrades to on router error or unparseable output.
+/// Decision provenance: where the executed decision came from — the
+/// model's first tool call, the corrective retry's, or the two
+/// honest terminals (endpoint unavailable / model could not decide).
 pub(crate) const ROUTE_MODEL: &str = "model";
-pub(crate) const ROUTE_FALLBACK: &str = "fallback-degraded";
+pub(crate) const ROUTE_RETRIED: &str = "retried";
+pub(crate) const ROUTE_UNAVAILABLE: &str = "unavailable";
+pub(crate) const ROUTE_UNDECIDED: &str = "undecided";
+
+/// The router LLM call with the corrective-retry seam: `None` is the
+/// first shot; `Some(failed)` sends the failed assistant reply back
+/// for one correction. Injected so tests can script outcomes.
+pub(crate) trait Router {
+    fn call(
+        &mut self,
+        prompt: &str,
+        corrective_for: Option<&CompletionOutcome>,
+    ) -> Result<CompletionOutcome, String>;
+}
+
+/// The live router over the tools seam: prompt + function-calling
+/// menu, `enable_thinking: false`, and deliberately no tool_choice
+/// (no local runtime honors it — forcing is structural: menu + one
+/// corrective retry + honest failure).
+pub(crate) struct ToolsRouter<'a> {
+    pub(crate) base_url: &'a str,
+    pub(crate) model: &'a str,
+}
+
+impl Router for ToolsRouter<'_> {
+    fn call(
+        &mut self,
+        prompt: &str,
+        corrective_for: Option<&CompletionOutcome>,
+    ) -> Result<CompletionOutcome, String> {
+        let mut messages = vec![serde_json::json!({ "role": "user", "content": prompt })];
+        if let Some(failed) = corrective_for {
+            // Protocol-correct echo of the failed turn: a prose reply
+            // as content, a tool attempt as its tool_calls entry.
+            let assistant = match &failed.tool_calls {
+                Some(call) => serde_json::json!({
+                    "role": "assistant", "content": failed.content,
+                    "tool_calls": [ { "id": "c0", "type": "function",
+                        "function": { "name": call.name, "arguments": call.arguments } } ]
+                }),
+                None => serde_json::json!({ "role": "assistant", "content": failed.content }),
+            };
+            messages.push(assistant);
+            messages.push(serde_json::json!({
+                "role": "user", "content": corrective_instruction()
+            }));
+        }
+        complete_outcome_with_tools(
+            self.base_url,
+            self.model,
+            serde_json::Value::Array(messages),
+            ROUTER_MAX_TOKENS,
+            ROUTER_READ_TIMEOUT,
+            0.0,
+            &router_tools(),
+        )
+    }
+}
+
+/// The routed outcome for one question: a decision with its
+/// provenance, or one of the two honest terminals.
+pub(crate) enum RouteOutcome {
+    Decided {
+        decision: RouterDecision,
+        provenance: &'static str,
+        degraded: bool,
+    },
+    Unavailable,
+    Undecided,
+}
+
+/// Turn a tool-call reply into a decision: the tool NAME selects the
+/// action; the arguments STRING climbs the parse ladder. `None` is
+/// bad output — unknown tool, unsalvageable arguments, or no tool
+/// call at all (prose reply).
+fn decide(outcome: &CompletionOutcome) -> Option<RouterDecision> {
+    let call = outcome.tool_calls.as_ref()?;
+    let action = tool_action(&call.name)?;
+    parse_tool_arguments(action, &call.arguments)
+}
+
+/// One router call plus at most one corrective retry. A transport
+/// failure never retries — Unavailable. A reply with no usable tool
+/// call gets exactly one retry carrying the failure back, then
+/// Undecided. A decision from a length-truncated reply keeps the
+/// degraded flag.
+pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOutcome {
+    let prompt = router_prompt(question);
+    let truncated =
+        |outcome: &CompletionOutcome| outcome.finish_reason.as_deref() == Some("length");
+    let first = match router.call(&prompt, None) {
+        Ok(outcome) => outcome,
+        Err(_) => return RouteOutcome::Unavailable,
+    };
+    if let Some(decision) = decide(&first) {
+        return RouteOutcome::Decided {
+            decision,
+            provenance: ROUTE_MODEL,
+            degraded: truncated(&first),
+        };
+    }
+    let retry = match router.call(&prompt, Some(&first)) {
+        Ok(outcome) => outcome,
+        Err(_) => return RouteOutcome::Unavailable,
+    };
+    match decide(&retry) {
+        Some(decision) => RouteOutcome::Decided {
+            decision,
+            provenance: ROUTE_RETRIED,
+            degraded: truncated(&retry),
+        },
+        None => RouteOutcome::Undecided,
+    }
+}
 
 /// The decision trace for one ask: what the router decided, where the
 /// decision came from, and what retrieval found. Travels in the
@@ -292,14 +412,37 @@ pub(crate) struct RouterTrace {
     pub(crate) terms: Vec<String>,
     pub(crate) unread_only: bool,
     pub(crate) conversation: bool,
+    /// model | retried | unavailable | undecided — where the outcome
+    /// came from.
     pub(crate) provenance: &'static str,
     /// The deterministic who-is guard rewrote the decision: the
     /// shape is the guard's, not the model's.
     pub(crate) backstop: bool,
-    /// The decision should not be fully trusted: it came from the
-    /// fallback or from output the model truncated mid-decision.
+    /// The decision should not be fully trusted: its source reply was
+    /// truncated mid-decision, or no decision exists at all
+    /// (unavailable/undecided terminals).
     pub(crate) degraded: bool,
     pub(crate) hit_count: Option<usize>,
+}
+
+/// Trace for the two unrouted terminals: no decision fields exist,
+/// so the action slot carries the terminal name.
+fn unrouted_trace(action: &'static str, provenance: &'static str) -> RouterTrace {
+    RouterTrace {
+        action,
+        sender: None,
+        to: None,
+        mailbox: "any",
+        order: None,
+        since_days: None,
+        terms: Vec::new(),
+        unread_only: false,
+        conversation: false,
+        provenance,
+        backstop: false,
+        degraded: true,
+        hit_count: None,
+    }
 }
 
 fn action_label(action: Action) -> &'static str {
@@ -592,16 +735,16 @@ pub(crate) fn execute(
 }
 
 /// The full ask flow with every effect injected: store access, both
-/// LLM calls, and event emission. Router errors and unparseable
-/// router output fall back to plain keyword search — bounded control
-/// flow, one decision step — and the fallback is recorded in the
-/// trace, never silent. A router reply that stopped at the token
-/// limit is truncated: repair may still close its JSON, but the trace
-/// keeps the degraded flag.
+/// LLM calls, and event emission. Routing is honest: a transport
+/// failure answers with the unavailability message (never retried);
+/// a reply with no usable tool call gets ONE corrective retry, then
+/// the couldn't-decide message. A routed decision whose reply
+/// stopped at the token limit is still executed when the parse
+/// ladder repairs it, but the trace keeps the degraded flag.
 pub(crate) fn ask_once(
     question: &str,
     exec: &mut dyn FnMut(&RouterDecision) -> Result<Retrieval, String>,
-    router: &mut dyn FnMut() -> Result<CompletionOutcome, String>,
+    router: &mut dyn Router,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
@@ -609,17 +752,20 @@ pub(crate) fn ask_once(
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
     });
-    let reply = router().ok();
-    let truncated = reply
-        .as_ref()
-        .and_then(|reply| reply.finish_reason.as_deref())
-        == Some("length");
-    let (decision, provenance) = match reply
-        .as_ref()
-        .and_then(|reply| parse_router_output(&reply.content))
-    {
-        Some(decision) => (decision, ROUTE_MODEL),
-        None => (fallback_decision(question), ROUTE_FALLBACK),
+    let (decision, provenance, degraded) = match route_question(question, router) {
+        RouteOutcome::Decided {
+            decision,
+            provenance,
+            degraded,
+        } => (decision, provenance, degraded),
+        RouteOutcome::Unavailable => {
+            *trace = Some(unrouted_trace("unavailable", ROUTE_UNAVAILABLE));
+            return Ok(ROUTER_UNAVAILABLE_REPLY.to_string());
+        }
+        RouteOutcome::Undecided => {
+            *trace = Some(unrouted_trace("undecided", ROUTE_UNDECIDED));
+            return Ok(ROUTER_UNDECIDED_REPLY.to_string());
+        }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
     *trace = Some(RouterTrace {
@@ -634,7 +780,7 @@ pub(crate) fn ask_once(
         conversation: decision.conversation,
         provenance,
         backstop,
-        degraded: provenance == ROUTE_FALLBACK || truncated,
+        degraded,
         hit_count: None,
     });
     if decision.action == Action::None {
@@ -712,6 +858,61 @@ fn stream_answer(
     responder.respond(system, user, &mut forward)
 }
 
+/// Test-only reply builders shared by the ask tests and the
+/// livecheck harness: tool_calls-shaped outcomes in the wire shape.
+#[cfg(test)]
+pub(crate) fn tool_reply(name: &str, arguments: &str) -> CompletionOutcome {
+    CompletionOutcome {
+        content: String::new(),
+        finish_reason: Some("tool_calls".to_string()),
+        tool_calls: Some(crate::mlx::complete::ToolCall {
+            name: name.to_string(),
+            arguments: arguments.to_string(),
+        }),
+    }
+}
+
+/// Test-only scripted router: pops one reply per call, recording how
+/// many calls ran and how the corrective retry was framed.
+#[cfg(test)]
+pub(crate) struct FakeRouter {
+    replies: Vec<Result<CompletionOutcome, String>>,
+    pub(crate) calls: usize,
+    pub(crate) retry_prompts: Vec<String>,
+    pub(crate) corrective_argument_prefixes: Vec<String>,
+}
+
+#[cfg(test)]
+impl FakeRouter {
+    pub(crate) fn new(replies: Vec<Result<CompletionOutcome, String>>) -> Self {
+        Self {
+            replies,
+            calls: 0,
+            retry_prompts: Vec::new(),
+            corrective_argument_prefixes: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Router for FakeRouter {
+    fn call(
+        &mut self,
+        prompt: &str,
+        corrective_for: Option<&CompletionOutcome>,
+    ) -> Result<CompletionOutcome, String> {
+        self.calls += 1;
+        if let Some(failed) = corrective_for {
+            self.retry_prompts.push(prompt.to_string());
+            if let Some(call) = &failed.tool_calls {
+                self.corrective_argument_prefixes
+                    .push(call.arguments.clone());
+            }
+        }
+        self.replies.remove(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,6 +921,7 @@ mod tests {
         CompletionOutcome {
             content: content.to_string(),
             finish_reason: None,
+            tool_calls: None,
         }
     }
 
@@ -794,11 +996,10 @@ mod tests {
                     unread: 12,
                 }))
             },
-            &mut || {
-                Ok(reply(
-                    r#"{"action":"counts","sender":null,"since_days":7,"unread_only":true}"#,
-                ))
-            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "count_mail",
+                r#"{"since_days":7,"unread_only":true}"#,
+            ))]),
             &mut responder,
             &mut emit,
             &mut None,
@@ -857,11 +1058,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || {
-                Ok(reply(
-                    r#"{"action":"search","terms":["contract"],"sender":"sarah"}"#,
-                ))
-            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["contract"],"sender":"sarah"}"#,
+            ))]),
             &mut responder,
             &mut emit,
             &mut None,
@@ -924,7 +1124,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(reply(r#"{"action":"search","terms":["ninjas"]}"#)),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["ninjas"]}"#,
+            ))]),
             &mut responder,
             &mut emit,
             &mut None,
@@ -1190,11 +1393,10 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || {
-                Ok(reply(
-                    r#"{"action":"search","terms":[],"sender":"Zorblax"}"#,
-                ))
-            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"sender":"Zorblax"}"#,
+            ))]),
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -1228,7 +1430,7 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(reply(r#"{"action":"none"}"#)),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
             &mut |_| {},
             &mut trace,
@@ -1278,7 +1480,7 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(reply(r#"{"action":"none"}"#)),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -1348,11 +1550,10 @@ mod tests {
             &mut |decision: &RouterDecision| {
                 execute(&conn, decision, 1_740_086_900).map_err(|e| e.to_string())
             },
-            &mut || {
-                Ok(reply(
-                    r#"{"action":"search","terms":[],"sender":"Northlight Studio"}"#,
-                ))
-            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"sender":"Northlight Studio"}"#,
+            ))]),
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -1389,7 +1590,7 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(reply(r#"{"action":"none"}"#)),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -1404,7 +1605,7 @@ mod tests {
     }
 
     #[test]
-    fn unparseable_router_output_falls_back_to_keywords() {
+    fn prose_reply_gets_one_corrective_retry_then_decides() {
         let mut captured_decision = None;
         let mut trace = None;
         let mut responder = FakeResponder {
@@ -1414,6 +1615,10 @@ mod tests {
             system: String::new(),
             user: String::new(),
         };
+        let mut router = FakeRouter::new(vec![
+            Ok(reply("Sure! I would rather just answer in prose.")),
+            Ok(tool_reply("search_mail", r#"{"terms":["quarterly"]}"#)),
+        ]);
         let result = ask_once(
             "quarterly numbers overview",
             &mut |decision: &RouterDecision| {
@@ -1434,68 +1639,166 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Ok(reply("Sure! Here's the JSON you asked for: hope it helps!")),
+            &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
         )
         .unwrap();
         assert_eq!(result, "answer");
-        let decision = captured_decision.unwrap();
+        assert_eq!(router.calls, 2, "exactly one corrective retry");
+        assert_eq!(router.retry_prompts.len(), 1);
+        // The retry reuses the original question prompt verbatim.
         assert_eq!(
-            decision.terms,
-            vec![
-                "quarterly".to_string(),
-                "numbers".to_string(),
-                "overview".to_string()
-            ]
+            router.retry_prompts[0],
+            router_prompt("quarterly numbers overview")
         );
+        let decision = captured_decision.unwrap();
+        assert_eq!(decision.terms, vec!["quarterly".to_string()]);
         assert_eq!(decision.action, Action::Search);
         let trace = trace.unwrap();
-        assert_eq!(trace.provenance, ROUTE_FALLBACK);
-        assert!(trace.degraded);
+        assert_eq!(trace.provenance, ROUTE_RETRIED);
+        assert!(!trace.degraded);
         assert_eq!(trace.hit_count, Some(1));
     }
 
     #[test]
-    fn router_error_falls_back_to_keywords() {
+    fn double_failure_answers_undecided_after_exactly_one_retry() {
         let mut trace = None;
-        let mut responder = FakeResponder {
-            reply: "fallback answer",
-            deltas: &[],
-            called: false,
-            system: String::new(),
-            user: String::new(),
-        };
+        let mut exec_called = false;
+        let mut responder = unused_responder();
+        let mut router = FakeRouter::new(vec![
+            Ok(reply("I can answer that without any tools!")),
+            Ok(reply("Still prefer chatting, sorry.")),
+        ]);
         let result = ask_once(
             "quarterly numbers",
             &mut |_| {
+                exec_called = true;
                 Ok(Retrieval::Hits {
-                    hits: vec![hit(
-                        "1",
-                        None,
-                        1_740_000_000,
-                        "Quarterly report",
-                        None,
-                        false,
-                    )],
-                    total_matched: 1,
+                    hits: Vec::new(),
+                    total_matched: 0,
                     own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
                     ambiguity: None,
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || Err("completion request failed".to_string()),
+            &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
         )
         .unwrap();
-        assert_eq!(result, "fallback answer");
+        assert_eq!(result, ROUTER_UNDECIDED_REPLY);
+        assert_eq!(router.calls, 2);
+        assert!(!exec_called, "no retrieval runs without a decision");
+        assert!(!responder.called);
         let trace = trace.unwrap();
-        assert_eq!(trace.provenance, ROUTE_FALLBACK);
+        assert_eq!(trace.action, "undecided");
+        assert_eq!(trace.provenance, ROUTE_UNDECIDED);
         assert!(trace.degraded);
+        assert_eq!(trace.hit_count, None);
+    }
+
+    #[test]
+    fn transport_error_answers_unavailable_without_retry() {
+        let mut trace = None;
+        let mut responder = unused_responder();
+        let mut router = FakeRouter::new(vec![Err("completion request failed".to_string())]);
+        let result = ask_once(
+            "quarterly numbers",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut router,
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+        )
+        .unwrap();
+        assert_eq!(result, ROUTER_UNAVAILABLE_REPLY);
+        assert_eq!(router.calls, 1, "transport failures never retry");
+        assert!(!responder.called);
+        let trace = trace.unwrap();
+        assert_eq!(trace.action, "unavailable");
+        assert_eq!(trace.provenance, ROUTE_UNAVAILABLE);
+        assert!(trace.degraded);
+    }
+
+    #[test]
+    fn transport_error_on_the_retry_is_unavailable() {
+        let mut trace = None;
+        let mut responder = unused_responder();
+        let mut router = FakeRouter::new(vec![
+            Ok(reply("prose instead of a tool call")),
+            Err("completion request failed".to_string()),
+        ]);
+        let result = ask_once(
+            "quarterly numbers",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut router,
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+        )
+        .unwrap();
+        assert_eq!(result, ROUTER_UNAVAILABLE_REPLY);
+        assert_eq!(router.calls, 2);
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn unknown_tool_name_is_bad_output_and_retries() {
+        let mut trace = None;
+        let mut responder = unused_responder();
+        let mut router = FakeRouter::new(vec![
+            Ok(tool_reply("delete_mail", r#"{"everything":true}"#)),
+            Ok(tool_reply("search_mail", r#"{"terms":["x"]}"#)),
+        ]);
+        let result = ask_once(
+            "anything about x?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    own_addresses: Vec::new(),
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    ambiguity: None,
+                    order: context::CardOrder::Relevance,
+                })
+            },
+            &mut router,
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+        )
+        .unwrap();
+        assert_eq!(result, "I couldn't find any matching mail.");
+        assert_eq!(router.calls, 2);
+        assert_eq!(
+            router.corrective_argument_prefixes,
+            vec![r#"{"everything":true}"#.to_string()]
+        );
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_RETRIED);
     }
 
     #[test]
@@ -1516,13 +1819,14 @@ mod tests {
                     order: context::CardOrder::Relevance,
                 })
             },
-            &mut || {
-                Ok(CompletionOutcome {
-                    content: r#"{"action":"search","terms":["contract"],"sender":"sarah""#
-                        .to_string(),
-                    finish_reason: Some("length".to_string()),
-                })
-            },
+            &mut FakeRouter::new(vec![Ok(CompletionOutcome {
+                content: String::new(),
+                finish_reason: Some("length".to_string()),
+                tool_calls: Some(crate::mlx::complete::ToolCall {
+                    name: "search_mail".to_string(),
+                    arguments: r#"{"terms":["contract"],"sender":"sarah""#.to_string(),
+                }),
+            })]),
             &mut responder,
             &mut |_| {},
             &mut trace,
@@ -1545,7 +1849,10 @@ mod tests {
         let err = ask_once(
             "anything?",
             &mut |_| Err("store inactive".to_string()),
-            &mut || Ok(reply(r#"{"action":"search","terms":["anything"]}"#)),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["anything"]}"#,
+            ))]),
             &mut responder,
             &mut |_| {},
             &mut None,
