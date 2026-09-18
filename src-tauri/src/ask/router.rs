@@ -239,15 +239,19 @@ pub(crate) fn corrective_instruction() -> &'static str {
 /// close truncated output. The action comes from the tool name, not
 /// the arguments. `None` only when every rung fails.
 pub(crate) fn parse_tool_arguments(action: Action, raw: &str) -> Option<RouterDecision> {
-    if raw.trim().is_empty() {
-        // No parameters is valid tool usage — notably answer_directly,
-        // whose schema has none.
+    let trimmed = raw.trim();
+    // No parameters is valid tool usage — notably answer_directly,
+    // whose schema has none. The bare "null" literal is the same
+    // zero-parameter shape (a runtime stringifying a null arguments
+    // object); anything else would burn the corrective retry on an
+    // already-decided reply.
+    if trimmed.is_empty() || trimmed == "null" {
         return Some(normalize(RouterDecision {
             action,
             ..Default::default()
         }));
     }
-    let cleaned = strip_markdown_fences(&strip_think_spans(raw.trim()));
+    let cleaned = strip_markdown_fences(&strip_think_spans(trimmed));
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&cleaned) {
         return coerce(&value, action).map(normalize);
     }
@@ -396,6 +400,12 @@ fn coerce_number(value: &serde_json::Value) -> Option<u32> {
     let number = value
         .as_f64()
         .or_else(|| value.as_str().and_then(|t| t.trim().parse::<f64>().ok()))?;
+    // NaN passes every float comparison and saturates to 0 as u32 —
+    // a zero-width window outside the 1..365 clamp contract. Infinite
+    // values clamp normally (inf → 365, -inf → 1).
+    if number.is_nan() {
+        return None;
+    }
     Some(clamp_since_days(number))
 }
 
@@ -782,6 +792,65 @@ mod tests {
     fn since_days_above_365_clamps() {
         let d = parse_tool_arguments(Action::Counts, r#"{"since_days":400}"#).unwrap();
         assert_eq!(d.since_days, Some(365));
+    }
+
+    #[test]
+    fn nan_since_days_is_none_and_string_edges_clamp() {
+        // "NaN" parses as f64 then slips past every comparison; as u32
+        // it saturates to 0 — a zero-width window the clamp contract
+        // forbids. Refused instead.
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":"NaN"}"#).unwrap();
+        assert_eq!(d.since_days, None);
+        // Negative strings clamp up to the 1-day floor.
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":"-3"}"#).unwrap();
+        assert_eq!(d.since_days, Some(1));
+        // An overflowing string literal parses to +inf and clamps down.
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":"1e999"}"#).unwrap();
+        assert_eq!(d.since_days, Some(365));
+        // Fractional strings round half away from zero, like numbers.
+        let d = parse_tool_arguments(Action::Counts, r#"{"since_days":"30.5"}"#).unwrap();
+        assert_eq!(d.since_days, Some(31));
+    }
+
+    #[test]
+    fn null_literal_arguments_are_valid_no_parameter_calls() {
+        // The arguments string "null" (trimmed) is a runtime's
+        // stringified null arguments object: same as absent, a valid
+        // zero-parameter call — not a retry-worthy failure.
+        for (action, raw) in [
+            (Action::None, "null"),
+            (Action::None, " null "),
+            (Action::Search, "null"),
+        ] {
+            let d = parse_tool_arguments(action, raw).unwrap();
+            assert_eq!(d.action, action);
+            assert_eq!(d.terms, Vec::<String>::new());
+            assert_eq!(d.sender, None);
+        }
+    }
+
+    #[test]
+    fn double_encoded_terms_string_degrades_to_one_sanitized_term() {
+        // One layer deeper than the array-as-string quirk: the ladder
+        // does not chase a second unwrap, so the value lands as a
+        // single trimmed, 64-char-capped term. Acceptable degrade,
+        // pinned here.
+        let d =
+            parse_tool_arguments(Action::Search, r#"{"terms":"\"[\\\"invoice\\\"]\""}"#).unwrap();
+        assert_eq!(d.terms, vec!["\"[\\\"invoice\\\"]\"".to_string()]);
+    }
+
+    #[test]
+    fn yes_no_boolean_strings_stay_false() {
+        // Only true/1 and false/0 (any case) coerce; "yes"/"no" are
+        // unrecognized and degrade to false rather than guessing.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"unread_only":"yes","conversation":"no"}"#,
+        )
+        .unwrap();
+        assert!(!d.unread_only);
+        assert!(!d.conversation);
     }
 
     #[test]

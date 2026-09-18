@@ -46,13 +46,21 @@ impl ToolSpec {
 /// Pull `choices[0].message.tool_calls[0].function` out of a
 /// non-streaming completion response; `None` when absent or the wrong
 /// shape. Only the first call is read — the router menu forces
-/// exactly one call per reply.
+/// exactly one call per reply. Arguments normally arrive as a string;
+/// a missing or null field is the empty string (a named tool with no
+/// parameters), and an object-valued field — spec drift some runtimes
+/// emit — is re-serialized into the string shape so callers' parsing
+/// is unchanged.
 fn extract_tool_call(body: &serde_json::Value) -> Option<ToolCall> {
     let function = &body["choices"][0]["message"]["tool_calls"][0]["function"];
-    Some(ToolCall {
-        name: function["name"].as_str()?.to_string(),
-        arguments: function["arguments"].as_str()?.to_string(),
-    })
+    let name = function["name"].as_str()?.to_string();
+    let arguments = match function.get("arguments") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(raw)) => raw.clone(),
+        Some(value @ serde_json::Value::Object(_)) => serde_json::to_string(value).ok()?,
+        Some(_) => return None,
+    };
+    Some(ToolCall { name, arguments })
 }
 
 /// Pull `choices[0].finish_reason` out of a non-streaming completion
@@ -305,6 +313,82 @@ mod tests {
         assert!(extract_outcome(&body).is_none());
     }
 
+    #[test]
+    fn missing_arguments_become_empty_and_decide_without_retry() {
+        // A reply that names a tool but omits arguments is a decided
+        // zero-parameter call, not unparseable output: without the
+        // empty-string mapping this lands as Unavailable and the
+        // corrective retry never fires.
+        let body = serde_json::json!({"choices": [ {
+            "message": { "tool_calls": [ { "id": "c0", "type": "function",
+                "function": { "name": "answer_directly" } } ] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let outcome = extract_outcome(&body).unwrap();
+        let call = outcome.tool_calls.unwrap();
+        assert_eq!(call.name, "answer_directly");
+        assert_eq!(call.arguments, "");
+        let action = crate::ask::router::tool_action(&call.name).unwrap();
+        assert!(crate::ask::router::parse_tool_arguments(action, &call.arguments).is_some());
+    }
+
+    #[test]
+    fn null_arguments_become_the_empty_string() {
+        let body = serde_json::json!({"choices": [ {
+            "message": { "tool_calls": [ { "id": "c0", "type": "function",
+                "function": { "name": "answer_directly", "arguments": null } } ] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let call = extract_outcome(&body).unwrap().tool_calls.unwrap();
+        assert_eq!(call.name, "answer_directly");
+        assert_eq!(call.arguments, "");
+    }
+
+    #[test]
+    fn object_arguments_reserialize_into_the_parse_ladder() {
+        // Spec drift: the arguments arrive as a nested JSON object
+        // instead of a string. Re-serialized in insertion order, the
+        // existing ladder handles it unchanged.
+        let body = serde_json::json!({"choices": [ {
+            "message": { "tool_calls": [ { "id": "c0", "type": "function",
+                "function": { "name": "search_mail",
+                    "arguments": { "terms": ["invoice"], "sender": "billing@acme.com" } } } ] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let call = extract_outcome(&body).unwrap().tool_calls.unwrap();
+        assert_eq!(
+            call.arguments,
+            r#"{"terms":["invoice"],"sender":"billing@acme.com"}"#
+        );
+        let decision = crate::ask::router::parse_tool_arguments(
+            crate::ask::router::Action::Search,
+            &call.arguments,
+        )
+        .unwrap();
+        assert_eq!(decision.terms, vec!["invoice".to_string()]);
+        assert_eq!(decision.sender.as_deref(), Some("billing@acme.com"));
+    }
+
+    #[test]
+    fn multiple_tool_calls_first_wins_rest_dropped() {
+        // The router menu forces exactly one call per reply; when a
+        // model emits several anyway, the first is the decision and
+        // the rest are ignored. Pinned as-is.
+        let body = serde_json::json!({"choices": [ {
+            "message": { "tool_calls": [
+                { "id": "c0", "type": "function",
+                    "function": { "name": "search_mail",
+                        "arguments": "{\"terms\":[\"invoice\"]}" } },
+                { "id": "c1", "type": "function",
+                    "function": { "name": "count_mail", "arguments": "{}" } }
+            ] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let call = extract_outcome(&body).unwrap().tool_calls.unwrap();
+        assert_eq!(call.name, "search_mail");
+        assert_eq!(call.arguments, r#"{"terms":["invoice"]}"#);
+    }
+
     fn spec(name: &'static str) -> ToolSpec {
         ToolSpec {
             name,
@@ -412,6 +496,27 @@ mod tests {
                 &[spec("search_mail")],
             ),
             Err("completion parse failed".to_string())
+        );
+    }
+
+    #[test]
+    fn complete_outcome_with_tools_connection_refused_is_transport_error() {
+        // Bind-and-drop reserves a loopback port with no listener, so
+        // the connect fails (refused), never times out.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind reserved port");
+        let port = listener.local_addr().expect("local addr").port();
+        drop(listener);
+        assert_eq!(
+            complete_outcome_with_tools(
+                &format!("http://127.0.0.1:{port}"),
+                "m",
+                serde_json::json!([{ "role": "user", "content": "p" }]),
+                64,
+                Duration::from_secs(5),
+                0.0,
+                &[spec("search_mail")],
+            ),
+            Err("completion request failed".to_string())
         );
     }
 
