@@ -119,13 +119,7 @@ pub(crate) fn counts(
         );
         values.push(Value::Text(quoted_terms(&decision.terms)));
     }
-    push_or_like(
-        &mut sql,
-        &mut values,
-        "",
-        &scopes.senders,
-        &["sender", "sender_name"],
-    );
+    push_sender_scope(&mut sql, &mut values, &scopes.senders);
     push_or_like(
         &mut sql,
         &mut values,
@@ -163,7 +157,9 @@ fn quoted_terms(terms: &[String]) -> String {
 /// column-filtered phrases so "from X" never matches X as a recipient
 /// and vice versa. Multiple addresses for one name OR together inside
 /// a group. Each value is quoted with internal quotes doubled, so
-/// router output can never inject FTS syntax.
+/// router output can never inject FTS syntax. Parts AND-join
+/// explicitly: FTS5 rejects the implicit AND of a bare space after a
+/// parenthesized group.
 fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     let mut parts: Vec<String> = Vec::new();
     let terms = quoted_terms(&decision.terms);
@@ -176,7 +172,7 @@ fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     if !scopes.recipients.is_empty() {
         parts.push(column_group("recipients", &scopes.recipients));
     }
-    parts.join(" ")
+    parts.join(" AND ")
 }
 
 fn column_group(columns: &str, values: &[String]) -> String {
@@ -235,6 +231,33 @@ fn push_or_like(
             values.push(Value::Text(like_pattern(value)));
             comparisons.push(format!("{prefix}{column} LIKE ? ESCAPE '\\'"));
         }
+    }
+    sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
+}
+
+/// Sender scopes in counts combine two arms: the address-substring
+/// LIKE (partial addresses stay countable) and, per value, an FTS
+/// column-group phrase with the same semantics the search door uses.
+/// LIKE alone disagrees with search: it misses accent-folded names
+/// and over-counts name fragments, while the FTS phrase is
+/// accent-folded and whole-token.
+fn push_sender_scope(sql: &mut String, values: &mut Vec<Value>, senders: &[String]) {
+    if senders.is_empty() {
+        return;
+    }
+    let mut comparisons: Vec<String> = Vec::new();
+    for value in senders {
+        values.push(Value::Text(like_pattern(value)));
+        comparisons.push("sender LIKE ? ESCAPE '\\'".to_string());
+        values.push(Value::Text(column_group(
+            SENDER_COLUMNS,
+            std::slice::from_ref(value),
+        )));
+        comparisons.push(
+            "EXISTS (SELECT 1 FROM messages_fts \
+               WHERE messages_fts.rowid = messages.mail_rowid AND messages_fts MATCH ?)"
+                .to_string(),
+        );
     }
     sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
 }
@@ -734,7 +757,7 @@ mod tests {
     /// An organization sender whose display name exists only in
     /// sender_name — never in the subject, summary, or body — the
     /// shape sender-name search exists for.
-    fn insert_org_message(h: &Harness) {
+    fn insert_named_sender_message(h: &Harness, address: &str, name: &str, mid: i64) {
         let writer = Connection::open(&h.fix.db).unwrap();
         writer
             .execute(
@@ -751,15 +774,14 @@ mod tests {
             .unwrap();
         writer
             .execute(
-                "INSERT INTO addresses (address, comment)
-                 VALUES ('info@northlightstudio.example', 'Northlight Studio')",
-                [],
+                "INSERT INTO addresses (address, comment) VALUES (?1, ?2)",
+                rusqlite::params![address, name],
             )
             .unwrap();
         let sender: i64 = writer
             .query_row(
-                "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
-                [],
+                "SELECT ROWID FROM addresses WHERE address = ?1 AND comment = ?2",
+                rusqlite::params![address, name],
                 |r| r.get(0),
             )
             .unwrap();
@@ -768,12 +790,21 @@ mod tests {
                 "INSERT INTO messages
                    (message_id, global_message_id, sender, subject, summary,
                     date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
-                 VALUES (3001, 3001, ?1, ?2, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
-                rusqlite::params![sender, subject],
+                 VALUES (?1, ?1, ?2, ?3, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
+                rusqlite::params![mid, sender, subject],
             )
             .unwrap();
         drop(writer);
         sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+    }
+
+    fn insert_org_message(h: &Harness) {
+        insert_named_sender_message(
+            h,
+            "info@northlightstudio.example",
+            "Northlight Studio",
+            3001,
+        );
     }
 
     #[test]
@@ -852,6 +883,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!((by_address.total, by_address.unread), (1, 1));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Accent folding must agree between the doors: FTS folds
+    /// diacritics, so an accentless query for "Halcyon Café" counts
+    /// and finds the message alike.
+    #[test]
+    fn counts_sender_name_folds_accents_like_search() {
+        let h = synced();
+        insert_named_sender_message(&h, "hello@halcyon.example", "Halcyon Café", 3101);
+        let c = counts_scoped(
+            &h.conn,
+            &decision(&[], Some("Halcyon Cafe"), None, false),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!((c.total, c.unread), (1, 1));
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&[], Some("Halcyon Cafe"), None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert_eq!(ids(&hits), vec!["3101"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A name fragment counts nothing on either arm: FTS phrases are
+    /// whole-token, and the address here carries no such substring.
+    #[test]
+    fn counts_sender_scope_rejects_name_fragments() {
+        let h = synced();
+        insert_named_sender_message(&h, "design@brandco.example", "Northlight Studio", 3102);
+        let c =
+            counts_scoped(&h.conn, &decision(&[], Some("orthlight"), None, false), NOW).unwrap();
+        assert_eq!((c.total, c.unread), (0, 0));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A single word of a multi-word name counts the sender, agreeing
+    /// with the search door's whole-word phrase semantics.
+    #[test]
+    fn counts_sender_scope_counts_single_word_of_name() {
+        let h = synced();
+        insert_org_message(&h);
+        let c = counts_scoped(
+            &h.conn,
+            &decision(&[], Some("Northlight"), None, false),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!((c.total, c.unread), (1, 1));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -1040,6 +1127,48 @@ mod tests {
         sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
     }
 
+    /// A two-message thread (conversation 3) with the named org sender
+    /// on one side and a fixture address on the other.
+    fn insert_named_thread(h: &Harness) {
+        let writer = Connection::open(&h.fix.db).unwrap();
+        let sender: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO conversations (flags, sync_key) VALUES (0, 'c3')",
+                [],
+            )
+            .unwrap();
+        for (mid, sender_row, sent, received) in [
+            (3101, sender, 1740001500, 1740001600),
+            (3102, 1, 1740001700, 1740001800),
+        ] {
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, sender, subject, date_sent, date_received,
+                        mailbox, flags, read, flagged, deleted, size, conversation_id)
+                     VALUES (?1, ?1, ?2, 1, ?3, ?4, 1, 0, 0, 0, 0, 2048, 3)",
+                    rusqlite::params![mid, sender_row, sent, received],
+                )
+                .unwrap();
+            writer
+                .execute(
+                    "INSERT INTO conversation_id_message_id (conversation_id, message_id, date_sent)
+                     VALUES (3, ?1, ?2)",
+                    rusqlite::params![mid, sent],
+                )
+                .unwrap();
+        }
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+    }
+
     /// An unthreaded contact message: conversation_id 0 is a sentinel,
     /// not a conversation.
     fn insert_unthreaded_message(h: &Harness) {
@@ -1133,6 +1262,20 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
+    /// A display-name scope reaches the conversation door too: the
+    /// thread is found through sender_name involvement, not an
+    /// address.
+    #[test]
+    fn conversation_hits_scope_by_display_name_finds_thread() {
+        let h = synced();
+        insert_org_message(&h);
+        insert_named_thread(&h);
+        let hits = conversation_hits(&h.conn, &scope(&["Northlight Studio"], &[])).unwrap();
+        assert_eq!(ids(&hits), vec!["3101", "3102"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
     #[test]
     fn conversation_hits_fall_back_when_contact_unthreaded() {
         let h = synced();
@@ -1195,6 +1338,41 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
+    /// Free terms composed with a multi-value sender group: the
+    /// query must parse and each value must reach its own door — one
+    /// an address, one a display name — returning both senders'
+    /// messages.
+    #[test]
+    fn multi_value_sender_scope_with_terms_returns_both_senders() {
+        let h = synced();
+        insert_org_message(&h);
+        let mirror_id = |mid: i64| {
+            h.conn
+                .query_row(
+                    "SELECT mail_rowid FROM messages WHERE message_id = ?1",
+                    [mid],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        set_body(&h, mirror_id(1002), "invoice attached");
+        set_body(&h, mirror_id(3001), "invoice attached");
+        let d = decision(&["invoice"], None, None, false);
+        let scoped = ContactScopes {
+            senders: vec![
+                "a@example.test".to_string(),
+                "Northlight Studio".to_string(),
+            ],
+            recipients: Vec::new(),
+        };
+        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap().hits;
+        let mut found = ids(&hits).to_vec();
+        found.sort_unstable();
+        assert_eq!(found, vec!["1002", "3001"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
     #[test]
     fn match_query_groups_ambiguous_scopes_with_or() {
         let d = decision(&["house"], None, None, false);
@@ -1204,7 +1382,7 @@ mod tests {
         };
         assert_eq!(
             match_query(&d, &scoped),
-            "\"house\" ({sender sender_name} : \"rollo@x.test\" OR {sender sender_name} : \"roch2@x.test\") recipients : \"info@zorbia.example\""
+            "\"house\" AND ({sender sender_name} : \"rollo@x.test\" OR {sender sender_name} : \"roch2@x.test\") AND recipients : \"info@zorbia.example\""
         );
     }
 
@@ -1216,7 +1394,7 @@ mod tests {
         };
         assert_eq!(
             match_query(&d, &scopes(&d)),
-            "\"say \"\"hi\"\"\" \"now\" {sender sender_name} : \"Bob\" recipients : \"Sarah Smith\""
+            "\"say \"\"hi\"\"\" \"now\" AND {sender sender_name} : \"Bob\" AND recipients : \"Sarah Smith\""
         );
         assert_eq!(
             match_query(
