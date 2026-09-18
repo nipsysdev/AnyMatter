@@ -1,10 +1,10 @@
 //! Extraction drain for the headless CLI: a background std thread
 //! looping the layer-1 `extraction_tick` over the store until idle,
 //! stopped, or transport-dead. The LLM is injected as a boxed closure
-//! so tests drain with fakes; the CLI injects the complete()-based
-//! network adapter ([`network_llm`]). The drain's first idle runs one
-//! layer-0 pass, so corpora smaller than the tick cadence still land
-//! their deterministic facts.
+//! so tests drain with fakes; the CLI injects the non-streaming
+//! complete_with_messages network adapter ([`network_llm`]). The
+//! drain's first idle runs one layer-0 pass, so corpora smaller than
+//! the tick cadence still land their deterministic facts.
 //!
 //! The tick already has per-message streak logic (3 retryables on one
 //! message trip a transport terminal); the runner adds a coarser
@@ -93,8 +93,8 @@ impl PipelineRunner {
     }
 
     /// Start a drain run against the real model endpoint: builds the
-    /// complete()-based network LLM and defers to [`start`]. This is
-    /// the CLI-facing entry point.
+    /// non-streaming complete_with_messages network LLM and defers to
+    /// [`start`]. This is the CLI-facing entry point.
     pub fn start_network(&self, base_url: &str, model: &str) -> Result<(), &'static str> {
         self.start(
             Some(model.to_string()),

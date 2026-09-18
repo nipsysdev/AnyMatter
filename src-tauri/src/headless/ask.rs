@@ -28,7 +28,8 @@ pub struct AskEnvelope {
     pub status: String,
     pub model: Option<String>,
     pub extraction_version: u64,
-    /// Router decision trace: the parsed decision fields, the
+    /// Router decision trace: the parsed decision fields (including
+    /// unread_only/conversation and the backstop rescue flag), the
     /// provenance (model | fallback-degraded), a degraded flag, and
     /// the retrieval hit count when a search ran. None when the ask
     /// failed before routing.
@@ -318,7 +319,10 @@ mod tests {
                 order: None,
                 since_days: None,
                 terms: Vec::new(),
+                unread_only: false,
+                conversation: false,
                 provenance: "model",
+                backstop: true,
                 degraded: false,
                 hit_count: Some(0),
             }),
@@ -328,6 +332,9 @@ mod tests {
         assert_eq!(json["router"]["action"], serde_json::json!("search"));
         assert_eq!(json["router"]["sender"], serde_json::json!("Jean Perron"));
         assert_eq!(json["router"]["provenance"], serde_json::json!("model"));
+        assert_eq!(json["router"]["unread_only"], serde_json::json!(false));
+        assert_eq!(json["router"]["conversation"], serde_json::json!(false));
+        assert_eq!(json["router"]["backstop"], serde_json::json!(true));
         assert_eq!(json["router"]["degraded"], serde_json::json!(false));
         assert_eq!(json["router"]["hit_count"], serde_json::json!(0));
 

@@ -1,8 +1,9 @@
 //! Golden-style live regression for the ask pipeline, pinned to the
-//! five pinned checks: the two contact questions (LIVECHECK_CONTACT), the
-//! capabilities question, an unknown person, and a fresh greeting.
-//! Runs ONLY on the dev machine against the LIVE store, opened
-//! strictly read-only — no migrations, no writes, no app launch.
+//! six pinned checks: the two contact questions (LIVECHECK_CONTACT),
+//! the capabilities question, an unknown person, the who-is backstop
+//! rescue, and a fresh greeting. Runs ONLY on the dev machine against
+//! the LIVE store, opened strictly read-only — no migrations, no
+//! writes, no app launch.
 //!
 //! Answers are message-derived (PII): full text goes to artifacts
 //! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
@@ -61,6 +62,10 @@ const CAPABILITIES_Q: &str = "what can you do?";
 /// Distinctive synthetic name: zero live hits guaranteed, so the
 /// deterministic refusal path answers without a model call.
 const UNKNOWN_PERSON: &str = "Zorblax Quuxington";
+/// Synthetic name for the backstop rescue check: same zero-live-hits
+/// guarantee, so the check cannot fail spuriously on a dev store that
+/// happens to hold mail from a real person of the same name.
+const BACKSTOP_PERSON: &str = "Fenwick Zorblatt";
 
 struct LiveEnv {
     store: PathBuf,
@@ -584,11 +589,10 @@ fn unknown_person_check(
     })
 }
 
-/// The rescue the who-is guard pins: the router degrades to a "none"
-/// decision naming nobody — exactly the observed failure shape — and
-/// the guard must still scope the search to the person so the literal
-/// refusal answers with no model call. Scripts the router reply; the
-/// store and responder are live.
+/// The rescue the who-is guard pins: the router returns a "none"
+/// decision naming nobody, and the guard must still scope the search
+/// to the person so the literal refusal answers with no model call.
+/// Scripts the router reply; the store and responder are live.
 fn who_is_backstop_check(
     conn: &Connection,
     base: &str,
@@ -598,11 +602,11 @@ fn who_is_backstop_check(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
-    let question = "Who is Jean Perron, mentioned in the newsletter?";
+    let question = format!("Who is {BACKSTOP_PERSON}, mentioned in the newsletter?");
     let mut responder = LiveResponder::new(base, model, false);
     let mut seen_sender: Option<String> = None;
     let answer = ask_once(
-        question,
+        question.as_str(),
         &mut |decision: &RouterDecision| {
             seen_sender = decision.sender.clone();
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
@@ -617,15 +621,13 @@ fn who_is_backstop_check(
         &mut |_| {},
         &mut None,
     )?;
+    let expected = format!("I don't have any messages with {BACKSTOP_PERSON}.");
     let invariants = vec![
         (
             "backstop_injected_sender",
-            seen_sender.as_deref() == Some("Jean Perron"),
+            seen_sender.as_deref() == Some(BACKSTOP_PERSON),
         ),
-        (
-            "literal_refusal",
-            answer == "I don't have any messages with Jean Perron.",
-        ),
+        ("literal_refusal", answer == expected),
         ("no_model_call", !responder.called),
     ];
     Ok(CheckOutcome {
@@ -898,6 +900,16 @@ fn livecheck_adhoc() {
 #[test]
 #[ignore = "dev-machine: live store + local model, writes local artifacts"]
 fn livecheck_backstop() {
+    // Same discipline as livecheck_run: a leaked model sidecar starves
+    // this 16GB machine, so every exit path must take it down.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(livecheck_backstop_inner));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn livecheck_backstop_inner() {
     let env = LiveEnv::resolve();
     let conn =
         open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");

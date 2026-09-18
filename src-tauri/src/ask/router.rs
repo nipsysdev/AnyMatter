@@ -348,39 +348,64 @@ pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
     }
 }
 
+/// Articles and fillers that can open a capitalized phrase after
+/// "who is" without naming a person ("Who is The Sender of the
+/// invoice?"). French determiners included for "qui est" questions.
+const NAME_ARTICLES: &[&str] = &[
+    "the", "a", "an", "my", "this", "that", "le", "la", "les", "un", "une",
+];
+
 /// The person a canonical who-is question asks about: "who is/who's
 /// {Name}" or French "qui est {Name}". The name is the following 1-4
 /// name-like capitalized words, ending at sentence punctuation, a
-/// comma clause, or any non-name word. `None` when the question is
-/// not that shape ("who is the sender…" starts lowercase).
+/// comma clause, a possessive, or any non-name word. `None` when the
+/// question is not that shape: an article-opening phrase ("who is The
+/// Sender…") names no person, and a name the 4-word cap truncated is
+/// refused rather than answered partially.
 pub(crate) fn who_is_named(question: &str) -> Option<String> {
     let tokens: Vec<&str> = question.split_whitespace().collect();
     let start = match tokens.as_slice() {
-        [who, "is", ..] if who.eq_ignore_ascii_case("who") => 2,
-        [who_s, ..] if who_s.to_lowercase() == "who's" => 1,
-        [qui, "est", ..] if qui.eq_ignore_ascii_case("qui") => 2,
+        [who, second, ..]
+            if who.eq_ignore_ascii_case("who") && second.eq_ignore_ascii_case("is") =>
+        {
+            2
+        }
+        [who_s, ..] if who_s.replace('’', "'").to_lowercase() == "who's" => 1,
+        [qui, est, ..] if qui.eq_ignore_ascii_case("qui") && est.eq_ignore_ascii_case("est") => 2,
         _ => return None,
     };
     let mut name: Vec<&str> = Vec::new();
     for token in &tokens[start..] {
-        let stripped = token.trim_end_matches([',', '?', '!', '.', ';', ':']);
+        let stripped = token.trim_end_matches([',', '?', '!', ';', ':']);
         let terminator = stripped.len() < token.len();
-        let possessive = stripped.ends_with("'s") || stripped.ends_with("’s");
-        let name_like = !stripped.is_empty()
-            && !possessive
-            && stripped
+        let possessive = stripped
+            .strip_suffix("'s")
+            .or_else(|| stripped.strip_suffix("’s"));
+        let candidate = possessive.unwrap_or(stripped);
+        if name.is_empty() && NAME_ARTICLES.contains(&candidate.to_lowercase().as_str()) {
+            return None;
+        }
+        let name_like = !candidate.is_empty()
+            && candidate
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '-' | '\'' | '’' | '.'));
-        let capitalized = stripped.chars().next().is_some_and(char::is_uppercase);
-        if !name_like || !capitalized || name.len() == 4 {
+        let capitalized = candidate.chars().next().is_some_and(char::is_uppercase);
+        if !name_like || !capitalized {
             break;
         }
-        name.push(stripped);
-        if terminator {
+        if name.len() == 4 {
+            // The cap, not the question, ended the name — refuse
+            // rather than answer for a truncated person.
+            return None;
+        }
+        name.push(candidate);
+        if possessive.is_some() || terminator {
             break;
         }
     }
-    (!name.is_empty()).then(|| name.join(" "))
+    let joined = name.join(" ");
+    let joined = joined.trim_end_matches('.');
+    (!joined.is_empty()).then(|| joined.to_string())
 }
 
 /// Deterministic guard on the who-is shape: whatever the router
@@ -388,18 +413,28 @@ pub(crate) fn who_is_named(question: &str) -> Option<String> {
 /// retrieval to that person, so an unknown name reaches the literal
 /// refusal instead of an ungrounded answer. Fires only when the
 /// router named neither contact; a filled sender/to is trusted.
-pub(crate) fn apply_who_is_backstop(question: &str, decision: RouterDecision) -> RouterDecision {
+/// Returns the decision and whether the guard rewrote it — the trace
+/// must never attribute a rescued decision to the model alone. The
+/// injected name passes the same `clean_sender` contract as
+/// model-provided senders.
+pub(crate) fn apply_who_is_backstop(
+    question: &str,
+    decision: RouterDecision,
+) -> (RouterDecision, bool) {
     if decision.sender.is_some() || decision.to.is_some() {
-        return decision;
+        return (decision, false);
     }
-    match who_is_named(question) {
-        Some(name) => RouterDecision {
-            action: Action::Search,
-            sender: Some(name),
-            terms: Vec::new(),
-            ..decision
-        },
-        None => decision,
+    match who_is_named(question).and_then(|name| clean_sender(&name)) {
+        Some(name) => (
+            RouterDecision {
+                action: Action::Search,
+                sender: Some(name),
+                terms: Vec::new(),
+                ..decision
+            },
+            true,
+        ),
+        None => (decision, false),
     }
 }
 
@@ -734,6 +769,7 @@ mod tests {
             Some("Sarah Chen".to_string())
         );
         assert_eq!(who_is_named("who's Marie?").as_deref(), Some("Marie"));
+        assert_eq!(who_is_named("who’s Marie?").as_deref(), Some("Marie"));
         assert_eq!(
             who_is_named("Qui est Amélie Lavoie ? Donnez son nom.").as_deref(),
             Some("Amélie Lavoie")
@@ -741,6 +777,72 @@ mod tests {
         assert_eq!(
             who_is_named("who is Jean-Pierre O'Brien?").as_deref(),
             Some("Jean-Pierre O'Brien")
+        );
+    }
+
+    #[test]
+    fn who_is_matches_case_insensitive_openers() {
+        assert_eq!(
+            who_is_named("Who Is Sarah Chen?").as_deref(),
+            Some("Sarah Chen")
+        );
+        assert_eq!(
+            who_is_named("WHO IS SARAH CHEN?").as_deref(),
+            Some("SARAH CHEN")
+        );
+        assert_eq!(who_is_named("QUI EST Amélie?").as_deref(), Some("Amélie"));
+    }
+
+    #[test]
+    fn who_is_article_openings_name_no_person() {
+        assert_eq!(who_is_named("Who is The Sender of the invoice?"), None);
+        assert_eq!(who_is_named("Who is the sender of the invoice?"), None);
+        assert_eq!(who_is_named("Who is My Boss?"), None);
+        assert_eq!(who_is_named("Who is This Person?"), None);
+        assert_eq!(who_is_named("Qui est le ministre ?"), None);
+    }
+
+    #[test]
+    fn who_is_keeps_interior_title_dots() {
+        assert_eq!(
+            who_is_named("Who is Dr. Smith?").as_deref(),
+            Some("Dr. Smith")
+        );
+        assert_eq!(
+            who_is_named("Who is Dr. Anna Weiss.").as_deref(),
+            Some("Dr. Anna Weiss")
+        );
+    }
+
+    #[test]
+    fn who_is_possessive_extends_then_ends_the_name() {
+        assert_eq!(
+            who_is_named("Who is Sarah Chen's employer?").as_deref(),
+            Some("Sarah Chen")
+        );
+        assert_eq!(
+            who_is_named("Who is Sarah's boss?").as_deref(),
+            Some("Sarah")
+        );
+        assert_eq!(
+            who_is_named("Who is Dr. Smith's assistant?").as_deref(),
+            Some("Dr. Smith")
+        );
+    }
+
+    #[test]
+    fn who_is_cap_truncated_names_are_refused() {
+        // Five name-like capitalized words: the 4-word cap ended the
+        // name, so no partial person is extracted.
+        assert_eq!(
+            who_is_named("Who is Maria Concepcion Alonso De La Cruz?"),
+            None
+        );
+        // A punctuation-terminated 4-word name is complete, not
+        // truncated.
+        assert_eq!(
+            who_is_named("Who is Maria Concepcion Alonso De?").as_deref(),
+            Some("Maria Concepcion Alonso De")
         );
     }
 
@@ -755,7 +857,7 @@ mod tests {
 
     #[test]
     fn who_is_backstop_injects_sender_when_router_omitted_it() {
-        let decision = apply_who_is_backstop(
+        let (decision, backstop) = apply_who_is_backstop(
             "Who is Jean Perron, mentioned in the newsletter?",
             RouterDecision {
                 action: Action::None,
@@ -765,11 +867,12 @@ mod tests {
         assert_eq!(decision.action, Action::Search);
         assert_eq!(decision.sender.as_deref(), Some("Jean Perron"));
         assert!(decision.terms.is_empty());
+        assert!(backstop);
     }
 
     #[test]
     fn who_is_backstop_trusts_router_named_contacts() {
-        let decision = apply_who_is_backstop(
+        let (decision, backstop) = apply_who_is_backstop(
             "Who is Sarah Chen?",
             RouterDecision {
                 sender: Some("Sarah".to_string()),
@@ -777,7 +880,8 @@ mod tests {
             },
         );
         assert_eq!(decision.sender.as_deref(), Some("Sarah"));
-        let decision = apply_who_is_backstop(
+        assert!(!backstop);
+        let (decision, backstop) = apply_who_is_backstop(
             "Who is Sarah Chen?",
             RouterDecision {
                 to: Some("sarah@x.test".to_string()),
@@ -786,15 +890,35 @@ mod tests {
         );
         assert_eq!(decision.sender, None);
         assert_eq!(decision.to.as_deref(), Some("sarah@x.test"));
+        assert!(!backstop);
     }
 
     #[test]
     fn who_is_backstop_leaves_non_who_is_questions_alone() {
-        let decision = apply_who_is_backstop(
+        let (decision, backstop) = apply_who_is_backstop(
             "what did Sarah send about the contract?",
             RouterDecision::default(),
         );
         assert_eq!(decision.sender, None);
         assert_eq!(decision.action, Action::Search);
+        assert!(!backstop);
+    }
+
+    #[test]
+    fn who_is_backstop_gates_the_injected_name_through_clean_sender() {
+        // A name over the sender length limit is not injected: the
+        // decision keeps the router's shape instead of carrying an
+        // unclean sender.
+        let long_name = "Z".repeat(121);
+        let (decision, backstop) = apply_who_is_backstop(
+            &format!("Who is {long_name} Smith?"),
+            RouterDecision {
+                action: Action::None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.sender, None);
+        assert_eq!(decision.action, Action::None);
+        assert!(!backstop);
     }
 }

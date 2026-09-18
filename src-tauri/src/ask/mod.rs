@@ -119,13 +119,15 @@ pub async fn ask(
         );
         if let Some(trace) = &trace {
             // PII rule: shape fields only — never the question, terms,
-            // or contact names.
+            // or contact names. hits=- when no search ran (counts and
+            // none actions): absence must not log as a zero.
+            let hits = match trace.hit_count {
+                Some(count) => count.to_string(),
+                None => "-".to_string(),
+            };
             eprintln!(
                 "[anymatter:ask] router action={} provenance={} degraded={} hits={}",
-                trace.action,
-                trace.provenance,
-                trace.degraded,
-                trace.hit_count.unwrap_or(0)
+                trace.action, trace.provenance, trace.degraded, hits
             );
         }
         if let Ok(text) = &result {
@@ -286,7 +288,12 @@ pub(crate) struct RouterTrace {
     pub(crate) order: Option<&'static str>,
     pub(crate) since_days: Option<u32>,
     pub(crate) terms: Vec<String>,
+    pub(crate) unread_only: bool,
+    pub(crate) conversation: bool,
     pub(crate) provenance: &'static str,
+    /// The deterministic who-is guard rewrote the decision: the
+    /// shape is the guard's, not the model's.
+    pub(crate) backstop: bool,
     /// The decision should not be fully trusted: it came from the
     /// fallback or from output the model truncated mid-decision.
     pub(crate) degraded: bool,
@@ -306,6 +313,12 @@ fn mailbox_label(mailbox: Mailbox) -> &'static str {
         Mailbox::Any => "any",
         Mailbox::Inbox => "inbox",
         Mailbox::Sent => "sent",
+    }
+}
+
+fn order_label(order: crate::ask::router::Order) -> &'static str {
+    match order {
+        crate::ask::router::Order::Recent => "recent",
     }
 }
 
@@ -606,16 +619,19 @@ pub(crate) fn ask_once(
         Some(decision) => (decision, ROUTE_MODEL),
         None => (fallback_decision(question), ROUTE_FALLBACK),
     };
-    let decision = apply_who_is_backstop(question, decision);
+    let (decision, backstop) = apply_who_is_backstop(question, decision);
     *trace = Some(RouterTrace {
         action: action_label(decision.action),
         sender: decision.sender.clone(),
         to: decision.to.clone(),
         mailbox: mailbox_label(decision.mailbox),
-        order: decision.order.map(|_| "recent"),
+        order: decision.order.map(order_label),
         since_days: decision.since_days,
         terms: decision.terms.clone(),
+        unread_only: decision.unread_only,
+        conversation: decision.conversation,
         provenance,
+        backstop,
         degraded: provenance == ROUTE_FALLBACK || truncated,
         hit_count: None,
     });
@@ -1190,10 +1206,10 @@ mod tests {
 
     #[test]
     fn who_is_trap_routes_to_the_person_refusal() {
-        // The observed failure shape: the router filed a who-is
-        // question as "none". The backstop rescopes it to the named
-        // person; zero hits then produce the literal refusal instead
-        // of an ungrounded responder answer.
+        // The router files a who-is question as a "none" decision
+        // naming nobody; the backstop rescopes it to the named
+        // person, and zero hits then produce the literal refusal
+        // instead of an ungrounded responder answer.
         let mut captured_decision = None;
         let mut trace = None;
         let mut responder = unused_responder();
@@ -1225,6 +1241,7 @@ mod tests {
         assert_eq!(trace.action, "search");
         assert_eq!(trace.sender.as_deref(), Some("Jean Perron"));
         assert_eq!(trace.provenance, ROUTE_MODEL);
+        assert!(trace.backstop);
         assert!(!trace.degraded);
         assert_eq!(trace.hit_count, Some(0));
     }
