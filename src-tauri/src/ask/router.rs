@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use crate::mlx::json::{lenient_value, strip_markdown_fences};
+use crate::mlx::json::{lenient_value, strip_markdown_fences, strip_think_spans};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,7 +80,7 @@ Reply with a single JSON object of exactly this shape:
 {{\"action\": \"search\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
 Field semantics:
-- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as \"search\" with \"unread_only\": true, never as \"none\".
+- action: \"search\" to find specific messages, \"counts\" for questions about how many messages there are, \"none\" when the question is not about the user's email. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as \"search\" with \"unread_only\": true, never as \"none\". Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as \"search\" with the person's name in \"sender\" and empty \"terms\", never as \"none\".
 - terms: one to six search keywords taken from the question; empty for \"counts\" or \"none\".
 - sender: the name or email address the mail is FROM, but only if the question names one; otherwise null. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
 - to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone; otherwise null. Same bare-name-or-address rule.
@@ -110,18 +110,30 @@ Example:
 Question: what's the weather tomorrow?
 {{\"action\": \"none\", \"terms\": [], \"sender\": null, \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
 
+Example:
+Question: who is Rollo Dupont?
+{{\"action\": \"search\", \"terms\": [], \"sender\": \"Rollo Dupont\", \"to\": null, \"mailbox\": \"any\", \"since_days\": null, \"unread_only\": false, \"order\": null, \"conversation\": false}}
+
 Question: {question}
 Respond with only the JSON object, no other text."
     )
 }
 
+/// Strict → lenient → repaired: strict serde, then think spans and
+/// fences stripped with the JSON substring coerced field-by-field,
+/// then a repair pass that can close truncated output. `None` only
+/// when every rung fails.
 pub(crate) fn parse_router_output(raw: &str) -> Option<RouterDecision> {
-    let trimmed = raw.trim();
-    if let Ok(decision) = serde_json::from_str::<RouterDecision>(trimmed) {
+    let cleaned = strip_markdown_fences(&strip_think_spans(raw.trim()));
+    if let Ok(decision) = serde_json::from_str::<RouterDecision>(&cleaned) {
         return Some(normalize(sanitize(decision)));
     }
-    let body = strip_markdown_fences(trimmed);
-    coerce(&lenient_value(&body)?).map(normalize)
+    if let Some(value) = lenient_value(&cleaned) {
+        return coerce(&value).map(normalize);
+    }
+    let repaired = jsonrepair_rs::jsonrepair(&cleaned).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&repaired).ok()?;
+    coerce(&value).map(normalize)
 }
 
 /// Time words the router copies into terms alongside a since_days
@@ -336,6 +348,96 @@ pub(crate) fn fallback_decision(question: &str) -> RouterDecision {
     }
 }
 
+/// Articles and fillers that can open a capitalized phrase after
+/// "who is" without naming a person ("Who is The Sender of the
+/// invoice?"). French determiners included for "qui est" questions.
+const NAME_ARTICLES: &[&str] = &[
+    "the", "a", "an", "my", "this", "that", "le", "la", "les", "un", "une",
+];
+
+/// The person a canonical who-is question asks about: "who is/who's
+/// {Name}" or French "qui est {Name}". The name is the following 1-4
+/// name-like capitalized words, ending at sentence punctuation, a
+/// comma clause, a possessive, or any non-name word. `None` when the
+/// question is not that shape: an article-opening phrase ("who is The
+/// Sender…") names no person, and a name the 4-word cap truncated is
+/// refused rather than answered partially.
+pub(crate) fn who_is_named(question: &str) -> Option<String> {
+    let tokens: Vec<&str> = question.split_whitespace().collect();
+    let start = match tokens.as_slice() {
+        [who, second, ..]
+            if who.eq_ignore_ascii_case("who") && second.eq_ignore_ascii_case("is") =>
+        {
+            2
+        }
+        [who_s, ..] if who_s.replace('’', "'").to_lowercase() == "who's" => 1,
+        [qui, est, ..] if qui.eq_ignore_ascii_case("qui") && est.eq_ignore_ascii_case("est") => 2,
+        _ => return None,
+    };
+    let mut name: Vec<&str> = Vec::new();
+    for token in &tokens[start..] {
+        let stripped = token.trim_end_matches([',', '?', '!', ';', ':']);
+        let terminator = stripped.len() < token.len();
+        let possessive = stripped
+            .strip_suffix("'s")
+            .or_else(|| stripped.strip_suffix("’s"));
+        let candidate = possessive.unwrap_or(stripped);
+        if name.is_empty() && NAME_ARTICLES.contains(&candidate.to_lowercase().as_str()) {
+            return None;
+        }
+        let name_like = !candidate.is_empty()
+            && candidate
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '\'' | '’' | '.'));
+        let capitalized = candidate.chars().next().is_some_and(char::is_uppercase);
+        if !name_like || !capitalized {
+            break;
+        }
+        if name.len() == 4 {
+            // The cap, not the question, ended the name — refuse
+            // rather than answer for a truncated person.
+            return None;
+        }
+        name.push(candidate);
+        if possessive.is_some() || terminator {
+            break;
+        }
+    }
+    let joined = name.join(" ");
+    let joined = joined.trim_end_matches('.');
+    (!joined.is_empty()).then(|| joined.to_string())
+}
+
+/// Deterministic guard on the who-is shape: whatever the router
+/// decided, a question asking who a named person is must scope the
+/// retrieval to that person, so an unknown name reaches the literal
+/// refusal instead of an ungrounded answer. Fires only when the
+/// router named neither contact; a filled sender/to is trusted.
+/// Returns the decision and whether the guard rewrote it — the trace
+/// must never attribute a rescued decision to the model alone. The
+/// injected name passes the same `clean_sender` contract as
+/// model-provided senders.
+pub(crate) fn apply_who_is_backstop(
+    question: &str,
+    decision: RouterDecision,
+) -> (RouterDecision, bool) {
+    if decision.sender.is_some() || decision.to.is_some() {
+        return (decision, false);
+    }
+    match who_is_named(question).and_then(|name| clean_sender(&name)) {
+        Some(name) => (
+            RouterDecision {
+                action: Action::Search,
+                sender: Some(name),
+                terms: Vec::new(),
+                ..decision
+            },
+            true,
+        ),
+        None => (decision, false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,9 +573,31 @@ mod tests {
     }
 
     #[test]
-    fn truncated_json_is_none() {
+    fn truncated_json_repairs_or_degrades() {
+        // Repairable cut: the rung closes the string, array, and
+        // object, so the decision survives (callers mark the source
+        // truncated via finish_reason).
+        let d = parse_router_output("{\"action\": \"search\", \"terms\": [\"invo").unwrap();
+        assert_eq!(d.action, Action::Search);
+        assert_eq!(d.terms, vec!["invo".to_string()]);
+        // Unrepairable into a decision: the repaired object parses but
+        // its action is garbage.
         assert!(parse_router_output(r#"{"action":"sea"#).is_none());
-        assert!(parse_router_output("{\"action\": \"search\", \"terms\": [\"a").is_none());
+    }
+
+    #[test]
+    fn think_prefixed_json_parses() {
+        let raw = "<think>the user wants mail from Jean</think>\n{\"action\":\"search\",\"sender\":\"Jean Perron\",\"terms\":[]}";
+        let d = parse_router_output(raw).unwrap();
+        assert_eq!(d.action, Action::Search);
+        assert_eq!(d.sender.as_deref(), Some("Jean Perron"));
+    }
+
+    #[test]
+    fn unterminated_think_span_is_none() {
+        // Everything after an unclosed <think> is chain-of-thought,
+        // never a decision — degrade rather than trust it.
+        assert!(parse_router_output("<think>maybe {\"action\":\"none\"}").is_none());
     }
 
     #[test]
@@ -506,7 +630,7 @@ mod tests {
         ));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Respond with only the JSON object, no other text."));
-        assert_eq!(p.matches("Question:").count(), 6);
+        assert_eq!(p.matches("Question:").count(), 7);
     }
 
     #[test]
@@ -632,5 +756,169 @@ mod tests {
         // "September 2026" has no window: both are real keywords.
         let d = parse_router_output(r#"{"action":"search","terms":["september","2026"]}"#).unwrap();
         assert_eq!(d.terms, vec!["september".to_string(), "2026".to_string()]);
+    }
+
+    #[test]
+    fn who_is_named_extracts_the_person() {
+        assert_eq!(
+            who_is_named("Who is Jean Perron, mentioned in the newsletter?"),
+            Some("Jean Perron".to_string())
+        );
+        assert_eq!(
+            who_is_named("Who is Sarah Chen? Give their full name."),
+            Some("Sarah Chen".to_string())
+        );
+        assert_eq!(who_is_named("who's Marie?").as_deref(), Some("Marie"));
+        assert_eq!(who_is_named("who’s Marie?").as_deref(), Some("Marie"));
+        assert_eq!(
+            who_is_named("Qui est Amélie Lavoie ? Donnez son nom.").as_deref(),
+            Some("Amélie Lavoie")
+        );
+        assert_eq!(
+            who_is_named("who is Jean-Pierre O'Brien?").as_deref(),
+            Some("Jean-Pierre O'Brien")
+        );
+    }
+
+    #[test]
+    fn who_is_matches_case_insensitive_openers() {
+        assert_eq!(
+            who_is_named("Who Is Sarah Chen?").as_deref(),
+            Some("Sarah Chen")
+        );
+        assert_eq!(
+            who_is_named("WHO IS SARAH CHEN?").as_deref(),
+            Some("SARAH CHEN")
+        );
+        assert_eq!(who_is_named("QUI EST Amélie?").as_deref(), Some("Amélie"));
+    }
+
+    #[test]
+    fn who_is_article_openings_name_no_person() {
+        assert_eq!(who_is_named("Who is The Sender of the invoice?"), None);
+        assert_eq!(who_is_named("Who is the sender of the invoice?"), None);
+        assert_eq!(who_is_named("Who is My Boss?"), None);
+        assert_eq!(who_is_named("Who is This Person?"), None);
+        assert_eq!(who_is_named("Qui est le ministre ?"), None);
+    }
+
+    #[test]
+    fn who_is_keeps_interior_title_dots() {
+        assert_eq!(
+            who_is_named("Who is Dr. Smith?").as_deref(),
+            Some("Dr. Smith")
+        );
+        assert_eq!(
+            who_is_named("Who is Dr. Anna Weiss.").as_deref(),
+            Some("Dr. Anna Weiss")
+        );
+    }
+
+    #[test]
+    fn who_is_possessive_extends_then_ends_the_name() {
+        assert_eq!(
+            who_is_named("Who is Sarah Chen's employer?").as_deref(),
+            Some("Sarah Chen")
+        );
+        assert_eq!(
+            who_is_named("Who is Sarah's boss?").as_deref(),
+            Some("Sarah")
+        );
+        assert_eq!(
+            who_is_named("Who is Dr. Smith's assistant?").as_deref(),
+            Some("Dr. Smith")
+        );
+    }
+
+    #[test]
+    fn who_is_cap_truncated_names_are_refused() {
+        // Five name-like capitalized words: the 4-word cap ended the
+        // name, so no partial person is extracted.
+        assert_eq!(
+            who_is_named("Who is Maria Concepcion Alonso De La Cruz?"),
+            None
+        );
+        // A punctuation-terminated 4-word name is complete, not
+        // truncated.
+        assert_eq!(
+            who_is_named("Who is Maria Concepcion Alonso De?").as_deref(),
+            Some("Maria Concepcion Alonso De")
+        );
+    }
+
+    #[test]
+    fn who_is_named_rejects_non_person_shapes() {
+        assert_eq!(who_is_named("who is the sender of the invoice?"), None);
+        assert_eq!(who_is_named("who are you?"), None);
+        assert_eq!(who_is_named("what is a matter?"), None);
+        assert_eq!(who_is_named("who emailed me this week?"), None);
+        assert_eq!(who_is_named("show mail from alice"), None);
+    }
+
+    #[test]
+    fn who_is_backstop_injects_sender_when_router_omitted_it() {
+        let (decision, backstop) = apply_who_is_backstop(
+            "Who is Jean Perron, mentioned in the newsletter?",
+            RouterDecision {
+                action: Action::None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.action, Action::Search);
+        assert_eq!(decision.sender.as_deref(), Some("Jean Perron"));
+        assert!(decision.terms.is_empty());
+        assert!(backstop);
+    }
+
+    #[test]
+    fn who_is_backstop_trusts_router_named_contacts() {
+        let (decision, backstop) = apply_who_is_backstop(
+            "Who is Sarah Chen?",
+            RouterDecision {
+                sender: Some("Sarah".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.sender.as_deref(), Some("Sarah"));
+        assert!(!backstop);
+        let (decision, backstop) = apply_who_is_backstop(
+            "Who is Sarah Chen?",
+            RouterDecision {
+                to: Some("sarah@x.test".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.sender, None);
+        assert_eq!(decision.to.as_deref(), Some("sarah@x.test"));
+        assert!(!backstop);
+    }
+
+    #[test]
+    fn who_is_backstop_leaves_non_who_is_questions_alone() {
+        let (decision, backstop) = apply_who_is_backstop(
+            "what did Sarah send about the contract?",
+            RouterDecision::default(),
+        );
+        assert_eq!(decision.sender, None);
+        assert_eq!(decision.action, Action::Search);
+        assert!(!backstop);
+    }
+
+    #[test]
+    fn who_is_backstop_gates_the_injected_name_through_clean_sender() {
+        // A name over the sender length limit is not injected: the
+        // decision keeps the router's shape instead of carrying an
+        // unclean sender.
+        let long_name = "Z".repeat(121);
+        let (decision, backstop) = apply_who_is_backstop(
+            &format!("Who is {long_name} Smith?"),
+            RouterDecision {
+                action: Action::None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.sender, None);
+        assert_eq!(decision.action, Action::None);
+        assert!(!backstop);
     }
 }

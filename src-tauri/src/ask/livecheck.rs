@@ -1,8 +1,9 @@
 //! Golden-style live regression for the ask pipeline, pinned to the
-//! five pinned checks: the two contact questions (LIVECHECK_CONTACT), the
-//! capabilities question, an unknown person, and a fresh greeting.
-//! Runs ONLY on the dev machine against the LIVE store, opened
-//! strictly read-only — no migrations, no writes, no app launch.
+//! six pinned checks: the two contact questions (LIVECHECK_CONTACT),
+//! the capabilities question, an unknown person, the who-is backstop
+//! rescue, and a fresh greeting. Runs ONLY on the dev machine against
+//! the LIVE store, opened strictly read-only — no migrations, no
+//! writes, no app launch.
 //!
 //! Answers are message-derived (PII): full text goes to artifacts
 //! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
@@ -61,6 +62,10 @@ const CAPABILITIES_Q: &str = "what can you do?";
 /// Distinctive synthetic name: zero live hits guaranteed, so the
 /// deterministic refusal path answers without a model call.
 const UNKNOWN_PERSON: &str = "Zorblax Quuxington";
+/// Synthetic name for the backstop rescue check: same zero-live-hits
+/// guarantee, so the check cannot fail spuriously on a dev store that
+/// happens to hold mail from a real person of the same name.
+const BACKSTOP_PERSON: &str = "Fenwick Zorblatt";
 
 struct LiveEnv {
     store: PathBuf,
@@ -293,6 +298,7 @@ impl Responder for LiveResponder {
 
 // ---- checks ----
 
+#[derive(Debug)]
 struct CheckOutcome {
     id: String,
     invariants: Vec<(&'static str, bool)>,
@@ -333,7 +339,7 @@ fn run_question(
     let mut events: Vec<AskEvent> = Vec::new();
     let mut emit = |ev: AskEvent| events.push(ev);
     let mut router = || {
-        crate::mlx::complete::complete(
+        crate::mlx::complete::complete_outcome(
             base,
             model,
             &router_prompt(question),
@@ -372,6 +378,7 @@ fn run_question(
         &mut router,
         &mut responder,
         &mut emit,
+        &mut None,
     )?;
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
@@ -559,12 +566,14 @@ fn unknown_person_check(
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
         &mut || {
-            Ok(format!(
-                r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#
-            ))
+            Ok(crate::mlx::complete::CompletionOutcome {
+                content: format!(r#"{{"action":"search","terms":[],"sender":"{UNKNOWN_PERSON}"}}"#),
+                finish_reason: None,
+            })
         },
         &mut responder,
         &mut |_| {},
+        &mut None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
     let invariants = vec![
@@ -577,6 +586,56 @@ fn unknown_person_check(
         answer_hash: hash_text(&answer),
         answer_chars: answer.chars().count(),
         retrieval: serde_json::json!({"action": "search", "hits": 0}),
+    })
+}
+
+/// The rescue the who-is guard pins: the router returns a "none"
+/// decision naming nobody, and the guard must still scope the search
+/// to the person so the literal refusal answers with no model call.
+/// Scripts the router reply; the store and responder are live.
+fn who_is_backstop_check(
+    conn: &Connection,
+    base: &str,
+    model: &str,
+) -> Result<CheckOutcome, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let question = format!("Who is {BACKSTOP_PERSON}, mentioned in the newsletter?");
+    let mut responder = LiveResponder::new(base, model, false);
+    let mut seen_sender: Option<String> = None;
+    let answer = ask_once(
+        question.as_str(),
+        &mut |decision: &RouterDecision| {
+            seen_sender = decision.sender.clone();
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut || {
+            Ok(crate::mlx::complete::CompletionOutcome {
+                content: r#"{"action":"none","terms":[]}"#.to_string(),
+                finish_reason: None,
+            })
+        },
+        &mut responder,
+        &mut |_| {},
+        &mut None,
+    )?;
+    let expected = format!("I don't have any messages with {BACKSTOP_PERSON}.");
+    let invariants = vec![
+        (
+            "backstop_injected_sender",
+            seen_sender.as_deref() == Some(BACKSTOP_PERSON),
+        ),
+        ("literal_refusal", answer == expected),
+        ("no_model_call", !responder.called),
+    ];
+    Ok(CheckOutcome {
+        id: "who-is-backstop".to_string(),
+        invariants,
+        answer_hash: hash_text(&answer),
+        answer_chars: answer.chars().count(),
+        retrieval: serde_json::json!({"action": "Search", "hits": 0}),
     })
 }
 
@@ -729,6 +788,7 @@ fn livecheck_run_inner() {
     }
 
     outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
+    outcomes.push(who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check"));
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
     std::fs::create_dir_all(&env.out_dir).unwrap();
@@ -832,6 +892,52 @@ fn livecheck_adhoc() {
     if let Err(payload) = result {
         std::panic::resume_unwind(payload);
     }
+}
+
+/// Standalone entry for the who-is backstop rescue alone (the pinned
+/// suite also runs it via livecheck_run). Stdout carries invariant
+/// outcomes only; the answer text goes to the PII-local artifact.
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_backstop() {
+    // Same discipline as livecheck_run: a leaked model sidecar starves
+    // this 16GB machine, so every exit path must take it down.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(livecheck_backstop_inner));
+    shutdown_managed();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn livecheck_backstop_inner() {
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+    let outcome = who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check");
+    let failed: Vec<&str> = outcome
+        .invariants
+        .iter()
+        .filter(|(_, pass)| !pass)
+        .map(|(name, _)| *name)
+        .collect();
+    println!(
+        "livecheck-backstop: invariants={} failed={:?} chars={}",
+        outcome.invariants.len(),
+        failed,
+        outcome.answer_chars
+    );
+    std::fs::create_dir_all(&env.out_dir).unwrap();
+    std::fs::write(
+        env.out_dir.join("backstop-answer.txt"),
+        format!("who-is backstop rescue: {outcome:?}\n"),
+    )
+    .expect("write backstop artifact");
+    assert!(
+        failed.is_empty(),
+        "livecheck backstop failed invariants: {failed:?}"
+    );
 }
 
 #[test]
