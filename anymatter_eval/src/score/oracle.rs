@@ -1,0 +1,382 @@
+//! The truth-side oracle: predictions derived from the manifest's own
+//! answer key. Feeding them to [`super::dims::score`] must drive every
+//! graded card line to its perfect value; the inline tests pin that
+//! contract and a few degraded neighbors around it.
+
+use std::collections::HashMap;
+
+use super::model;
+
+/// Perfect predictions derived from the truth itself — the scorer's
+/// self-test input: every card line must score perfect against it.
+pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
+    let rfc_of: HashMap<&str, &str> = truth
+        .emails
+        .iter()
+        .map(|email| (email.id.as_str(), email.rfc_message_id.as_str()))
+        .collect();
+
+    // Threading grades grouping identity, not the label value: each
+    // thread id maps to its index in truth.threads, and thread ids
+    // absent from that list get fresh distinct indices instead of
+    // collapsing into one conversation.
+    let mut conversation_of_thread: HashMap<&str, i64> = truth
+        .threads
+        .iter()
+        .enumerate()
+        .map(|(index, thread)| (thread.id.as_str(), index as i64))
+        .collect();
+    let mut next_fallback = truth.threads.len() as i64;
+    let conversation_of_email: HashMap<&str, i64> = truth
+        .emails
+        .iter()
+        .map(|email| {
+            let conversation = *conversation_of_thread
+                .entry(email.thread_id.as_str())
+                .or_insert_with(|| {
+                    next_fallback += 1;
+                    next_fallback
+                });
+            (email.id.as_str(), conversation)
+        })
+        .collect();
+
+    let messages = truth
+        .emails
+        .iter()
+        .map(|email| model::PredictedMessage {
+            rfc_message_id: email.rfc_message_id.clone(),
+            conversation_id: conversation_of_email[email.id.as_str()],
+            class: Some(email.class.clone()),
+            flags: Some(email.flags.clone()),
+        })
+        .collect();
+
+    let mut mentions = Vec::new();
+    let mut resolutions = Vec::new();
+    for entity in &truth.entities {
+        let mut mentioned: Vec<&str> = entity.mentioned_in.iter().map(String::as_str).collect();
+        mentioned.sort_unstable();
+        for alias in &entity.aliases {
+            for email_id in mentioned.iter().copied() {
+                let Some(rfc) = rfc_of.get(email_id) else {
+                    continue;
+                };
+                mentions.push(model::PredictedMention {
+                    message: Some(rfc.to_string()),
+                    name: alias.clone(),
+                });
+                resolutions.push(model::PredictedResolution {
+                    mention: model::PredictedMention {
+                        message: Some(rfc.to_string()),
+                        name: alias.clone(),
+                    },
+                    canonical_id: entity.canonical_id.clone(),
+                });
+            }
+        }
+    }
+
+    let matters = Some(
+        truth
+            .matters
+            .iter()
+            .map(|matter| model::PredictedMatter {
+                key: matter.id.clone(),
+                emails: matter
+                    .emails
+                    .iter()
+                    .filter_map(|id| rfc_of.get(id.as_str()).map(|rfc| rfc.to_string()))
+                    .collect(),
+            })
+            .collect(),
+    );
+
+    let entity_of_id: HashMap<&str, &model::TruthEntity> = truth
+        .entities
+        .iter()
+        .map(|entity| (entity.canonical_id.as_str(), entity))
+        .collect();
+    let asks = truth
+        .queries
+        .iter()
+        .map(|query| {
+            let answer = if query.refusal {
+                Some(refusal_answer(query, &entity_of_id))
+            } else if let Some(expected) = query.expected_count {
+                Some(format!(
+                    "From anyone: {expected} messages in your indexed mail."
+                ))
+            } else {
+                Some("prose answer".to_string())
+            };
+            model::PredictedAsk {
+                query_id: query.query_id.clone(),
+                answer,
+                answered: true,
+            }
+        })
+        .collect();
+
+    model::Predictions {
+        messages,
+        mentions,
+        matters,
+        resolutions: Some(resolutions),
+        asks,
+    }
+}
+
+fn refusal_answer(
+    query: &model::TruthQuery,
+    entity_of_id: &HashMap<&str, &model::TruthEntity>,
+) -> String {
+    let named = query
+        .answer_json
+        .as_ref()
+        .and_then(|json| json.get("entity"))
+        .and_then(|entity| entity.as_str())
+        .and_then(|id| entity_of_id.get(id));
+    let Some(entity) = named else {
+        return "I don't have any messages with them.".to_string();
+    };
+    let display = entity.aliases.first().unwrap_or(&entity.name);
+    format!("I don't have any messages with {display}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::score::dims;
+    use crate::score::metrics::{adjusted_mutual_information, adjusted_rand_index};
+    use std::collections::HashSet;
+
+    const DOMAIN: &str = "oracle.test";
+
+    fn rfc(id: &str) -> String {
+        format!("{id}@{DOMAIN}")
+    }
+
+    fn close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    fn fixture() -> model::Truth {
+        let personal = model::Flags {
+            is_mailing_list: false,
+            is_otp: false,
+            spam: false,
+        };
+        let newsletter = model::Flags {
+            is_mailing_list: true,
+            is_otp: false,
+            spam: false,
+        };
+        model::Truth {
+            scenario_id: "oracle-fixture".to_string(),
+            world_hash: String::new(),
+            manifest_sha256: String::new(),
+            emails: vec![
+                model::TruthEmail {
+                    id: "e1".to_string(),
+                    rfc_message_id: rfc("e1"),
+                    class: "personal".to_string(),
+                    flags: personal,
+                    thread_id: "t1".to_string(),
+                },
+                model::TruthEmail {
+                    id: "e2".to_string(),
+                    rfc_message_id: rfc("e2"),
+                    class: "newsletter".to_string(),
+                    flags: newsletter,
+                    thread_id: "t1".to_string(),
+                },
+            ],
+            threads: vec![
+                model::TruthThread {
+                    id: "t1".to_string(),
+                    kind: "chain".to_string(),
+                    emails: vec!["e1".to_string(), "e2".to_string()],
+                },
+                model::TruthThread {
+                    id: "t2".to_string(),
+                    kind: "singleton".to_string(),
+                    emails: vec![],
+                },
+            ],
+            matters: vec![model::TruthMatter {
+                id: "m1".to_string(),
+                emails: HashSet::from(["e1".to_string(), "e2".to_string()]),
+            }],
+            entities: vec![
+                model::TruthEntity {
+                    canonical_id: "P".to_string(),
+                    entity_type: "person".to_string(),
+                    name: "Priya Nair".to_string(),
+                    aliases: vec!["Priya".to_string(), "P. Nair".to_string()],
+                    trap: false,
+                    mentioned_in: HashSet::from(["e1".to_string(), "e2".to_string()]),
+                },
+                model::TruthEntity {
+                    canonical_id: "T".to_string(),
+                    entity_type: "person".to_string(),
+                    name: "Trix Worth".to_string(),
+                    aliases: vec!["Trix".to_string()],
+                    trap: true,
+                    mentioned_in: HashSet::new(),
+                },
+            ],
+            queries: vec![
+                model::TruthQuery {
+                    query_id: "q-count".to_string(),
+                    refusal: false,
+                    expected_count: Some(2),
+                    answer_json: None,
+                },
+                model::TruthQuery {
+                    query_id: "q-refusal".to_string(),
+                    refusal: true,
+                    expected_count: None,
+                    answer_json: Some(serde_json::json!({ "entity": "P" })),
+                },
+                model::TruthQuery {
+                    query_id: "q-prose".to_string(),
+                    refusal: false,
+                    expected_count: None,
+                    answer_json: None,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn truth_in_scores_perfect() {
+        let truth = fixture();
+        let card = dims::score(&truth_as_predictions(&truth), &truth);
+
+        let classification = &card.classification;
+        assert!(!classification.dash);
+        close(classification.accuracy, 1.0);
+        assert_eq!(classification.per_class_f1.len(), 2);
+        for (_, f1) in &classification.per_class_f1 {
+            close(*f1, 1.0);
+        }
+        close(
+            classification.flag_accuracy.expect("oracle predicts flags"),
+            1.0,
+        );
+
+        let threading = &card.threading;
+        close(threading.ami, 1.0);
+        close(threading.ari, 1.0);
+        assert_eq!(threading.singleton_merges, 0);
+
+        let matters = &card.matters;
+        assert!(!matters.dash);
+        for (p, r, f) in [matters.email_view, matters.matter_view] {
+            close(p, 1.0);
+            close(r, 1.0);
+            close(f, 1.0);
+        }
+
+        let extraction = &card.extraction;
+        close(extraction.f1, 1.0);
+        assert_eq!(extraction.spurious, 0);
+        assert_eq!(extraction.trap_spurious, 0);
+        assert_eq!(extraction.missed, 0);
+        assert_eq!(extraction.correct, extraction.n_gold);
+        assert_eq!(extraction.n_gold, 2);
+
+        let resolution = &card.resolution;
+        assert!(!resolution.dash);
+        close(resolution.canonical_accuracy, 1.0);
+        close(resolution.b3, 1.0);
+        close(resolution.b3_no_singletons, 1.0);
+        assert_eq!(resolution.false_merges, 0);
+        assert_eq!(resolution.missed_merges, 0);
+
+        let ask = &card.ask;
+        assert_eq!(ask.strict_total, 2);
+        assert_eq!(ask.strict_correct, ask.strict_total);
+        assert_eq!(ask.no_path, 0);
+        assert_eq!(ask.prose, 1);
+
+        let trust = &card.trust;
+        assert_eq!(trust.trap_inventions, 0);
+        assert_eq!(trust.missed_refusals, 0);
+        assert_eq!(trust.false_merges, 0);
+    }
+
+    #[test]
+    fn degraded_class() {
+        let truth = fixture();
+        let mut predictions = truth_as_predictions(&truth);
+        predictions.messages[1].class = Some("transactional".to_string());
+        let line = dims::score(&predictions, &truth).classification;
+        assert!(!line.dash);
+        close(line.accuracy, 0.5);
+    }
+
+    #[test]
+    fn degraded_mention_and_trap() {
+        let truth = fixture();
+        let mut predictions = truth_as_predictions(&truth);
+        // One gold pair (e1, P) means every alias mention of P in e1;
+        // dropping either alias alone still leaves the pair covered.
+        predictions
+            .mentions
+            .retain(|m| m.message.as_deref() != Some(&rfc("e1")));
+        predictions.mentions.push(model::PredictedMention {
+            message: Some(rfc("e1")),
+            name: "Trix".to_string(),
+        });
+        let card = dims::score(&predictions, &truth);
+        assert_eq!(card.extraction.missed, 1);
+        assert_eq!(card.extraction.spurious, 1);
+        assert_eq!(card.extraction.trap_spurious, 1);
+        assert_eq!(card.trust.trap_inventions, 1);
+    }
+
+    #[test]
+    fn degraded_refusal() {
+        let truth = fixture();
+        let mut predictions = truth_as_predictions(&truth);
+        let refusal = predictions
+            .asks
+            .iter_mut()
+            .find(|ask| ask.query_id == "q-refusal")
+            .expect("fixture has the refusal query");
+        refusal.answer = Some("Bob? Never heard of him.".to_string());
+        let card = dims::score(&predictions, &truth);
+        assert_eq!(card.ask.strict_correct, card.ask.strict_total - 1);
+        assert_eq!(card.trust.missed_refusals, 1);
+    }
+
+    #[test]
+    fn baselines_for_floor_context() {
+        // All-singletons floor on this fixture: ami = 0.0 and ari = 0.0 —
+        // splitting the only multi-email thread misses its one pair
+        // without inventing any wrong grouping.
+        let truth = fixture();
+        let mut predictions = truth_as_predictions(&truth);
+        for (index, message) in predictions.messages.iter_mut().enumerate() {
+            message.conversation_id = 100 + index as i64;
+        }
+        let line = dims::score(&predictions, &truth).threading;
+        let truth_labels = vec!["t1".to_string(), "t1".to_string()];
+        let predicted_labels = vec!["100".to_string(), "101".to_string()];
+        close(
+            line.ami,
+            adjusted_mutual_information(&truth_labels, &predicted_labels),
+        );
+        close(
+            line.ari,
+            adjusted_rand_index(&truth_labels, &predicted_labels),
+        );
+        close(line.ami, 0.0);
+        close(line.ari, 0.0);
+    }
+}

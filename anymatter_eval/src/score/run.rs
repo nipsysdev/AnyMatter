@@ -1,0 +1,917 @@
+//! The scoring pipeline entry point: loads a run record plus the
+//! manifest's truth, fingerprint-checks them against each other, runs
+//! the oracle self-test, scores every ok repeat, optionally compares a
+//! second run version with paired re-draws, and renders + writes the
+//! plain-text report card. Deterministic: no clock, and the only
+//! randomness is the fixed comparison seed.
+
+use std::path::{Path, PathBuf};
+
+use super::metrics::{adjusted_mutual_information, adjusted_rand_index};
+use super::{dims, model, oracle, predicted, report, stats, truth};
+use crate::record::RunRecord;
+
+/// Fixed seed for the paired comparison so the same inputs always
+/// produce the same report, byte for byte.
+const COMPARE_SEED: u64 = 0x5EED_000C;
+
+pub struct ScoreOptions {
+    /// Paired re-draw count when comparing versions.
+    pub draws: usize,
+    /// Second run record (version B) to compare against this run (A).
+    pub compare: Option<RunRecord>,
+    /// Report file override; defaults next to the run record.
+    pub out_path: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+pub struct ScoreOutcome {
+    pub report: String,
+    pub report_path: PathBuf,
+    pub oracle_pass: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ScoreError {
+    #[error("cannot load the run record: {0}")]
+    RecordLoad(#[source] predicted::PredictedError),
+    #[error("cannot load the manifest truth: {0}")]
+    TruthLoad(#[source] truth::TruthError),
+    #[error("world_hash mismatch: run says {run}, manifest says {manifest}")]
+    WorldHashMismatch { run: String, manifest: String },
+    #[error("manifest_sha256 mismatch: run says {run}, manifest file hashes to {manifest}")]
+    ManifestShaMismatch { run: String, manifest: String },
+    #[error("no scoreable repeats: every repeat failed or carried no labels")]
+    NoScoreableRepeats,
+    #[error("the comparison run has no scoreable repeats")]
+    NoScoreableComparisonRepeats,
+    #[error("cannot write the report to {path}")]
+    ReportWrite {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Load a run record, verify it against the manifest, run the oracle
+/// self-test, score every ok repeat, optionally compare versions, render
+/// the report, and write it next to the run record (or `out_path`).
+pub fn score_run(
+    record_path: &Path,
+    manifest_path: &Path,
+    opts: &ScoreOptions,
+) -> Result<ScoreOutcome, ScoreError> {
+    let run = predicted::load_run(record_path).map_err(ScoreError::RecordLoad)?;
+    let truth = truth::load_truth(manifest_path).map_err(ScoreError::TruthLoad)?;
+    verify_fingerprints(&run, &truth)?;
+
+    let oracle_card = dims::score(&oracle::truth_as_predictions(&truth), &truth);
+    let oracle_pass = oracle_passes(&oracle_card);
+
+    let mut cards = Vec::new();
+    let mut skipped_repeats = 0usize;
+    let mut first_scoreable: Option<(model::Predictions, crate::client::docs::Versions)> = None;
+    for repeat in run.repeats.iter().filter(|repeat| repeat.is_ok()) {
+        // A repeat whose labels cannot be adapted is skipped, not fatal:
+        // the report covers every repeat that did score.
+        let Ok(predictions) = predicted::predictions_from_repeat(repeat) else {
+            skipped_repeats += 1;
+            continue;
+        };
+        if first_scoreable.is_none() {
+            let versions = repeat
+                .labels
+                .as_ref()
+                .map(|labels| labels.versions)
+                .unwrap_or_default();
+            first_scoreable = Some((predictions.clone(), versions));
+        }
+        cards.push(dims::score(&predictions, &truth));
+    }
+    let Some((first_predictions, first_versions)) = first_scoreable else {
+        return Err(ScoreError::NoScoreableRepeats);
+    };
+
+    let comparison = match &opts.compare {
+        Some(compare_run) => {
+            verify_fingerprints(compare_run, &truth)?;
+            let b_predictions = compare_run
+                .repeats
+                .iter()
+                .filter(|repeat| repeat.is_ok())
+                .find_map(|repeat| predicted::predictions_from_repeat(repeat).ok())
+                .ok_or(ScoreError::NoScoreableComparisonRepeats)?;
+            let paired = stats::compare_versions(
+                &first_predictions,
+                &b_predictions,
+                &truth,
+                opts.draws,
+                COMPARE_SEED,
+            );
+            Some((
+                paired.draws,
+                paired
+                    .lines
+                    .into_iter()
+                    .map(|line| report::ComparisonView {
+                        line: line.line,
+                        win_rate: line.win_rate,
+                        delta_p05: line.delta_p05,
+                        delta_p95: line.delta_p95,
+                        strict_survivor: line.strict_survivor,
+                    })
+                    .collect(),
+            ))
+        }
+        None => None,
+    };
+
+    let meta = report::ReportMeta {
+        // The verified manifest names the scenario; the record's own label
+        // is untrusted input until the fingerprint check has passed.
+        scenario_id: truth.scenario_id.clone(),
+        corpus_label: format!(
+            "manifest sha {}",
+            run.manifest_sha256.chars().take(8).collect::<String>()
+        ),
+        model_label: run.config.model_mode.clone(),
+        version_stamps: version_stamps(&first_versions),
+        git_hash: format!(
+            "{}{}",
+            run.config.git_short_hash,
+            if run.config.dirty { "-dirty" } else { "" }
+        ),
+        skipped_repeats,
+    };
+
+    let report_text = report::render(&report::ReportInput {
+        meta,
+        cards,
+        oracle_pass,
+        baseline_note: baseline_note(&truth),
+        comparison,
+    });
+
+    let report_path = opts
+        .out_path
+        .clone()
+        .unwrap_or_else(|| default_report_path(record_path));
+    write_report(&report_path, &report_text)?;
+
+    Ok(ScoreOutcome {
+        report: report_text,
+        report_path,
+        oracle_pass,
+    })
+}
+
+/// A run may only be scored against the truth it was generated from:
+/// both fingerprints must match, or scoring stops before it starts.
+fn verify_fingerprints(run: &RunRecord, truth: &model::Truth) -> Result<(), ScoreError> {
+    if run.world_hash != truth.world_hash {
+        return Err(ScoreError::WorldHashMismatch {
+            run: run.world_hash.clone(),
+            manifest: truth.world_hash.clone(),
+        });
+    }
+    if run.manifest_sha256 != truth.manifest_sha256 {
+        return Err(ScoreError::ManifestShaMismatch {
+            run: run.manifest_sha256.clone(),
+            manifest: truth.manifest_sha256.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn oracle_passes(card: &dims::Card) -> bool {
+    let perfect = |value: f64| (value - 1.0).abs() < 1e-9;
+    perfect(card.classification.accuracy)
+        && perfect(card.threading.ami)
+        && perfect(card.threading.ari)
+        && perfect(card.extraction.f1)
+        && !card.matters.dash
+        && perfect(card.matters.email_view.2)
+        && !card.resolution.dash
+        && perfect(card.resolution.canonical_accuracy)
+        && card.ask.strict_correct == card.ask.strict_total
+        && card.trust.trap_inventions == 0
+        && card.trust.missed_refusals == 0
+        && card.trust.false_merges == 0
+}
+
+fn version_stamps(versions: &crate::client::docs::Versions) -> Vec<String> {
+    vec![
+        format!("extraction {}", versions.extraction_version),
+        format!("layer0 {}", versions.layer0_version),
+        format!("bodies {}", versions.bodies_derivation_version),
+        format!("mirror {}", versions.mirror_derivation_version),
+    ]
+}
+
+/// Floor context for the threading numbers: how the laziest clusterings
+/// would score over all truth emails (every email alone, every email in
+/// one blob). Truth too small to mean anything gets "n/a".
+fn baseline_note(truth: &model::Truth) -> String {
+    if truth.emails.len() < 2 {
+        return "baselines: n/a".to_string();
+    }
+    let truth_labels: Vec<String> = truth
+        .emails
+        .iter()
+        .map(|email| email.thread_id.clone())
+        .collect();
+    let singleton_labels: Vec<String> = (0..truth_labels.len())
+        .map(|index| format!("singleton-{index}"))
+        .collect();
+    let one_cluster_labels: Vec<String> =
+        std::iter::repeat_n("one".to_string(), truth_labels.len()).collect();
+    format!(
+        "baselines: singletons AMI {:.2} · one-cluster ARI {:.2}",
+        adjusted_mutual_information(&truth_labels, &singleton_labels),
+        adjusted_rand_index(&truth_labels, &one_cluster_labels),
+    )
+}
+
+/// `foo.json` → `foo.report.txt` (the extension is replaced, so the
+/// report never shadows the record).
+fn default_report_path(record_path: &Path) -> PathBuf {
+    let mut path = record_path.to_path_buf();
+    path.set_extension("report.txt");
+    path
+}
+
+/// Atomic write mirroring the run-record pattern: write a temp file
+/// beside the target, then rename over it.
+fn write_report(path: &Path, text: &str) -> Result<(), ScoreError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|source| ScoreError::ReportWrite {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        }
+    }
+    let temp = path.with_file_name(format!(
+        "{}.tmp-{}",
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    std::fs::write(&temp, text)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .map_err(|source| ScoreError::ReportWrite {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::docs::{ClassificationLabel, FactLabel, LabelsDoc, MessageLabel, Versions};
+    use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RUN_RECORD_SCHEMA_VERSION};
+    use crate::score::oracle;
+    use rusqlite::{params, Connection};
+    use std::collections::{BTreeMap, HashSet};
+
+    const SCENARIO: &str = "run-fixture";
+    const WORLD_HASH: &str = "0123456789abcdef";
+
+    // Mirrors manifest::tables DDL so the fixture is a faithful
+    // manifest_eval.db shape (reader under test, not the writer).
+    const DDL: &str = "
+CREATE TABLE emails (
+    id TEXT PRIMARY KEY,
+    class TEXT NOT NULL,
+    is_mailing_list INTEGER NOT NULL,
+    is_otp INTEGER NOT NULL,
+    spam_flag INTEGER NOT NULL,
+    thread_id TEXT NOT NULL,
+    from_addr TEXT NOT NULL,
+    to_addrs TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    date_utc TEXT NOT NULL
+);
+CREATE TABLE matters (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE TABLE matter_emails (
+    matter_id TEXT NOT NULL,
+    email_id TEXT NOT NULL,
+    is_primary INTEGER NOT NULL
+);
+CREATE TABLE matter_threads (
+    matter_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL
+);
+CREATE TABLE entities (
+    canonical_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    role TEXT,
+    organization_id TEXT
+);
+CREATE TABLE entity_aliases (
+    id INTEGER PRIMARY KEY,
+    entity_id TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    source_email_id TEXT
+);
+CREATE TABLE traps (
+    entity_id TEXT NOT NULL,
+    note TEXT NOT NULL
+);
+CREATE TABLE value_tables (
+    thread_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL
+);
+CREATE TABLE queries (
+    id TEXT PRIMARY KEY,
+    question TEXT NOT NULL,
+    lookup_rule TEXT NOT NULL,
+    tie_break TEXT,
+    expected_refusal INTEGER NOT NULL,
+    answer_shape TEXT
+);
+CREATE TABLE answers (
+    query_id TEXT PRIMARY KEY,
+    answer TEXT NOT NULL,
+    refusal INTEGER NOT NULL
+);
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+PRAGMA user_version = 1;
+";
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-score-run-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_manifest(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        let mut email = conn
+            .prepare(
+                "INSERT INTO emails
+                    (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
+                     from_addr, to_addrs, subject, date_utc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )
+            .unwrap();
+        email
+            .execute(params![
+                "E1",
+                "personal",
+                0,
+                0,
+                0,
+                "t1",
+                "sarah@north.example",
+                "bob@client.example",
+                "Re: Draft",
+                "2026-01-02T09:00:00+00:00"
+            ])
+            .unwrap();
+        email
+            .execute(params![
+                "E2",
+                "transactional",
+                0,
+                1,
+                0,
+                "t1",
+                "alerts@bank.example",
+                "sarah@north.example",
+                "Re: Draft",
+                "2026-01-01T09:00:00+00:00"
+            ])
+            .unwrap();
+        email
+            .execute(params![
+                "E3",
+                "newsletter",
+                1,
+                0,
+                1,
+                "t2",
+                "news@list.example",
+                "sarah@north.example",
+                "Weekly digest",
+                "2026-01-03T09:00:00+00:00"
+            ])
+            .unwrap();
+
+        conn.execute(
+            "INSERT INTO matters (id, name) VALUES ('m1', 'Engagement draft')",
+            [],
+        )
+        .unwrap();
+        for (email_id, is_primary) in [("E1", 1), ("E2", 0), ("E3", 0)] {
+            conn.execute(
+                "INSERT INTO matter_emails (matter_id, email_id, is_primary) VALUES ('m1', ?1, ?2)",
+                params![email_id, is_primary],
+            )
+            .unwrap();
+        }
+        for thread_id in ["t1", "t2"] {
+            conn.execute(
+                "INSERT INTO matter_threads (matter_id, thread_id) VALUES ('m1', ?1)",
+                params![thread_id],
+            )
+            .unwrap();
+        }
+
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p2', 'Bob Reyes', 'person')",
+            [],
+        )
+        .unwrap();
+        let aliases = [
+            ("p1", "Sarah Chen", None::<&str>),
+            ("p1", "S. Chen", Some("E1")),
+            ("p1", "S. Chen", Some("E2")),
+            ("p2", "Bob Reyes", Some("E3")),
+        ];
+        for (entity_id, alias, source) in aliases {
+            conn.execute(
+                "INSERT INTO entity_aliases (entity_id, alias, source_email_id) VALUES (?1, ?2, ?3)",
+                params![entity_id, alias, source],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO traps (entity_id, note) VALUES ('p2', 'expected_refusal target')",
+            [],
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO queries (id, question, lookup_rule, expected_refusal)
+             VALUES ('q_count', 'How many emails name S. Chen?', '[]', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO queries (id, question, lookup_rule, expected_refusal)
+             VALUES ('q_trap', 'Who is Bob Reyes?', '[]', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers (query_id, answer, refusal) VALUES ('q_count', '{\"count\": 2}', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers (query_id, answer, refusal) VALUES ('q_trap', '{\"entity\": \"p2\"}', 1)",
+            [],
+        )
+        .unwrap();
+
+        for (key, value) in [
+            ("scenario_id", SCENARIO),
+            ("world_hash", WORLD_HASH),
+            ("schema_version", "1"),
+            ("generator", "anymatter_eval render"),
+        ] {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )
+            .unwrap();
+        }
+    }
+
+    fn id_set<const N: usize>(ids: [&str; N]) -> HashSet<String> {
+        ids.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The truth `load_truth` returns for the manifest fixture above,
+    /// built in code so the record's predictions derive from it without
+    /// touching I/O (oracle.rs fixture style).
+    fn fixture_truth(manifest_path: &Path) -> model::Truth {
+        let none = model::Flags {
+            is_mailing_list: false,
+            is_otp: false,
+            spam: false,
+        };
+        model::Truth {
+            scenario_id: SCENARIO.to_string(),
+            world_hash: WORLD_HASH.to_string(),
+            manifest_sha256: crate::expected::manifest_sha256(manifest_path).unwrap(),
+            emails: vec![
+                model::TruthEmail {
+                    id: "E1".to_string(),
+                    rfc_message_id: format!("e1.{SCENARIO}@north.example"),
+                    class: "personal".to_string(),
+                    flags: none.clone(),
+                    thread_id: "t1".to_string(),
+                },
+                model::TruthEmail {
+                    id: "E2".to_string(),
+                    rfc_message_id: format!("e2.{SCENARIO}@bank.example"),
+                    class: "transactional".to_string(),
+                    flags: model::Flags {
+                        is_mailing_list: false,
+                        is_otp: true,
+                        spam: false,
+                    },
+                    thread_id: "t1".to_string(),
+                },
+                model::TruthEmail {
+                    id: "E3".to_string(),
+                    rfc_message_id: format!("e3.{SCENARIO}@list.example"),
+                    class: "newsletter".to_string(),
+                    flags: model::Flags {
+                        is_mailing_list: true,
+                        is_otp: false,
+                        spam: true,
+                    },
+                    thread_id: "t2".to_string(),
+                },
+            ],
+            threads: vec![
+                model::TruthThread {
+                    id: "t1".to_string(),
+                    kind: "chain".to_string(),
+                    emails: vec!["E2".to_string(), "E1".to_string()],
+                },
+                model::TruthThread {
+                    id: "t2".to_string(),
+                    kind: "singleton".to_string(),
+                    emails: vec!["E3".to_string()],
+                },
+            ],
+            matters: vec![model::TruthMatter {
+                id: "m1".to_string(),
+                emails: id_set(["E1", "E2", "E3"]),
+            }],
+            entities: vec![
+                model::TruthEntity {
+                    canonical_id: "p1".to_string(),
+                    entity_type: "person".to_string(),
+                    name: "Sarah Chen".to_string(),
+                    aliases: vec!["Sarah Chen".to_string(), "S. Chen".to_string()],
+                    trap: false,
+                    mentioned_in: id_set(["E1", "E2"]),
+                },
+                model::TruthEntity {
+                    canonical_id: "p2".to_string(),
+                    entity_type: "person".to_string(),
+                    name: "Bob Reyes".to_string(),
+                    aliases: vec!["Bob Reyes".to_string()],
+                    trap: true,
+                    mentioned_in: id_set(["E3"]),
+                },
+            ],
+            queries: vec![
+                model::TruthQuery {
+                    query_id: "q_count".to_string(),
+                    refusal: false,
+                    expected_count: Some(2),
+                    answer_json: Some(serde_json::json!({ "count": 2 })),
+                },
+                model::TruthQuery {
+                    query_id: "q_trap".to_string(),
+                    refusal: true,
+                    expected_count: None,
+                    answer_json: Some(serde_json::json!({ "entity": "p2" })),
+                },
+            ],
+        }
+    }
+
+    /// A run record whose one ok repeat is exactly the oracle's perfect
+    /// predictions, serialized through the record types: messages with
+    /// bracketed RFC ids and classifications, salutation-name facts for
+    /// the mentions, ok ask records for the answers.
+    fn record_for(truth: &model::Truth) -> RunRecord {
+        let predictions = oracle::truth_as_predictions(truth);
+        let internal_of_rfc: std::collections::HashMap<&str, i64> = predictions
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| (message.rfc_message_id.as_str(), -(index as i64) - 1))
+            .collect();
+
+        let messages: Vec<MessageLabel> = predictions
+            .messages
+            .iter()
+            .map(|message| MessageLabel {
+                rfc_message_id: Some(format!("<{}>", message.rfc_message_id)),
+                message_id: internal_of_rfc[message.rfc_message_id.as_str()],
+                conversation_id: Some(message.conversation_id),
+                classification: message.class.clone().map(|category| ClassificationLabel {
+                    category,
+                    source: "model".to_string(),
+                }),
+                ..MessageLabel::default()
+            })
+            .collect();
+
+        let facts: Vec<FactLabel> = predictions
+            .mentions
+            .iter()
+            .filter_map(|mention| {
+                let rfc = mention.message.as_deref()?;
+                Some(FactLabel {
+                    kind: "salutation_name".to_string(),
+                    predicate: "mention".to_string(),
+                    value: mention.name.clone(),
+                    status: "candidate".to_string(),
+                    source: "model".to_string(),
+                    message_id: Some(*internal_of_rfc.get(rfc)?),
+                    ..FactLabel::default()
+                })
+            })
+            .collect();
+
+        let asks: Vec<AskRecord> = predictions
+            .asks
+            .iter()
+            .map(|ask| AskRecord {
+                query_id: ask.query_id.clone(),
+                question: "question".to_string(),
+                answer: ask.answer.clone(),
+                status: "ok".to_string(),
+                latency_ms: 1,
+            })
+            .collect();
+
+        let mut repeat = RepeatRecord::new(0);
+        repeat.labels = Some(LabelsDoc {
+            schema_version: 1,
+            versions: Versions {
+                extraction_version: 3,
+                layer0_version: 2,
+                bodies_derivation_version: 4,
+                mirror_derivation_version: 1,
+            },
+            messages,
+            conversations: Vec::new(),
+            facts,
+        });
+        repeat.asks = asks;
+
+        RunRecord {
+            schema_version: RUN_RECORD_SCHEMA_VERSION,
+            scenario_id: truth.scenario_id.clone(),
+            world_hash: truth.world_hash.clone(),
+            manifest_sha256: truth.manifest_sha256.clone(),
+            created_utc: "2026-09-18T00:00:00Z".to_string(),
+            config: RunConfigRecord {
+                cli_path: "anymatter-cli".to_string(),
+                cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
+                repeats: 1,
+                model_mode: "base-url".to_string(),
+                timeout_secs: BTreeMap::new(),
+                git_short_hash: "abc1234".to_string(),
+                dirty: false,
+            },
+            repeats: vec![repeat],
+        }
+    }
+
+    fn write_record(dir: &Path, record: &RunRecord, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, serde_json::to_string_pretty(record).unwrap()).unwrap();
+        path
+    }
+
+    fn setup(tag: &str) -> (PathBuf, PathBuf, PathBuf, model::Truth) {
+        let dir = temp_dir(tag);
+        let manifest = dir.join("manifest_eval.db");
+        write_manifest(&manifest);
+        let truth = fixture_truth(&manifest);
+        let record_path = write_record(&dir, &record_for(&truth), "run.json");
+        (dir, record_path, manifest, truth)
+    }
+
+    /// A variant of the perfect record with the first (or every)
+    /// classification flipped to a class truth never uses.
+    fn write_degraded(dir: &Path, truth: &model::Truth, every_email: bool) -> PathBuf {
+        let mut record = record_for(truth);
+        let labels = record.repeats[0].labels.as_mut().unwrap();
+        for (index, message) in labels.messages.iter_mut().enumerate() {
+            if every_email || index == 0 {
+                if let Some(classification) = message.classification.as_mut() {
+                    classification.category = "wrong-class".to_string();
+                }
+            }
+        }
+        write_record(
+            dir,
+            &record,
+            if every_email {
+                "degraded-all.json"
+            } else {
+                "degraded-one.json"
+            },
+        )
+    }
+
+    #[test]
+    fn perfect_run_renders_and_saves() {
+        let (dir, record_path, manifest, _truth) = setup("perfect");
+        let outcome = score_run(
+            &record_path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap();
+
+        assert!(outcome.oracle_pass, "oracle must self-test clean");
+        assert!(outcome.report.contains("[oracle self-test: PASS"));
+        assert!(outcome.report.contains("scenario: run-fixture"));
+        assert!(outcome
+            .report
+            .contains("versions: extraction 3 · layer0 2 · bodies 4 · mirror 1"));
+        assert!(outcome.report.contains("git: abc1234"));
+        assert!(
+            outcome.report.contains("acc 1.00"),
+            "the oracle-derived repeat scores a perfect classification: {}",
+            outcome.report
+        );
+        assert!(outcome.report.contains("2/2 deterministic answers correct"));
+
+        let expected_path = dir.join("run.report.txt");
+        assert_eq!(outcome.report_path, expected_path);
+        assert!(expected_path.is_file(), "report written beside the record");
+        assert_eq!(
+            std::fs::read_to_string(&expected_path).unwrap(),
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn fingerprint_mismatch_rejected() {
+        let (dir, record_path, manifest, _truth) = setup("mismatch");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&record_path).unwrap()).unwrap();
+        json["world_hash"] = serde_json::json!("ffffffffffffffff");
+        std::fs::write(&record_path, serde_json::to_string(&json).unwrap()).unwrap();
+
+        let err = score_run(
+            &record_path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            matches!(err, ScoreError::WorldHashMismatch { .. }),
+            "wrong variant: {err}"
+        );
+        assert!(
+            text.contains("ffffffffffffffff"),
+            "names the run side: {text}"
+        );
+        assert!(text.contains(WORLD_HASH), "names the manifest side: {text}");
+        assert!(
+            !dir.join("run.report.txt").exists(),
+            "no report may be written for a mismatched run"
+        );
+    }
+
+    #[test]
+    fn deterministic() {
+        let (dir, record_path, manifest, truth) = setup("determinism");
+        let perfect = predicted::load_run(&record_path).unwrap();
+        let degraded = write_degraded(&dir, &truth, true);
+
+        let first = score_run(
+            &degraded,
+            &manifest,
+            &ScoreOptions {
+                draws: 25,
+                compare: Some(perfect.clone()),
+                out_path: Some(dir.join("first.report.txt")),
+            },
+        )
+        .unwrap();
+        let second = score_run(
+            &degraded,
+            &manifest,
+            &ScoreOptions {
+                draws: 25,
+                compare: Some(perfect),
+                out_path: Some(dir.join("second.report.txt")),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(first.report, second.report);
+        assert_eq!(first.oracle_pass, second.oracle_pass);
+    }
+
+    #[test]
+    fn comparison_included() {
+        let (dir, record_path, manifest, truth) = setup("compare");
+        let perfect = predicted::load_run(&record_path).unwrap();
+
+        let one_wrong = write_degraded(&dir, &truth, false);
+        let outcome = score_run(
+            &one_wrong,
+            &manifest,
+            &ScoreOptions {
+                draws: 50,
+                compare: Some(perfect.clone()),
+                out_path: None,
+            },
+        )
+        .unwrap();
+        assert!(outcome.report.contains("Version comparison"));
+        assert!(
+            outcome.report.contains("suggestive only")
+                || outcome.report.contains("survives strict threshold")
+        );
+        assert!(
+            outcome.report.contains("classification-accuracy: B wins"),
+            "at least one comparison row: {}",
+            outcome.report
+        );
+
+        let all_wrong = write_degraded(&dir, &truth, true);
+        let outcome = score_run(
+            &all_wrong,
+            &manifest,
+            &ScoreOptions {
+                draws: 50,
+                compare: Some(perfect),
+                out_path: None,
+            },
+        )
+        .unwrap();
+        assert!(outcome.report.contains("Version comparison"));
+        assert!(
+            outcome.report.contains("survives strict threshold"),
+            "a B that wins every email every draw survives strict: {}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn no_scoreable_repeats_is_an_error() {
+        let (dir, _record_path, manifest, truth) = setup("no-scoreable");
+        let mut record = record_for(&truth);
+        record.repeats[0].labels = None;
+        let path = write_record(&dir, &record, "labels-less.json");
+        let err = score_run(
+            &path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, ScoreError::NoScoreableRepeats), "{err}");
+        assert!(!dir.join("labels-less.report.txt").exists());
+    }
+
+    #[test]
+    fn tampered_manifest_sha_rejected_for_compare_run() {
+        let (dir, record_path, manifest, truth) = setup("compare-mismatch");
+        let mut other = record_for(&truth);
+        other.manifest_sha256 = "b".repeat(64);
+        let err = score_run(
+            &record_path,
+            &manifest,
+            &ScoreOptions {
+                draws: 10,
+                compare: Some(other),
+                out_path: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ScoreError::ManifestShaMismatch { .. }),
+            "{err}"
+        );
+        assert!(!dir.join("run.report.txt").exists());
+    }
+}
