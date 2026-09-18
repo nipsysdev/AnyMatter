@@ -1,0 +1,496 @@
+//! Predicted-side adapter: turns one repeat of a run record into the
+//! scoring IR's [`model::Predictions`]. Normalizes join keys (bare RFC
+//! Message-IDs) and filters facts down to current claims; nothing here
+//! reads the manifest or computes scores.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use super::model;
+use crate::client::docs::{HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
+use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RunRecord};
+
+#[derive(Debug, thiserror::Error)]
+pub enum PredictedError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+// The record types are writer-facing (Serialize only). These tolerant
+// mirrors are the read side: fields a future record adds decode as
+// unknown (ignored), fields an old record omits fall back to Default —
+// same additive-evolution policy as the client docs.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AskRecordJson {
+    query_id: String,
+    question: String,
+    answer: Option<String>,
+    status: String,
+    latency_ms: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RepeatRecordJson {
+    index: usize,
+    status: String,
+    error: Option<String>,
+    stderr_tail: Option<String>,
+    phases_ms: BTreeMap<String, u64>,
+    ingest: Option<IngestDoc>,
+    health: Option<HealthDoc>,
+    pipeline_status: Option<PipelineStatusDoc>,
+    labels: Option<LabelsDoc>,
+    asks: Vec<AskRecordJson>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RunConfigRecordJson {
+    cli_path: String,
+    cli_absolute_path: String,
+    repeats: usize,
+    model_mode: String,
+    timeout_secs: BTreeMap<String, u64>,
+    git_short_hash: String,
+    dirty: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RunRecordJson {
+    schema_version: u32,
+    scenario_id: String,
+    world_hash: String,
+    manifest_sha256: String,
+    created_utc: String,
+    config: RunConfigRecordJson,
+    repeats: Vec<RepeatRecordJson>,
+}
+
+impl From<AskRecordJson> for AskRecord {
+    fn from(json: AskRecordJson) -> Self {
+        AskRecord {
+            query_id: json.query_id,
+            question: json.question,
+            answer: json.answer,
+            status: json.status,
+            latency_ms: json.latency_ms,
+        }
+    }
+}
+
+impl From<RepeatRecordJson> for RepeatRecord {
+    fn from(json: RepeatRecordJson) -> Self {
+        RepeatRecord {
+            index: json.index,
+            status: json.status,
+            error: json.error,
+            stderr_tail: json.stderr_tail,
+            phases_ms: json.phases_ms,
+            ingest: json.ingest,
+            health: json.health,
+            pipeline_status: json.pipeline_status,
+            labels: json.labels,
+            asks: json.asks.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<RunConfigRecordJson> for RunConfigRecord {
+    fn from(json: RunConfigRecordJson) -> Self {
+        RunConfigRecord {
+            cli_path: json.cli_path,
+            cli_absolute_path: json.cli_absolute_path,
+            repeats: json.repeats,
+            model_mode: json.model_mode,
+            timeout_secs: json.timeout_secs,
+            git_short_hash: json.git_short_hash,
+            dirty: json.dirty,
+        }
+    }
+}
+
+impl From<RunRecordJson> for RunRecord {
+    fn from(json: RunRecordJson) -> Self {
+        RunRecord {
+            schema_version: json.schema_version,
+            scenario_id: json.scenario_id,
+            world_hash: json.world_hash,
+            manifest_sha256: json.manifest_sha256,
+            created_utc: json.created_utc,
+            config: json.config.into(),
+            repeats: json.repeats.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Load a run record JSON file back from disk.
+pub fn load_run(path: &Path) -> Result<RunRecord, PredictedError> {
+    let file = std::fs::File::open(path)?;
+    let json: RunRecordJson = serde_json::from_reader(std::io::BufReader::new(file))?;
+    Ok(json.into())
+}
+
+/// `<local@domain>` → `local@domain`; the same strip rule as
+/// `expected::expected_rfc_message_id_bare` so both sides of the join
+/// agree.
+fn bare_message_id(raw: &str) -> String {
+    raw.trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_string()
+}
+
+fn is_current_claim(source: &str, status: &str) -> bool {
+    source == "model" && matches!(status, "candidate" | "auto_accepted")
+}
+
+/// Adapt one repeat's LabelsDoc and ask records into scoring-side
+/// [`model::Predictions`].
+pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictions, String> {
+    let labels = repeat.labels.as_ref().ok_or_else(|| {
+        format!(
+            "repeat {} has no labels doc (status: {})",
+            repeat.index, repeat.status
+        )
+    })?;
+
+    // FactLabel.message_id holds the pipeline's INTERNAL message id
+    // (the MessageLabel.message_id space, negative for imports), never
+    // the RFC id — message-scoped facts resolve through this map.
+    let bare_by_message_id: BTreeMap<i64, String> = labels
+        .messages
+        .iter()
+        .filter_map(|message| {
+            message
+                .rfc_message_id
+                .as_deref()
+                .map(|raw| (message.message_id, bare_message_id(raw)))
+        })
+        .collect();
+
+    let messages = labels
+        .messages
+        .iter()
+        // A row without an RFC id cannot join to truth emails.
+        .filter_map(|message| {
+            message.rfc_message_id.as_deref().map(|raw| {
+                model::PredictedMessage {
+                    rfc_message_id: bare_message_id(raw),
+                    // The app encodes "no conversation" as id <= 0.
+                    conversation_id: message.conversation_id.unwrap_or(0),
+                    class: message
+                        .classification
+                        .as_ref()
+                        .map(|label| label.category.clone()),
+                    // The pipeline emits no flag predictions yet; pass
+                    // through once LabelsDoc carries a flags field.
+                    flags: None,
+                }
+            })
+        })
+        .collect();
+
+    let mentions = labels
+        .facts
+        .iter()
+        .filter(|fact| is_current_claim(&fact.source, &fact.status))
+        .filter_map(|fact| match fact.kind.as_str() {
+            "salutation_name" | "signature_name" => fact
+                .message_id
+                .and_then(|id| bare_by_message_id.get(&id))
+                .map(|bare| model::PredictedMention {
+                    message: Some(bare.clone()),
+                    name: fact.value.clone(),
+                }),
+            "contact_name" => Some(model::PredictedMention {
+                message: None,
+                name: fact.value.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+
+    let asks = repeat
+        .asks
+        .iter()
+        .map(|ask| model::PredictedAsk {
+            query_id: ask.query_id.clone(),
+            answer: ask.answer.clone(),
+            // Ask failure arrives as status != "ok" (see AskEnvelope);
+            // an answer string alone is not success.
+            answered: ask.answer.is_some() && ask.status == "ok",
+        })
+        .collect();
+
+    Ok(model::Predictions {
+        messages,
+        mentions,
+        // Dash lines: the pipeline emits no matters and no alias
+        // resolutions yet, so the card shows "—" until it does.
+        matters: None,
+        resolutions: None,
+        asks,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::docs::{ClassificationLabel, FactLabel, LabelsDoc, MessageLabel};
+    use crate::record::RUN_RECORD_SCHEMA_VERSION;
+
+    fn message(
+        rfc: &str,
+        message_id: i64,
+        conversation_id: Option<i64>,
+        classification: Option<ClassificationLabel>,
+    ) -> MessageLabel {
+        MessageLabel {
+            rfc_message_id: Some(rfc.to_string()),
+            message_id,
+            conversation_id,
+            classification,
+            ..MessageLabel::default()
+        }
+    }
+
+    fn fact(
+        kind: &str,
+        predicate: &str,
+        value: &str,
+        status: &str,
+        source: &str,
+        message_id: Option<i64>,
+    ) -> FactLabel {
+        FactLabel {
+            kind: kind.to_string(),
+            predicate: predicate.to_string(),
+            value: value.to_string(),
+            status: status.to_string(),
+            source: source.to_string(),
+            message_id,
+            ..FactLabel::default()
+        }
+    }
+
+    fn ask(query_id: &str, answer: Option<&str>, status: &str) -> AskRecord {
+        AskRecord {
+            query_id: query_id.to_string(),
+            question: "question".to_string(),
+            answer: answer.map(str::to_string),
+            status: status.to_string(),
+            latency_ms: 5,
+        }
+    }
+
+    fn sample_repeat() -> RepeatRecord {
+        let labels = LabelsDoc {
+            messages: vec![
+                message(
+                    "<e001.northlight-machine@northlightstudio.example>",
+                    -1,
+                    Some(7),
+                    None,
+                ),
+                message(
+                    "e002.northlight-machine@northlightstudio.example",
+                    -2,
+                    Some(7),
+                    Some(ClassificationLabel {
+                        category: "newsletter".to_string(),
+                        source: "model".to_string(),
+                    }),
+                ),
+            ],
+            facts: vec![
+                fact(
+                    "salutation_name",
+                    "mention",
+                    "Ann",
+                    "candidate",
+                    "model",
+                    Some(-1),
+                ),
+                fact(
+                    "contact_name",
+                    "display_name",
+                    "Bob Reyes",
+                    "auto_accepted",
+                    "model",
+                    None,
+                ),
+                fact(
+                    "salutation_name",
+                    "mention",
+                    "Stale",
+                    "superseded",
+                    "model",
+                    Some(-1),
+                ),
+                fact(
+                    "contact_name",
+                    "display_name",
+                    "Coded",
+                    "candidate",
+                    "code",
+                    None,
+                ),
+                fact(
+                    "signature_name",
+                    "mention",
+                    "Ghost",
+                    "auto_accepted",
+                    "model",
+                    Some(-99),
+                ),
+            ],
+            ..LabelsDoc::default()
+        };
+        let mut repeat = RepeatRecord::new(0);
+        repeat.labels = Some(labels);
+        repeat.asks = vec![
+            ask("Q01", Some("observed answer text"), "ok"),
+            ask("Q02", None, "model warming"),
+            ask("Q03", Some("partial"), "error"),
+        ];
+        repeat
+    }
+
+    #[test]
+    fn messages_map_with_bare_ids_conversation_and_null_classification() {
+        let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
+        assert_eq!(predictions.messages.len(), 2);
+
+        let first = &predictions.messages[0];
+        assert_eq!(
+            first.rfc_message_id, "e001.northlight-machine@northlightstudio.example",
+            "angle brackets stripped"
+        );
+        assert_eq!(first.conversation_id, 7);
+        assert_eq!(first.class, None);
+        assert!(first.flags.is_none());
+
+        let second = &predictions.messages[1];
+        assert_eq!(
+            second.rfc_message_id, "e002.northlight-machine@northlightstudio.example",
+            "bare form passes through unchanged"
+        );
+        assert_eq!(second.conversation_id, 7);
+        assert_eq!(second.class.as_deref(), Some("newsletter"));
+        assert!(second.flags.is_none());
+    }
+
+    #[test]
+    fn mentions_keep_current_model_claims_only() {
+        let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
+        assert_eq!(predictions.mentions.len(), 2);
+
+        let salutation = &predictions.mentions[0];
+        assert_eq!(
+            salutation.message.as_deref(),
+            Some("e001.northlight-machine@northlightstudio.example"),
+            "internal fact message_id resolved to the bare RFC id"
+        );
+        assert_eq!(salutation.name, "Ann");
+
+        let contact = &predictions.mentions[1];
+        assert_eq!(contact.message, None, "contact_name is aggregate");
+        assert_eq!(contact.name, "Bob Reyes");
+    }
+
+    #[test]
+    fn matters_and_resolutions_stay_none() {
+        let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
+        assert!(predictions.matters.is_none());
+        assert!(predictions.resolutions.is_none());
+    }
+
+    #[test]
+    fn asks_are_answered_only_with_text_and_ok_status() {
+        let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
+        assert_eq!(predictions.asks.len(), 3);
+
+        let answered = &predictions.asks[0];
+        assert_eq!(answered.query_id, "Q01");
+        assert_eq!(answered.answer.as_deref(), Some("observed answer text"));
+        assert!(answered.answered);
+
+        let unanswered = &predictions.asks[1];
+        assert_eq!(unanswered.query_id, "Q02");
+        assert_eq!(unanswered.answer, None);
+        assert!(!unanswered.answered);
+
+        let errored = &predictions.asks[2];
+        assert_eq!(errored.query_id, "Q03");
+        assert_eq!(errored.answer.as_deref(), Some("partial"));
+        assert!(
+            !errored.answered,
+            "an answer string with a non-ok status is not a success"
+        );
+    }
+
+    #[test]
+    fn repeat_without_labels_is_an_error() {
+        let failed = RepeatRecord::failed(1, "pipeline failed".to_string());
+        let err = predictions_from_repeat(&failed).unwrap_err();
+        assert!(err.contains("repeat 1"), "error names the repeat: {err}");
+        assert!(err.contains("failed"), "error names the status: {err}");
+    }
+
+    #[test]
+    fn load_run_round_trips_a_written_record() {
+        let record = crate::record::RunRecord {
+            schema_version: RUN_RECORD_SCHEMA_VERSION,
+            scenario_id: "northlight-machine".to_string(),
+            world_hash: "0123456789abcdef".to_string(),
+            manifest_sha256: "a".repeat(64),
+            created_utc: "2026-09-17T00:00:00Z".to_string(),
+            config: RunConfigRecord {
+                cli_path: "anymatter-cli".to_string(),
+                cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
+                repeats: 1,
+                model_mode: "base-url".to_string(),
+                timeout_secs: BTreeMap::from([("ask".to_string(), 150)]),
+                git_short_hash: "abc1234".to_string(),
+                dirty: false,
+            },
+            repeats: vec![sample_repeat()],
+        };
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-predicted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("record.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+
+        let loaded = load_run(&path).unwrap();
+        assert_eq!(loaded.scenario_id, "northlight-machine");
+        assert_eq!(loaded.repeats.len(), 1);
+        let repeat = &loaded.repeats[0];
+        assert!(repeat.labels.is_some());
+        assert_eq!(repeat.labels.as_ref().unwrap().messages.len(), 2);
+        assert_eq!(repeat.asks[0].status, "ok");
+        assert_eq!(
+            repeat.asks[0].answer.as_deref(),
+            Some("observed answer text")
+        );
+
+        // The adapter runs unchanged over the loaded record.
+        let predictions = predictions_from_repeat(repeat).unwrap();
+        assert_eq!(predictions.messages.len(), 2);
+        assert_eq!(predictions.mentions.len(), 2);
+        assert_eq!(predictions.asks.len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_run_missing_file_is_an_io_error() {
+        let err = load_run(Path::new("/nonexistent/anymatter-eval-run.json")).unwrap_err();
+        assert!(matches!(err, PredictedError::Io(_)));
+    }
+}

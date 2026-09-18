@@ -1,0 +1,586 @@
+//! Plain-text report card: fixed-width rows for one repeat's scored
+//! card, cross-run statistics appended per row when several repeats
+//! were scored, an optional paired version-comparison section, and the
+//! standing footer caveats. Pure formatting over already-scored cards;
+//! no I/O.
+
+use crate::score::dims::{
+    AskLine, Card, ClassificationLine, ExtractionLine, MattersLine, ResolutionLine, ThreadingLine,
+    TrustLine,
+};
+
+const EM_DASH: &str = "—";
+const EN_DASH: &str = "–";
+const MINUS_SIGN: &str = "−";
+
+/// Label column width: every row label is padded to this width so the
+/// row bodies align (longest label is "Email Classification:").
+const LABEL_WIDTH: usize = 22;
+
+/// One version-comparison line, already computed from paired
+/// bootstrap re-draws by the caller. A plain view so this module does
+/// not depend on the stats implementation.
+pub struct ComparisonView {
+    pub line: &'static str,
+    pub win_rate: f64,
+    pub delta_p05: f64,
+    pub delta_p95: f64,
+    pub strict_survivor: bool,
+}
+
+pub struct ReportMeta {
+    pub scenario_id: String,
+    pub corpus_label: String,
+    pub model_label: String,
+    pub version_stamps: Vec<String>,
+    pub git_hash: String,
+    /// Ok-status repeats whose labels could not be adapted; surfaced so a
+    /// partially corrupt record cannot look healthier than it is.
+    pub skipped_repeats: usize,
+}
+
+pub struct ReportInput {
+    pub meta: ReportMeta,
+    pub cards: Vec<Card>,
+    pub oracle_pass: bool,
+    pub baseline_note: String,
+    pub comparison: Option<(usize, Vec<ComparisonView>)>,
+}
+
+pub fn render(input: &ReportInput) -> String {
+    let meta = &input.meta;
+    let mut out = String::new();
+    out.push_str("=== AnyMatter Pipeline Eval v0.1 ===\n");
+    out.push_str(&format!(
+        "[scenario: {}, {}]\n",
+        meta.scenario_id, meta.corpus_label
+    ));
+    out.push_str(&format!("model: {}\n", meta.model_label));
+    out.push_str(&format!("versions: {}\n", meta.version_stamps.join(" · ")));
+    out.push_str(&format!("git: {}\n", meta.git_hash));
+    if meta.skipped_repeats > 0 {
+        out.push_str(&format!(
+            "repeats: {} scored · {} skipped (labels failed to adapt)\n",
+            input.cards.len(),
+            meta.skipped_repeats
+        ));
+    }
+    out.push('\n');
+    out.push_str(&dimension_rows(&input.cards));
+    if let Some((draws, lines)) = &input.comparison {
+        out.push('\n');
+        out.push_str(&format!(
+            "Version comparison ({draws} paired re-draws, B {MINUS_SIGN} A):\n"
+        ));
+        for view in lines {
+            let marker = if view.strict_survivor {
+                "survives strict threshold"
+            } else {
+                "suggestive only"
+            };
+            out.push_str(&format!(
+                "{}: B wins {} of draws · Δ range [{}, {}] · {}\n",
+                view.line,
+                two(view.win_rate),
+                two(view.delta_p05),
+                two(view.delta_p95),
+                marker
+            ));
+        }
+    }
+    out.push('\n');
+    out.push_str(&format!(
+        "Averages are plain means over scored items {EM_DASH} not size-weighted.\n"
+    ));
+    out.push_str(
+        "Completeness: every recall above is measured against the full answer key for this corpus.\n",
+    );
+    let oracle = if input.oracle_pass { "PASS" } else { "FAIL" };
+    out.push_str(&format!(
+        "[oracle self-test: {oracle} · {}]\n",
+        input.baseline_note
+    ));
+    out
+}
+
+/// One row per dimension, values from the first card; when several
+/// cards were scored each row carries the cross-run stats of its
+/// primary number.
+fn dimension_rows(cards: &[Card]) -> String {
+    let Some(card) = cards.first() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    push_row(
+        &mut out,
+        "Email Classification:",
+        &classification_body(&card.classification),
+        &repeat_suffix(cards, Some(classification_primary)),
+    );
+    push_row(
+        &mut out,
+        "Thread Grouping:",
+        &threading_body(&card.threading),
+        &repeat_suffix(cards, Some(threading_primary)),
+    );
+    push_row(
+        &mut out,
+        "Matter Detection:",
+        &matters_body(&card.matters),
+        &repeat_suffix(cards, Some(matters_primary)),
+    );
+    push_row(
+        &mut out,
+        "Entity Extraction:",
+        &extraction_body(&card.extraction),
+        &repeat_suffix(cards, Some(extraction_primary)),
+    );
+    push_row(
+        &mut out,
+        "Entity Resolution:",
+        &resolution_body(&card.resolution),
+        &repeat_suffix(cards, Some(resolution_primary)),
+    );
+    push_row(
+        &mut out,
+        "Ask Answers:",
+        &ask_body(&card.ask),
+        &repeat_suffix(cards, Some(ask_primary)),
+    );
+    push_row(
+        &mut out,
+        "Never invents:",
+        &trust_body(&card.trust),
+        &repeat_suffix(cards, Some(trust_primary)),
+    );
+    push_row(
+        &mut out,
+        "Capability coverage:",
+        &coverage_body(&card.ask),
+        &repeat_suffix(cards, None),
+    );
+    out
+}
+
+fn push_row(out: &mut String, label: &str, body: &str, suffix: &str) {
+    out.push_str(&format!(
+        "{label:<width$}{body}{suffix}\n",
+        width = LABEL_WIDTH
+    ));
+}
+
+/// ` · over {k} runs: mean {m}, spread {s}, min–max {min}–{max}` over
+/// the row's primary number, or empty for single runs and rows without
+/// a primary.
+fn repeat_suffix(cards: &[Card], primary: Option<fn(&Card) -> f64>) -> String {
+    let Some(primary) = primary else {
+        return String::new();
+    };
+    if cards.len() < 2 {
+        return String::new();
+    }
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut sum = 0.0;
+    for value in cards.iter().map(primary) {
+        min = min.min(value);
+        max = max.max(value);
+        sum += value;
+    }
+    let runs = cards.len();
+    format!(
+        " · over {runs} runs: mean {}, spread {}, min{EN_DASH}max {}{EN_DASH}{}",
+        two(sum / runs as f64),
+        two(max - min),
+        two(min),
+        two(max)
+    )
+}
+
+fn classification_body(line: &ClassificationLine) -> String {
+    if line.dash {
+        return format!("{EM_DASH} (not yet writable by the pipeline)");
+    }
+    let flags = match line.flag_accuracy {
+        Some(value) => two(value),
+        None => EM_DASH.to_string(),
+    };
+    let per_class = line
+        .per_class_f1
+        .iter()
+        .map(|(name, f1)| format!("{name}={}", two(*f1)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "acc {} · flags {flags} · per-class F1 {per_class} (n={})",
+        two(line.accuracy),
+        line.n
+    )
+}
+
+fn threading_body(line: &ThreadingLine) -> String {
+    format!(
+        "{} AMI · {} ARI · clusters {} (mean size {}) · singletons wrongly merged: {} (n={})",
+        two(line.ami),
+        two(line.ari),
+        line.cluster_count,
+        two(line.mean_cluster_size),
+        line.singleton_merges,
+        line.n_emails
+    )
+}
+
+fn matters_body(line: &MattersLine) -> String {
+    if line.dash {
+        return format!("{EM_DASH} (pipeline emits no matters)");
+    }
+    let (ep, er, ef) = line.email_view;
+    let (mp, mr, mf) = line.matter_view;
+    format!(
+        "email-view P/R/F1 {}/{}/{} · matter-view P/R/F1 {}/{}/{} (n={} matters)",
+        two(ep),
+        two(er),
+        two(ef),
+        two(mp),
+        two(mr),
+        two(mf),
+        line.n_matters
+    )
+}
+
+fn extraction_body(line: &ExtractionLine) -> String {
+    format!(
+        "{} F1 · correct {}/{} · missed {} · spurious {} ({} were traps) (n={})",
+        two(line.f1),
+        line.correct,
+        line.n_gold,
+        line.missed,
+        line.spurious,
+        line.trap_spurious,
+        line.n_gold
+    )
+}
+
+fn resolution_body(line: &ResolutionLine) -> String {
+    if line.dash {
+        return format!("{EM_DASH} (person book pending)");
+    }
+    format!(
+        "canonical-ID {} · B³ {} (w/o singletons {}) · false merges: {} [CONFIDENTIALITY INCIDENTS] · missed merges: {} (n={})",
+        two(line.canonical_accuracy),
+        two(line.b3),
+        two(line.b3_no_singletons),
+        line.false_merges,
+        line.missed_merges,
+        line.n
+    )
+}
+
+fn ask_body(line: &AskLine) -> String {
+    format!(
+        "{}/{} deterministic answers correct · prose {} · no-path {} · no-match literals {}",
+        line.strict_correct, line.strict_total, line.prose, line.no_path, line.no_match_literal
+    )
+}
+
+fn trust_body(line: &TrustLine) -> String {
+    let total = line.trap_inventions + line.missed_refusals + line.false_merges;
+    format!(
+        "{total} events {EM_DASH} trap inventions {} · missed refusals {} · false merges {} [confidentiality incidents]",
+        line.trap_inventions, line.missed_refusals, line.false_merges
+    )
+}
+
+fn coverage_body(line: &AskLine) -> String {
+    let total = line.strict_total + line.prose + line.no_path;
+    format!(
+        "{} deterministic · {} prose · {} no-path · {total} total queries",
+        line.strict_total, line.prose, line.no_path
+    )
+}
+
+// The single number each row's cross-run stats track.
+fn classification_primary(card: &Card) -> f64 {
+    card.classification.accuracy
+}
+
+fn threading_primary(card: &Card) -> f64 {
+    card.threading.ami
+}
+
+fn matters_primary(card: &Card) -> f64 {
+    card.matters.email_view.2
+}
+
+fn extraction_primary(card: &Card) -> f64 {
+    card.extraction.f1
+}
+
+fn resolution_primary(card: &Card) -> f64 {
+    card.resolution.canonical_accuracy
+}
+
+fn ask_primary(card: &Card) -> f64 {
+    ratio(card.ask.strict_correct, card.ask.strict_total)
+}
+
+fn trust_primary(card: &Card) -> f64 {
+    (card.trust.trap_inventions + card.trust.missed_refusals + card.trust.false_merges) as f64
+}
+
+fn two(value: f64) -> String {
+    format!("{value:.2}")
+}
+
+fn ratio(numerator: usize, denominator: usize) -> f64 {
+    if denominator == 0 {
+        0.0
+    } else {
+        numerator as f64 / denominator as f64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row_str(label: &str, rest: &str) -> String {
+        format!("{label:<width$}{rest}", width = LABEL_WIDTH)
+    }
+
+    fn meta() -> ReportMeta {
+        ReportMeta {
+            scenario_id: "northlight-machine".to_string(),
+            corpus_label: "corpus frozen 2026-09-08".to_string(),
+            model_label: "Qwen3.5-4B-4bit (thinking off)".to_string(),
+            version_stamps: vec!["extraction v3".to_string(), "layer0 v2".to_string()],
+            git_hash: "abc1234".to_string(),
+            skipped_repeats: 0,
+        }
+    }
+
+    fn input(cards: Vec<Card>) -> ReportInput {
+        ReportInput {
+            meta: meta(),
+            cards,
+            oracle_pass: true,
+            baseline_note: String::new(),
+            comparison: None,
+        }
+    }
+
+    fn perfect_card() -> Card {
+        Card {
+            classification: ClassificationLine {
+                dash: false,
+                per_class_f1: vec![
+                    ("personal".to_string(), 1.0),
+                    ("newsletter".to_string(), 1.0),
+                ],
+                accuracy: 1.0,
+                flag_accuracy: Some(1.0),
+                n: 10,
+            },
+            threading: ThreadingLine {
+                ami: 1.0,
+                ari: 1.0,
+                cluster_count: 4,
+                mean_cluster_size: 2.5,
+                singleton_merges: 0,
+                n_emails: 10,
+            },
+            matters: MattersLine {
+                dash: false,
+                email_view: (1.0, 1.0, 1.0),
+                matter_view: (1.0, 1.0, 1.0),
+                n_matters: 3,
+            },
+            extraction: ExtractionLine {
+                f1: 1.0,
+                correct: 12,
+                missed: 0,
+                spurious: 0,
+                trap_spurious: 0,
+                n_gold: 12,
+            },
+            resolution: ResolutionLine {
+                dash: false,
+                canonical_accuracy: 1.0,
+                b3: 1.0,
+                b3_no_singletons: 1.0,
+                false_merges: 0,
+                missed_merges: 0,
+                n: 8,
+            },
+            ask: AskLine {
+                strict_total: 4,
+                strict_correct: 4,
+                prose: 5,
+                no_path: 1,
+                no_match_literal: 0,
+            },
+            trust: TrustLine {
+                trap_inventions: 0,
+                missed_refusals: 0,
+                false_merges: 0,
+            },
+        }
+    }
+
+    fn degraded_card() -> Card {
+        Card {
+            classification: ClassificationLine {
+                dash: true,
+                ..ClassificationLine::default()
+            },
+            threading: ThreadingLine {
+                ami: 0.31,
+                ari: 0.12,
+                cluster_count: 7,
+                mean_cluster_size: 1.43,
+                singleton_merges: 2,
+                n_emails: 10,
+            },
+            matters: MattersLine {
+                dash: true,
+                ..MattersLine::default()
+            },
+            extraction: ExtractionLine {
+                f1: 0.5,
+                correct: 6,
+                missed: 6,
+                spurious: 2,
+                trap_spurious: 1,
+                n_gold: 12,
+            },
+            resolution: ResolutionLine {
+                dash: false,
+                canonical_accuracy: 0.5,
+                b3: 2.0 / 3.0,
+                b3_no_singletons: 2.0 / 3.0,
+                false_merges: 1,
+                missed_merges: 2,
+                n: 8,
+            },
+            ask: AskLine {
+                strict_total: 4,
+                strict_correct: 2,
+                prose: 3,
+                no_path: 1,
+                no_match_literal: 1,
+            },
+            trust: TrustLine {
+                trap_inventions: 1,
+                missed_refusals: 1,
+                false_merges: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn classification_dash_row() {
+        let out = render(&input(vec![degraded_card()]));
+        assert!(out.contains(&format!(
+            "Email Classification: {EM_DASH} (not yet writable by the pipeline)"
+        )));
+        assert!(out.contains(&row_str(
+            "Matter Detection:",
+            &format!("{EM_DASH} (pipeline emits no matters)")
+        )));
+    }
+
+    #[test]
+    fn resolution_scored_row_marks_confidentiality_incidents() {
+        let out = render(&input(vec![degraded_card()]));
+        assert!(out.contains(&row_str(
+            "Entity Resolution:",
+            "canonical-ID 0.50 · B³ 0.67 (w/o singletons 0.67) \
+             · false merges: 1 [CONFIDENTIALITY INCIDENTS] · missed merges: 2 (n=8)"
+        )));
+    }
+
+    #[test]
+    fn never_invents_zero_events_row() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(out.contains(&row_str(
+            "Never invents:",
+            &format!(
+                "0 events {EM_DASH} trap inventions 0 · missed refusals 0 \
+                 · false merges 0 [confidentiality incidents]"
+            )
+        )));
+    }
+
+    #[test]
+    fn repeats_row_reports_mean_spread_min_max() {
+        let mut second = perfect_card();
+        second.classification.accuracy = 0.5;
+        second.ask.strict_correct = 2;
+        let out = render(&input(vec![perfect_card(), second]));
+        assert!(out.contains(&row_str(
+            "Email Classification:",
+            &format!(
+                "acc 1.00 · flags 1.00 · per-class F1 personal=1.00, newsletter=1.00 (n=10) \
+                 · over 2 runs: mean 0.75, spread 0.50, min{EN_DASH}max 0.50{EN_DASH}1.00"
+            )
+        )));
+        assert!(out.contains(&row_str(
+            "Ask Answers:",
+            &format!(
+                "4/4 deterministic answers correct · prose 5 · no-path 1 · no-match literals 0 \
+                 · over 2 runs: mean 0.75, spread 0.50, min{EN_DASH}max 0.50{EN_DASH}1.00"
+            )
+        )));
+    }
+
+    #[test]
+    fn footer_lines_and_oracle_verdict() {
+        let mut report_input = input(vec![perfect_card()]);
+        report_input.baseline_note =
+            "baselines: singletons AMI 0.12 · one-cluster ARI 0.00".to_string();
+        let out = render(&report_input);
+        assert!(out.contains(&format!(
+            "Averages are plain means over scored items {EM_DASH} not size-weighted."
+        )));
+        assert!(out.contains(
+            "Completeness: every recall above is measured against the full answer key for this corpus."
+        ));
+        assert!(out.contains(
+            "[oracle self-test: PASS · baselines: singletons AMI 0.12 · one-cluster ARI 0.00]"
+        ));
+    }
+
+    #[test]
+    fn comparison_line_marks_strict_survivors() {
+        let mut report_input = input(vec![perfect_card()]);
+        report_input.comparison = Some((
+            1000,
+            vec![
+                ComparisonView {
+                    line: "Thread Grouping",
+                    win_rate: 0.72,
+                    delta_p05: 0.01,
+                    delta_p95: 0.09,
+                    strict_survivor: true,
+                },
+                ComparisonView {
+                    line: "Entity Extraction",
+                    win_rate: 0.58,
+                    delta_p05: -0.02,
+                    delta_p95: 0.03,
+                    strict_survivor: false,
+                },
+            ],
+        ));
+        let out = render(&report_input);
+        assert!(out.contains(&format!(
+            "Version comparison (1000 paired re-draws, B {MINUS_SIGN} A):"
+        )));
+        assert!(out.contains(
+            "Thread Grouping: B wins 0.72 of draws · Δ range [0.01, 0.09] · survives strict threshold"
+        ));
+        assert!(out.contains(
+            "Entity Extraction: B wins 0.58 of draws · Δ range [-0.02, 0.03] · suggestive only"
+        ));
+    }
+}
