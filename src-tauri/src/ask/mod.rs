@@ -1287,6 +1287,83 @@ mod tests {
         assert!(responder.user.contains("Onboarding"));
     }
 
+    /// A who-is about an organization known only by its sender display
+    /// name: the sender scope reaches sender_name, retrieval finds the
+    /// mail, and the responder grounds on it instead of refusing.
+    #[test]
+    fn who_is_org_known_only_by_sender_name_stays_grounded() {
+        let (conn, dir, fix) = synced_store("ask-whois-org-name");
+        {
+            let writer = rusqlite::Connection::open(&fix.db).unwrap();
+            writer
+                .execute(
+                    "INSERT INTO subjects (subject) VALUES ('Brand asset delivery')",
+                    [],
+                )
+                .unwrap();
+            let subject: i64 = writer
+                .query_row(
+                    "SELECT ROWID FROM subjects WHERE subject = 'Brand asset delivery'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            writer
+                .execute(
+                    "INSERT INTO addresses (address, comment)
+                     VALUES ('info@northlightstudio.example', 'Northlight Studio')",
+                    [],
+                )
+                .unwrap();
+            let sender: i64 = writer
+                .query_row(
+                    "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            writer
+                .execute(
+                    "INSERT INTO messages
+                       (message_id, global_message_id, sender, subject, summary,
+                        date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                     VALUES (3001, 3001, ?1, ?2, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
+                    rusqlite::params![sender, subject],
+                )
+                .unwrap();
+        }
+        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+
+        let mut responder = FakeResponder {
+            reply: "Northlight Studio sent the brand assets.",
+            deltas: &[],
+            called: false,
+            system: String::new(),
+            user: String::new(),
+        };
+        let result = ask_once(
+            "Who is Northlight Studio?",
+            &mut |decision: &RouterDecision| {
+                execute(&conn, decision, 1_740_086_900).map_err(|e| e.to_string())
+            },
+            &mut || {
+                Ok(reply(
+                    r#"{"action":"search","terms":[],"sender":"Northlight Studio"}"#,
+                ))
+            },
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(result, "Northlight Studio sent the brand assets.");
+        assert!(responder.called);
+        assert!(responder.user.contains("Brand asset delivery"));
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn none_action_skips_retrieval_entirely() {
         let mut exec_called = false;

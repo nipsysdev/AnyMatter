@@ -297,6 +297,36 @@ ALTER TABLE mailboxes ADD COLUMN origin TEXT NOT NULL DEFAULT 'apple';
 ALTER TABLE messages ADD COLUMN rfc_message_id TEXT;
 ",
     ),
+    M::up(
+        r#"
+DROP TRIGGER IF EXISTS messages_fts_ai;
+DROP TRIGGER IF EXISTS messages_fts_ad;
+DROP TRIGGER IF EXISTS messages_fts_au;
+DROP TABLE IF EXISTS messages_fts;
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  subject, summary, sender, sender_name, recipients, body_text,
+  content='messages', content_rowid='mail_rowid'
+);
+INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+INSERT INTO messages_fts(messages_fts, rank) VALUES ('rank', 'bm25(10.0, 3.0, 6.0, 6.0, 6.0, 1.0)');
+
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, subject, summary, sender, sender_name, recipients, body_text)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.sender_name, new.recipients, new.body_text);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, sender_name, recipients, body_text)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.sender_name, old.recipients, old.body_text);
+END;
+CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, subject, summary, sender, sender_name, recipients, body_text)
+  VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.sender_name, old.recipients, old.body_text);
+  INSERT INTO messages_fts(rowid, subject, summary, sender, sender_name, recipients, body_text)
+  VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.sender_name, new.recipients, new.body_text);
+END;
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -581,7 +611,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 11);
+        assert_eq!(user_version(&conn), 12);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -629,8 +659,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 9).unwrap();
-        assert_eq!(user_version(&conn), 9);
+        MIGRATIONS.to_version(&mut conn, 12).unwrap();
+        assert_eq!(user_version(&conn), 12);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -648,7 +678,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 1.0)");
+        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 6.0, 1.0)");
         // Rebuild preserved v2 content; the trigger reindexes new writes.
         let legacy: i64 = conn
             .query_row(
@@ -687,7 +717,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 1.0)");
+        assert_eq!(rank, "bm25(10.0, 3.0, 6.0, 6.0, 6.0, 1.0)");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -950,6 +980,64 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rfc, None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v12 adds the verbatim sender display name to FTS: the widened
+    /// table is rebuilt over existing rows, and the triggers index
+    /// sender_name on every write.
+    #[test]
+    fn v11_upgrade_widens_fts_with_sender_name() {
+        let dir = scratch("v11-upgrade-sender-name-fts");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 11).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, sender_name)
+             VALUES (10, 1, 1001, 'info@northlightstudio.example', 'Northlight Studio')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 12).unwrap();
+        assert_eq!(user_version(&conn), 12);
+
+        let columns: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(messages_fts)").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert!(columns.contains(&"sender_name".to_string()), "{columns:?}");
+
+        let match_count = |term: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+                [term],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        // The rebuild indexed the pre-existing row's display name.
+        assert_eq!(match_count("\"northlight\""), 1);
+        // New writes fire the trigger on the widened column list.
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, sender_name)
+             VALUES (11, 1, 1002, 'org@atelier.example', 'Atelier Verre')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(match_count("\"atelier\""), 1);
+        assert_eq!(match_count("\"verre\""), 1);
+        conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])
+            .unwrap();
+        assert_eq!(match_count("\"atelier\""), 0);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
