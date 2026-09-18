@@ -30,10 +30,11 @@ pub struct SearchHit {
 /// Shared core of both FTS consumers — store search and the ask
 /// executor: the hit columns, the mirror join, and the MATCH term.
 /// Column weights live in the table's persistent rank config (subject
-/// 10, sender/recipients 6, summary 3, body 1), so the rank value is
-/// the `messages_fts.rank` hidden column; snippet(-1) auto-selects the
-/// best-matching column. Both stay table-qualified because callers
-/// append filters, ordering, and LIMIT around the join.
+/// 10, sender/sender_name/recipients 6, summary 3, body 1), so the
+/// rank value is the `messages_fts.rank` hidden column; snippet(-1)
+/// auto-selects the best-matching column. Both stay table-qualified
+/// because callers append filters, ordering, and LIMIT around the
+/// join.
 pub(crate) const FTS_MATCH_SQL: &str =
     "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
@@ -242,6 +243,59 @@ mod tests {
     fn empty_query_returns_no_hits() {
         let h = synced();
         assert!(search(&h.conn, "   ", 50).unwrap().is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The main search box queries all columns, so a sender known only
+    /// by display name surfaces through sender_name.
+    #[test]
+    fn unscoped_search_finds_sender_display_name() {
+        let h = synced();
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO subjects (subject) VALUES ('Brand asset delivery')",
+                [],
+            )
+            .unwrap();
+        let subject: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM subjects WHERE subject = 'Brand asset delivery'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO addresses (address, comment)
+                 VALUES ('info@northlightstudio.example', 'Northlight Studio')",
+                [],
+            )
+            .unwrap();
+        let sender: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO messages
+                   (message_id, global_message_id, sender, subject, summary,
+                    date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                 VALUES (3001, 3001, ?1, ?2, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
+                params![sender, subject],
+            )
+            .unwrap();
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+
+        let hits = search(&h.conn, "Northlight", 50).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, "3001");
+        assert!(hits[0].snippet.contains("Northlight"));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
