@@ -293,6 +293,7 @@ impl Responder for LiveResponder {
 
 // ---- checks ----
 
+#[derive(Debug)]
 struct CheckOutcome {
     id: String,
     invariants: Vec<(&'static str, bool)>,
@@ -583,6 +584,59 @@ fn unknown_person_check(
     })
 }
 
+/// The rescue the who-is guard pins: the router degrades to a "none"
+/// decision naming nobody — exactly the observed failure shape — and
+/// the guard must still scope the search to the person so the literal
+/// refusal answers with no model call. Scripts the router reply; the
+/// store and responder are live.
+fn who_is_backstop_check(
+    conn: &Connection,
+    base: &str,
+    model: &str,
+) -> Result<CheckOutcome, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let question = "Who is Jean Perron, mentioned in the newsletter?";
+    let mut responder = LiveResponder::new(base, model, false);
+    let mut seen_sender: Option<String> = None;
+    let answer = ask_once(
+        question,
+        &mut |decision: &RouterDecision| {
+            seen_sender = decision.sender.clone();
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut || {
+            Ok(crate::mlx::complete::CompletionOutcome {
+                content: r#"{"action":"none","terms":[]}"#.to_string(),
+                finish_reason: None,
+            })
+        },
+        &mut responder,
+        &mut |_| {},
+        &mut None,
+    )?;
+    let invariants = vec![
+        (
+            "backstop_injected_sender",
+            seen_sender.as_deref() == Some("Jean Perron"),
+        ),
+        (
+            "literal_refusal",
+            answer == "I don't have any messages with Jean Perron.",
+        ),
+        ("no_model_call", !responder.called),
+    ];
+    Ok(CheckOutcome {
+        id: "who-is-backstop".to_string(),
+        invariants,
+        answer_hash: hash_text(&answer),
+        answer_chars: answer.chars().count(),
+        retrieval: serde_json::json!({"action": "Search", "hits": 0}),
+    })
+}
+
 fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
     let greeting = greeting(conn).map_err(|_| "greeting read failed".to_string())?;
     let invariants = vec![
@@ -732,6 +786,7 @@ fn livecheck_run_inner() {
     }
 
     outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
+    outcomes.push(who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check"));
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
     std::fs::create_dir_all(&env.out_dir).unwrap();
@@ -835,6 +890,42 @@ fn livecheck_adhoc() {
     if let Err(payload) = result {
         std::panic::resume_unwind(payload);
     }
+}
+
+/// Standalone entry for the who-is backstop rescue alone (the pinned
+/// suite also runs it via livecheck_run). Stdout carries invariant
+/// outcomes only; the answer text goes to the PII-local artifact.
+#[test]
+#[ignore = "dev-machine: live store + local model, writes local artifacts"]
+fn livecheck_backstop() {
+    let env = LiveEnv::resolve();
+    let conn =
+        open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
+    let (base, model) = resolve_model()
+        .expect("LIVECHECK_SIDECAR_CMD (managed) or ANYMATTER_MLX_BASE_URL (external) is required");
+    let outcome = who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check");
+    let failed: Vec<&str> = outcome
+        .invariants
+        .iter()
+        .filter(|(_, pass)| !pass)
+        .map(|(name, _)| *name)
+        .collect();
+    println!(
+        "livecheck-backstop: invariants={} failed={:?} chars={}",
+        outcome.invariants.len(),
+        failed,
+        outcome.answer_chars
+    );
+    std::fs::create_dir_all(&env.out_dir).unwrap();
+    std::fs::write(
+        env.out_dir.join("backstop-answer.txt"),
+        format!("who-is backstop rescue: {outcome:?}\n"),
+    )
+    .expect("write backstop artifact");
+    assert!(
+        failed.is_empty(),
+        "livecheck backstop failed invariants: {failed:?}"
+    );
 }
 
 #[test]
