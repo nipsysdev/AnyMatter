@@ -25,6 +25,10 @@ pub(crate) struct ContactScopes {
 /// Fetch window shared by both search paths; `limit` only truncates
 /// further after dedup.
 const FETCH: i64 = 32;
+/// FTS5 column-set spec for sender scopes: the address column or the
+/// verbatim display-name column — a sender is whoever either one
+/// names, and neither alone covers named organizations.
+const SENDER_COLUMNS: &str = "{sender sender_name}";
 /// Prompt-budget cap for conversation-shaped retrieval: the newest
 /// conversation's tail, presented oldest-first.
 pub(crate) const CONVERSATION_CAP: i64 = 20;
@@ -115,8 +119,20 @@ pub(crate) fn counts(
         );
         values.push(Value::Text(quoted_terms(&decision.terms)));
     }
-    push_or_like(&mut sql, &mut values, "", &scopes.senders, "sender");
-    push_or_like(&mut sql, &mut values, "", &scopes.recipients, "recipients");
+    push_or_like(
+        &mut sql,
+        &mut values,
+        "",
+        &scopes.senders,
+        &["sender", "sender_name"],
+    );
+    push_or_like(
+        &mut sql,
+        &mut values,
+        "",
+        &scopes.recipients,
+        &["recipients"],
+    );
     if let Some(kind) = mailbox_kind(decision.mailbox) {
         sql.push_str(" AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE kind = ?)");
         values.push(Value::Text(kind.to_string()));
@@ -155,7 +171,7 @@ fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
         parts.push(terms);
     }
     if !scopes.senders.is_empty() {
-        parts.push(column_group("sender", &scopes.senders));
+        parts.push(column_group(SENDER_COLUMNS, &scopes.senders));
     }
     if !scopes.recipients.is_empty() {
         parts.push(column_group("recipients", &scopes.recipients));
@@ -163,10 +179,10 @@ fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     parts.join(" ")
 }
 
-fn column_group(column: &str, values: &[String]) -> String {
+fn column_group(columns: &str, values: &[String]) -> String {
     let phrases: Vec<String> = values
         .iter()
-        .map(|v| format!("{} : \"{}\"", column, v.replace('"', "\"\"")))
+        .map(|v| format!("{} : \"{}\"", columns, v.replace('"', "\"\"")))
         .collect();
     if phrases.len() == 1 {
         phrases.into_iter().next().unwrap_or_default()
@@ -200,25 +216,26 @@ fn like_pattern(value: &str) -> String {
     )
 }
 
-/// Append `AND (col LIKE v1 OR col LIKE v2 …)` for a non-empty scope
-/// (`prefix` lets callers target an aliased column).
+/// Append `AND (… LIKE …)` for a non-empty scope: every value checks
+/// every listed column, all OR-joined (`prefix` lets callers target
+/// an aliased column).
 fn push_or_like(
     sql: &mut String,
     values: &mut Vec<Value>,
     prefix: &str,
     scope: &[String],
-    column: &str,
+    columns: &[&str],
 ) {
     if scope.is_empty() {
         return;
     }
-    let comparisons: Vec<String> = scope
-        .iter()
-        .map(|value| {
+    let mut comparisons: Vec<String> = Vec::new();
+    for value in scope {
+        for column in columns {
             values.push(Value::Text(like_pattern(value)));
-            format!("{prefix}{column} LIKE ? ESCAPE '\\'")
-        })
-        .collect();
+            comparisons.push(format!("{prefix}{column} LIKE ? ESCAPE '\\'"));
+        }
+    }
     sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
 }
 
@@ -310,10 +327,10 @@ fn newest_conversation(
         })
 }
 
-/// Messages involving any contact address on either side — a
-/// conversation with someone spans mail from them and to them, so
-/// every scoped address (sender- or recipient-named) checks both
-/// columns.
+/// Messages involving any contact value on either side of the
+/// exchange — a conversation with someone spans mail from them and to
+/// them, so every scoped value (sender- or recipient-named) checks the
+/// sender address, the sender display name, and the recipient list.
 fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option<String> {
     let contacts: Vec<&String> = scopes
         .senders
@@ -322,7 +339,7 @@ fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option
         .collect();
     let mut comparisons: Vec<String> = Vec::new();
     for value in contacts {
-        for column in ["sender", "recipients"] {
+        for column in ["sender", "sender_name", "recipients"] {
             values.push(Value::Text(like_pattern(value)));
             comparisons.push(format!("m.{column} LIKE ? ESCAPE '\\'"));
         }
@@ -555,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn sender_phrase_matches_sender_column_only() {
+    fn sender_phrase_matches_sender_columns_only() {
         let h = synced();
         let hits = search_decision_scoped(
             &h.conn,
@@ -566,6 +583,28 @@ mod tests {
         .unwrap();
         // 1004 shares the sender but is soft-deleted.
         assert_eq!(ids(&hits), vec!["1003"]);
+
+        // The sender's display name lives only in sender_name — the
+        // scope must reach it the same way.
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&[], Some("Rollo Dupont"), None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert_eq!(ids(&hits), vec!["1003"]);
+
+        // Precision: a sender-scoped phrase never matches through the
+        // subject or summary columns.
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&[], Some("quarterly"), None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert!(hits.is_empty());
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -688,6 +727,131 @@ mod tests {
         let substring =
             counts_scoped(&h.conn, &decision(&[], Some("example"), None, false), NOW).unwrap();
         assert_eq!((substring.total, substring.unread), (2, 1));
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// An organization sender whose display name exists only in
+    /// sender_name — never in the subject, summary, or body — the
+    /// shape sender-name search exists for.
+    fn insert_org_message(h: &Harness) {
+        let writer = Connection::open(&h.fix.db).unwrap();
+        writer
+            .execute(
+                "INSERT INTO subjects (subject) VALUES ('Brand asset delivery')",
+                [],
+            )
+            .unwrap();
+        let subject: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM subjects WHERE subject = 'Brand asset delivery'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO addresses (address, comment)
+                 VALUES ('info@northlightstudio.example', 'Northlight Studio')",
+                [],
+            )
+            .unwrap();
+        let sender: i64 = writer
+            .query_row(
+                "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO messages
+                   (message_id, global_message_id, sender, subject, summary,
+                    date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
+                 VALUES (3001, 3001, ?1, ?2, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
+                rusqlite::params![sender, subject],
+            )
+            .unwrap();
+        drop(writer);
+        sync_with(&h.conn, &h.fix.db, 100, 100).unwrap();
+    }
+
+    #[test]
+    fn sender_name_scope_matches_whole_words_in_order() {
+        let h = synced();
+        insert_org_message(&h);
+        let find = |sender: &str| {
+            search_decision_scoped(&h.conn, &decision(&[], Some(sender), None, false), NOW, 10)
+                .unwrap()
+        };
+        // The full name is an exact adjacent phrase; a single word of
+        // a multi-word name matches alone.
+        assert_eq!(ids(&find("Northlight Studio")), vec!["3001"]);
+        assert_eq!(ids(&find("Northlight")), vec!["3001"]);
+        assert_eq!(ids(&find("Studio")), vec!["3001"]);
+        // Reordered words and near-miss fragments never match.
+        assert!(find("Studio Northlight").is_empty());
+        assert!(find("Northlight Studios").is_empty());
+        assert!(find("orthlight").is_empty());
+        // Address-scoped precision is unchanged.
+        assert_eq!(ids(&find("info@northlightstudio.example")), vec!["3001"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A name mentioned only inside message content must never answer
+    /// a sender-scoped question: senders are who the mail is from, not
+    /// who the text talks about.
+    #[test]
+    fn sender_scope_ignores_body_only_name_mentions() {
+        let h = synced();
+        h.conn
+            .execute(
+                "UPDATE messages SET body_text = 'guest column by Jean Perron',
+                        body_state = 'ready' WHERE message_id = 1002",
+                [],
+            )
+            .unwrap();
+        // The mention is indexed and term search finds it...
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&["Jean", "Perron"], None, None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert_eq!(ids(&hits), vec!["1002"]);
+        // ...but a sender scope over the same name stays empty.
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&[], Some("Jean Perron"), None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert!(hits.is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    #[test]
+    fn counts_sender_name_scope_counts_the_named_sender() {
+        let h = synced();
+        insert_org_message(&h);
+        let by_name = counts_scoped(
+            &h.conn,
+            &decision(&[], Some("Northlight Studio"), None, false),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!((by_name.total, by_name.unread), (1, 1));
+        let by_address = counts_scoped(
+            &h.conn,
+            &decision(&[], Some("info@northlightstudio.example"), None, false),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!((by_address.total, by_address.unread), (1, 1));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -1040,7 +1204,7 @@ mod tests {
         };
         assert_eq!(
             match_query(&d, &scoped),
-            "\"house\" (sender : \"rollo@x.test\" OR sender : \"roch2@x.test\") recipients : \"info@zorbia.example\""
+            "\"house\" ({sender sender_name} : \"rollo@x.test\" OR {sender sender_name} : \"roch2@x.test\") recipients : \"info@zorbia.example\""
         );
     }
 
@@ -1052,7 +1216,7 @@ mod tests {
         };
         assert_eq!(
             match_query(&d, &scopes(&d)),
-            "\"say \"\"hi\"\"\" \"now\" sender : \"Bob\" recipients : \"Sarah Smith\""
+            "\"say \"\"hi\"\"\" \"now\" {sender sender_name} : \"Bob\" recipients : \"Sarah Smith\""
         );
         assert_eq!(
             match_query(
