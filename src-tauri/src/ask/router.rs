@@ -411,7 +411,14 @@ fn clean_terms<'a, I: IntoIterator<Item = &'a str>>(terms: I) -> Vec<String> {
 
 fn clean_sender(sender: &str) -> Option<String> {
     let trimmed = sender.trim();
-    (!trimmed.is_empty() && trimmed.chars().count() <= 120).then(|| trimmed.to_string())
+    // Live-router quirk: values sometimes arrive one layer over-quoted
+    // ("\"name\""). A bare name or address never carries wrapping
+    // quotes, so strip one layer before the contract checks.
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(trimmed);
+    (!unquoted.is_empty() && unquoted.chars().count() <= 120).then(|| unquoted.to_string())
 }
 
 fn clamp_since_days(n: f64) -> u32 {
@@ -828,6 +835,17 @@ mod tests {
         let raw = format!(r#"{{"sender":"{long}"}}"#);
         let d = parse_tool_arguments(Action::Search, &raw).unwrap();
         assert_eq!(d.sender, None);
+    }
+
+    #[test]
+    fn over_quoted_sender_and_to_lose_one_quote_layer() {
+        let d = parse_tool_arguments(Action::Search, r#"{"sender":"\"urasie\"","to":"\"Bob\""}"#)
+            .unwrap();
+        assert_eq!(d.sender.as_deref(), Some("urasie"));
+        assert_eq!(d.to.as_deref(), Some("Bob"));
+        // A quote in the middle is content, not wrapping — untouched.
+        let d = parse_tool_arguments(Action::Search, r#"{"sender":"the \"odd\" one"}"#).unwrap();
+        assert_eq!(d.sender.as_deref(), Some("the \"odd\" one"));
     }
 
     #[test]
