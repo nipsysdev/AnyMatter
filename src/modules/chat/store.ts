@@ -4,9 +4,51 @@ import { COMMANDS, toError } from "../ipc";
 
 export type AskPhase = "searching_mail" | "generating";
 
+// Typed mirror of the Rust AnswerForm contract (ask/form.rs, camelCase).
+// Optional fields stay optional; rows/notes/droppedRows always arrive.
+export type FormRowKind = "message" | "person" | "conversation";
+
+export type FormRow = {
+  kind: FormRowKind;
+  subject?: string;
+  senderDisplay?: string;
+  dateUnixS?: number;
+};
+
+export type CountBreakdown = {
+  total: number;
+  unread: number;
+  sender?: string;
+  to?: string;
+  sinceDays?: number;
+  unreadOnly?: boolean;
+  mailbox?: string;
+};
+
+export type AnswerOutcome =
+  | "answered"
+  | "no_tool"
+  | "no_match"
+  | "undecided"
+  | "unavailable";
+
+export type AnswerLang = "en" | "fr";
+
+export type AnswerForm = {
+  outcome: AnswerOutcome;
+  lang: AnswerLang;
+  tool?: string;
+  rows: FormRow[];
+  counts?: CountBreakdown;
+  plainText?: string;
+  notes: { rowIndex: number; text: string }[];
+  droppedRows: number;
+};
+
 export type AskEvent =
-  | { event: "status"; data: { phase: AskPhase } }
+  | { event: "status"; data: { phase: AskPhase; text?: string } }
   | { event: "delta"; data: { text: string } }
+  | { event: "form"; data: { form: AnswerForm } }
   | { event: "done"; data: { text: string } };
 
 export type Greeting = {
@@ -19,6 +61,8 @@ export const $reply = atom("");
 export const $sending = atom(false);
 export const $error = atom<string | null>(null);
 export const $phase = atom<AskPhase | null>(null);
+export const $statusText = atom<string | null>(null);
+export const $form = atom<AnswerForm | null>(null);
 export const $greeting = atom<Greeting | null>(null);
 
 export function setInput(v: string): void {
@@ -45,18 +89,25 @@ export async function send(): Promise<void> {
   $error.set(null);
   $reply.set("");
   $phase.set(null);
+  $statusText.set(null);
+  $form.set(null);
   const onEvent = new Channel<AskEvent>();
   onEvent.onmessage = (msg) => {
     switch (msg.event) {
       case "status":
         $phase.set(msg.data.phase);
+        $statusText.set(msg.data.text ?? null);
         break;
       case "delta":
         $reply.set($reply.get() + msg.data.text);
         break;
+      case "form":
+        $form.set(msg.data.form);
+        break;
       case "done":
         $reply.set(msg.data.text);
         $phase.set(null);
+        $statusText.set(null);
         break;
     }
   };
@@ -67,5 +118,6 @@ export async function send(): Promise<void> {
   } finally {
     $sending.set(false);
     $phase.set(null);
+    $statusText.set(null);
   }
 }

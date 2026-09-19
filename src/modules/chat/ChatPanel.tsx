@@ -4,15 +4,18 @@ import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
 import {
   $error,
+  $form,
   $greeting,
   $input,
   $phase,
   $reply,
   $sending,
+  $statusText,
   loadGreeting,
   send,
   setInput,
 } from "./store";
+import AnswerFormView from "./AnswerFormView";
 
 function GreetingBlock() {
   const greeting = useStore($greeting);
@@ -43,6 +46,8 @@ function ChatPanel() {
   const sending = useStore($sending);
   const error = useStore($error);
   const phase = useStore($phase);
+  const statusText = useStore($statusText);
+  const form = useStore($form);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const ready = !!status?.ready;
@@ -91,8 +96,12 @@ function ChatPanel() {
           <div className="response">
             {error ? (
               <span className="err">{error}</span>
+            ) : form ? (
+              <AnswerFormView form={form} doneText={reply} />
             ) : reply ? (
               reply
+            ) : sending && statusText ? (
+              <span className="muted">{statusText}</span>
             ) : sending && phase === "searching_mail" ? (
               <span className="muted">Searching your mail…</span>
             ) : sending ? (
@@ -101,7 +110,9 @@ function ChatPanel() {
               <GreetingBlock />
             )}
           </div>
-          {reply && sending && <div className="generating">Generating…</div>}
+          {reply && !form && sending && (
+            <div className="generating">Generating…</div>
+          )}
           <div className="input-row">
             <input
               ref={inputRef}
