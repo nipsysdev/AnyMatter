@@ -122,7 +122,9 @@ fn spawn_fake_swiftlm() -> u16 {
                 PLAIN_ANSWER
             } else {
                 panic!(
-                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You extract structured facts', 'You convert a question', \
+                     'You are AnyMatter'",
                     body.len()
                 );
             };

@@ -48,17 +48,16 @@ impl ToolSpec {
 /// shape. Only the first call is read — the router menu forces
 /// exactly one call per reply. Arguments normally arrive as a string;
 /// a missing or null field is the empty string (a named tool with no
-/// parameters), and an object-valued field — spec drift some runtimes
-/// emit — is re-serialized into the string shape so callers' parsing
-/// is unchanged.
+/// parameters), and any other JSON value — object, number, boolean,
+/// or array, spec drift some runtimes emit — is re-serialized into
+/// the string shape so callers' parsing is unchanged.
 fn extract_tool_call(body: &serde_json::Value) -> Option<ToolCall> {
     let function = &body["choices"][0]["message"]["tool_calls"][0]["function"];
     let name = function["name"].as_str()?.to_string();
     let arguments = match function.get("arguments") {
         None | Some(serde_json::Value::Null) => String::new(),
         Some(serde_json::Value::String(raw)) => raw.clone(),
-        Some(value @ serde_json::Value::Object(_)) => serde_json::to_string(value).ok()?,
-        Some(_) => return None,
+        Some(value) => serde_json::to_string(value).ok()?,
     };
     Some(ToolCall { name, arguments })
 }
@@ -79,7 +78,21 @@ fn extract_outcome(body: &serde_json::Value) -> Option<CompletionOutcome> {
     // A tool-call reply legitimately carries no content; either
     // channel makes the outcome, neither makes it unparseable.
     if content.is_none() && tool_calls.is_none() {
-        return None;
+        // No usable channel. An assistant message object that carries
+        // nothing usable (content null/empty, tool_calls missing,
+        // empty, or full of blank entries) is still a reply — the
+        // caller's responded-but-useless path, not a parse failure.
+        // Two shapes stay unparseable: no message object at all (no
+        // evidence a reply happened), and a tool_calls entry with
+        // recognizable fields that still yielded no call (half-formed
+        // wire data, not model behavior).
+        let message = &body["choices"][0]["message"];
+        let half_formed_call = message["tool_calls"][0]
+            .as_object()
+            .is_some_and(|entry| !entry.is_empty());
+        if !message.is_object() || half_formed_call {
+            return None;
+        }
     }
     Some(CompletionOutcome {
         content: content.unwrap_or_default(),
@@ -291,6 +304,45 @@ mod tests {
     }
 
     #[test]
+    fn empty_tool_calls_with_null_content_is_a_responded_reply() {
+        // A recognizable assistant message with NO usable channel is
+        // responded-but-useless: Some(empty outcome) so the caller
+        // fires the corrective retry instead of reporting the model
+        // unavailable.
+        let body = serde_json::json!({"choices": [ {
+            "message": { "role": "assistant", "content": null, "tool_calls": [] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let outcome = extract_outcome(&body).unwrap();
+        assert_eq!(outcome.content, "");
+        assert_eq!(outcome.finish_reason.as_deref(), Some("tool_calls"));
+        assert!(outcome.tool_calls.is_none());
+    }
+
+    #[test]
+    fn blank_tool_call_entry_with_null_content_is_a_responded_reply() {
+        let body = serde_json::json!({"choices": [ {
+            "message": { "role": "assistant", "content": null, "tool_calls": [ {} ] },
+            "finish_reason": "tool_calls"
+        } ]});
+        let outcome = extract_outcome(&body).unwrap();
+        assert_eq!(outcome.content, "");
+        assert!(outcome.tool_calls.is_none());
+    }
+
+    #[test]
+    fn bare_assistant_message_is_a_responded_reply() {
+        let body = serde_json::json!({"choices": [ { "message": { "role": "assistant" } } ]});
+        // A bare message object is still evidence of a reply: the
+        // outcome exists with no channels, so the retry path — not
+        // the unavailability terminal — handles it.
+        let outcome = extract_outcome(&body).unwrap();
+        assert_eq!(outcome.content, "");
+        assert!(outcome.tool_calls.is_none());
+        assert_eq!(outcome.finish_reason, None);
+    }
+
+    #[test]
     fn tool_call_without_name_keeps_content_channel() {
         // A malformed tool_calls entry beside real content: the reply
         // still parses as a content outcome (the router treats it as
@@ -305,12 +357,30 @@ mod tests {
     }
 
     #[test]
-    fn extract_tool_call_non_string_arguments_is_none() {
-        let body = serde_json::json!({"choices": [ {
-            "message": { "tool_calls": [ { "function":
-                { "name": "count_mail", "arguments": 42 } } ] }
-        } ]});
-        assert!(extract_outcome(&body).is_none());
+    fn number_bool_and_array_arguments_reserialize_into_the_parse_ladder() {
+        // Spec drift: non-string, non-object argument values flow into
+        // the ladder as their serialized string form. None of them is
+        // object-shaped, so the ladder refuses the decision — the
+        // corrective-retry path, never the unavailability terminal.
+        for (raw, expected) in [
+            (serde_json::json!(42), "42"),
+            (serde_json::json!(true), "true"),
+            (serde_json::json!(["x"]), "[\"x\"]"),
+        ] {
+            let body = serde_json::json!({"choices": [ {
+                "message": { "tool_calls": [ { "id": "c0", "type": "function",
+                    "function": { "name": "count_mail", "arguments": raw } } ] },
+                "finish_reason": "tool_calls"
+            } ]});
+            let call = extract_outcome(&body).unwrap().tool_calls.unwrap();
+            assert_eq!(call.name, "count_mail");
+            assert_eq!(call.arguments, expected);
+            assert!(crate::ask::router::parse_tool_arguments(
+                crate::ask::router::Action::Counts,
+                &call.arguments
+            )
+            .is_none());
+        }
     }
 
     #[test]
@@ -347,8 +417,9 @@ mod tests {
     #[test]
     fn object_arguments_reserialize_into_the_parse_ladder() {
         // Spec drift: the arguments arrive as a nested JSON object
-        // instead of a string. Re-serialized in insertion order, the
-        // existing ladder handles it unchanged.
+        // instead of a string. Re-serialized into the string shape,
+        // the existing ladder handles it unchanged. Key order is not
+        // part of the contract — compare parsed values.
         let body = serde_json::json!({"choices": [ {
             "message": { "tool_calls": [ { "id": "c0", "type": "function",
                 "function": { "name": "search_mail",
@@ -356,9 +427,10 @@ mod tests {
             "finish_reason": "tool_calls"
         } ]});
         let call = extract_outcome(&body).unwrap().tool_calls.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&call.arguments).unwrap();
         assert_eq!(
-            call.arguments,
-            r#"{"terms":["invoice"],"sender":"billing@acme.com"}"#
+            parsed,
+            serde_json::json!({ "terms": ["invoice"], "sender": "billing@acme.com" })
         );
         let decision = crate::ask::router::parse_tool_arguments(
             crate::ask::router::Action::Search,

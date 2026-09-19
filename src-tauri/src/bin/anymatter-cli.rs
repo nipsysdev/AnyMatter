@@ -227,7 +227,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Grounded question over the store: router LLM call, SQL retrieval, responder LLM call. Questions truncate at 1000 chars. Status vocabulary: ok | model warming | model not configured | model spawn failed | model unhealthy | model shutdown | ask requires the local model | empty question | store inactive | search failed | ask failed. On routed asks the result carries a router trace: decision fields (incl. unread_only and conversation), provenance (model | retried | unavailable | undecided), a backstop flag (deterministic who-is guard rewrote the decision), a degraded flag (truncated router output or no decision at all), and the retrieval hit count. Primary use: synthetic eval Q&A checks."
+        description = "Grounded question over the store: router LLM call, SQL retrieval, responder LLM call. Questions truncate at 1000 chars. Status vocabulary: ok | model warming | model not configured | model spawn failed | model unhealthy | model shutdown | ask requires the local model | empty question | store inactive | search failed | ask failed. On routed asks the result carries a router trace: decision fields (incl. unread_only and conversation; the action field carries search | counts | none, or the terminal name unavailable | undecided when no decision was made), provenance (model | retried | unavailable | undecided), a backstop flag (deterministic who-is guard rewrote the decision), a degraded flag (truncated router output or no decision at all), and the retrieval hit count. Primary use: synthetic eval Q&A checks."
     )]
     async fn ask_query(
         &self,

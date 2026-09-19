@@ -1,5 +1,5 @@
-//! Malformed-emission measurement for the ask router (story AC):
-//! a fixed question battery — the ten northlight eval queries plus
+//! Malformed-emission measurement for the ask router: a fixed
+//! question battery — the ten northlight eval queries plus
 //! five chit-chat questions, three repeats each — driven through the
 //! router seam against the live sidecar, reporting only outcome
 //! counts. Questions are synthetic scenario text, so ids may print;
@@ -13,6 +13,8 @@
 //! Record the printed counts in EMISSION-RATE.md at the repo root.
 
 use std::time::Duration;
+
+use super::{is_loopback_base_url, Router as _};
 
 /// The ten northlight scenario queries (world.yaml `queries:`),
 /// verbatim — the eval's fixed question set.
@@ -107,6 +109,10 @@ fn classify(outcome: &super::RouteOutcome) -> Emission {
 fn emission_rate_run() {
     let base = std::env::var("ANYMATTER_MLX_BASE_URL")
         .expect("ANYMATTER_MLX_BASE_URL is required (live sidecar)");
+    assert!(
+        is_loopback_base_url(&base),
+        "ANYMATTER_MLX_BASE_URL must be a loopback base URL: {base}"
+    );
     let model = health_model(&base).expect("sidecar healthy at ANYMATTER_MLX_BASE_URL");
 
     let mut counts = std::collections::BTreeMap::new();
@@ -144,4 +150,47 @@ fn emission_rate_run() {
         "emission-rate: total = {}",
         NORTHLIGHT.len() * REPEATS + CHAT.len() * REPEATS
     );
+}
+
+/// Corrective-retry probe against the real sidecar: scripts a failed
+/// first turn through the router seam (it accepts the failed reply as
+/// an argument) for both echo shapes — a prose reply and an invalid
+/// tool call — and requires each retry request to come back HTTP 200
+/// with a parseable outcome. Prints only whether each retry produced
+/// a usable decision (PII rule: no reply text).
+#[test]
+#[ignore = "dev-machine: live sidecar required, drives one corrective retry per echo shape"]
+fn corrective_retry_probe() {
+    let base = std::env::var("ANYMATTER_MLX_BASE_URL")
+        .expect("ANYMATTER_MLX_BASE_URL is required (live sidecar)");
+    assert!(
+        is_loopback_base_url(&base),
+        "ANYMATTER_MLX_BASE_URL must be a loopback base URL: {base}"
+    );
+    let model = health_model(&base).expect("sidecar healthy at ANYMATTER_MLX_BASE_URL");
+    let prompt = super::router_prompt("hello, thanks for being here");
+    let prose_failure = super::CompletionOutcome {
+        content: "Sure, happy to chat!".to_string(),
+        finish_reason: Some("stop".to_string()),
+        tool_calls: None,
+    };
+    let bad_tool_failure = super::tool_reply("delete_mail", r#"{"everything":true}"#);
+    for (label, failed) in [
+        ("prose-echo", prose_failure),
+        ("tool-echo", bad_tool_failure),
+    ] {
+        let mut router = super::ToolsRouter {
+            base_url: &base,
+            model: &model,
+        };
+        // A non-2xx retry response surfaces as Err (fixed string);
+        // Ok means HTTP 200 with a parseable outcome.
+        let retried = router
+            .call(&prompt, Some(&failed))
+            .unwrap_or_else(|e| panic!("corrective retry ({label}) failed: {e}"));
+        println!(
+            "corrective-retry-probe: {label} usable_decision={}",
+            super::decide(&retried).is_some()
+        );
+    }
 }

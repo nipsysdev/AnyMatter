@@ -42,7 +42,7 @@ const HIT_LIMIT: u32 = 8;
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
 /// Sized for the tool-call envelope (name + arguments JSON), not bare
-/// JSON — probe-verified on the live router (96 clipped envelopes).
+/// JSON; a 96-token budget clipped envelopes.
 pub(crate) const ROUTER_MAX_TOKENS: u32 = 192;
 /// Router decode is ~192 tokens plus prefill; anything beyond this is
 /// a wedged sidecar, not a slow one — answer honestly instead of
@@ -58,11 +58,11 @@ const ERR_SEARCH_FAILED: &str = "search failed";
 /// Transport failure on the router call: no retry, an honest
 /// availability message instead (the sidecar may be warming up
 /// again or down).
-const ROUTER_UNAVAILABLE_REPLY: &str =
+pub(crate) const ROUTER_UNAVAILABLE_REPLY: &str =
     "The local model isn't available right now — it may still be warming up. Please try again in a moment.";
 /// The model answered twice without a usable tool call: no decision
 /// was made, and saying so beats guessing a lookup.
-const ROUTER_UNDECIDED_REPLY: &str =
+pub(crate) const ROUTER_UNDECIDED_REPLY: &str =
     "I couldn't decide how to look that up — please try rephrasing the question.";
 
 /// The fixed error strings grounded_ask may return, byte-pinned by
@@ -314,17 +314,29 @@ impl Router for ToolsRouter<'_> {
     ) -> Result<CompletionOutcome, String> {
         let mut messages = vec![serde_json::json!({ "role": "user", "content": prompt })];
         if let Some(failed) = corrective_for {
-            // Protocol-correct echo of the failed turn: a prose reply
-            // as content, a tool attempt as its tool_calls entry.
-            let assistant = match &failed.tool_calls {
-                Some(call) => serde_json::json!({
-                    "role": "assistant", "content": failed.content,
-                    "tool_calls": [ { "id": "c0", "type": "function",
-                        "function": { "name": call.name, "arguments": call.arguments } } ]
-                }),
-                None => serde_json::json!({ "role": "assistant", "content": failed.content }),
-            };
-            messages.push(assistant);
+            // Protocol-correct echo of the failed turn. A prose reply
+            // echoes as plain assistant content; a tool attempt echoes
+            // as the assistant turn carrying its tool_calls, followed
+            // by a tool-role message keyed to the call id — the OpenAI
+            // conversation shape a tool call obligates.
+            match &failed.tool_calls {
+                Some(call) => {
+                    messages.push(serde_json::json!({
+                        "role": "assistant", "content": failed.content,
+                        "tool_calls": [ { "id": "c0", "type": "function",
+                            "function": { "name": call.name, "arguments": call.arguments } } ]
+                    }));
+                    messages.push(serde_json::json!({
+                        "role": "tool", "tool_call_id": "c0",
+                        "content": crate::ask::router::INVALID_TOOL_REPLY
+                    }));
+                }
+                None => {
+                    messages.push(
+                        serde_json::json!({ "role": "assistant", "content": failed.content }),
+                    );
+                }
+            }
             messages.push(serde_json::json!({
                 "role": "user", "content": corrective_instruction()
             }));
@@ -1731,6 +1743,29 @@ mod tests {
         assert_eq!(trace.action, "unavailable");
         assert_eq!(trace.provenance, ROUTE_UNAVAILABLE);
         assert!(trace.degraded);
+    }
+
+    #[test]
+    fn empty_tool_calls_reply_retries_instead_of_unavailable() {
+        // A recognizable assistant reply with no usable channel
+        // (null content, empty tool_calls) is responded-but-useless:
+        // the corrective retry fires, never the unavailability
+        // terminal.
+        let mut router = FakeRouter::new(vec![
+            Ok(CompletionOutcome {
+                content: String::new(),
+                finish_reason: Some("tool_calls".to_string()),
+                tool_calls: None,
+            }),
+            Ok(tool_reply("count_mail", r#"{"since_days":7}"#)),
+        ]);
+        let outcome = route_question("how many this week?", &mut router);
+        match outcome {
+            RouteOutcome::Decided { provenance, .. } => assert_eq!(provenance, ROUTE_RETRIED),
+            RouteOutcome::Unavailable => panic!("empty tool_calls must not read as unavailable"),
+            RouteOutcome::Undecided => panic!("expected the retry to decide"),
+        }
+        assert_eq!(router.calls, 2);
     }
 
     #[test]

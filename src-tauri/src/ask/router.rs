@@ -229,15 +229,25 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
 
 /// The user turn sent back beside the failed assistant reply for the
 /// one corrective retry. Fixed string: no question or model text.
+/// Covers both failure shapes: a prose answer (no tool call at all)
+/// and a call to an unknown or malformed tool.
 pub(crate) fn corrective_instruction() -> &'static str {
-    "That reply did not call one of the tools. You must always call exactly one of the tools — search_mail, count_mail, or answer_directly — and never answer in prose. Call the right tool for the question above now."
+    "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, or answer_directly — and never answer in prose. Call the right tool for the question above now."
 }
+
+/// The tool-role message answering the failed assistant tool call in
+/// the corrective retry (the OpenAI protocol shape): a fixed string
+/// keyed to the echoed call id.
+pub(crate) const INVALID_TOOL_REPLY: &str = "invalid tool or arguments";
 
 /// Strict → lenient → repaired over the tool-call arguments STRING:
 /// strict JSON, then think spans and fences stripped with the JSON
 /// substring coerced field-by-field, then a repair pass that can
 /// close truncated output. The action comes from the tool name, not
-/// the arguments. `None` only when every rung fails.
+/// the arguments. `None` only when every rung fails. A strict parse
+/// that coerces to nothing (a non-object top level, e.g. the object
+/// double-wrapped in an array) falls through to the lenient rung,
+/// whose substring extraction can still reach the object inside.
 pub(crate) fn parse_tool_arguments(action: Action, raw: &str) -> Option<RouterDecision> {
     let trimmed = raw.trim();
     // No parameters is valid tool usage — notably answer_directly,
@@ -253,7 +263,9 @@ pub(crate) fn parse_tool_arguments(action: Action, raw: &str) -> Option<RouterDe
     }
     let cleaned = strip_markdown_fences(&strip_think_spans(trimmed));
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&cleaned) {
-        return coerce(&value, action).map(normalize);
+        if let Some(decision) = coerce(&value, action).map(normalize) {
+            return Some(decision);
+        }
     }
     if let Some(value) = lenient_value(&cleaned) {
         return coerce(&value, action).map(normalize);
@@ -312,12 +324,11 @@ fn normalize(mut decision: RouterDecision) -> RouterDecision {
 }
 
 /// Field-by-field extraction from a parsed arguments object. Local
-/// models emit argument quirks the coercion absorbs (each verified on
-/// the live router): arrays arriving as JSON-encoded strings, booleans
-/// as strings including capital-T "True", and singular/plural key
-/// drift ("term" for "terms"). Unknown values degrade the same way
-/// the prompt-JSON path always did (soft hints vanish, hard fields
-/// fail the decision).
+/// models emit these argument quirks: arrays arriving as JSON-encoded
+/// strings, booleans as strings including capital-T "True", and
+/// singular/plural key drift ("term" for "terms"). Unknown values
+/// degrade the same way the prompt-JSON path always did (soft hints
+/// vanish, hard fields fail the decision).
 fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
     // Only object-shaped arguments carry parameters; a repaired bare
     // string or array is not a decision.
@@ -337,7 +348,11 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         .get("to")
         .and_then(|v| v.as_str())
         .and_then(clean_sender);
-    let mailbox = match value.get("mailbox").and_then(|v| v.as_str()) {
+    let mailbox_raw = value
+        .get("mailbox")
+        .and_then(|v| v.as_str())
+        .map(str::to_lowercase);
+    let mailbox = match mailbox_raw.as_deref() {
         Some("inbox") => Mailbox::Inbox,
         Some("sent") => Mailbox::Sent,
         _ => Mailbox::Any,
@@ -347,7 +362,11 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         .get("unread_only")
         .and_then(coerce_bool)
         .unwrap_or(false);
-    let order = match value.get("order").and_then(|v| v.as_str()) {
+    let order_raw = value
+        .get("order")
+        .and_then(|v| v.as_str())
+        .map(str::to_lowercase);
+    let order = match order_raw.as_deref() {
         Some("recent") => Some(Order::Recent),
         _ => None,
     };
@@ -702,6 +721,38 @@ mod tests {
     }
 
     #[test]
+    fn array_wrapped_object_falls_through_to_the_lenient_rung() {
+        // The object double-wrapped in an array parses strictly but
+        // coerces to nothing; the lenient rung's substring extraction
+        // reaches the object inside instead of refusing the decision.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"[{"terms":["contract"],"sender":"Sarah"}]"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Search);
+        assert_eq!(d.terms, vec!["contract".to_string()]);
+        assert_eq!(d.sender.as_deref(), Some("Sarah"));
+
+        let d = parse_tool_arguments(Action::Search, r#"[{"terms":["x"]}]"#).unwrap();
+        assert_eq!(d.terms, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn mailbox_and_order_matching_is_case_insensitive() {
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["x"],"mailbox":"Sent","order":"RECENT"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.mailbox, Mailbox::Sent);
+        assert_eq!(d.order, Some(Order::Recent));
+
+        let d = parse_tool_arguments(Action::Counts, r#"{"mailbox":"INBOX"}"#).unwrap();
+        assert_eq!(d.mailbox, Mailbox::Inbox);
+    }
+
+    #[test]
     fn empty_arguments_are_valid_no_parameter_calls() {
         for (action, raw) in [
             (Action::None, ""),
@@ -973,10 +1024,12 @@ mod tests {
     }
 
     #[test]
-    fn corrective_instruction_demands_a_tool_call() {
+    fn corrective_instruction_covers_prose_and_malformed_calls() {
         let instruction = corrective_instruction();
+        assert!(instruction.contains("was not a valid call to one of the tools"));
         assert!(instruction.contains("exactly one of the tools"));
         assert!(instruction.contains("never answer in prose"));
+        assert_eq!(INVALID_TOOL_REPLY, "invalid tool or arguments");
     }
 
     #[test]
