@@ -9,7 +9,9 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::metrics::{adjusted_mutual_information, adjusted_rand_index, b_cubed, set_prf1};
+use super::metrics::{
+    adjusted_mutual_information, adjusted_rand_index, b_cubed, lists_equal_as_sets, set_prf1,
+};
 use super::model;
 
 /// One repeat's report card: one line per scored dimension.
@@ -599,8 +601,38 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 }
 
 // --- ask --------------------------------------------------------------------------
+//
+// Grading reads the typed answer form whenever the envelope carried
+// one; formless asks (old run records) keep the string heuristics.
+// Expected bucket movements vs the #66 baseline for the live scored
+// run (baseline: Ask 2/3 strict · prose 7 · no-match literals 3):
+//
+// * strict_total 3 → 5 — the two sole-{name} queries (Q01, Q06)
+//   graduate to strict via the set comparator over the rows' sender
+//   displays; the counts and refusal members are unchanged.
+// * prose 7 → 5 — the two name queries leave the bucket. Value
+//   (Q04, Q08), email (Q05), and name+organization (Q02, Q09)
+//   answers stay unscored on purpose: rows carry no organization or
+//   email id to compare against, and value questions wait for the
+//   corpus-v1 re-pin (#112) — an uncovered shape must stay unscored,
+//   never silently wrong.
+// * no_match_literal 3 → 4 — refusal outcomes now land in the same
+//   outcome-based bucket; the baseline's three literals never
+//   included the refusal sentence, so the refusal query adds one.
+// * strict_correct — the two baseline passes should hold (count total
+//   exact, refusal outcome); the graduated name queries pass only
+//   when the router's rows carry exactly the expected sender set,
+//   which the live run decides.
+// * no_path stays 0 unless outcomes slip to undecided/unavailable/
+//   no_tool.
+//
+// Re-scoring a formless record reproduces the #66 numbers exactly:
+// name queries were and stay prose there, so old and new records
+// never mix strict denominators.
 
 const NO_MATCH_ANSWER: &str = "I couldn't find any matching mail.";
+const OUTCOME_NO_MATCH: &str = "no_match";
+const NO_PATH_OUTCOMES: [&str; 3] = ["undecided", "unavailable", "no_tool"];
 
 fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine, usize) {
     let ask_of_query: HashMap<&str, &model::PredictedAsk> = predictions
@@ -618,38 +650,111 @@ fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine
     let mut missed_refusals = 0usize;
 
     for query in &truth.queries {
-        if query.refusal || query.expected_count.is_some() {
+        let expected_name = sole_name_expected(query);
+        let ask = ask_of_query.get(query.query_id.as_str());
+        // A sole-name shape grades strict only when the typed form is
+        // present — the string path has no way to check names.
+        if query.refusal
+            || query.expected_count.is_some()
+            || (expected_name.is_some() && ask.is_some_and(|a| a.form.is_some()))
+        {
             line.strict_total += 1;
         }
-        let Some(ask) = ask_of_query
-            .get(query.query_id.as_str())
-            .filter(|ask| ask.answered)
-        else {
+        let Some(ask) = ask.filter(|ask| ask.answered) else {
             line.no_path += 1;
             continue;
         };
-        let answer = ask.answer.as_deref().unwrap_or("");
-        if answer == NO_MATCH_ANSWER {
+        if let Some(form) = ask.form.as_ref() {
+            if NO_PATH_OUTCOMES.contains(&form.outcome.as_str()) {
+                line.no_path += 1;
+                continue;
+            }
+            if form.outcome == OUTCOME_NO_MATCH {
+                line.no_match_literal += 1;
+            }
+        } else if ask.answer.as_deref() == Some(NO_MATCH_ANSWER) {
             line.no_match_literal += 1;
         }
-        let passed = if query.refusal {
-            let passed = refusal_matches(answer, query, &entity_of_id);
-            if !passed {
-                missed_refusals += 1;
-            }
-            passed
-        } else if let Some(expected) = query.expected_count {
-            first_digit_run(answer) == Some(expected)
-        } else {
-            line.prose += 1;
-            continue;
+        let graded = match ask.form.as_ref() {
+            Some(form) => grade_form_ask(form, query, expected_name),
+            None => grade_string_ask(ask, query, &entity_of_id),
         };
-        if passed {
-            line.strict_correct += 1;
+        match graded {
+            Some(passed) => {
+                if passed {
+                    line.strict_correct += 1;
+                } else if query.refusal {
+                    missed_refusals += 1;
+                }
+            }
+            None => line.prose += 1,
         }
     }
 
     (line, missed_refusals)
+}
+
+/// Grades one answered ask from its typed form. None = ungradable
+/// (prose bucket).
+fn grade_form_ask(
+    form: &model::AskForm,
+    query: &model::TruthQuery,
+    expected_name: Option<&str>,
+) -> Option<bool> {
+    if query.refusal {
+        // Refusal satisfaction is the outcome itself.
+        return Some(form.outcome == OUTCOME_NO_MATCH);
+    }
+    if let Some(expected) = query.expected_count {
+        return Some(
+            form.counts
+                .as_ref()
+                .is_some_and(|counts| counts.total == expected),
+        );
+    }
+    expected_name.map(|name| rows_match_name(form, name))
+}
+
+/// Grades one answered formless ask with the string heuristics.
+/// None = ungradable (prose bucket).
+fn grade_string_ask(
+    ask: &model::PredictedAsk,
+    query: &model::TruthQuery,
+    entity_of_id: &HashMap<&str, &model::TruthEntity>,
+) -> Option<bool> {
+    let answer = ask.answer.as_deref().unwrap_or("");
+    if query.refusal {
+        return Some(refusal_matches(answer, query, entity_of_id));
+    }
+    query
+        .expected_count
+        .map(|expected| first_digit_run(answer) == Some(expected))
+}
+
+/// The expected name of an answer shape projecting ONLY a name
+/// ({name: string}). Multi-field shapes (name + organization) return
+/// None and stay prose: the form's rows carry no organization, and
+/// grading the name half alone would pass org-confusion answers.
+fn sole_name_expected(query: &model::TruthQuery) -> Option<&str> {
+    let object = query.answer_json.as_ref()?.as_object()?;
+    if object.len() != 1 {
+        return None;
+    }
+    object.get("name")?.as_str()
+}
+
+/// Set-based name grading: the rows' senderDisplay set must equal the
+/// expected singleton name set — order and duplicates collapse, both
+/// sides normalized like every other name comparison.
+fn rows_match_name(form: &model::AskForm, name: &str) -> bool {
+    let displays: Vec<String> = form
+        .rows
+        .iter()
+        .filter_map(|row| row.sender_display.as_deref())
+        .map(model::normalize_name)
+        .collect();
+    let expected = model::normalize_name(name);
+    lists_equal_as_sets(&[expected], &displays)
 }
 
 fn refusal_matches(
@@ -1088,6 +1193,45 @@ mod tests {
             query_id: query_id.to_string(),
             answer: answer.map(str::to_string),
             answered,
+            form: None,
+        }
+    }
+
+    fn ask_form(query_id: &str, form: model::AskForm) -> model::PredictedAsk {
+        model::PredictedAsk {
+            query_id: query_id.to_string(),
+            answer: Some("rendered answer text".to_string()),
+            answered: true,
+            form: Some(form),
+        }
+    }
+
+    fn form(outcome: &str) -> model::AskForm {
+        model::AskForm {
+            outcome: outcome.to_string(),
+            counts: None,
+            rows: vec![],
+        }
+    }
+
+    fn counts_form(total: i64) -> model::AskForm {
+        model::AskForm {
+            outcome: "answered".to_string(),
+            counts: Some(model::AskFormCounts { total }),
+            rows: vec![],
+        }
+    }
+
+    fn rows_form(sender_displays: &[&str]) -> model::AskForm {
+        model::AskForm {
+            outcome: "answered".to_string(),
+            counts: None,
+            rows: sender_displays
+                .iter()
+                .map(|name| model::AskFormRow {
+                    sender_display: Some(name.to_string()),
+                })
+                .collect(),
         }
     }
 
@@ -1401,5 +1545,200 @@ mod tests {
         assert_eq!(line.no_match_literal, 1);
         assert_eq!(line.strict_total, 0);
         assert_eq!(line.strict_correct, 0);
+    }
+
+    #[test]
+    fn ask_form_counts_grade_total_exactly() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![query("q1", false, Some(5), None)];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask_form("q1", counts_form(5))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.prose, 0);
+
+        // Wrong total and missing counts both fail; the rendered text
+        // ("7 messages (last 5 days)") no longer influences grading.
+        preds.asks = vec![ask_form("q1", counts_form(7))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_correct, 0);
+
+        preds.asks = vec![ask_form("q1", form("answered"))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_correct, 0);
+    }
+
+    #[test]
+    fn ask_form_refusal_via_outcome() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![truth_entity("P", "Bob", &["Bobby"], false, &["e1"])];
+        truth.queries = vec![query(
+            "q1",
+            true,
+            None,
+            Some(serde_json::json!({"entity": "P"})),
+        )];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask_form("q1", form("no_match"))];
+        let card = score(&preds, &truth);
+        assert_eq!(card.ask.strict_total, 1);
+        assert_eq!(card.ask.strict_correct, 1);
+        assert_eq!(card.ask.no_match_literal, 1);
+        assert_eq!(card.trust.missed_refusals, 0);
+
+        // Answering instead of refusing fails and counts as missed —
+        // whatever sentence the renderer produced.
+        preds.asks = vec![ask_form("q1", form("answered"))];
+        let card = score(&preds, &truth);
+        assert_eq!(card.ask.strict_total, 1);
+        assert_eq!(card.ask.strict_correct, 0);
+        assert_eq!(card.trust.missed_refusals, 1);
+    }
+
+    #[test]
+    fn ask_form_no_match_via_outcome() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![query("q1", false, None, None)];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        // Outcome decides, even when the rendered text drifted off the
+        // pinned sentence.
+        preds.asks = vec![ask_form("q1", form("no_match"))];
+        let mut answered = ask_form("q1", form("answered"));
+        answered.answer = Some("pas de message correspondant".to_string());
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.no_match_literal, 1);
+        // Cross-cutting count like the string path: an answered
+        // no_match on an ungradeable query is still prose.
+        assert_eq!(line.prose, 1);
+
+        preds.asks = vec![answered];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.no_match_literal, 0);
+        assert_eq!(line.prose, 1);
+    }
+
+    #[test]
+    fn ask_form_name_rows_set_grading() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![query(
+            "q1",
+            false,
+            None,
+            Some(serde_json::json!({"name": "Sarah Chen"})),
+        )];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+
+        // Duplicates and casing collapse: the row set equals {sarah chen}.
+        preds.asks = vec![ask_form("q1", rows_form(&["Sarah Chen", "SARAH  chen"]))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.prose, 0);
+
+        // An extra sender breaks the set; no rows at all breaks it too.
+        preds.asks = vec![ask_form("q1", rows_form(&["Sarah Chen", "Bob Reyes"]))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_correct, 0);
+
+        preds.asks = vec![ask_form("q1", form("answered"))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_correct, 0);
+
+        // A no_match outcome on a name-expected query is strict-wrong
+        // (the mail exists), not prose.
+        preds.asks = vec![ask_form("q1", form("no_match"))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 0);
+        assert_eq!(line.no_match_literal, 1);
+        assert_eq!(line.prose, 0);
+
+        // Formless (old record): the name shape is ungradeable and
+        // stays prose — not strict.
+        preds.asks = vec![ask("q1", Some("Sarah Chen, mostly."), true)];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 0);
+        assert_eq!(line.prose, 1);
+    }
+
+    #[test]
+    fn ask_uncovered_shapes_stay_unscored_with_forms() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![
+            query(
+                "q_value",
+                false,
+                None,
+                Some(serde_json::json!({"value": "17:00"})),
+            ),
+            query(
+                "q_email",
+                false,
+                None,
+                Some(serde_json::json!({"email": "E034"})),
+            ),
+            query(
+                "q_name_org",
+                false,
+                None,
+                Some(serde_json::json!({"name": "Bob Reyes", "organization": "Meridian Bank"})),
+            ),
+        ];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        let mut value_form = form("answered");
+        value_form.rows = rows_form(&["Bob Reyes"]).rows;
+        preds.asks = vec![
+            ask_form("q_value", value_form),
+            ask_form("q_email", rows_form(&["Bob Reyes"])),
+            ask_form("q_name_org", rows_form(&["Bob Reyes"])),
+        ];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(
+            line.strict_total, 0,
+            "value, email, and name+org shapes never join the strict tier"
+        );
+        assert_eq!(line.strict_correct, 0);
+        assert_eq!(line.prose, 3);
+        assert_eq!(line.no_path, 0);
+    }
+
+    #[test]
+    fn ask_form_degenerate_outcomes_are_no_path() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![query("q1", false, Some(5), None)];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        for outcome in ["no_tool", "undecided", "unavailable"] {
+            preds.asks = vec![ask_form("q1", form(outcome))];
+            let line = score(&preds, &truth).ask;
+            assert_eq!(line.no_path, 1, "outcome {outcome}");
+            assert_eq!(line.strict_total, 1, "still a strict-eligible query");
+            assert_eq!(line.strict_correct, 0);
+            assert_eq!(line.prose, 0);
+        }
     }
 }

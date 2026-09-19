@@ -146,6 +146,30 @@ pub struct LabelsDoc {
     pub facts: Vec<FactLabel>,
 }
 
+/// The typed answer form the CLI attaches to ask envelopes. Only the
+/// fields scoring reads are mirrored (outcome, rows' senderDisplay,
+/// counts.total); lang, tool, notes, and future additive fields decode
+/// as unknown and drop.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskFormDoc {
+    pub outcome: String,
+    pub rows: Vec<AskFormRowDoc>,
+    pub counts: Option<AskFormCountsDoc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskFormRowDoc {
+    pub sender_display: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskFormCountsDoc {
+    pub total: i64,
+}
+
 /// ask_query NEVER sets is_error; failure arrives as `status != "ok"`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -155,6 +179,9 @@ pub struct AskEnvelope {
     pub status: String,
     pub model: Option<String>,
     pub extraction_version: u64,
+    /// Present on CLI builds that emit typed answer forms; None on
+    /// older envelopes, which grade through the string heuristics.
+    pub form: Option<AskFormDoc>,
 }
 
 #[cfg(test)]
@@ -252,11 +279,43 @@ mod tests {
         let envelope: AskEnvelope = serde_json::from_str(
             r#"{"schema_version":1,"answer":"ok text","status":"ok","model":"m","extraction_version":1,
                 "router":{"action":"search","sender":"Jean Perron","to":null,"mailbox":"any",
-                          "order":null,"since_days":null,"terms":[],
-                          "provenance":"model","degraded":false,"hit_count":0}}"#,
+                           "order":null,"since_days":null,"terms":[],
+                           "provenance":"model","degraded":false,"hit_count":0}}"#,
         )
         .unwrap();
         assert_eq!(envelope.status, "ok");
         assert_eq!(envelope.answer.as_deref(), Some("ok text"));
+        assert!(envelope.form.is_none(), "pre-form envelopes stay formless");
+    }
+
+    #[test]
+    fn ask_envelope_decodes_the_typed_form() {
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"5 messages (1 unread) in your indexed mail.",
+                "status":"ok","model":"m","extraction_version":1,
+                "form":{"outcome":"answered","lang":"en","tool":"count_mail","rows":[],
+                        "counts":{"total":5,"unread":1,"sender":null,"to":null,
+                                  "sinceDays":null,"unreadOnly":false,"mailbox":null},
+                        "plainText":null,"notes":[],"droppedRows":0}}"#,
+        )
+        .unwrap();
+        let form = envelope.form.expect("form decodes");
+        assert_eq!(form.outcome, "answered");
+        assert_eq!(form.counts.map(|counts| counts.total), Some(5));
+        assert!(form.rows.is_empty());
+    }
+
+    #[test]
+    fn ask_form_rows_decode_sender_display() {
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"who","status":"ok",
+                "form":{"outcome":"answered","lang":"en",
+                        "rows":[{"kind":"person","subject":null,"senderDisplay":"Sarah Chen","dateUnixS":null},
+                                {"kind":"message","subject":"Contract","senderDisplay":null,"dateUnixS":1740000000}]}}"#,
+        )
+        .unwrap();
+        let rows = envelope.form.expect("form decodes").rows;
+        assert_eq!(rows[0].sender_display.as_deref(), Some("Sarah Chen"));
+        assert_eq!(rows[1].sender_display, None);
     }
 }

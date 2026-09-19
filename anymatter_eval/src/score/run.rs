@@ -650,6 +650,7 @@ PRAGMA user_version = 1;
                 answer: ask.answer.clone(),
                 status: "ok".to_string(),
                 latency_ms: 1,
+                form: None,
             })
             .collect();
 

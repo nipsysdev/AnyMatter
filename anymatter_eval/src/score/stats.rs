@@ -294,6 +294,7 @@ mod tests {
                 query_id: "q1".to_string(),
                 answer: Some(ask_answer.to_string()),
                 answered: true,
+                form: None,
             }],
         }
     }

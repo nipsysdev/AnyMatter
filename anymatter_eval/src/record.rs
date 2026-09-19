@@ -3,7 +3,7 @@
 //! manifest never appear here — only observed ask answers do. All
 //! maps are BTreeMaps / ordered structs so the JSON is stable.
 
-use crate::client::docs::{HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
+use crate::client::docs::{AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,10 @@ pub struct AskRecord {
     pub answer: Option<String>,
     pub status: String,
     pub latency_ms: u64,
+    /// The typed answer form when the CLI emitted one; absent (null in
+    /// old records) for string-only envelopes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<AskFormDoc>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -222,6 +226,7 @@ mod tests {
                 answer: Some("observed answer text".to_string()),
                 status: "ok".to_string(),
                 latency_ms: 4_200,
+                form: None,
             });
             record
         };
@@ -359,6 +364,7 @@ mod tests {
             status: "ok".to_string(),
             model: Some("m".to_string()),
             extraction_version: 1,
+            form: None,
         };
         let ask = AskRecord {
             query_id: "Q01".to_string(),
@@ -366,6 +372,7 @@ mod tests {
             answer: envelope.answer,
             status: envelope.status.clone(),
             latency_ms: 5,
+            form: None,
         };
         assert_eq!(ask.status, "ok");
         assert_eq!(ask.answer.as_deref(), Some("text"));
