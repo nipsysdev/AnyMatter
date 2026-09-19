@@ -586,7 +586,7 @@ fn unknown_person_check(
         },
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
             "search_mail",
-            &format!(r#"{{"sender":"{UNKNOWN_PERSON}"}}"#),
+            &format!(r#"{{"sender":"{UNKNOWN_PERSON}","lang":"en"}}"#),
         ))]),
         &mut responder,
         &mut |_| {},
@@ -629,7 +629,10 @@ fn who_is_backstop_check(
             seen_sender = decision.sender.clone();
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
-        &mut super::FakeRouter::new(vec![Ok(super::tool_reply("answer_directly", "{}"))]),
+        &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
+            "answer_directly",
+            r#"{"lang":"en"}"#,
+        ))]),
         &mut responder,
         &mut |_| {},
         &mut None,

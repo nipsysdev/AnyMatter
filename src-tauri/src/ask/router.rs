@@ -60,8 +60,10 @@ pub(crate) struct RouterDecision {
     #[serde(default)]
     pub conversation: bool,
     /// The language the question itself is written in, for picking
-    /// fixed answer sentences. A hint: unknown values drop it rather
-    /// than fail the decision.
+    /// fixed answer sentences. Expected on every call: a usable
+    /// decision without it gets one corrective retry, and a double
+    /// omission proceeds in English. Unknown values drop the hint
+    /// rather than fail the decision.
     #[serde(default)]
     pub lang: Option<Lang>,
 }
@@ -179,7 +181,7 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                     },
                     "lang": {
                         "type": "string", "enum": ["en", "fr"],
-                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
+                        "description": "Language of the question itself: en for English, fr for French. Must always be included, on every tool call."
                     }
                 }
             }),
@@ -216,7 +218,7 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                     },
                     "lang": {
                         "type": "string", "enum": ["en", "fr"],
-                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
+                        "description": "Language of the question itself: en for English, fr for French. Must always be included, on every tool call."
                     }
                 }
             }),
@@ -229,7 +231,7 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                 "properties": {
                     "lang": {
                         "type": "string", "enum": ["en", "fr"],
-                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
+                        "description": "Language of the question itself: en for English, fr for French. Must always be included, on every tool call."
                     }
                 }
             }),
@@ -254,6 +256,12 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
 /// and a call to an unknown or malformed tool.
 pub(crate) fn corrective_instruction() -> &'static str {
     "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, or answer_directly — and never answer in prose. Call the right tool for the question above now."
+}
+
+/// The corrective user turn for a usable tool call that omitted the
+/// language tag: the retry must repeat the call with `lang` included.
+pub(crate) fn missing_lang_instruction() -> &'static str {
+    "That tool call omitted the lang parameter. You must always include the lang parameter in every tool call — \"fr\" when the question is written in French, \"en\" for English. Call the tool again for the question above with lang included now."
 }
 
 /// The tool-role message answering the failed assistant tool call in
@@ -1114,6 +1122,15 @@ mod tests {
         assert!(instruction.contains("exactly one of the tools"));
         assert!(instruction.contains("never answer in prose"));
         assert_eq!(INVALID_TOOL_REPLY, "invalid tool or arguments");
+    }
+
+    #[test]
+    fn missing_lang_instruction_names_the_parameter() {
+        let instruction = missing_lang_instruction();
+        assert!(instruction.contains("omitted the lang parameter"));
+        assert!(instruction.contains("include the lang parameter"));
+        assert!(instruction.contains("\"fr\""));
+        assert!(instruction.contains("\"en\""));
     }
 
     #[test]

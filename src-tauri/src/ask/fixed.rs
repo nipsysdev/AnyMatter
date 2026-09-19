@@ -242,33 +242,6 @@ pub(crate) fn phase_generating(lang: Lang) -> String {
     .to_string()
 }
 
-/// The question's language before or without a routed decision: a
-/// deterministic lexical French check with an English default.
-pub(crate) fn lang_without_router(question: &str) -> Lang {
-    if looks_french(question) {
-        Lang::Fr
-    } else {
-        Lang::En
-    }
-}
-
-/// Common French function words (whole-word, case-insensitive) and
-/// accented characters — pure lexical detection, no dependencies.
-fn looks_french(question: &str) -> bool {
-    const WORDS: [&str; 27] = [
-        "qui", "que", "quoi", "où", "pourquoi", "combien", "dans", "avec", "les", "des", "une",
-        "sont", "est", "mon", "ma", "mes", "vos", "votre", "notre", "quel", "quelle", "quels",
-        "quelles", "avez", "envoyé", "envoyés", "boîte",
-    ];
-    let lower = question.to_lowercase();
-    if lower.contains(['é', 'è', 'ê', 'à', 'â', 'ç', 'ù', 'ô', 'î', 'ï', 'û', 'œ']) {
-        return true;
-    }
-    lower
-        .split(|ch: char| !ch.is_alphanumeric())
-        .any(|token| WORDS.contains(&token))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,34 +434,6 @@ mod tests {
         assert_eq!(
             counts_sentence(Lang::En, 10, 2, None, None, None, false, Some("any")),
             "10 messages (2 unread) in your indexed mail."
-        );
-    }
-
-    #[test]
-    fn lang_without_router_detects_french_lexically() {
-        assert_eq!(lang_without_router("qui est Zorblax ?"), Lang::Fr);
-        assert_eq!(
-            lang_without_router("Combien de messages ai-je reçus ?"),
-            Lang::Fr
-        );
-        assert_eq!(
-            lang_without_router("montre la boîte de réception"),
-            Lang::Fr
-        );
-        assert_eq!(lang_without_router("how many unread this week?"), Lang::En);
-        assert_eq!(
-            lang_without_router("where are my messages about the guest list"),
-            Lang::En
-        );
-        // English words that merely contain French-looking fragments
-        // never trip the whole-word check.
-        assert_eq!(
-            lang_without_router("describe the quarterly report"),
-            Lang::En
-        );
-        assert_eq!(
-            lang_without_router("what questions are unsettled"),
-            Lang::En
         );
     }
 

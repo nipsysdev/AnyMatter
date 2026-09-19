@@ -156,7 +156,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
 
-    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
     const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
 
     fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {

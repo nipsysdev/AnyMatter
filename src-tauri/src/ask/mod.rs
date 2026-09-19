@@ -5,10 +5,11 @@
 //! narrates them; only tool-less questions (chit-chat) get model
 //! prose. Router failures are honest: a transport failure answers
 //! with an unavailability message, a reply with no usable tool call
-//! gets one corrective retry and then a couldn't-decide message.
-//! PII rule: the question, prompts, and retrieved content stay in
-//! process and reach only the local model — never logs, error
-//! strings, or events.
+//! gets one corrective retry and then a couldn't-decide message, and
+//! a usable decision missing its language tag gets the same single
+//! retry before proceeding in English. PII rule: the question,
+//! prompts, and retrieved content stay in process and reach only the
+//! local model — never logs, error strings, or events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -30,8 +31,8 @@ use tauri::Manager;
 use crate::ask::context::plain_messages;
 use crate::ask::form::{AnswerForm, CountBreakdown, FormRow, Lang, Outcome, RowKind};
 use crate::ask::router::{
-    apply_who_is_backstop, corrective_instruction, parse_tool_arguments, router_prompt,
-    router_tools, tool_action, Action, Mailbox, RouterDecision,
+    apply_who_is_backstop, corrective_instruction, missing_lang_instruction, parse_tool_arguments,
+    router_prompt, router_tools, tool_action, Action, Mailbox, RouterDecision,
 };
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
 use crate::store::search::SearchHit;
@@ -82,9 +83,9 @@ pub enum AskPhase {
     rename_all_fields = "camelCase"
 )]
 pub enum AskEvent {
-    /// `text` is the phase sentence rendered from `fixed.rs`: English
-    /// before routing unless the question looks French (lexical
-    /// check), the routed question language afterward.
+    /// `text` is the phase sentence rendered from `fixed.rs`:
+    /// English before routing, the routed question language
+    /// afterward.
     Status {
         phase: AskPhase,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,13 +321,14 @@ pub(crate) const ROUTE_UNAVAILABLE: &str = "unavailable";
 pub(crate) const ROUTE_UNDECIDED: &str = "undecided";
 
 /// The router LLM call with the corrective-retry seam: `None` is the
-/// first shot; `Some(failed)` sends the failed assistant reply back
-/// for one correction. Injected so tests can script outcomes.
+/// first shot; `Some((failed, instruction))` sends the failed
+/// assistant reply back for one correction under the given
+/// instruction. Injected so tests can script outcomes.
 pub(crate) trait Router {
     fn call(
         &mut self,
         prompt: &str,
-        corrective_for: Option<&CompletionOutcome>,
+        corrective_for: Option<(&CompletionOutcome, &'static str)>,
     ) -> Result<CompletionOutcome, String>;
 }
 
@@ -343,10 +345,10 @@ impl Router for ToolsRouter<'_> {
     fn call(
         &mut self,
         prompt: &str,
-        corrective_for: Option<&CompletionOutcome>,
+        corrective_for: Option<(&CompletionOutcome, &'static str)>,
     ) -> Result<CompletionOutcome, String> {
         let mut messages = vec![serde_json::json!({ "role": "user", "content": prompt })];
-        if let Some(failed) = corrective_for {
+        if let Some((failed, instruction)) = corrective_for {
             // Protocol-correct echo of the failed turn. A prose reply
             // echoes as plain assistant content; a tool attempt echoes
             // as the assistant turn carrying its tool_calls, followed
@@ -371,7 +373,7 @@ impl Router for ToolsRouter<'_> {
                 }
             }
             messages.push(serde_json::json!({
-                "role": "user", "content": corrective_instruction()
+                "role": "user", "content": instruction
             }));
         }
         complete_outcome_with_tools(
@@ -411,8 +413,10 @@ fn decide(outcome: &CompletionOutcome) -> Option<RouterDecision> {
 /// One router call plus at most one corrective retry. A transport
 /// failure never retries — Unavailable. A reply with no usable tool
 /// call gets exactly one retry carrying the failure back, then
-/// Undecided. A decision from a length-truncated reply keeps the
-/// degraded flag.
+/// Undecided; a usable decision missing its language tag gets the
+/// same single retry, and a decision that still lacks the tag after
+/// it proceeds — the caller defaults the language. A decision from a
+/// length-truncated reply keeps the degraded flag.
 pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOutcome {
     let prompt = router_prompt(question);
     let truncated =
@@ -421,24 +425,34 @@ pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOu
         Ok(outcome) => outcome,
         Err(_) => return RouteOutcome::Unavailable,
     };
-    if let Some(decision) = decide(&first) {
-        return RouteOutcome::Decided {
+    match decide(&first) {
+        Some(decision) if decision.lang.is_some() => RouteOutcome::Decided {
             decision,
             provenance: ROUTE_MODEL,
             degraded: truncated(&first),
-        };
-    }
-    let retry = match router.call(&prompt, Some(&first)) {
-        Ok(outcome) => outcome,
-        Err(_) => return RouteOutcome::Unavailable,
-    };
-    match decide(&retry) {
-        Some(decision) => RouteOutcome::Decided {
-            decision,
-            provenance: ROUTE_RETRIED,
-            degraded: truncated(&retry),
         },
-        None => RouteOutcome::Undecided,
+        usable => {
+            // A usable decision missing its language tag is
+            // correctable like an unusable reply — the instruction
+            // names the gap.
+            let instruction = if usable.is_some() {
+                missing_lang_instruction()
+            } else {
+                corrective_instruction()
+            };
+            let retry = match router.call(&prompt, Some((&first, instruction))) {
+                Ok(outcome) => outcome,
+                Err(_) => return RouteOutcome::Unavailable,
+            };
+            match decide(&retry) {
+                Some(decision) => RouteOutcome::Decided {
+                    decision,
+                    provenance: ROUTE_RETRIED,
+                    degraded: truncated(&retry),
+                },
+                None => RouteOutcome::Undecided,
+            }
+        }
     }
 }
 
@@ -763,7 +777,9 @@ pub(crate) fn execute(
 /// answer_directly path produces model prose. Routing is honest: a
 /// transport failure answers with the unavailability message (never
 /// retried); a reply with no usable tool call gets ONE corrective
-/// retry, then the couldn't-decide message. A routed decision whose
+/// retry, then the couldn't-decide message; a usable decision
+/// missing its language tag gets the same single retry and then
+/// proceeds in English. A routed decision whose
 /// reply stopped at the token limit is still executed when the parse
 /// ladder repairs it, but the trace keeps the degraded flag.
 pub(crate) fn ask_once(
@@ -775,11 +791,11 @@ pub(crate) fn ask_once(
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
-    // The routed language is unknown this early; the lexical French
-    // check stands in until a decision carries the real hint.
+    // The routed language arrives only with a decision; until then
+    // the standing sentence is English.
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
-        text: Some(fixed::phase_searching(fixed::lang_without_router(question))),
+        text: Some(fixed::phase_searching(Lang::En)),
     });
     let (decision, provenance, degraded) = match route_question(question, router) {
         RouteOutcome::Decided {
@@ -789,21 +805,17 @@ pub(crate) fn ask_once(
         } => (decision, provenance, degraded),
         RouteOutcome::Unavailable => {
             *trace = Some(unrouted_trace("unavailable", ROUTE_UNAVAILABLE));
-            let lang = fixed::lang_without_router(question);
-            deliver_form(bare_form(Outcome::Unavailable, lang), emit, form);
-            return Ok(fixed::unavailable(lang));
+            deliver_form(bare_form(Outcome::Unavailable, Lang::En), emit, form);
+            return Ok(fixed::unavailable(Lang::En));
         }
         RouteOutcome::Undecided => {
             *trace = Some(unrouted_trace("undecided", ROUTE_UNDECIDED));
-            let lang = fixed::lang_without_router(question);
-            deliver_form(bare_form(Outcome::Undecided, lang), emit, form);
-            return Ok(fixed::undecided(lang));
+            deliver_form(bare_form(Outcome::Undecided, Lang::En), emit, form);
+            return Ok(fixed::undecided(Lang::En));
         }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
-    let lang = decision
-        .lang
-        .unwrap_or_else(|| fixed::lang_without_router(question));
+    let lang = decision.lang.unwrap_or(Lang::En);
     *trace = Some(RouterTrace {
         action: action_label(decision.action),
         sender: decision.sender.clone(),
@@ -1015,6 +1027,7 @@ pub(crate) struct FakeRouter {
     replies: Vec<Result<CompletionOutcome, String>>,
     pub(crate) calls: usize,
     pub(crate) retry_prompts: Vec<String>,
+    pub(crate) corrective_instructions: Vec<&'static str>,
     pub(crate) corrective_argument_prefixes: Vec<String>,
 }
 
@@ -1025,6 +1038,7 @@ impl FakeRouter {
             replies,
             calls: 0,
             retry_prompts: Vec::new(),
+            corrective_instructions: Vec::new(),
             corrective_argument_prefixes: Vec::new(),
         }
     }
@@ -1035,11 +1049,12 @@ impl Router for FakeRouter {
     fn call(
         &mut self,
         prompt: &str,
-        corrective_for: Option<&CompletionOutcome>,
+        corrective_for: Option<(&CompletionOutcome, &'static str)>,
     ) -> Result<CompletionOutcome, String> {
         self.calls += 1;
-        if let Some(failed) = corrective_for {
+        if let Some((failed, instruction)) = corrective_for {
             self.retry_prompts.push(prompt.to_string());
+            self.corrective_instructions.push(instruction);
             if let Some(call) = &failed.tool_calls {
                 self.corrective_argument_prefixes
                     .push(call.arguments.clone());
@@ -1150,7 +1165,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "count_mail",
-                r#"{"since_days":7,"unread_only":true}"#,
+                r#"{"since_days":7,"unread_only":true,"lang":"en"}"#,
             ))]),
             &mut responder,
             &mut emit,
@@ -1211,7 +1226,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "count_mail",
-                r#"{"sender":"Alice","since_days":30,"unread_only":true,"mailbox":"inbox"}"#,
+                r#"{"sender":"Alice","since_days":30,"unread_only":true,"mailbox":"inbox","lang":"en"}"#,
             ))]),
             &mut responder,
             &mut |_| {},
@@ -1234,12 +1249,61 @@ mod tests {
         );
     }
 
-    /// A routed decision that omits the language hint falls back to
-    /// the question's lexical language, so a French question never
-    /// renders English sentences by accident.
+    /// A usable decision missing its language tag gets the same one
+    /// corrective retry as an unusable call, under an instruction
+    /// that names the missing parameter; the retried call's language
+    /// is the one that renders.
     #[test]
-    fn langless_decision_on_a_french_question_renders_french() {
+    fn langless_decision_gets_one_corrective_retry_and_uses_the_retried_lang() {
         let mut responder = unused_responder();
+        let mut trace = None;
+        let mut form = None;
+        let mut router = FakeRouter::new(vec![
+            Ok(tool_reply(
+                "count_mail",
+                r#"{"since_days":7,"unread_only":true}"#,
+            )),
+            Ok(tool_reply(
+                "count_mail",
+                r#"{"since_days":7,"unread_only":true,"lang":"fr"}"#,
+            )),
+        ]);
+        let result = ask_once(
+            "Combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Counts(executor::CountsSummary {
+                    total: 40,
+                    unread: 12,
+                }))
+            },
+            &mut router,
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(router.calls, 2, "exactly one corrective retry");
+        assert_eq!(router.corrective_instructions.len(), 1);
+        assert_eq!(
+            router.corrective_instructions[0],
+            crate::ask::router::missing_lang_instruction()
+        );
+        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(
+            result,
+            "12 non lus sur 40 messages dans votre messagerie indexée. (7 derniers jours)"
+        );
+        assert_eq!(trace.unwrap().provenance, ROUTE_RETRIED);
+    }
+
+    /// Language missing on BOTH attempts is not an undecided: the
+    /// decision is otherwise usable, so the honest degradation for
+    /// this field is the English default.
+    #[test]
+    fn langless_decision_on_a_french_question_renders_english() {
+        let mut responder = unused_responder();
+        let mut trace = None;
         let mut form = None;
         let result = ask_once(
             "Combien de messages ai-je reçus ?",
@@ -1249,21 +1313,31 @@ mod tests {
                     unread: 12,
                 }))
             },
-            &mut FakeRouter::new(vec![Ok(tool_reply(
-                "count_mail",
-                r#"{"since_days":7,"unread_only":true}"#,
-            ))]),
+            &mut FakeRouter::new(vec![
+                Ok(tool_reply(
+                    "count_mail",
+                    r#"{"since_days":7,"unread_only":true}"#,
+                )),
+                Ok(tool_reply(
+                    "count_mail",
+                    r#"{"since_days":7,"unread_only":true}"#,
+                )),
+            ]),
             &mut responder,
             &mut |_| {},
-            &mut None,
+            &mut trace,
             &mut form,
         )
         .unwrap();
-        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(form.as_ref().unwrap().outcome, Outcome::Answered);
+        assert_eq!(form.unwrap().lang, Lang::En);
         assert_eq!(
             result,
-            "12 non lus sur 40 messages dans votre messagerie indexée. (7 derniers jours)"
+            "12 unread of 40 messages in your indexed mail. (last 7 days)"
         );
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_RETRIED);
+        assert_eq!(trace.action, "counts");
     }
 
     #[test]
@@ -1301,7 +1375,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
-                r#"{"terms":["contract"],"sender":"sarah"}"#,
+                r#"{"terms":["contract"],"sender":"sarah","lang":"en"}"#,
             ))]),
             &mut responder,
             &mut emit,
@@ -1433,11 +1507,11 @@ mod tests {
         );
     }
 
-    /// A French question renders the pre-route searching status and,
-    /// when routing dies, the terminal sentences in French — the
-    /// lexical detector stands in where no routed lang exists.
+    /// The unrouted surfaces are English regardless of question
+    /// accents: the pre-route status and both terminals render the
+    /// default with no decision to carry a language.
     #[test]
-    fn french_question_gets_french_pre_route_status_and_terminals() {
+    fn french_question_gets_english_pre_route_status_and_terminals() {
         let mut responder = unused_responder();
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
@@ -1459,13 +1533,13 @@ mod tests {
             &mut form,
         )
         .unwrap();
-        assert_eq!(result, fixed::unavailable(Lang::Fr));
-        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(result, fixed::unavailable(Lang::En));
+        assert_eq!(form.unwrap().lang, Lang::En);
         assert_eq!(
             events.first(),
             Some(&AskEvent::Status {
                 phase: AskPhase::SearchingMail,
-                text: Some(fixed::phase_searching(Lang::Fr))
+                text: Some(fixed::phase_searching(Lang::En))
             })
         );
 
@@ -1490,8 +1564,8 @@ mod tests {
             &mut form,
         )
         .unwrap();
-        assert_eq!(result, fixed::undecided(Lang::Fr));
-        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(result, fixed::undecided(Lang::En));
+        assert_eq!(form.unwrap().lang, Lang::En);
     }
 
     /// Row sender display prefers the directory's fact-extracted name,
@@ -1561,7 +1635,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
-                r#"{"terms":["ninjas"]}"#,
+                r#"{"terms":["ninjas"],"lang":"en"}"#,
             ))]),
             &mut responder,
             &mut emit,
@@ -1832,7 +1906,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
-                r#"{"sender":"Zorblax"}"#,
+                r#"{"sender":"Zorblax","lang":"en"}"#,
             ))]),
             &mut responder,
             &mut |_| {},
@@ -1902,7 +1976,7 @@ mod tests {
                     order: HitOrder::Relevance,
                 })
             },
-            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
             &mut |_| {},
             &mut trace,
@@ -1947,7 +2021,7 @@ mod tests {
                     order: HitOrder::Relevance,
                 })
             },
-            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -2018,7 +2092,7 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
-                r#"{"sender":"Northlight Studio"}"#,
+                r#"{"sender":"Northlight Studio","lang":"en"}"#,
             ))]),
             &mut responder,
             &mut |_| {},
@@ -2070,7 +2144,7 @@ mod tests {
                     order: HitOrder::Relevance,
                 })
             },
-            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
             &mut emit,
             &mut None,
@@ -2345,7 +2419,7 @@ mod tests {
                 finish_reason: Some("length".to_string()),
                 tool_calls: Some(crate::mlx::complete::ToolCall {
                     name: "search_mail".to_string(),
-                    arguments: r#"{"terms":["contract"],"sender":"sarah""#.to_string(),
+                    arguments: r#"{"lang":"en","terms":["contract"],"sender":"sarah""#.to_string(),
                 }),
             })]),
             &mut responder,
@@ -2375,7 +2449,7 @@ mod tests {
             &mut |_| Err("store inactive".to_string()),
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
-                r#"{"terms":["anything"]}"#,
+                r#"{"terms":["anything"],"lang":"en"}"#,
             ))]),
             &mut responder,
             &mut |_| {},

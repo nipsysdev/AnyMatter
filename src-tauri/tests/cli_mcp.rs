@@ -116,9 +116,9 @@ fn two_message_mbox() -> Vec<u8> {
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
-const ROUTER_SEARCH: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"sender\":\"ann@example.test\"}"}}]},"finish_reason":"tool_calls"}]}"#;
-const ROUTER_DIRECT: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"answer_directly","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_SEARCH: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"sender\":\"ann@example.test\",\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_DIRECT: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"answer_directly","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const UNDECIDED_SENTENCE: &str =
     "I couldn't decide how to look that up — please try rephrasing the question.";
 const UNAVAILABLE_SENTENCE: &str = "The local model isn't available right now — it may still be warming up. Please try again in a moment.";
