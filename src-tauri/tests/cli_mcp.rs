@@ -117,6 +117,11 @@ fn two_message_mbox() -> Vec<u8> {
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_SEARCH: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"sender\":\"ann@example.test\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_DIRECT: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"answer_directly","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+const UNDECIDED_SENTENCE: &str =
+    "I couldn't decide how to look that up — please try rephrasing the question.";
+const UNAVAILABLE_SENTENCE: &str = "The local model isn't available right now — it may still be warming up. Please try again in a moment.";
 const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
 const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
 const ROUTER_EMPTY_TOOL_CALLS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[]},"finish_reason":"tool_calls"}]}"#;
@@ -172,11 +177,14 @@ fn spawn_fake_swiftlm() -> u16 {
             // their sources: facts/layer1.rs ("You extract
             // structured facts"), ask/router.rs ("You convert a
             // question"), ask/context.rs ("You are AnyMatter").
-            let content = if body.contains("You extract structured facts") {
-                EXTRACTION_REPLY
-            } else if body.contains("You convert a question") {
+            if body.contains("You convert a question") {
                 // Wire contract of the tools seam: the router request
-                // must carry the menu and disabled thinking.
+                // must carry the menu and disabled thinking, and the
+                // reply must put the tool call in the top-level
+                // tool_calls channel — decide() reads only that
+                // channel, so a content-wrapped canned reply routes
+                // to the undecided terminal (the raw shape matches
+                // spawn_fake_swiftlm_first_reply_router).
                 assert!(
                     body.contains("\"tools\"") && body.contains("search_mail"),
                     "router request missing the tools menu"
@@ -186,27 +194,31 @@ fn spawn_fake_swiftlm() -> u16 {
                     Value::Bool(false),
                     "router request must disable thinking"
                 );
-                ROUTER_COUNTS
-            } else if body.contains("You are AnyMatter") {
-                PLAIN_ANSWER
+                ROUTER_COUNTS.to_string()
             } else {
-                // A misrouted request means the fake no longer
-                // models the real prompt set — fail loudly
-                // instead of answering garbage.
-                panic!(
-                    "fake swiftlm: completion request matched no discriminator (len={}): \
-                     tried 'You extract structured facts', 'You convert a question', \
-                     'You are AnyMatter'",
-                    body.len()
-                );
-            };
-            json!({
-                "choices": [{
-                    "message": {"role": "assistant", "content": content},
-                    "finish_reason": "stop"
-                }]
-            })
-            .to_string()
+                let content = if body.contains("You extract structured facts") {
+                    EXTRACTION_REPLY
+                } else if body.contains("You are AnyMatter") {
+                    PLAIN_ANSWER
+                } else {
+                    // A misrouted request means the fake no longer
+                    // models the real prompt set — fail loudly
+                    // instead of answering garbage.
+                    panic!(
+                        "fake swiftlm: completion request matched no discriminator (len={}): \
+                         tried 'You extract structured facts', 'You convert a question', \
+                         'You are AnyMatter'",
+                        body.len()
+                    );
+                };
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            }
         };
         let http = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
@@ -282,6 +294,81 @@ fn spawn_fake_swiftlm_first_reply_router(
                 } else {
                     ROUTER_COUNTS.to_string()
                 }
+            } else if body.contains("You are AnyMatter") {
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": PLAIN_ANSWER},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            } else {
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You convert a question', 'You are AnyMatter'",
+                    body.len()
+                );
+            }
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}
+
+/// Router-terminal fake: EVERY router completion answers with the
+/// same scripted reply. The first-reply fake cannot serve this role —
+/// its later replies are hard-coded to the counts tool call so a
+/// scripted failure always recovers — and the undecided terminal
+/// needs prose on BOTH the first router call and the corrective
+/// retry. Discriminator logic is unchanged from the other fakes.
+fn spawn_fake_swiftlm_router_always(router_reply: &'static str) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind terminal fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            if body.contains("You convert a question") {
+                router_reply.to_string()
             } else if body.contains("You are AnyMatter") {
                 json!({
                     "choices": [{
@@ -484,6 +571,15 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     let answer = ask["answer"].as_str().unwrap();
     assert!(!answer.is_empty());
     assert_eq!(ask["model"], json!("fake-model"));
+    // The typed form rides the envelope end-to-end: counts-backed,
+    // no rows, no model prose.
+    assert_eq!(ask["form"]["outcome"], json!("answered"));
+    assert_eq!(ask["form"]["lang"], json!("en"));
+    assert_eq!(ask["form"]["tool"], json!("count_mail"));
+    assert!(ask["form"]["rows"].as_array().unwrap().is_empty());
+    assert_eq!(ask["form"]["counts"]["total"], json!(2));
+    assert_eq!(ask["form"]["counts"]["unread"], json!(2));
+    assert_eq!(ask["form"]["plainText"], json!(null));
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
@@ -731,6 +827,243 @@ async fn ask_retry_echoes_failed_tool_call_with_tool_role_message() {
         .as_str()
         .unwrap()
         .contains(CORRECTIVE_MARKER));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A valid first router tool call executes without the corrective
+/// retry, and the envelope carries the typed search form: one message
+/// row with the stored subject and the mirror's sender display name.
+#[tokio::test]
+async fn ask_search_envelope_carries_typed_rows_form_over_the_wire() {
+    let dir = scratch_dir("ask-form-rows");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_first_reply_router(ROUTER_SEARCH, Arc::clone(&router_requests));
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "what did ann send?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["router"]["action"], json!("search"));
+    assert_eq!(ask["router"]["provenance"], json!("model"));
+    assert_eq!(ask["router"]["hit_count"], json!(1));
+
+    assert_eq!(ask["form"]["outcome"], json!("answered"));
+    assert_eq!(ask["form"]["tool"], json!("search_mail"));
+    assert!(ask["form"]["counts"].is_null());
+    assert_eq!(ask["form"]["plainText"], json!(null));
+    let rows = ask["form"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "one hit for the scoped sender");
+    assert_eq!(rows[0]["kind"], json!("message"));
+    assert_eq!(rows[0]["subject"], json!("Root note"));
+    assert_eq!(rows[0]["senderDisplay"], json!("Ann One"));
+    assert!(rows[0]["dateUnixS"].is_i64());
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        1,
+        "a valid first tool call must not fire the corrective retry"
+    );
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The tool-less direct-answer path: the responder's model prose is
+/// both the answer and the form's plainText payload — no rows, no
+/// counts.
+#[tokio::test]
+async fn ask_answer_directly_form_carries_plain_text_over_the_wire() {
+    let dir = scratch_dir("ask-form-direct");
+    let db = dir.join("m.db");
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_first_reply_router(ROUTER_DIRECT, Arc::clone(&router_requests));
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "what can you do?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["answer"], json!(PLAIN_ANSWER));
+
+    assert_eq!(ask["form"]["outcome"], json!("answered"));
+    assert_eq!(ask["form"]["lang"], json!("en"));
+    assert_eq!(ask["form"]["tool"], json!("answer_directly"));
+    assert_eq!(ask["form"]["plainText"], json!(PLAIN_ANSWER));
+    assert!(ask["form"]["rows"].as_array().unwrap().is_empty());
+    assert!(ask["form"]["counts"].is_null());
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// All-prose router replies: the first call AND the corrective retry
+/// both fail to produce a tool call, so the undecided terminal
+/// answers with its fixed sentence and a bare undecided form.
+#[tokio::test]
+async fn ask_undecided_terminal_emits_bare_undecided_form_over_the_wire() {
+    let dir = scratch_dir("ask-form-undecided");
+    let db = dir.join("m.db");
+    let port = spawn_fake_swiftlm_router_always(ROUTER_PROSE);
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "what is in my mail?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["answer"], json!(UNDECIDED_SENTENCE));
+    assert_eq!(ask["router"]["action"], json!("undecided"));
+    assert_eq!(ask["router"]["provenance"], json!("undecided"));
+    assert_eq!(ask["router"]["degraded"], json!(true));
+
+    assert_eq!(ask["form"]["outcome"], json!("undecided"));
+    assert_eq!(ask["form"]["lang"], json!("en"));
+    assert!(ask["form"]["tool"].is_null());
+    assert!(ask["form"]["rows"].as_array().unwrap().is_empty());
+    assert!(ask["form"]["counts"].is_null());
+    assert_eq!(ask["form"]["plainText"], json!(null));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Transport death at ask time: an external base URL resolves to
+/// Ready without a health wait, then the router call fails at the
+/// transport — the unavailable terminal answers with its fixed
+/// sentence and a bare unavailable form.
+#[tokio::test]
+async fn ask_unavailable_terminal_emits_bare_unavailable_form_over_the_wire() {
+    let dir = scratch_dir("ask-form-unavailable");
+    // Reserve a loopback port and free it: nothing listens there.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind reserved port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let client = spawn_cli(
+        &dir.join("m.db"),
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "how many messages?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["answer"], json!(UNAVAILABLE_SENTENCE));
+    assert_eq!(ask["router"]["action"], json!("unavailable"));
+    assert_eq!(ask["router"]["provenance"], json!("unavailable"));
+    assert_eq!(ask["router"]["degraded"], json!(true));
+
+    assert_eq!(ask["form"]["outcome"], json!("unavailable"));
+    assert_eq!(ask["form"]["lang"], json!("en"));
+    assert!(ask["form"]["tool"].is_null());
+    assert!(ask["form"]["rows"].as_array().unwrap().is_empty());
+    assert!(ask["form"]["counts"].is_null());
+    assert_eq!(ask["form"]["plainText"], json!(null));
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
