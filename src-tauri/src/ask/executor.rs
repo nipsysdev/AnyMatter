@@ -520,6 +520,7 @@ mod tests {
             unread_only,
             order: None,
             conversation: false,
+            lang: None,
         }
     }
 

@@ -9,6 +9,7 @@
 
 use serde::Deserialize;
 
+use crate::ask::form::Lang;
 use crate::mlx::complete::ToolSpec;
 use crate::mlx::json::{lenient_value, strip_markdown_fences, strip_think_spans};
 
@@ -58,6 +59,11 @@ pub(crate) struct RouterDecision {
     pub order: Option<Order>,
     #[serde(default)]
     pub conversation: bool,
+    /// The language the question itself is written in, for picking
+    /// fixed answer sentences. A hint: unknown values drop it rather
+    /// than fail the decision.
+    #[serde(default)]
+    pub lang: Option<Lang>,
 }
 
 impl Default for RouterDecision {
@@ -72,6 +78,7 @@ impl Default for RouterDecision {
             unread_only: false,
             order: None,
             conversation: false,
+            lang: None,
         }
     }
 }
@@ -94,6 +101,7 @@ Parameter semantics (shared by search_mail and count_mail):
 - unread_only: true only for questions about unread mail.
 - order: \"recent\" when the question asks for the last/most recent/latest mail; omit it otherwise. Only for search_mail.
 - conversation: true when the question asks about a conversation or thread as a whole. Only for search_mail.
+- lang: the language the question itself is written in — \"fr\" for French, \"en\" for English. Set it on every call, answer_directly included.
 
 Example:
 Question: how many unread emails are from Alice this week?
@@ -168,6 +176,10 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                     "conversation": {
                         "type": "boolean",
                         "description": "True when the question asks about a conversation or thread as a whole."
+                    },
+                    "lang": {
+                        "type": "string", "enum": ["en", "fr"],
+                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
                     }
                 }
             }),
@@ -201,6 +213,10 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                     "unread_only": {
                         "type": "boolean",
                         "description": "True only when counting unread mail."
+                    },
+                    "lang": {
+                        "type": "string", "enum": ["en", "fr"],
+                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
                     }
                 }
             }),
@@ -210,7 +226,12 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
             description: "The question is not about the user's email: chat, greetings, capabilities questions, weather. The answer is produced without a mail lookup.",
             parameters: serde_json::json!({
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "lang": {
+                        "type": "string", "enum": ["en", "fr"],
+                        "description": "Language of the question itself, detected from how it is written: en for English, fr for French."
+                    }
+                }
             }),
         },
     ]
@@ -250,8 +271,8 @@ pub(crate) const INVALID_TOOL_REPLY: &str = "invalid tool or arguments";
 /// whose substring extraction can still reach the object inside.
 pub(crate) fn parse_tool_arguments(action: Action, raw: &str) -> Option<RouterDecision> {
     let trimmed = raw.trim();
-    // No parameters is valid tool usage — notably answer_directly,
-    // whose schema has none. The bare "null" literal is the same
+    // No parameters is valid tool usage — every parameter on every
+    // tool is optional. The bare "null" literal is the same
     // zero-parameter shape (a runtime stringifying a null arguments
     // object); anything else would burn the corrective retry on an
     // already-decided reply.
@@ -374,6 +395,7 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         .get("conversation")
         .and_then(coerce_bool)
         .unwrap_or(false);
+    let lang = value.get("lang").and_then(coerce_lang);
     Some(RouterDecision {
         action,
         terms,
@@ -384,6 +406,7 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         unread_only,
         order,
         conversation,
+        lang,
     })
 }
 
@@ -413,6 +436,18 @@ fn coerce_bool(value: &serde_json::Value) -> Option<bool> {
                 _ => None,
             })
     })
+}
+
+/// Case-insensitive fold of the language hint: bare codes and full
+/// language names both appear in model output. An unknown value is
+/// None — the hint drops, never the decision.
+fn coerce_lang(value: &serde_json::Value) -> Option<Lang> {
+    let text = value.as_str()?;
+    match text.trim().to_ascii_lowercase().as_str() {
+        "en" | "english" => Some(Lang::En),
+        "fr" | "french" | "français" | "francais" => Some(Lang::Fr),
+        _ => None,
+    }
 }
 
 fn coerce_number(value: &serde_json::Value) -> Option<u32> {
@@ -628,6 +663,7 @@ mod tests {
                 unread_only: true,
                 order: Some(Order::Recent),
                 conversation: true,
+                lang: None,
             }
         );
     }
@@ -750,6 +786,47 @@ mod tests {
 
         let d = parse_tool_arguments(Action::Counts, r#"{"mailbox":"INBOX"}"#).unwrap();
         assert_eq!(d.mailbox, Mailbox::Inbox);
+    }
+
+    #[test]
+    fn lang_parses_codes_and_language_names_case_insensitively() {
+        for raw in [
+            r#"{"lang":"fr"}"#,
+            r#"{"lang":"FR"}"#,
+            r#"{"lang":"French"}"#,
+        ] {
+            let d = parse_tool_arguments(Action::Search, raw).unwrap();
+            assert_eq!(d.lang, Some(Lang::Fr), "raw: {raw}");
+        }
+        let d = parse_tool_arguments(Action::None, r#"{"lang":"EN"}"#).unwrap();
+        assert_eq!(d.lang, Some(Lang::En));
+    }
+
+    #[test]
+    fn lang_absent_is_none_and_unknown_values_never_break_the_decision() {
+        let d = parse_tool_arguments(Action::Search, r#"{"terms":["contract"],"sender":"Sarah"}"#)
+            .unwrap();
+        assert_eq!(d.lang, None);
+
+        // An unknown language drops the hint; the rest of the decision
+        // still parses through the ladder.
+        let d = parse_tool_arguments(
+            Action::Counts,
+            r#"{"lang":"de","since_days":7,"unread_only":true}"#,
+        )
+        .unwrap();
+        assert_eq!(d.lang, None);
+        assert_eq!(d.since_days, Some(7));
+        assert!(d.unread_only);
+
+        // Same tolerance on the lenient rung.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"Sure: {"lang":"German","terms":["x"]} bye"#,
+        )
+        .unwrap();
+        assert_eq!(d.lang, None);
+        assert_eq!(d.terms, vec!["x".to_string()]);
     }
 
     #[test]
@@ -1006,7 +1083,8 @@ mod tests {
                 "since_days",
                 "unread_only",
                 "order",
-                "conversation"
+                "conversation",
+                "lang"
             ]
         );
         assert_eq!(
@@ -1017,10 +1095,16 @@ mod tests {
                 "to",
                 "mailbox",
                 "since_days",
-                "unread_only"
+                "unread_only",
+                "lang"
             ]
         );
-        assert_eq!(props("answer_directly"), Vec::<String>::new());
+        assert_eq!(props("answer_directly"), vec!["lang"]);
+        for tool in &tools {
+            let lang = &tool.parameters["properties"]["lang"];
+            assert_eq!(lang["type"], "string");
+            assert_eq!(lang["enum"], serde_json::json!(["en", "fr"]));
+        }
     }
 
     #[test]
