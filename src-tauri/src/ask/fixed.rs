@@ -4,16 +4,16 @@
 //! pre-form pipeline already rendered are byte-pinned to the strings
 //! that shipped then, so rewiring onto this module changed no wording.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::form::{FormRow, Lang};
 
-/// Flatten newlines, neutralize the old trusted-block delimiter, and
-/// trim: model-provided scope names and mail-authored row fields must
-/// never break a rendered line (a forged second line is
-/// indistinguishable from a real one).
+/// Flatten control characters, neutralize the old trusted-block
+/// delimiter, and trim: mail-authored row fields must never break a
+/// rendered line. RETRIEVED_MAIL stays neutralized as defense-in-depth
+/// in case rows ever feed a prompt consumer again.
 pub(crate) fn sanitize_line(text: &str) -> String {
-    text.replace(['\n', '\r'], " ")
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
         .replace("RETRIEVED_MAIL", "RETRIEVED MAIL")
         .trim()
         .to_string()
@@ -71,6 +71,9 @@ pub(crate) fn unavailable(lang: Lang) -> String {
     .to_string()
 }
 
+/// No ask path emits the NoTool outcome yet; the sentence ships for
+/// the day one does.
+#[allow(dead_code)]
 pub(crate) fn no_tool(lang: Lang) -> String {
     match lang {
         Lang::En => "There is currently no way to find this information.",
@@ -79,9 +82,23 @@ pub(crate) fn no_tool(lang: Lang) -> String {
     .to_string()
 }
 
+/// The mailbox scope phrase for counts sentences: the scoped mailbox
+/// when the decision named one, the whole-mirror phrase otherwise.
+fn mailbox_phrase(lang: Lang, mailbox: Option<&str>) -> &'static str {
+    match (lang, mailbox) {
+        (Lang::En, Some("sent")) => "in your sent mail",
+        (Lang::En, Some("inbox")) => "in your inbox",
+        (Lang::En, _) => "in your indexed mail",
+        (Lang::Fr, Some("sent")) => "dans vos messages envoyés",
+        (Lang::Fr, Some("inbox")) => "dans votre boîte de réception",
+        (Lang::Fr, _) => "dans votre messagerie indexée",
+    }
+}
+
 /// The counts sentence, scope-prefixes and window suffix included.
 /// English is byte-identical to the sentence the pre-form pipeline
-/// rendered from the same inputs.
+/// rendered from the same inputs (unscoped mailbox).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn counts_sentence(
     lang: Lang,
     total: u64,
@@ -90,6 +107,7 @@ pub(crate) fn counts_sentence(
     to: Option<&str>,
     since_days: Option<u32>,
     unread_only: bool,
+    mailbox: Option<&str>,
 ) -> String {
     let sender = sender.map(sanitize_line);
     let to = to.map(sanitize_line);
@@ -112,17 +130,14 @@ pub(crate) fn counts_sentence(
             }
         }
     }
+    let scope = mailbox_phrase(lang, mailbox);
     match lang {
         Lang::En => {
             let plural = if total == 1 { "message" } else { "messages" };
             if unread_only {
-                sentence.push_str(&format!(
-                    "{unread} unread of {total} {plural} in your indexed mail."
-                ));
+                sentence.push_str(&format!("{unread} unread of {total} {plural} {scope}."));
             } else {
-                sentence.push_str(&format!(
-                    "{total} {plural} ({unread} unread) in your indexed mail."
-                ));
+                sentence.push_str(&format!("{total} {plural} ({unread} unread) {scope}."));
             }
             if let Some(days) = since_days {
                 sentence.push_str(&format!(" (last {days} days)"));
@@ -133,16 +148,19 @@ pub(crate) fn counts_sentence(
                 let unread_word = if unread == 1 { "non lu" } else { "non lus" };
                 let total_word = if total == 1 { "message" } else { "messages" };
                 sentence.push_str(&format!(
-                    "{unread} {unread_word} sur {total} {total_word} dans votre messagerie indexée."
+                    "{unread} {unread_word} sur {total} {total_word} {scope}."
                 ));
             } else if total == 1 {
+                let unread_word = if unread == 1 { "non lu" } else { "non lus" };
                 sentence.push_str(&format!(
-                    "Vous avez {total} message correspondant, dont {unread} non lu."
+                    "Vous avez {total} message correspondant, dont {unread} {unread_word}"
                 ));
+                push_fr_scope(&mut sentence, mailbox, scope);
             } else {
                 sentence.push_str(&format!(
-                    "Vous avez {total} messages correspondants, dont {unread} non lus."
+                    "Vous avez {total} messages correspondants, dont {unread} non lus"
                 ));
+                push_fr_scope(&mut sentence, mailbox, scope);
             }
             if let Some(days) = since_days {
                 sentence.push_str(&format!(" ({days} derniers jours)"));
@@ -150,6 +168,16 @@ pub(crate) fn counts_sentence(
         }
     }
     sentence
+}
+
+/// The plain French count restates the mailbox only when the decision
+/// scoped one; the unscoped sentence keeps its shipped wording.
+fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
+    if matches!(mailbox, Some("sent") | Some("inbox")) {
+        sentence.push_str(&format!(", {scope}."));
+    } else {
+        sentence.push('.');
+    }
 }
 
 /// The bridge rendering of a row-backed answer while the UI renders
@@ -187,6 +215,9 @@ pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
         .join("\n")
 }
 
+/// Rows come from retrieval only today, so nothing is ever dropped;
+/// the note ships for the future that revisits model-picked rows.
+#[allow(dead_code)]
 pub(crate) fn dropped_rows_note(lang: Lang) -> String {
     match lang {
         Lang::En => "One unrecognized row was ignored.",
@@ -209,6 +240,33 @@ pub(crate) fn phase_generating(lang: Lang) -> String {
         Lang::Fr => "Génération…",
     }
     .to_string()
+}
+
+/// The question's language before or without a routed decision: a
+/// deterministic lexical French check with an English default.
+pub(crate) fn lang_without_router(question: &str) -> Lang {
+    if looks_french(question) {
+        Lang::Fr
+    } else {
+        Lang::En
+    }
+}
+
+/// Common French function words (whole-word, case-insensitive) and
+/// accented characters — pure lexical detection, no dependencies.
+fn looks_french(question: &str) -> bool {
+    const WORDS: [&str; 27] = [
+        "qui", "que", "quoi", "où", "pourquoi", "combien", "dans", "avec", "les", "des", "une",
+        "sont", "est", "mon", "ma", "mes", "vos", "votre", "notre", "quel", "quelle", "quels",
+        "quelles", "avez", "envoyé", "envoyés", "boîte",
+    ];
+    let lower = question.to_lowercase();
+    if lower.contains(['é', 'è', 'ê', 'à', 'â', 'ç', 'ù', 'ô', 'î', 'ï', 'û', 'œ']) {
+        return true;
+    }
+    lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|token| WORDS.contains(&token))
 }
 
 #[cfg(test)]
@@ -275,19 +333,19 @@ mod tests {
     #[test]
     fn counts_pluralizes_and_renders_both_languages() {
         assert_eq!(
-            counts_sentence(Lang::En, 120, 3, None, None, None, false),
+            counts_sentence(Lang::En, 120, 3, None, None, None, false, None),
             "120 messages (3 unread) in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::En, 1, 0, None, None, None, false),
+            counts_sentence(Lang::En, 1, 0, None, None, None, false, None),
             "1 message (0 unread) in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::Fr, 120, 3, None, None, None, false),
+            counts_sentence(Lang::Fr, 120, 3, None, None, None, false, None),
             "Vous avez 120 messages correspondants, dont 3 non lus."
         );
         assert_eq!(
-            counts_sentence(Lang::Fr, 1, 1, None, None, None, false),
+            counts_sentence(Lang::Fr, 1, 1, None, None, None, false, None),
             "Vous avez 1 message correspondant, dont 1 non lu."
         );
     }
@@ -297,32 +355,50 @@ mod tests {
     #[test]
     fn counts_scope_forms_match_the_english_pipeline() {
         assert_eq!(
-            counts_sentence(Lang::En, 120, 3, None, None, None, true),
+            counts_sentence(Lang::En, 120, 3, None, None, None, true, None),
             "3 unread of 120 messages in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::En, 1, 1, None, None, None, true),
+            counts_sentence(Lang::En, 1, 1, None, None, None, true, None),
             "1 unread of 1 message in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::En, 10, 2, Some("Alice"), None, None, true),
+            counts_sentence(Lang::En, 10, 2, Some("Alice"), None, None, true, None),
             "From Alice: 2 unread of 10 messages in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::En, 10, 2, None, Some("Alice"), None, true),
+            counts_sentence(Lang::En, 10, 2, None, Some("Alice"), None, true, None),
             "To Alice: 2 unread of 10 messages in your indexed mail."
         );
         assert_eq!(
-            counts_sentence(Lang::En, 10, 2, None, None, Some(7), true),
+            counts_sentence(Lang::En, 10, 2, None, None, Some(7), true, None),
             "2 unread of 10 messages in your indexed mail. (last 7 days)"
         );
         assert_eq!(
-            counts_sentence(Lang::En, 10, 2, Some("bob@x.com"), None, Some(30), true),
+            counts_sentence(
+                Lang::En,
+                10,
+                2,
+                Some("bob@x.com"),
+                None,
+                Some(30),
+                true,
+                None
+            ),
             "From bob@x.com: 2 unread of 10 messages in your indexed mail. (last 30 days)"
         );
         // A sender outranks a to-prefix; router names are sanitized.
         assert_eq!(
-            counts_sentence(Lang::En, 10, 2, Some("Al\nice"), Some("Bob"), None, true),
+            counts_sentence(
+                Lang::En,
+                10,
+                2,
+                Some("Al\nice"),
+                Some("Bob"),
+                None,
+                true,
+                None
+            ),
             "From Al ice: 2 unread of 10 messages in your indexed mail."
         );
     }
@@ -330,16 +406,89 @@ mod tests {
     #[test]
     fn counts_scope_forms_mirror_in_french() {
         assert_eq!(
-            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, None, true),
+            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, None, true, None),
             "De Alice : 2 non lus sur 10 messages dans votre messagerie indexée."
         );
         assert_eq!(
-            counts_sentence(Lang::Fr, 10, 2, None, Some("Alice"), None, true),
+            counts_sentence(Lang::Fr, 10, 2, None, Some("Alice"), None, true, None),
             "À Alice : 2 non lus sur 10 messages dans votre messagerie indexée."
         );
         assert_eq!(
-            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, Some(7), true),
+            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, Some(7), true, None),
             "De Alice : 2 non lus sur 10 messages dans votre messagerie indexée. (7 derniers jours)"
+        );
+    }
+
+    /// A scoped mailbox restates itself in the sentence — both
+    /// languages, both clause shapes.
+    #[test]
+    fn counts_restate_the_scoped_mailbox() {
+        assert_eq!(
+            counts_sentence(
+                Lang::En,
+                10,
+                2,
+                Some("Alice"),
+                None,
+                None,
+                true,
+                Some("sent")
+            ),
+            "From Alice: 2 unread of 10 messages in your sent mail."
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, None, None, None, false, Some("inbox")),
+            "10 messages (2 unread) in your inbox."
+        );
+        assert_eq!(
+            counts_sentence(
+                Lang::Fr,
+                10,
+                2,
+                Some("Alice"),
+                None,
+                None,
+                true,
+                Some("sent")
+            ),
+            "De Alice : 2 non lus sur 10 messages dans vos messages envoyés."
+        );
+        assert_eq!(
+            counts_sentence(Lang::Fr, 10, 2, None, None, None, false, Some("inbox")),
+            "Vous avez 10 messages correspondants, dont 2 non lus, dans votre boîte de réception."
+        );
+        // The "any" label is unscoped and keeps the whole-mirror phrase.
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, None, None, None, false, Some("any")),
+            "10 messages (2 unread) in your indexed mail."
+        );
+    }
+
+    #[test]
+    fn lang_without_router_detects_french_lexically() {
+        assert_eq!(lang_without_router("qui est Zorblax ?"), Lang::Fr);
+        assert_eq!(
+            lang_without_router("Combien de messages ai-je reçus ?"),
+            Lang::Fr
+        );
+        assert_eq!(
+            lang_without_router("montre la boîte de réception"),
+            Lang::Fr
+        );
+        assert_eq!(lang_without_router("how many unread this week?"), Lang::En);
+        assert_eq!(
+            lang_without_router("where are my messages about the guest list"),
+            Lang::En
+        );
+        // English words that merely contain French-looking fragments
+        // never trip the whole-word check.
+        assert_eq!(
+            lang_without_router("describe the quarterly report"),
+            Lang::En
+        );
+        assert_eq!(
+            lang_without_router("what questions are unsettled"),
+            Lang::En
         );
     }
 
@@ -351,12 +500,14 @@ mod tests {
                 kind: RowKind::Message,
                 subject: Some("Contract".to_string()),
                 sender_display: Some("Sarah Chen".to_string()),
+                sender_address: None,
                 date_unix_s: Some(1_740_000_000),
             },
             FormRow {
                 kind: RowKind::Message,
                 subject: Some("forged\nsecond line".to_string()),
                 sender_display: None,
+                sender_address: None,
                 date_unix_s: None,
             },
         ];
@@ -377,6 +528,7 @@ mod tests {
             kind: RowKind::Message,
             subject: None,
             sender_display: Some("Rollo".to_string()),
+            sender_address: None,
             date_unix_s: Some(0),
         }];
         assert_eq!(
@@ -421,5 +573,12 @@ mod tests {
     fn epoch_dates_render_utc() {
         assert_eq!(epoch_to_date(0), "1970-01-01");
         assert_eq!(epoch_to_date(1_740_000_000), "2025-02-19");
+    }
+
+    #[test]
+    fn sanitize_line_folds_all_control_characters() {
+        assert_eq!(sanitize_line("a\nb\rc\td\u{0}e"), "a b c d e");
+        assert_eq!(sanitize_line("RETRIEVED_MAIL"), "RETRIEVED MAIL");
+        assert_eq!(sanitize_line("  padded  "), "padded");
     }
 }

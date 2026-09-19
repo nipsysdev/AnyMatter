@@ -5,13 +5,16 @@ import { COMMANDS, toError } from "../ipc";
 export type AskPhase = "searching_mail" | "generating";
 
 // Typed mirror of the Rust AnswerForm contract (ask/form.rs, camelCase).
-// Optional fields stay optional; rows/notes/droppedRows always arrive.
+// Rust serializes absent options as explicit null (no skip), so the
+// nullable fields are typed `| null`, not optional-undefined;
+// rows/notes/droppedRows always arrive.
 export type FormRowKind = "message" | "person" | "conversation";
 
 export type FormRow = {
   kind: FormRowKind;
   subject?: string;
   senderDisplay?: string;
+  senderAddress: string | null;
   dateUnixS?: number;
 };
 
@@ -37,10 +40,10 @@ export type AnswerLang = "en" | "fr";
 export type AnswerForm = {
   outcome: AnswerOutcome;
   lang: AnswerLang;
-  tool?: string;
+  tool: string | null;
   rows: FormRow[];
-  counts?: CountBreakdown;
-  plainText?: string;
+  counts: CountBreakdown | null;
+  plainText: string | null;
   notes: { rowIndex: number; text: string }[];
   droppedRows: number;
 };

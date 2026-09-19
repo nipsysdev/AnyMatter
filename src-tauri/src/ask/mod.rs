@@ -82,10 +82,9 @@ pub enum AskPhase {
     rename_all_fields = "camelCase"
 )]
 pub enum AskEvent {
-    /// `text` is the phase sentence rendered from `fixed.rs` in the
-    /// question's language; absent pre-routing, before the language is
-    /// known (frontends may map `phase` themselves until they render
-    /// it).
+    /// `text` is the phase sentence rendered from `fixed.rs`: English
+    /// before routing unless the question looks French (lexical
+    /// check), the routed question language afterward.
     Status {
         phase: AskPhase,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -776,11 +775,11 @@ pub(crate) fn ask_once(
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
-    // The question's language is only known after routing; the
-    // searching phase renders in English until then.
+    // The routed language is unknown this early; the lexical French
+    // check stands in until a decision carries the real hint.
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
-        text: Some(fixed::phase_searching(Lang::En)),
+        text: Some(fixed::phase_searching(fixed::lang_without_router(question))),
     });
     let (decision, provenance, degraded) = match route_question(question, router) {
         RouteOutcome::Decided {
@@ -790,13 +789,15 @@ pub(crate) fn ask_once(
         } => (decision, provenance, degraded),
         RouteOutcome::Unavailable => {
             *trace = Some(unrouted_trace("unavailable", ROUTE_UNAVAILABLE));
-            deliver_form(bare_form(Outcome::Unavailable, Lang::En), emit, form);
-            return Ok(fixed::unavailable(Lang::En));
+            let lang = fixed::lang_without_router(question);
+            deliver_form(bare_form(Outcome::Unavailable, lang), emit, form);
+            return Ok(fixed::unavailable(lang));
         }
         RouteOutcome::Undecided => {
             *trace = Some(unrouted_trace("undecided", ROUTE_UNDECIDED));
-            deliver_form(bare_form(Outcome::Undecided, Lang::En), emit, form);
-            return Ok(fixed::undecided(Lang::En));
+            let lang = fixed::lang_without_router(question);
+            deliver_form(bare_form(Outcome::Undecided, lang), emit, form);
+            return Ok(fixed::undecided(lang));
         }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
@@ -852,6 +853,7 @@ pub(crate) fn ask_once(
                 decision.to.as_deref(),
                 decision.since_days,
                 decision.unread_only,
+                Some(mailbox_label(decision.mailbox)),
             );
             let mut counted = bare_form(Outcome::Answered, lang);
             counted.tool = Some("count_mail".to_string());
@@ -922,7 +924,8 @@ fn outcome_label(outcome: Outcome) -> &'static str {
 
 /// Hits as form rows under the retrieval shape's cap: a conversation
 /// keeps its newest tail (still presented oldest-first), everything
-/// else takes the first slots.
+/// else takes the first slots. Row text fields are sanitized here so
+/// every consumer inherits clean one-line values.
 fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Directory) -> Vec<FormRow> {
     let max = match order {
         HitOrder::Listing => LISTING_HIT_LIMIT as usize,
@@ -936,8 +939,9 @@ fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Director
         .into_iter()
         .map(|hit| FormRow {
             kind: RowKind::Message,
-            subject: hit.subject.clone(),
-            sender_display: Some(sender_display(hit, directory)),
+            subject: hit.subject.as_deref().map(fixed::sanitize_line),
+            sender_display: Some(fixed::sanitize_line(&sender_display(hit, directory))),
+            sender_address: hit.sender.as_deref().map(fixed::sanitize_line),
             date_unix_s: hit.date_received,
         })
         .collect()
@@ -1224,7 +1228,7 @@ mod tests {
         assert_eq!(counts.mailbox.as_deref(), Some("inbox"));
         assert_eq!(
             result,
-            "From Alice: 12 unread of 40 messages in your indexed mail. (last 30 days)"
+            "From Alice: 12 unread of 40 messages in your inbox. (last 30 days)"
         );
     }
 
@@ -1288,12 +1292,14 @@ mod tests {
                     kind: RowKind::Message,
                     subject: Some("Contract".to_string()),
                     sender_display: Some("sarah@x.test".to_string()),
+                    sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: Some(1_740_000_000),
                 },
                 FormRow {
                     kind: RowKind::Message,
                     subject: Some("Re: Contract".to_string()),
                     sender_display: Some("me@x.test".to_string()),
+                    sender_address: Some("me@x.test".to_string()),
                     date_unix_s: Some(1_740_008_600),
                 },
             ]
@@ -1304,6 +1310,154 @@ mod tests {
             events,
             vec![searching_event(), AskEvent::Form { form: form.clone() }]
         );
+    }
+
+    /// The listing cap is sixteen sender-diverse slots, not the eight
+    /// of a scoped search.
+    #[test]
+    fn listing_rows_cap_at_sixteen() {
+        let hits: Vec<SearchHit> = (0..20)
+            .map(|i| {
+                hit(
+                    &format!("L{i}"),
+                    Some(&format!("s{i}@x.test")),
+                    1_740_000_000 + i,
+                    "Listing",
+                    None,
+                    false,
+                )
+            })
+            .collect();
+        let rows = form_rows(
+            &hits,
+            HitOrder::Listing,
+            &crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+        );
+        assert_eq!(rows.len(), 16, "the listing cap is LISTING_HIT_LIMIT");
+        assert_eq!(
+            rows.first().and_then(|r| r.sender_address.as_deref()),
+            Some("s0@x.test"),
+            "the first sixteen slots are kept in order"
+        );
+    }
+
+    /// A conversation over the cap keeps its newest tail — the LAST
+    /// eight hits, still presented oldest-first.
+    #[test]
+    fn conversation_rows_keep_the_newest_tail_chronological() {
+        let hits: Vec<SearchHit> = (0..20)
+            .map(|i| {
+                hit(
+                    &format!("C{i}"),
+                    Some("peer@x.test"),
+                    1_740_000_000 + i,
+                    &format!("Turn {i}"),
+                    None,
+                    false,
+                )
+            })
+            .collect();
+        let rows = form_rows(
+            &hits,
+            HitOrder::Conversation,
+            &crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+        );
+        assert_eq!(rows.len(), 8, "a conversation caps at HIT_LIMIT");
+        let subjects: Vec<String> = rows.iter().filter_map(|r| r.subject.clone()).collect();
+        assert_eq!(
+            subjects,
+            (12..20).map(|i| format!("Turn {i}")).collect::<Vec<_>>(),
+            "the newest tail is kept, oldest-first"
+        );
+    }
+
+    /// Row text is sanitized at construction: newlines and control
+    /// characters folded in subject, sender display, and sender
+    /// address, so no later consumer can inherit a forged second
+    /// line.
+    #[test]
+    fn form_rows_sanitize_row_text_at_construction() {
+        let mut hostile = hit(
+            "1",
+            Some("a@x.test\nX-Mailer: evil"),
+            1_740_000_000,
+            "line one\nline two\ttabbed",
+            None,
+            false,
+        );
+        hostile.sender_display = Some("Display\nName".to_string());
+        let rows = form_rows(
+            &[hostile],
+            HitOrder::Relevance,
+            &crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+        );
+        assert_eq!(rows[0].subject.as_deref(), Some("line one line two tabbed"));
+        assert_eq!(rows[0].sender_display.as_deref(), Some("Display Name"));
+        assert_eq!(
+            rows[0].sender_address.as_deref(),
+            Some("a@x.test X-Mailer: evil")
+        );
+    }
+
+    /// A French question renders the pre-route searching status and,
+    /// when routing dies, the terminal sentences in French — the
+    /// lexical detector stands in where no routed lang exists.
+    #[test]
+    fn french_question_gets_french_pre_route_status_and_terminals() {
+        let mut responder = unused_responder();
+        let mut events = Vec::new();
+        let mut emit = |ev: AskEvent| events.push(ev);
+        let mut form = None;
+        let result = ask_once(
+            "combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Relevance,
+                })
+            },
+            &mut FakeRouter::new(vec![Err("completion request failed".to_string())]),
+            &mut responder,
+            &mut emit,
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, fixed::unavailable(Lang::Fr));
+        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(
+            events.first(),
+            Some(&AskEvent::Status {
+                phase: AskPhase::SearchingMail,
+                text: Some(fixed::phase_searching(Lang::Fr))
+            })
+        );
+
+        let mut form = None;
+        let result = ask_once(
+            "combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Relevance,
+                })
+            },
+            &mut FakeRouter::new(vec![
+                Ok(reply("je préfère répondre directement.")),
+                Ok(reply("toujours pas d'outil.")),
+            ]),
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, fixed::undecided(Lang::Fr));
+        assert_eq!(form.unwrap().lang, Lang::Fr);
     }
 
     /// Row sender display prefers the directory's fact-extracted name,

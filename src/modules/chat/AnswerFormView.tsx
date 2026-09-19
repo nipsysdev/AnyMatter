@@ -22,14 +22,18 @@ function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
 
-// The count line is built from the typed fields only; the backend's
-// legacy bridge sentence stays in Rust.
+// The count line is built from the typed fields only, mirroring the
+// Rust sentence's scope parts and its always-on unread clause so the
+// two surfaces cannot drift; the backend's bridge sentence stays in
+// Rust.
 function countLine(counts: CountBreakdown, lang: AnswerLang): string {
   const fr = lang === "fr";
   const parts: string[] = [];
+  if (counts.sender) parts.push(fr ? `De ${counts.sender}` : `From ${counts.sender}`);
+  else if (counts.to) parts.push(fr ? `À ${counts.to}` : `To ${counts.to}`);
   if (counts.unreadOnly) {
     const lead = fr
-      ? `${counts.unread} ${plural(counts.unread, "message non lu", "messages non lus")}`
+      ? `${counts.unread} ${plural(counts.unread, "non lu", "non lus")}`
       : `${counts.unread} ${plural(counts.unread, "unread message", "unread messages")}`;
     parts.push(
       counts.unread === counts.total
@@ -40,16 +44,17 @@ function countLine(counts: CountBreakdown, lang: AnswerLang): string {
     );
   } else {
     parts.push(`${counts.total} ${plural(counts.total, "message", "messages")}`);
-    if (counts.unread > 0) {
-      parts.push(
-        fr
-          ? `${counts.unread} ${plural(counts.unread, "non lu", "non lus")}`
-          : `${counts.unread} unread`,
-      );
-    }
+    parts.push(
+      fr
+        ? `${counts.unread} ${plural(counts.unread, "non lu", "non lus")}`
+        : `${counts.unread} unread`,
+    );
   }
-  if (counts.sender) parts.push(fr ? `de ${counts.sender}` : `from ${counts.sender}`);
-  if (counts.to) parts.push(fr ? `à ${counts.to}` : `to ${counts.to}`);
+  if (counts.mailbox === "sent") {
+    parts.push(fr ? "dans vos messages envoyés" : "in your sent mail");
+  } else if (counts.mailbox === "inbox") {
+    parts.push(fr ? "dans votre boîte de réception" : "in your inbox");
+  }
   if (counts.sinceDays != null) {
     parts.push(
       fr
@@ -61,14 +66,17 @@ function countLine(counts: CountBreakdown, lang: AnswerLang): string {
 }
 
 function RowLine({ row, lang }: { row: FormRow; lang: AnswerLang }) {
-  const who = row.senderDisplay?.trim() || null;
-  const subject = row.subject?.trim() || null;
+  const fr = lang === "fr";
+  const address = row.senderAddress?.trim() || null;
+  const who = row.senderDisplay?.trim() || (fr ? "expéditeur inconnu" : "unknown sender");
+  const subject = row.subject?.trim() || (fr ? "(sans objet)" : "(no subject)");
   const date = rowDate(row, lang);
   return (
     <li className="answer-row">
       <div className="answer-row-main">
-        <span className="answer-row-who">{who ?? subject}</span>
-        {who && subject && <span className="answer-row-subject">{subject}</span>}
+        <span className="answer-row-who">{who}</span>
+        {address && <span className="answer-row-address">{address}</span>}
+        <span className="answer-row-subject">{subject}</span>
       </div>
       {date && <span className="answer-row-date">{date}</span>}
     </li>

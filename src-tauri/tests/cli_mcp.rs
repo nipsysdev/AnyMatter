@@ -893,6 +893,7 @@ async fn ask_search_envelope_carries_typed_rows_form_over_the_wire() {
     assert_eq!(rows[0]["kind"], json!("message"));
     assert_eq!(rows[0]["subject"], json!("Root note"));
     assert_eq!(rows[0]["senderDisplay"], json!("Ann One"));
+    assert_eq!(rows[0]["senderAddress"], json!("ann@example.test"));
     assert!(rows[0]["dateUnixS"].is_i64());
 
     let requests = router_requests.lock().unwrap();

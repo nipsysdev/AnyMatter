@@ -294,8 +294,10 @@ describe("ChatPanel answer forms", () => {
     return {
       outcome: "answered",
       lang: "en",
-      tool: "search_mail",
+      tool: null,
       rows: [],
+      counts: null,
+      plainText: null,
       notes: [],
       droppedRows: 0,
       ...overrides,
@@ -319,10 +321,11 @@ describe("ChatPanel answer forms", () => {
               {
                 kind: "message",
                 senderDisplay: "Sarah Kinney",
+                senderAddress: "sarah.kinney@northlight.example",
                 subject: "Compte rendu",
                 dateUnixS: ROW_DATE_UNIX_S,
               },
-              { kind: "message", subject: "Rapport" },
+              { kind: "message", subject: "Rapport", senderAddress: null },
             ],
           }),
         },
@@ -331,9 +334,13 @@ describe("ChatPanel answer forms", () => {
     expect(screen.getByText("Sarah Kinney")).toBeDefined();
     expect(screen.getByText("Compte rendu")).toBeDefined();
     expect(screen.getByText(FR_DATE)).toBeDefined();
-    // subject-only row: the subject takes the primary slot, no phantom sender
+    // the sender address rides along as a subtle secondary detail
+    expect(
+      screen.getByText("sarah.kinney@northlight.example"),
+    ).toBeDefined();
+    // sender-less row: the French fallback label stands in
+    expect(screen.getByText("expéditeur inconnu")).toBeDefined();
     expect(screen.getByText("Rapport")).toBeDefined();
-    expect(screen.queryByText("unknown sender")).toBeNull();
 
     act(() => io.emit({ event: "done", data: { text: legacy } }));
     expect(screen.queryByText(legacy)).toBeNull(); // the form replaces the bridge text
@@ -360,7 +367,7 @@ describe("ChatPanel answer forms", () => {
       }),
     );
     expect(
-      screen.getByText("12 messages, 3 unread, from Sarah, in the last 7 days"),
+      screen.getByText("From Sarah, 12 messages, 3 unread, in the last 7 days"),
     ).toBeDefined();
 
     act(() =>
@@ -388,9 +395,31 @@ describe("ChatPanel answer forms", () => {
         },
       }),
     );
-    expect(screen.getByText("2 messages non lus, à Marc")).toBeDefined();
+    expect(screen.getByText("À Marc, 2 non lus")).toBeDefined();
 
     act(() => io.emit({ event: "done", data: { text: "À Marc : 2 non lus sur 2 messages dans votre messagerie indexée." } }));
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("restates the scoped mailbox and the zero-unread clause (en)", async () => {
+    const io = await beginAsk("how many did I send this month");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "count_mail",
+            counts: { total: 4, unread: 0, mailbox: "sent", sinceDays: 30 },
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("4 messages, 0 unread, in your sent mail, in the last 30 days"),
+    ).toBeDefined();
+
     await act(async () => {
       io.finish("done");
     });
@@ -423,7 +452,7 @@ describe("ChatPanel answer forms", () => {
     act(() =>
       io.emit({
         event: "form",
-        data: { form: form({ rows: [{ kind: "message", subject: "Old answer" }] }) },
+        data: { form: form({ rows: [{ kind: "message", subject: "Old answer", senderAddress: null }] }) },
       }),
     );
     act(() => io.emit({ event: "done", data: { text: "Old answer" } }));

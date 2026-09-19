@@ -603,32 +603,9 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 // --- ask --------------------------------------------------------------------------
 //
 // Grading reads the typed answer form whenever the envelope carried
-// one; formless asks (old run records) keep the string heuristics.
-// Expected bucket movements vs the #66 baseline for the live scored
-// run (baseline: Ask 2/3 strict · prose 7 · no-match literals 3):
-//
-// * strict_total 3 → 5 — the two sole-{name} queries (Q01, Q06)
-//   graduate to strict via the set comparator over the rows' sender
-//   displays; the counts and refusal members are unchanged.
-// * prose 7 → 5 — the two name queries leave the bucket. Value
-//   (Q04, Q08), email (Q05), and name+organization (Q02, Q09)
-//   answers stay unscored on purpose: rows carry no organization or
-//   email id to compare against, and value questions wait for the
-//   corpus-v1 re-pin (#112) — an uncovered shape must stay unscored,
-//   never silently wrong.
-// * no_match_literal 3 → 4 — refusal outcomes now land in the same
-//   outcome-based bucket; the baseline's three literals never
-//   included the refusal sentence, so the refusal query adds one.
-// * strict_correct — the two baseline passes should hold (count total
-//   exact, refusal outcome); the graduated name queries pass only
-//   when the router's rows carry exactly the expected sender set,
-//   which the live run decides.
-// * no_path stays 0 unless outcomes slip to undecided/unavailable/
-//   no_tool.
-//
-// Re-scoring a formless record reproduces the #66 numbers exactly:
-// name queries were and stay prose there, so old and new records
-// never mix strict denominators.
+// one; formless records (older runs) grade via the string heuristics.
+// Expected shapes the form cannot cover (value, email, multi-field
+// projections) stay unscored by design — never silently wrong.
 
 const NO_MATCH_ANSWER: &str = "I couldn't find any matching mail.";
 const OUTCOME_NO_MATCH: &str = "no_match";

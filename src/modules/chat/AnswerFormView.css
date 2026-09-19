@@ -25,6 +25,12 @@
   font-weight: 600;
 }
 
+.answer-row-address {
+  font-size: 0.85em;
+  color: rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+}
+
 .answer-row-subject {
   color: rgba(0, 0, 0, 0.55);
 }
@@ -54,6 +60,9 @@
 @media (prefers-color-scheme: dark) {
   .answer-row-subject {
     color: rgba(255, 255, 255, 0.55);
+  }
+  .answer-row-address {
+    color: rgba(255, 255, 255, 0.4);
   }
   .answer-row-date {
     color: rgba(255, 255, 255, 0.45);

@@ -40,12 +40,16 @@ pub enum RowKind {
 }
 
 /// One typed row of a form; row kinds fill different field subsets.
+/// `sender_address` disambiguates same-display-name senders beside
+/// the display name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormRow {
     pub kind: RowKind,
     pub subject: Option<String>,
     pub sender_display: Option<String>,
+    #[serde(default)]
+    pub sender_address: Option<String>,
     pub date_unix_s: Option<i64>,
 }
 
@@ -163,18 +167,21 @@ mod tests {
                     kind: RowKind::Message,
                     subject: Some("Contract".to_string()),
                     sender_display: Some("Sarah Chen".to_string()),
+                    sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: Some(1_740_000_000),
                 },
                 FormRow {
                     kind: RowKind::Person,
                     subject: None,
                     sender_display: Some("Sarah Chen".to_string()),
+                    sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: None,
                 },
                 FormRow {
                     kind: RowKind::Conversation,
                     subject: Some("Re: Contract".to_string()),
                     sender_display: None,
+                    sender_address: None,
                     date_unix_s: Some(1_740_008_600),
                 },
             ],
@@ -206,18 +213,21 @@ mod tests {
                         "kind": "message",
                         "subject": "Contract",
                         "senderDisplay": "Sarah Chen",
+                        "senderAddress": "sarah@x.test",
                         "dateUnixS": 1740000000
                     },
                     {
                         "kind": "person",
                         "subject": null,
                         "senderDisplay": "Sarah Chen",
+                        "senderAddress": "sarah@x.test",
                         "dateUnixS": null
                     },
                     {
                         "kind": "conversation",
                         "subject": "Re: Contract",
                         "senderDisplay": null,
+                        "senderAddress": null,
                         "dateUnixS": 1740008600
                     }
                 ],

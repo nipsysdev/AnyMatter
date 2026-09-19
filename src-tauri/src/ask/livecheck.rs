@@ -987,6 +987,7 @@ fn conversation_invariants_pin_the_typed_row_shape() {
             kind: RowKind::Message,
             subject: Some("Re: contract".to_string()),
             sender_display: Some("Sarah Chen".to_string()),
+            sender_address: Some("sarah@x.test".to_string()),
             date_unix_s: Some(1_740_000_000),
         }],
         counts: None,
