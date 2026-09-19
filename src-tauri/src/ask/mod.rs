@@ -1,13 +1,14 @@
 //! Grounded Q&A over the local mail store: a router LLM call turns
 //! the question into a lookup decision via native function calling,
-//! Rust executes it against the mirror, and a responder LLM answers
-//! from the retrieved messages. Deterministic short-circuits — empty
-//! retrieval and counts questions — skip the responder entirely.
-//! Router failures are honest: a transport failure answers with an
-//! unavailability message, a reply with no usable tool call gets one
-//! corrective retry and then a couldn't-decide message. PII rule: the
-//! question, prompts, and retrieved content stay in process and reach
-//! only the local model — never logs, error strings, or events.
+//! and Rust executes it against the mirror. Search and counts answers
+//! are deterministic typed forms rendered by code — the model never
+//! narrates them; only tool-less questions (chit-chat) get model
+//! prose. Router failures are honest: a transport failure answers
+//! with an unavailability message, a reply with no usable tool call
+//! gets one corrective retry and then a couldn't-decide message.
+//! PII rule: the question, prompts, and retrieved content stay in
+//! process and reach only the local model — never logs, error
+//! strings, or events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -26,9 +27,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::Manager;
 
-use crate::ask::context::{
-    answer_messages, context_card, counts_sentence, person_refusal, plain_messages, CardIdentity,
-};
+use crate::ask::context::plain_messages;
+use crate::ask::form::{AnswerForm, CountBreakdown, FormRow, Lang, Outcome, RowKind};
 use crate::ask::router::{
     apply_who_is_backstop, corrective_instruction, parse_tool_arguments, router_prompt,
     router_tools, tool_action, Action, Mailbox, RouterDecision,
@@ -36,7 +36,7 @@ use crate::ask::router::{
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
 use crate::store::search::SearchHit;
 
-/// How many hits ground an answer — matches the card's record cap.
+/// How many hits ground an answer — the form's row cap.
 const HIT_LIMIT: u32 = 8;
 
 /// Listing questions are sender-diverse: every slot is a DIFFERENT
@@ -52,20 +52,10 @@ pub(crate) const ROUTER_MAX_TOKENS: u32 = 192;
 pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
 pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
-const NO_MATCH_REPLY: &str = "I couldn't find any matching mail.";
 const ERR_LOCAL_MODEL: &str = "ask requires the local model";
 const ERR_EMPTY_QUESTION: &str = "empty question";
 const ERR_STORE_INACTIVE: &str = "store inactive";
 const ERR_SEARCH_FAILED: &str = "search failed";
-/// Transport failure on the router call: no retry, an honest
-/// availability message instead (the sidecar may be warming up
-/// again or down).
-pub(crate) const ROUTER_UNAVAILABLE_REPLY: &str =
-    "The local model isn't available right now — it may still be warming up. Please try again in a moment.";
-/// The model answered twice without a usable tool call: no decision
-/// was made, and saying so beats guessing a lookup.
-pub(crate) const ROUTER_UNDECIDED_REPLY: &str =
-    "I couldn't decide how to look that up — please try rephrasing the question.";
 
 /// The fixed error strings grounded_ask may return, byte-pinned by
 /// tests and matched on by callers; any other error is transport
@@ -92,9 +82,26 @@ pub enum AskPhase {
     rename_all_fields = "camelCase"
 )]
 pub enum AskEvent {
-    Status { phase: AskPhase },
-    Delta { text: String },
-    Done { text: String },
+    /// `text` is the phase sentence rendered from `fixed.rs` in the
+    /// question's language; absent pre-routing, before the language is
+    /// known (frontends may map `phase` themselves until they render
+    /// it).
+    Status {
+        phase: AskPhase,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    Delta {
+        text: String,
+    },
+    /// The typed answer form, emitted once finalized — before `Done`,
+    /// whose text is the legacy bridge rendering of the same form.
+    Form {
+        form: AnswerForm,
+    },
+    Done {
+        text: String,
+    },
 }
 
 /// Grounded chat over the mirror. Router failures answer honestly
@@ -127,6 +134,7 @@ pub async fn ask(
         };
         let store = app.state::<crate::store::Store>();
         let mut trace = None;
+        let mut form = None;
         let result = grounded_ask(
             &store,
             &base,
@@ -135,18 +143,24 @@ pub async fn ask(
             &mut responder,
             &mut emit,
             &mut trace,
+            &mut form,
         );
         if let Some(trace) = &trace {
             // PII rule: shape fields only — never the question, terms,
             // or contact names. hits=- when no search ran (counts and
-            // none actions): absence must not log as a zero.
+            // none actions); outcome=- when the ask failed before one
+            // existed. Absence must not log as a zero.
             let hits = match trace.hit_count {
                 Some(count) => count.to_string(),
                 None => "-".to_string(),
             };
+            let outcome = form
+                .as_ref()
+                .map(|form| outcome_label(form.outcome))
+                .unwrap_or("-");
             eprintln!(
-                "[anymatter:ask] router action={} provenance={} degraded={} hits={}",
-                trace.action, trace.provenance, trace.degraded, hits
+                "[anymatter:ask] router action={} provenance={} degraded={} hits={} outcome={}",
+                trace.action, trace.provenance, trace.degraded, hits, outcome
             );
         }
         if let Ok(text) = &result {
@@ -163,6 +177,7 @@ pub async fn ask(
 /// ask_once call — the wiring shared by the app command and the
 /// headless CLI. Fixed error strings callers may match on are
 /// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
     store: &crate::store::Store,
     base_url: &str,
@@ -171,6 +186,7 @@ pub(crate) fn grounded_ask(
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
+    form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
     if !is_loopback_base_url(base_url) {
         // Retrieved mail may only reach a loopback model — an
@@ -197,7 +213,15 @@ pub(crate) fn grounded_ask(
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
             .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
-    ask_once(&question, &mut exec, &mut router, responder, emit, trace)
+    ask_once(
+        &question,
+        &mut exec,
+        &mut router,
+        responder,
+        emit,
+        trace,
+        form,
+    )
 }
 
 /// Loopback-only base URLs: http scheme, host exactly `127.0.0.1`,
@@ -272,12 +296,20 @@ pub(crate) enum Retrieval {
     Hits {
         hits: Vec<SearchHit>,
         total_matched: usize,
-        own_addresses: Vec<String>,
         directory: identity::Directory,
-        ambiguity: Option<String>,
-        order: context::CardOrder,
+        order: HitOrder,
     },
     Counts(executor::CountsSummary),
+}
+
+/// Which retrieval shape produced the hits — row capping depends on
+/// it: a conversation keeps its newest tail, a listing goes wider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitOrder {
+    Relevance,
+    Newest,
+    Conversation,
+    Listing,
 }
 
 /// Decision provenance: where the executed decision came from — the
@@ -481,18 +513,18 @@ fn order_label(order: crate::ask::router::Order) -> &'static str {
     }
 }
 
-/// Which card shape the retrieval produced: conversations are
+/// Which retrieval shape the decision produces: conversations are
 /// chronological, listings sender-diverse, recency-ordered searches
 /// newest-first, everything else relevance-ordered.
-fn card_order(decision: &RouterDecision, listing: bool, thread_shaped: bool) -> context::CardOrder {
+fn hit_order(decision: &RouterDecision, listing: bool, thread_shaped: bool) -> HitOrder {
     if thread_shaped {
-        context::CardOrder::Conversation
+        HitOrder::Conversation
     } else if listing {
-        context::CardOrder::Listing
+        HitOrder::Listing
     } else if decision.order == Some(crate::ask::router::Order::Recent) {
-        context::CardOrder::Newest
+        HitOrder::Newest
     } else {
-        context::CardOrder::Relevance
+        HitOrder::Relevance
     }
 }
 
@@ -555,24 +587,6 @@ fn drop_redundant_own_scopes(
     };
     scopes.senders.retain(|sender| !is_own(sender));
     scopes.recipients.retain(|recipient| !is_own(recipient));
-}
-
-/// The card note for a name that resolved to several contacts — the
-/// model must know the records may involve any of them.
-fn ambiguity_note(directory: &identity::Directory, decision: &RouterDecision) -> Option<String> {
-    let mut notes: Vec<String> = Vec::new();
-    for value in [decision.sender.as_deref(), decision.to.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if let identity::Resolution::Ambiguous { addresses } = directory.resolve(value) {
-            notes.push(format!(
-                "The name \"{value}\" matches several contacts: {}.",
-                addresses.join(", ")
-            ));
-        }
-    }
-    (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
 fn listing_or_default(decision: &RouterDecision, scopes: &executor::ContactScopes) -> u32 {
@@ -717,43 +731,41 @@ pub(crate) fn execute(
             let mut scopes = scopes_for(&directory, decision);
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
-            let ambiguity = ambiguity_note(&directory, decision);
-            let (outcome, card) = if decision.conversation {
+            let (outcome, order) = if decision.conversation {
                 let (outcome, thread_shaped) =
                     conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
-                (outcome, card_order(decision, false, thread_shaped))
+                (outcome, hit_order(decision, false, thread_shaped))
             } else {
                 let (outcome, listing) =
                     search_with_term_fallback(conn, decision, &scopes, now_unix)?;
-                (outcome, card_order(decision, listing, false))
+                (outcome, hit_order(decision, listing, false))
             };
             Ok(Retrieval::Hits {
                 hits: outcome.hits,
                 total_matched: outcome.total_matched,
-                own_addresses: own,
                 directory,
-                ambiguity,
-                order: card,
+                order,
             })
         }
         // ask_once answers "none" questions without retrieving.
         Action::None => Ok(Retrieval::Hits {
             hits: Vec::new(),
             total_matched: 0,
-            own_addresses: Vec::new(),
             directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
-            ambiguity: None,
-            order: context::CardOrder::Relevance,
+            order: HitOrder::Relevance,
         }),
     }
 }
 
-/// The full ask flow with every effect injected: store access, both
-/// LLM calls, and event emission. Routing is honest: a transport
-/// failure answers with the unavailability message (never retried);
-/// a reply with no usable tool call gets ONE corrective retry, then
-/// the couldn't-decide message. A routed decision whose reply
-/// stopped at the token limit is still executed when the parse
+/// The full ask flow with every effect injected: store access, the
+/// router LLM call, the one remaining responder call, and event
+/// emission. Search and counts decisions answer as typed forms
+/// rendered by code — no narration call; only the tool-less
+/// answer_directly path produces model prose. Routing is honest: a
+/// transport failure answers with the unavailability message (never
+/// retried); a reply with no usable tool call gets ONE corrective
+/// retry, then the couldn't-decide message. A routed decision whose
+/// reply stopped at the token limit is still executed when the parse
 /// ladder repairs it, but the trace keeps the degraded flag.
 pub(crate) fn ask_once(
     question: &str,
@@ -762,9 +774,13 @@ pub(crate) fn ask_once(
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
+    form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
+    // The question's language is only known after routing; the
+    // searching phase renders in English until then.
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
+        text: Some(fixed::phase_searching(Lang::En)),
     });
     let (decision, provenance, degraded) = match route_question(question, router) {
         RouteOutcome::Decided {
@@ -774,14 +790,17 @@ pub(crate) fn ask_once(
         } => (decision, provenance, degraded),
         RouteOutcome::Unavailable => {
             *trace = Some(unrouted_trace("unavailable", ROUTE_UNAVAILABLE));
-            return Ok(ROUTER_UNAVAILABLE_REPLY.to_string());
+            deliver_form(bare_form(Outcome::Unavailable, Lang::En), emit, form);
+            return Ok(fixed::unavailable(Lang::En));
         }
         RouteOutcome::Undecided => {
             *trace = Some(unrouted_trace("undecided", ROUTE_UNDECIDED));
-            return Ok(ROUTER_UNDECIDED_REPLY.to_string());
+            deliver_form(bare_form(Outcome::Undecided, Lang::En), emit, form);
+            return Ok(fixed::undecided(Lang::En));
         }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
+    let lang = decision.lang.unwrap_or(Lang::En);
     *trace = Some(RouterTrace {
         action: action_label(decision.action),
         sender: decision.sender.clone(),
@@ -800,48 +819,145 @@ pub(crate) fn ask_once(
     if decision.action == Action::None {
         emit(AskEvent::Status {
             phase: AskPhase::Generating,
+            text: Some(fixed::phase_generating(lang)),
         });
         let messages = plain_messages(question);
-        return stream_answer(&messages.system, &messages.user, responder, emit);
+        let answer = stream_answer(&messages.system, &messages.user, responder, emit)?;
+        let mut direct = bare_form(Outcome::Answered, lang);
+        direct.tool = Some("answer_directly".to_string());
+        direct.plain_text = Some(answer.clone());
+        deliver_form(direct, emit, form);
+        return Ok(answer);
     }
     let retrieval = exec(&decision)?;
     if let (Some(trace), Retrieval::Hits { total_matched, .. }) = (trace.as_mut(), &retrieval) {
         trace.hit_count = Some(*total_matched);
     }
     match retrieval {
-        Retrieval::Counts(c) => Ok(counts_sentence(
-            c.total,
-            c.unread,
-            decision.sender.as_deref(),
-            decision.to.as_deref(),
-            decision.since_days,
-            decision.unread_only,
-        )),
+        Retrieval::Counts(c) => {
+            let breakdown = CountBreakdown {
+                total: c.total.max(0) as u64,
+                unread: c.unread.max(0) as u64,
+                sender: decision.sender.clone(),
+                to: decision.to.clone(),
+                since_days: decision.since_days,
+                unread_only: decision.unread_only,
+                mailbox: Some(mailbox_label(decision.mailbox).to_string()),
+            };
+            let answer = fixed::counts_sentence(
+                lang,
+                breakdown.total,
+                breakdown.unread,
+                decision.sender.as_deref(),
+                decision.to.as_deref(),
+                decision.since_days,
+                decision.unread_only,
+            );
+            let mut counted = bare_form(Outcome::Answered, lang);
+            counted.tool = Some("count_mail".to_string());
+            counted.counts = Some(breakdown);
+            deliver_form(counted, emit, form);
+            Ok(answer)
+        }
         // A question about a person that retrieved nothing is answered
         // by code — the literal refusal, no model call to confabulate.
-        Retrieval::Hits { hits, .. } if hits.is_empty() => Ok(match person_named(&decision) {
-            Some(name) => person_refusal(name),
-            None => NO_MATCH_REPLY.to_string(),
-        }),
+        Retrieval::Hits { hits, .. } if hits.is_empty() => {
+            let answer = match person_named(&decision) {
+                Some(name) => fixed::person_refusal(lang, name),
+                None => fixed::no_match(lang),
+            };
+            let mut empty = bare_form(Outcome::NoMatch, lang);
+            empty.tool = Some("search_mail".to_string());
+            deliver_form(empty, emit, form);
+            Ok(answer)
+        }
         Retrieval::Hits {
             hits,
-            total_matched,
-            own_addresses,
             directory,
-            ambiguity,
             order,
+            ..
         } => {
-            emit(AskEvent::Status {
-                phase: AskPhase::Generating,
-            });
-            let identity = CardIdentity::new(&directory, &own_addresses);
-            let card = context_card(&hits, total_matched, order, &identity);
-            let person = person_named(&decision);
-            let messages =
-                answer_messages(question, &card, &identity, ambiguity.as_deref(), person);
-            stream_answer(&messages.system, &messages.user, responder, emit)
+            let rows = form_rows(&hits, order, &directory);
+            let answer = fixed::search_rows(lang, &rows);
+            let mut found = bare_form(Outcome::Answered, lang);
+            found.tool = Some("search_mail".to_string());
+            found.rows = rows;
+            deliver_form(found, emit, form);
+            Ok(answer)
         }
     }
+}
+
+/// A form with no payload: the terminal and refusal shape shared by
+/// every outcome that carries neither rows, counts, nor prose.
+fn bare_form(outcome: Outcome, lang: Lang) -> AnswerForm {
+    AnswerForm {
+        outcome,
+        lang,
+        tool: None,
+        rows: Vec::new(),
+        counts: None,
+        plain_text: None,
+        notes: Vec::new(),
+        dropped_rows: 0,
+    }
+}
+
+/// Hand the finished form to both consumers: the event channel (GUI)
+/// and the envelope slot (headless).
+fn deliver_form(form: AnswerForm, emit: &mut dyn FnMut(AskEvent), out: &mut Option<AnswerForm>) {
+    emit(AskEvent::Form { form: form.clone() });
+    *out = Some(form);
+}
+
+fn outcome_label(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Answered => "answered",
+        Outcome::NoTool => "no_tool",
+        Outcome::NoMatch => "no_match",
+        Outcome::Undecided => "undecided",
+        Outcome::Unavailable => "unavailable",
+    }
+}
+
+/// Hits as form rows under the retrieval shape's cap: a conversation
+/// keeps its newest tail (still presented oldest-first), everything
+/// else takes the first slots.
+fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Directory) -> Vec<FormRow> {
+    let max = match order {
+        HitOrder::Listing => LISTING_HIT_LIMIT as usize,
+        _ => HIT_LIMIT as usize,
+    };
+    let selected: Vec<&SearchHit> = match order {
+        HitOrder::Conversation if hits.len() > max => hits.iter().skip(hits.len() - max).collect(),
+        _ => hits.iter().take(max).collect(),
+    };
+    selected
+        .into_iter()
+        .map(|hit| FormRow {
+            kind: RowKind::Message,
+            subject: hit.subject.clone(),
+            sender_display: Some(sender_display(hit, directory)),
+            date_unix_s: hit.date_received,
+        })
+        .collect()
+}
+
+/// Who sent a hit, for display: the directory's fact-extracted name
+/// first, the mirror's stored sender_name second, the bare address
+/// last.
+fn sender_display(hit: &SearchHit, directory: &identity::Directory) -> String {
+    if let Some(name) = hit
+        .sender
+        .as_deref()
+        .and_then(|address| directory.display_name(address))
+    {
+        return name.to_string();
+    }
+    hit.sender_display
+        .clone()
+        .or_else(|| hit.sender.clone())
+        .unwrap_or_default()
 }
 
 /// The person a question is about, if it names one — the router's
@@ -959,6 +1075,21 @@ mod tests {
             rank: -1.0,
             snippet: format!("snippet-{id}"),
             body_excerpt: None,
+            sender_display: None,
+        }
+    }
+
+    fn searching_event() -> AskEvent {
+        AskEvent::Status {
+            phase: AskPhase::SearchingMail,
+            text: Some("Searching your mail…".to_string()),
+        }
+    }
+
+    fn generating_event() -> AskEvent {
+        AskEvent::Status {
+            phase: AskPhase::Generating,
+            text: Some("Generating…".to_string()),
         }
     }
 
@@ -1002,6 +1133,7 @@ mod tests {
         let mut responder = unused_responder();
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
+        let mut form = None;
         let result = ask_once(
             "how many unread this week?",
             &mut |_| {
@@ -1017,6 +1149,7 @@ mod tests {
             &mut responder,
             &mut emit,
             &mut None,
+            &mut form,
         )
         .unwrap();
         assert_eq!(
@@ -1025,24 +1158,82 @@ mod tests {
         );
         assert!(!responder.called);
         assert_eq!(
+            form,
+            Some(AnswerForm {
+                outcome: Outcome::Answered,
+                lang: Lang::En,
+                tool: Some("count_mail".to_string()),
+                rows: Vec::new(),
+                counts: Some(CountBreakdown {
+                    total: 40,
+                    unread: 12,
+                    sender: None,
+                    to: None,
+                    since_days: Some(7),
+                    unread_only: true,
+                    mailbox: Some("any".to_string()),
+                }),
+                plain_text: None,
+                notes: Vec::new(),
+                dropped_rows: 0,
+            })
+        );
+        assert_eq!(
             events,
-            vec![AskEvent::Status {
-                phase: AskPhase::SearchingMail
-            }]
+            vec![
+                searching_event(),
+                AskEvent::Form {
+                    form: form.clone().unwrap()
+                }
+            ]
+        );
+    }
+
+    /// The counts form carries the raw scope the count ran under —
+    /// the renderer restates the scope, not just the numbers.
+    #[test]
+    fn counts_form_carries_scope_fields() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "how many unread from Alice this month?",
+            &mut |_| {
+                Ok(Retrieval::Counts(executor::CountsSummary {
+                    total: 40,
+                    unread: 12,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "count_mail",
+                r#"{"sender":"Alice","since_days":30,"unread_only":true,"mailbox":"inbox"}"#,
+            ))]),
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("count_mail"));
+        let counts = form.counts.unwrap();
+        assert_eq!(counts.sender.as_deref(), Some("Alice"));
+        assert_eq!(counts.to, None);
+        assert_eq!(counts.since_days, Some(30));
+        assert!(counts.unread_only);
+        assert_eq!(counts.mailbox.as_deref(), Some("inbox"));
+        assert_eq!(
+            result,
+            "From Alice: 12 unread of 40 messages in your indexed mail. (last 30 days)"
         );
     }
 
     #[test]
-    fn grounded_search_streams_cited_answer() {
-        let mut responder = FakeResponder {
-            reply: "Two messages",
-            deltas: &["Two ", "messages"],
-            called: false,
-            system: String::new(),
-            user: String::new(),
-        };
+    fn grounded_search_answers_with_typed_form_rows() {
+        let mut responder = unused_responder();
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
+        let mut form = None;
         let result = ask_once(
             "what did sarah send about the contract?",
             &mut |_| {
@@ -1066,10 +1257,8 @@ mod tests {
                         ),
                     ],
                     total_matched: 5,
-                    own_addresses: vec!["me@x.test".to_string()],
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -1079,45 +1268,90 @@ mod tests {
             &mut responder,
             &mut emit,
             &mut None,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, "Two messages");
-        assert!(responder.system.starts_with("You are AnyMatter"));
-        assert!(responder
-            .system
-            .contains("reply exactly: \"I don't have any messages with sarah.\""));
-        assert!(responder.user.starts_with("<<<RETRIEVED_MAIL_START\n"));
-        assert!(responder.user.contains("(2 of 5 matches"));
-        assert!(responder
-            .user
-            .contains("[1] sarah@x.test → You | 2025-02-19 | Contract"));
-        assert!(responder
-            .user
-            .contains("[2] You → sarah@x.test | 2025-02-19 | Re: Contract"));
-        assert!(responder
-            .user
-            .contains("The user's own mail addresses include me@x.test"));
-
-        assert!(responder.user.contains("RETRIEVED_MAIL_END>>>"));
-        assert!(responder
-            .user
-            .ends_with("what did sarah send about the contract?"));
+        // No narration: the answer is the bridge rendering of the
+        // typed rows, sender display falling back to bare addresses.
         assert_eq!(
-            events,
+            result,
+            "sarah@x.test — Contract (2025-02-19)\nme@x.test — Re: Contract (2025-02-19)"
+        );
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("search_mail"));
+        assert_eq!(
+            form.rows,
             vec![
-                AskEvent::Status {
-                    phase: AskPhase::SearchingMail
+                FormRow {
+                    kind: RowKind::Message,
+                    subject: Some("Contract".to_string()),
+                    sender_display: Some("sarah@x.test".to_string()),
+                    date_unix_s: Some(1_740_000_000),
                 },
-                AskEvent::Status {
-                    phase: AskPhase::Generating
-                },
-                AskEvent::Delta {
-                    text: "Two ".to_string()
-                },
-                AskEvent::Delta {
-                    text: "messages".to_string()
+                FormRow {
+                    kind: RowKind::Message,
+                    subject: Some("Re: Contract".to_string()),
+                    sender_display: Some("me@x.test".to_string()),
+                    date_unix_s: Some(1_740_008_600),
                 },
             ]
+        );
+        assert_eq!(form.counts, None);
+        assert_eq!(form.plain_text, None);
+        assert_eq!(
+            events,
+            vec![searching_event(), AskEvent::Form { form: form.clone() }]
+        );
+    }
+
+    /// Row sender display prefers the directory's fact-extracted name,
+    /// then the mirror's stored sender_name, then the bare address.
+    #[test]
+    fn search_rows_carry_sender_display_with_directory_precedence() {
+        let directory = crate::ask::identity::Directory::from_rows(
+            vec![("b@example.test".to_string(), "Rollo Dupont".to_string())],
+            Vec::new(),
+        );
+        let mut with_column = hit(
+            "1",
+            Some("b@example.test"),
+            1_740_000_000,
+            "Quarterly",
+            None,
+            false,
+        );
+        with_column.sender_display = Some("Mirror Column Name".to_string());
+        let mut unknown_with_column = hit(
+            "2",
+            Some("org@example.test"),
+            1_740_000_000,
+            "Receipt",
+            None,
+            false,
+        );
+        unknown_with_column.sender_display = Some("Northlight Studio".to_string());
+        let bare = hit(
+            "3",
+            Some("who@example.test"),
+            1_740_000_000,
+            "Hello",
+            None,
+            false,
+        );
+        let rows = form_rows(
+            &[with_column, unknown_with_column, bare],
+            HitOrder::Relevance,
+            &directory,
+        );
+        let displays: Vec<&str> = rows
+            .iter()
+            .map(|row| row.sender_display.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            displays,
+            vec!["Rollo Dupont", "Northlight Studio", "who@example.test"]
         );
     }
 
@@ -1126,16 +1360,15 @@ mod tests {
         let mut responder = unused_responder();
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
+        let mut form = None;
         let result = ask_once(
             "anything about ninjas?",
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -1145,15 +1378,18 @@ mod tests {
             &mut responder,
             &mut emit,
             &mut None,
+            &mut form,
         )
         .unwrap();
         assert_eq!(result, "I couldn't find any matching mail.");
         assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::NoMatch);
+        assert_eq!(form.tool.as_deref(), Some("search_mail"));
+        assert!(form.rows.is_empty());
         assert_eq!(
             events,
-            vec![AskEvent::Status {
-                phase: AskPhase::SearchingMail
-            }]
+            vec![searching_event(), AskEvent::Form { form: form.clone() }]
         );
     }
 
@@ -1395,16 +1631,15 @@ mod tests {
     #[test]
     fn unknown_person_with_zero_hits_gets_deterministic_refusal() {
         let mut responder = unused_responder();
+        let mut form = None;
         let result = ask_once(
             "who is Zorblax?",
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -1414,12 +1649,48 @@ mod tests {
             &mut responder,
             &mut |_| {},
             &mut None,
+            &mut form,
         )
         .unwrap();
         // The literal refusal sentence, straight from code — the
         // model is never asked, so it cannot confabulate.
         assert_eq!(result, "I don't have any messages with Zorblax.");
         assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::NoMatch);
+        assert_eq!(form.lang, Lang::En);
+        assert_eq!(form.tool.as_deref(), Some("search_mail"));
+        assert!(form.rows.is_empty());
+    }
+
+    /// The same refusal in French: the router's lang hint picks the
+    /// fixed sentence's language.
+    #[test]
+    fn zero_hits_person_refusal_renders_in_the_questions_language() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "qui est Zorblax ?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Relevance,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"sender":"Zorblax","lang":"fr"}"#,
+            ))]),
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, "Je n'ai aucun message avec Zorblax.");
+        assert_eq!(form.unwrap().lang, Lang::Fr);
     }
 
     #[test]
@@ -1431,6 +1702,7 @@ mod tests {
         let mut captured_decision = None;
         let mut trace = None;
         let mut responder = unused_responder();
+        let mut form = None;
         let result = ask_once(
             "Who is Jean Perron, mentioned in the newsletter?",
             &mut |decision: &RouterDecision| {
@@ -1438,20 +1710,20 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
         assert_eq!(result, "I don't have any messages with Jean Perron.");
         assert!(!responder.called);
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
         let decision = captured_decision.unwrap();
         assert_eq!(decision.action, Action::Search);
         assert_eq!(decision.sender.as_deref(), Some("Jean Perron"));
@@ -1465,16 +1737,11 @@ mod tests {
     }
 
     #[test]
-    fn who_is_with_mail_stays_grounded() {
-        // The named person HAS mail: the same who-is routing must
-        // ground the responder on their messages, not refuse.
-        let mut responder = FakeResponder {
-            reply: "Sarah Chen sent the onboarding notes.",
-            deltas: &[],
-            called: false,
-            system: String::new(),
-            user: String::new(),
-        };
+    fn who_is_with_mail_answers_from_rows() {
+        // The named person HAS mail: the same who-is routing answers
+        // from their messages' typed rows, not the refusal.
+        let mut responder = unused_responder();
+        let mut form = None;
         let result = ask_once(
             "Who is Sarah Chen?",
             &mut |_| {
@@ -1488,28 +1755,30 @@ mod tests {
                         false,
                     )],
                     total_matched: 1,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
             &mut |_| {},
             &mut None,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, "Sarah Chen sent the onboarding notes.");
-        assert!(responder.called);
-        assert!(responder.user.contains("Onboarding"));
+        assert_eq!(result, "sarah@x.test — Onboarding (2025-02-19)");
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.rows.len(), 1);
+        assert_eq!(form.rows[0].subject.as_deref(), Some("Onboarding"));
     }
 
     /// A who-is about an organization known only by its sender display
     /// name: the sender scope reaches sender_name, retrieval finds the
-    /// mail, and the responder grounds on it instead of refusing.
+    /// mail, and the row's sender display carries the stored name.
     #[test]
-    fn who_is_org_known_only_by_sender_name_stays_grounded() {
+    fn who_is_org_known_only_by_sender_name_answers_from_rows() {
         let (conn, dir, fix) = synced_store("ask-whois-org-name");
         {
             let writer = rusqlite::Connection::open(&fix.db).unwrap();
@@ -1552,13 +1821,8 @@ mod tests {
         }
         crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
 
-        let mut responder = FakeResponder {
-            reply: "Northlight Studio sent the brand assets.",
-            deltas: &[],
-            called: false,
-            system: String::new(),
-            user: String::new(),
-        };
+        let mut responder = unused_responder();
+        let mut form = None;
         let result = ask_once(
             "Who is Northlight Studio?",
             &mut |decision: &RouterDecision| {
@@ -1571,11 +1835,24 @@ mod tests {
             &mut responder,
             &mut |_| {},
             &mut None,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, "Northlight Studio sent the brand assets.");
-        assert!(responder.called);
-        assert!(responder.user.contains("Brand asset delivery"));
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.rows.len(), 1);
+        // The directory has no fact for this address, so the row's
+        // display falls to the mirror's stored sender_name.
+        assert_eq!(
+            form.rows[0].sender_display.as_deref(),
+            Some("Northlight Studio")
+        );
+        assert_eq!(
+            form.rows[0].subject.as_deref(),
+            Some("Brand asset delivery")
+        );
+        assert!(result.contains("Northlight Studio — Brand asset delivery"));
+        assert!(!responder.called);
         drop(conn);
         drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1591,6 +1868,9 @@ mod tests {
             system: String::new(),
             user: String::new(),
         };
+        let mut events = Vec::new();
+        let mut emit = |ev: AskEvent| events.push(ev);
+        let mut form = None;
         let result = ask_once(
             "who are you?",
             &mut |_| {
@@ -1598,16 +1878,15 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", "{}"))]),
             &mut responder,
-            &mut |_| {},
+            &mut emit,
             &mut None,
+            &mut form,
         )
         .unwrap();
         assert_eq!(result, "I am your local mail assistant.");
@@ -1616,23 +1895,36 @@ mod tests {
         assert!(responder.system.contains("never deny it"));
         assert!(!responder.user.contains("RETRIEVED_MAIL"));
         assert_eq!(responder.user, "who are you?");
+        // The direct answer rides the form as plain text.
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("answer_directly"));
+        assert_eq!(
+            form.plain_text.as_deref(),
+            Some("I am your local mail assistant.")
+        );
+        assert!(form.rows.is_empty());
+        assert_eq!(form.counts, None);
+        assert_eq!(
+            events,
+            vec![
+                searching_event(),
+                generating_event(),
+                AskEvent::Form { form }
+            ]
+        );
     }
 
     #[test]
     fn prose_reply_gets_one_corrective_retry_then_decides() {
         let mut captured_decision = None;
         let mut trace = None;
-        let mut responder = FakeResponder {
-            reply: "answer",
-            deltas: &[],
-            called: false,
-            system: String::new(),
-            user: String::new(),
-        };
+        let mut responder = unused_responder();
         let mut router = FakeRouter::new(vec![
             Ok(reply("Sure! I would rather just answer in prose.")),
             Ok(tool_reply("search_mail", r#"{"terms":["quarterly"]}"#)),
         ]);
+        let mut form = None;
         let result = ask_once(
             "quarterly numbers overview",
             &mut |decision: &RouterDecision| {
@@ -1647,19 +1939,20 @@ mod tests {
                         false,
                     )],
                     total_matched: 1,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, "answer");
+        assert_eq!(result, "b@x.test — Quarterly report (2025-02-19)");
+        assert!(!responder.called);
+        assert_eq!(form.unwrap().outcome, Outcome::Answered);
         assert_eq!(router.calls, 2, "exactly one corrective retry");
         assert_eq!(router.retry_prompts.len(), 1);
         // The retry reuses the original question prompt verbatim.
@@ -1685,6 +1978,7 @@ mod tests {
             Ok(reply("I can answer that without any tools!")),
             Ok(reply("Still prefer chatting, sorry.")),
         ]);
+        let mut form = None;
         let result = ask_once(
             "quarterly numbers",
             &mut |_| {
@@ -1692,19 +1986,19 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, ROUTER_UNDECIDED_REPLY);
+        assert_eq!(result, fixed::undecided(Lang::En));
+        assert_eq!(form, Some(bare_form(Outcome::Undecided, Lang::En)));
         assert_eq!(router.calls, 2);
         assert!(!exec_called, "no retrieval runs without a decision");
         assert!(!responder.called);
@@ -1720,25 +2014,26 @@ mod tests {
         let mut trace = None;
         let mut responder = unused_responder();
         let mut router = FakeRouter::new(vec![Err("completion request failed".to_string())]);
+        let mut form = None;
         let result = ask_once(
             "quarterly numbers",
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, ROUTER_UNAVAILABLE_REPLY);
+        assert_eq!(result, fixed::unavailable(Lang::En));
+        assert_eq!(form, Some(bare_form(Outcome::Unavailable, Lang::En)));
         assert_eq!(router.calls, 1, "transport failures never retry");
         assert!(!responder.called);
         let trace = trace.unwrap();
@@ -1778,25 +2073,26 @@ mod tests {
             Ok(reply("prose instead of a tool call")),
             Err("completion request failed".to_string()),
         ]);
+        let mut form = None;
         let result = ask_once(
             "quarterly numbers",
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
-        assert_eq!(result, ROUTER_UNAVAILABLE_REPLY);
+        assert_eq!(result, fixed::unavailable(Lang::En));
+        assert_eq!(form.unwrap().outcome, Outcome::Unavailable);
         assert_eq!(router.calls, 2);
         let trace = trace.unwrap();
         assert_eq!(trace.provenance, ROUTE_UNAVAILABLE);
@@ -1810,25 +2106,26 @@ mod tests {
             Ok(tool_reply("delete_mail", r#"{"everything":true}"#)),
             Ok(tool_reply("search_mail", r#"{"terms":["x"]}"#)),
         ]);
+        let mut form = None;
         let result = ask_once(
             "anything about x?",
             &mut |_| {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut router,
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
         assert_eq!(result, "I couldn't find any matching mail.");
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
         assert_eq!(router.calls, 2);
         assert_eq!(
             router.corrective_argument_prefixes,
@@ -1843,6 +2140,7 @@ mod tests {
         let mut captured_decision = None;
         let mut trace = None;
         let mut responder = unused_responder();
+        let mut form = None;
         let result = ask_once(
             "what did sarah send about the contract?",
             &mut |decision: &RouterDecision| {
@@ -1850,10 +2148,8 @@ mod tests {
                 Ok(Retrieval::Hits {
                     hits: Vec::new(),
                     total_matched: 0,
-                    own_addresses: Vec::new(),
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    ambiguity: None,
-                    order: context::CardOrder::Relevance,
+                    order: HitOrder::Relevance,
                 })
             },
             &mut FakeRouter::new(vec![Ok(CompletionOutcome {
@@ -1867,9 +2163,11 @@ mod tests {
             &mut responder,
             &mut |_| {},
             &mut trace,
+            &mut form,
         )
         .unwrap();
         assert_eq!(result, "I don't have any messages with sarah.");
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
         // The repair rung closed the JSON, so the decision is the
         // model's — but the trace records the truncated source.
         let decision = captured_decision.unwrap();
@@ -1881,8 +2179,9 @@ mod tests {
     }
 
     #[test]
-    fn exec_error_propagates_without_responder() {
+    fn exec_error_propagates_without_responder_or_form() {
         let mut responder = unused_responder();
+        let mut form = None;
         let err = ask_once(
             "anything?",
             &mut |_| Err("store inactive".to_string()),
@@ -1893,20 +2192,31 @@ mod tests {
             &mut responder,
             &mut |_| {},
             &mut None,
+            &mut form,
         )
         .unwrap_err();
         assert_eq!(err, "store inactive");
         assert!(!responder.called);
+        assert_eq!(form, None, "a failed ask produced no outcome form");
     }
 
     #[test]
     fn ask_event_serializes_to_the_frozen_wire_shape() {
         assert_eq!(
             serde_json::to_string(&AskEvent::Status {
-                phase: AskPhase::SearchingMail
+                phase: AskPhase::SearchingMail,
+                text: None
             })
             .unwrap(),
             r#"{"event":"status","data":{"phase":"searching_mail"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&AskEvent::Status {
+                phase: AskPhase::SearchingMail,
+                text: Some("Searching your mail…".to_string())
+            })
+            .unwrap(),
+            r#"{"event":"status","data":{"phase":"searching_mail","text":"Searching your mail…"}}"#
         );
         assert_eq!(
             serde_json::to_string(&AskEvent::Delta {
@@ -1916,8 +2226,16 @@ mod tests {
             r#"{"event":"delta","data":{"text":"hi"}}"#
         );
         assert_eq!(
+            serde_json::to_string(&AskEvent::Form {
+                form: bare_form(Outcome::NoMatch, Lang::Fr)
+            })
+            .unwrap(),
+            r#"{"event":"form","data":{"form":{"outcome":"no_match","lang":"fr","tool":null,"rows":[],"counts":null,"plainText":null,"notes":[],"droppedRows":0}}}"#
+        );
+        assert_eq!(
             serde_json::to_string(&AskEvent::Status {
-                phase: AskPhase::Generating
+                phase: AskPhase::Generating,
+                text: None
             })
             .unwrap(),
             r#"{"event":"status","data":{"phase":"generating"}}"#

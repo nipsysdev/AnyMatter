@@ -66,6 +66,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
     };
     let mut emit = |_event: AskEvent| {};
     let mut trace = None;
+    let mut form = None;
     // grounded_ask's documented fixed errors pass through; anything
     // else is transport text and collapses to a single code.
     let outcome = grounded_ask(
@@ -76,6 +77,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         &mut responder,
         &mut emit,
         &mut trace,
+        &mut form,
     );
     match outcome {
         Ok(text) => AskEnvelope {
@@ -85,7 +87,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
             model: Some(model.to_string()),
             extraction_version: EXTRACTION_VERSION,
             router: trace,
-            form: None,
+            form,
         },
         Err(e) => {
             let code = if GROUNDED_ASK_FIXED_ERRORS.contains(&e.as_str()) {
@@ -146,6 +148,8 @@ impl Responder for CompleteResponder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ask::fixed;
+    use crate::ask::form::{Lang, Outcome};
     use crate::headless::model::ModelEndpoint;
     use crate::store::testutil::scratch;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -323,6 +327,15 @@ mod tests {
         assert_eq!(trace.provenance, "model");
         assert!(!trace.degraded);
         assert_eq!(trace.hit_count, None);
+        // The typed form rides the envelope: answered, count-backed,
+        // no rows, no model prose.
+        let form = envelope.form.clone().unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.lang, Lang::En);
+        assert_eq!(form.tool.as_deref(), Some("count_mail"));
+        assert!(form.rows.is_empty());
+        assert_eq!(form.counts.as_ref().unwrap().total, 0);
+        assert_eq!(form.plain_text, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -342,8 +355,8 @@ mod tests {
         assert_eq!(envelope.status, "ok");
         assert_eq!(
             envelope.answer.as_deref(),
-            Some(crate::ask::ROUTER_UNAVAILABLE_REPLY),
-            "the user-visible wording is the pinned constant"
+            Some(fixed::unavailable(Lang::En).as_str()),
+            "the user-visible wording is the fixed sentence"
         );
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["router"]["action"], serde_json::json!("unavailable"));
@@ -353,6 +366,8 @@ mod tests {
         );
         assert_eq!(json["router"]["degraded"], serde_json::json!(true));
         assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        assert_eq!(json["form"]["outcome"], serde_json::json!("unavailable"));
+        assert_eq!(json["form"]["lang"], serde_json::json!("en"));
         let vocabulary = ["model", "retried", "unavailable", "undecided"];
         assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -373,14 +388,15 @@ mod tests {
         assert_eq!(envelope.status, "ok");
         assert_eq!(
             envelope.answer.as_deref(),
-            Some(crate::ask::ROUTER_UNDECIDED_REPLY),
-            "the user-visible wording is the pinned constant"
+            Some(fixed::undecided(Lang::En).as_str()),
+            "the user-visible wording is the fixed sentence"
         );
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["router"]["action"], serde_json::json!("undecided"));
         assert_eq!(json["router"]["provenance"], serde_json::json!("undecided"));
         assert_eq!(json["router"]["degraded"], serde_json::json!(true));
         assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        assert_eq!(json["form"]["outcome"], serde_json::json!("undecided"));
         let vocabulary = ["model", "retried", "unavailable", "undecided"];
         assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();

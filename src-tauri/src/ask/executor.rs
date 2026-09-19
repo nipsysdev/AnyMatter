@@ -313,7 +313,7 @@ fn recent_rows(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
-                NULL, 0.0, substr(m.body_text, 1, 300)
+                NULL, 0.0, substr(m.body_text, 1, 300), m.sender_name
          FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE m.deleted = 0",
     );
@@ -382,12 +382,13 @@ fn contact_messages_chronological(
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut sql = String::from(
         "SELECT mail_rowid, message_id, subject, sender, summary, recipients,
-                date_received, sent, snippet, rank, body_excerpt FROM (
+                date_received, sent, snippet, rank, body_excerpt, sender_name FROM (
           SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                  m.recipients, m.date_received,
                  COALESCE(mb.kind = 'sent', 0) AS sent,
                  NULL AS snippet, 0.0 AS rank,
                  substr(m.body_text, 1, 300) AS body_excerpt,
+                 m.sender_name AS sender_name,
                  ROW_NUMBER() OVER (
                    PARTITION BY m.message_id
                    ORDER BY COALESCE(mb.kind = 'sent', 0) DESC, m.mail_rowid DESC) AS rn,

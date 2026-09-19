@@ -49,12 +49,23 @@ pub struct FormRow {
     pub date_unix_s: Option<i64>,
 }
 
-/// Totals for count answers.
+/// Totals for count answers, plus the raw scope fields the count ran
+/// under — the renderer restates the scope, not just the numbers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CountBreakdown {
     pub total: u64,
     pub unread: u64,
+    #[serde(default)]
+    pub sender: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub since_days: Option<u32>,
+    #[serde(default)]
+    pub unread_only: bool,
+    #[serde(default)]
+    pub mailbox: Option<String>,
 }
 
 /// One interpretation line, anchored to a row by index.
@@ -170,6 +181,11 @@ mod tests {
             counts: Some(CountBreakdown {
                 total: 42,
                 unread: 7,
+                sender: None,
+                to: None,
+                since_days: None,
+                unread_only: false,
+                mailbox: None,
             }),
             plain_text: Some("Hello! What can I help you find?".to_string()),
             notes: vec![NoteLine {
@@ -205,7 +221,15 @@ mod tests {
                         "dateUnixS": 1740008600
                     }
                 ],
-                "counts": { "total": 42, "unread": 7 },
+                "counts": {
+                    "total": 42,
+                    "unread": 7,
+                    "sender": null,
+                    "to": null,
+                    "sinceDays": null,
+                    "unreadOnly": false,
+                    "mailbox": null
+                },
                 "plainText": "Hello! What can I help you find?",
                 "notes": [{ "rowIndex": 0, "text": "newest first" }],
                 "droppedRows": 2
@@ -230,6 +254,25 @@ mod tests {
                 plain_text: None,
                 notes: Vec::new(),
                 dropped_rows: 0,
+            }
+        );
+    }
+
+    /// Pre-scope-field counts JSON (schema v2's first cut) still
+    /// decodes: the breakdown extension is additive.
+    #[test]
+    fn counts_breakdown_decodes_the_legacy_two_field_shape() {
+        let counts: CountBreakdown = serde_json::from_str(r#"{"total":3,"unread":1}"#).unwrap();
+        assert_eq!(
+            counts,
+            CountBreakdown {
+                total: 3,
+                unread: 1,
+                sender: None,
+                to: None,
+                since_days: None,
+                unread_only: false,
+                mailbox: None,
             }
         );
     }

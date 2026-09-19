@@ -370,6 +370,7 @@ fn run_question(
         &mut responder,
         &mut emit,
         &mut None,
+        &mut None,
     )?;
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
@@ -563,6 +564,7 @@ fn unknown_person_check(
         &mut responder,
         &mut |_| {},
         &mut None,
+        &mut None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
     let invariants = vec![
@@ -603,6 +605,7 @@ fn who_is_backstop_check(
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply("answer_directly", "{}"))]),
         &mut responder,
         &mut |_| {},
+        &mut None,
         &mut None,
     )?;
     let expected = format!("I don't have any messages with {BACKSTOP_PERSON}.");

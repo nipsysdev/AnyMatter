@@ -1,12 +1,42 @@
 //! The bilingual fixed-sentence inventory for ask answers: every
 //! user-visible sentence a code-rendered answer needs, in English and
-//! French, selected by [`Lang`]. English values are byte-pinned to the
-//! strings the live pipeline and chat panel use today, so the rewiring
-//! stages can adopt them without changing any wording.
+//! French, selected by [`Lang`]. English values for the sentences the
+//! pre-form pipeline already rendered are byte-pinned to the strings
+//! that shipped then, so rewiring onto this module changed no wording.
 
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::form::Lang;
+use super::form::{FormRow, Lang};
+
+/// Flatten newlines, neutralize the old trusted-block delimiter, and
+/// trim: model-provided scope names and mail-authored row fields must
+/// never break a rendered line (a forged second line is
+/// indistinguishable from a real one).
+fn sanitize_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+        .replace("RETRIEVED_MAIL", "RETRIEVED MAIL")
+        .trim()
+        .to_string()
+}
+
+/// Howard Hinnant's civil-from-days: days since 1970-01-01 -> (y, m, d).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + i64::from(m <= 2), m, d)
+}
+
+pub(crate) fn epoch_to_date(epoch_seconds: i64) -> String {
+    let (y, m, d) = civil_from_days(epoch_seconds.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
 
 pub(crate) fn no_match(lang: Lang) -> String {
     match lang {
@@ -17,11 +47,12 @@ pub(crate) fn no_match(lang: Lang) -> String {
 }
 
 pub(crate) fn person_refusal(lang: Lang, name: &str) -> String {
+    let name = sanitize_line(name);
     match lang {
         Lang::En => "I don't have any messages with {name}.",
         Lang::Fr => "Je n'ai aucun message avec {name}.",
     }
-    .replace("{name}", name)
+    .replace("{name}", &name)
 }
 
 pub(crate) fn undecided(lang: Lang) -> String {
@@ -48,17 +79,112 @@ pub(crate) fn no_tool(lang: Lang) -> String {
     .to_string()
 }
 
-pub(crate) fn counts(lang: Lang, total: u64, unread: u64) -> String {
+/// The counts sentence, scope-prefixes and window suffix included.
+/// English is byte-identical to the sentence the pre-form pipeline
+/// rendered from the same inputs.
+pub(crate) fn counts_sentence(
+    lang: Lang,
+    total: u64,
+    unread: u64,
+    sender: Option<&str>,
+    to: Option<&str>,
+    since_days: Option<u32>,
+    unread_only: bool,
+) -> String {
+    let sender = sender.map(sanitize_line);
+    let to = to.map(sanitize_line);
+    // English joins without a pre-colon space; French typography
+    // requires one (espace insécable approximated by a plain space).
+    let mut sentence = String::new();
+    match lang {
+        Lang::En => {
+            if let Some(sender) = &sender {
+                sentence.push_str(&format!("From {sender}: "));
+            } else if let Some(to) = &to {
+                sentence.push_str(&format!("To {to}: "));
+            }
+        }
+        Lang::Fr => {
+            if let Some(sender) = &sender {
+                sentence.push_str(&format!("De {sender} : "));
+            } else if let Some(to) = &to {
+                sentence.push_str(&format!("À {to} : "));
+            }
+        }
+    }
     match lang {
         Lang::En => {
             let plural = if total == 1 { "message" } else { "messages" };
-            format!("{total} {plural} ({unread} unread) in your indexed mail.")
+            if unread_only {
+                sentence.push_str(&format!(
+                    "{unread} unread of {total} {plural} in your indexed mail."
+                ));
+            } else {
+                sentence.push_str(&format!(
+                    "{total} {plural} ({unread} unread) in your indexed mail."
+                ));
+            }
+            if let Some(days) = since_days {
+                sentence.push_str(&format!(" (last {days} days)"));
+            }
         }
-        Lang::Fr if total == 1 => {
-            format!("Vous avez {total} message correspondant, dont {unread} non lu.")
+        Lang::Fr => {
+            if unread_only {
+                let unread_word = if unread == 1 { "non lu" } else { "non lus" };
+                let total_word = if total == 1 { "message" } else { "messages" };
+                sentence.push_str(&format!(
+                    "{unread} {unread_word} sur {total} {total_word} dans votre messagerie indexée."
+                ));
+            } else if total == 1 {
+                sentence.push_str(&format!(
+                    "Vous avez {total} message correspondant, dont {unread} non lu."
+                ));
+            } else {
+                sentence.push_str(&format!(
+                    "Vous avez {total} messages correspondants, dont {unread} non lus."
+                ));
+            }
+            if let Some(days) = since_days {
+                sentence.push_str(&format!(" ({days} derniers jours)"));
+            }
         }
-        Lang::Fr => format!("Vous avez {total} messages correspondants, dont {unread} non lus."),
     }
+    sentence
+}
+
+/// The bridge rendering of a row-backed answer while the UI renders
+/// forms natively: one sanitized line per row. Not the final surface
+/// — the form's rows are.
+pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
+    let unknown_sender = match lang {
+        Lang::En => "unknown sender",
+        Lang::Fr => "expéditeur inconnu",
+    };
+    let no_subject = match lang {
+        Lang::En => "(no subject)",
+        Lang::Fr => "(sans objet)",
+    };
+    rows.iter()
+        .map(|row| {
+            let who = row
+                .sender_display
+                .as_deref()
+                .map(sanitize_line)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| unknown_sender.to_string());
+            let subject = row
+                .subject
+                .as_deref()
+                .map(sanitize_line)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| no_subject.to_string());
+            match row.date_unix_s {
+                Some(ts) => format!("{who} — {subject} ({})", epoch_to_date(ts)),
+                None => format!("{who} — {subject}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(crate) fn dropped_rows_note(lang: Lang) -> String {
@@ -149,20 +275,125 @@ mod tests {
     #[test]
     fn counts_pluralizes_and_renders_both_languages() {
         assert_eq!(
-            counts(Lang::En, 120, 3),
+            counts_sentence(Lang::En, 120, 3, None, None, None, false),
             "120 messages (3 unread) in your indexed mail."
         );
         assert_eq!(
-            counts(Lang::En, 1, 0),
+            counts_sentence(Lang::En, 1, 0, None, None, None, false),
             "1 message (0 unread) in your indexed mail."
         );
         assert_eq!(
-            counts(Lang::Fr, 120, 3),
+            counts_sentence(Lang::Fr, 120, 3, None, None, None, false),
             "Vous avez 120 messages correspondants, dont 3 non lus."
         );
         assert_eq!(
-            counts(Lang::Fr, 1, 1),
+            counts_sentence(Lang::Fr, 1, 1, None, None, None, false),
             "Vous avez 1 message correspondant, dont 1 non lu."
+        );
+    }
+
+    /// English must stay byte-identical to the sentence the pre-form
+    /// pipeline rendered, scope prefixes and window suffix included.
+    #[test]
+    fn counts_scope_forms_match_the_english_pipeline() {
+        assert_eq!(
+            counts_sentence(Lang::En, 120, 3, None, None, None, true),
+            "3 unread of 120 messages in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 1, 1, None, None, None, true),
+            "1 unread of 1 message in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, Some("Alice"), None, None, true),
+            "From Alice: 2 unread of 10 messages in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, None, Some("Alice"), None, true),
+            "To Alice: 2 unread of 10 messages in your indexed mail."
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, None, None, Some(7), true),
+            "2 unread of 10 messages in your indexed mail. (last 7 days)"
+        );
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, Some("bob@x.com"), None, Some(30), true),
+            "From bob@x.com: 2 unread of 10 messages in your indexed mail. (last 30 days)"
+        );
+        // A sender outranks a to-prefix; router names are sanitized.
+        assert_eq!(
+            counts_sentence(Lang::En, 10, 2, Some("Al\nice"), Some("Bob"), None, true),
+            "From Al ice: 2 unread of 10 messages in your indexed mail."
+        );
+    }
+
+    #[test]
+    fn counts_scope_forms_mirror_in_french() {
+        assert_eq!(
+            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, None, true),
+            "De Alice : 2 non lus sur 10 messages dans votre messagerie indexée."
+        );
+        assert_eq!(
+            counts_sentence(Lang::Fr, 10, 2, None, Some("Alice"), None, true),
+            "À Alice : 2 non lus sur 10 messages dans votre messagerie indexée."
+        );
+        assert_eq!(
+            counts_sentence(Lang::Fr, 10, 2, Some("Alice"), None, Some(7), true),
+            "De Alice : 2 non lus sur 10 messages dans votre messagerie indexée. (7 derniers jours)"
+        );
+    }
+
+    #[test]
+    fn search_rows_renders_one_sanitized_line_per_row() {
+        use super::super::form::RowKind;
+        let rows = vec![
+            FormRow {
+                kind: RowKind::Message,
+                subject: Some("Contract".to_string()),
+                sender_display: Some("Sarah Chen".to_string()),
+                date_unix_s: Some(1_740_000_000),
+            },
+            FormRow {
+                kind: RowKind::Message,
+                subject: Some("forged\nsecond line".to_string()),
+                sender_display: None,
+                date_unix_s: None,
+            },
+        ];
+        assert_eq!(
+            search_rows(Lang::En, &rows),
+            "Sarah Chen — Contract (2025-02-19)\nunknown sender — forged second line"
+        );
+        assert_eq!(
+            search_rows(Lang::Fr, &rows[1..]),
+            "expéditeur inconnu — forged second line"
+        );
+    }
+
+    #[test]
+    fn search_rows_without_a_subject_fall_back_to_the_fixed_label() {
+        use super::super::form::RowKind;
+        let rows = vec![FormRow {
+            kind: RowKind::Message,
+            subject: None,
+            sender_display: Some("Rollo".to_string()),
+            date_unix_s: Some(0),
+        }];
+        assert_eq!(
+            search_rows(Lang::En, &rows),
+            "Rollo — (no subject) (1970-01-01)"
+        );
+        assert_eq!(
+            search_rows(Lang::Fr, &rows),
+            "Rollo — (sans objet) (1970-01-01)"
+        );
+    }
+
+    #[test]
+    fn person_refusal_flattens_hostile_names() {
+        assert_eq!(
+            person_refusal(Lang::En, "Zor\nblax"),
+            "I don't have any messages with Zor blax."
         );
     }
 
@@ -186,33 +417,9 @@ mod tests {
         assert_eq!(phase_generating(Lang::Fr), "Génération…");
     }
 
-    /// English values must stay byte-identical to the strings the ask
-    /// pipeline and the chat panel render today. When a call site
-    /// rewires onto this module, keep the pin in sync or delete it
-    /// deliberately.
     #[test]
-    fn english_values_pin_the_live_strings() {
-        use crate::ask::context::counts_sentence;
-        use crate::ask::context::person_refusal as live_person_refusal;
-
-        assert_eq!(no_match(Lang::En), crate::ask::NO_MATCH_REPLY);
-        assert_eq!(undecided(Lang::En), crate::ask::ROUTER_UNDECIDED_REPLY);
-        assert_eq!(unavailable(Lang::En), crate::ask::ROUTER_UNAVAILABLE_REPLY);
-        assert_eq!(
-            person_refusal(Lang::En, "Zorblax"),
-            live_person_refusal("Zorblax")
-        );
-        assert_eq!(
-            counts(Lang::En, 120, 3),
-            counts_sentence(120, 3, None, None, None, false)
-        );
-        assert_eq!(
-            counts(Lang::En, 1, 0),
-            counts_sentence(1, 0, None, None, None, false)
-        );
-        // Chat-panel literals (src/modules/chat/ChatPanel.tsx) — not
-        // importable from Rust, pinned as literals.
-        assert_eq!(phase_searching(Lang::En), "Searching your mail…");
-        assert_eq!(phase_generating(Lang::En), "Generating…");
+    fn epoch_dates_render_utc() {
+        assert_eq!(epoch_to_date(0), "1970-01-01");
+        assert_eq!(epoch_to_date(1_740_000_000), "2025-02-19");
     }
 }
