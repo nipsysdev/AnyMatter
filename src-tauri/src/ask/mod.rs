@@ -13,6 +13,7 @@ pub(crate) mod context;
 #[cfg(test)]
 mod emission_rate;
 pub(crate) mod executor;
+pub(crate) mod fixed;
 pub(crate) mod form;
 pub(crate) mod greeting;
 pub(crate) mod identity;
