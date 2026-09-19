@@ -30,9 +30,9 @@ pub struct AskEnvelope {
     pub extraction_version: u64,
     /// Router decision trace: the parsed decision fields (including
     /// unread_only/conversation and the backstop rescue flag), the
-    /// provenance (model | fallback-degraded), a degraded flag, and
-    /// the retrieval hit count when a search ran. None when the ask
-    /// failed before routing.
+    /// provenance (model | retried | unavailable | undecided), a
+    /// degraded flag, and the retrieval hit count when a search ran.
+    /// None when the ask failed before routing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) router: Option<RouterTrace>,
 }
@@ -139,11 +139,12 @@ mod tests {
     use super::*;
     use crate::headless::model::ModelEndpoint;
     use crate::store::testutil::scratch;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
 
-    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"content":"{\"action\":\"counts\",\"sender\":null}"},"finish_reason":"stop"}]}"#;
+    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
 
     fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {
         EndpointStatus::Ready {
@@ -155,7 +156,9 @@ mod tests {
     }
 
     /// One-shot POST responder on an ephemeral port answering every
-    /// request with `body`.
+    /// request with `body`. Drains each request's Content-Length body
+    /// before responding: closing with unread request bytes sends an
+    /// RST that can kill the client's response read mid-stream.
     fn spawn_responder(body: &'static str) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind responder");
         let port = listener.local_addr().expect("addr").port();
@@ -169,15 +172,26 @@ mod tests {
                     continue;
                 };
                 let mut reader = BufReader::new(sock);
+                let mut content_length = 0usize;
                 let mut line = String::new();
                 loop {
                     line.clear();
                     match reader.read_line(&mut line) {
                         Ok(0) => break,
                         Ok(_) if line.trim_end().is_empty() => break,
-                        Ok(_) => {}
+                        Ok(_) => {
+                            if let Some((name, value)) = line.split_once(':') {
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    content_length = value.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
                         Err(_) => break,
                     }
+                }
+                let mut request_body = vec![0u8; content_length];
+                if content_length > 0 {
+                    let _ = reader.read_exact(&mut request_body);
                 }
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -300,6 +314,66 @@ mod tests {
         assert_eq!(trace.provenance, "model");
         assert!(!trace.degraded);
         assert_eq!(trace.hit_count, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unavailable_terminal_envelope_pins_reply_and_trace() {
+        // A loopback port with no listener: the router call fails at
+        // transport, so the unrouted unavailable terminal answers.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind reserved port");
+        let port = listener.local_addr().expect("local addr").port();
+        drop(listener);
+        let (store, dir) = opened_store("ask-term-unavailable");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint(&format!("http://127.0.0.1:{port}"), "m"),
+            "how many messages do I have?",
+        );
+        assert_eq!(envelope.status, "ok");
+        assert_eq!(
+            envelope.answer.as_deref(),
+            Some(crate::ask::ROUTER_UNAVAILABLE_REPLY),
+            "the user-visible wording is the pinned constant"
+        );
+        let json = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(json["router"]["action"], serde_json::json!("unavailable"));
+        assert_eq!(
+            json["router"]["provenance"],
+            serde_json::json!("unavailable")
+        );
+        assert_eq!(json["router"]["degraded"], serde_json::json!(true));
+        assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        let vocabulary = ["model", "retried", "unavailable", "undecided"];
+        assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn undecided_terminal_envelope_pins_reply_and_trace() {
+        // Every router reply is prose: first shot plus the one
+        // corrective retry both fail, so the undecided terminal
+        // answers.
+        let port = spawn_responder(ROUTER_PROSE);
+        let (store, dir) = opened_store("ask-term-undecided");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint(&format!("http://127.0.0.1:{port}"), "m"),
+            "what is in my mail?",
+        );
+        assert_eq!(envelope.status, "ok");
+        assert_eq!(
+            envelope.answer.as_deref(),
+            Some(crate::ask::ROUTER_UNDECIDED_REPLY),
+            "the user-visible wording is the pinned constant"
+        );
+        let json = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(json["router"]["action"], serde_json::json!("undecided"));
+        assert_eq!(json["router"]["provenance"], serde_json::json!("undecided"));
+        assert_eq!(json["router"]["degraded"], serde_json::json!(true));
+        assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        let vocabulary = ["model", "retried", "unavailable", "undecided"];
+        assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
