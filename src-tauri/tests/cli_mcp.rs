@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::model::{CallToolRequestParams, ContentBlock};
@@ -115,8 +116,12 @@ fn two_message_mbox() -> Vec<u8> {
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-const ROUTER_COUNTS: &str = r#"{"action":"counts","terms":[],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false,"order":null,"conversation":false}"#;
+const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
 const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
+const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
+const ROUTER_EMPTY_TOOL_CALLS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_BAD_TOOL: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"delete_mail","arguments":"{\"everything\":true}"}}]},"finish_reason":"tool_calls"}]}"#;
+const CORRECTIVE_MARKER: &str = "was not a valid call to one of the tools";
 
 /// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
 /// the ready probe; POST /v1/chat/completions is classified by the
@@ -170,6 +175,17 @@ fn spawn_fake_swiftlm() -> u16 {
             let content = if body.contains("You extract structured facts") {
                 EXTRACTION_REPLY
             } else if body.contains("You convert a question") {
+                // Wire contract of the tools seam: the router request
+                // must carry the menu and disabled thinking.
+                assert!(
+                    body.contains("\"tools\"") && body.contains("search_mail"),
+                    "router request missing the tools menu"
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap()["enable_thinking"],
+                    Value::Bool(false),
+                    "router request must disable thinking"
+                );
                 ROUTER_COUNTS
             } else if body.contains("You are AnyMatter") {
                 PLAIN_ANSWER
@@ -178,7 +194,9 @@ fn spawn_fake_swiftlm() -> u16 {
                 // models the real prompt set — fail loudly
                 // instead of answering garbage.
                 panic!(
-                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You extract structured facts', 'You convert a question', \
+                     'You are AnyMatter'",
                     body.len()
                 );
             };
@@ -201,6 +219,94 @@ fn spawn_fake_swiftlm() -> u16 {
 }
 
 // ---- tests ----
+
+/// Fake whose router seam scripts the FIRST router completion from a
+/// canned reply body and answers every later router call with the
+/// counts tool call, exercising the corrective retry over the real
+/// wire. Every router request body is captured for the test to
+/// assert on.
+fn spawn_fake_swiftlm_first_reply_router(
+    first_router_reply: &'static str,
+    router_requests: Arc<Mutex<Vec<Value>>>,
+) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind retry fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            if body.contains("You convert a question") {
+                router_requests
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&body).expect("router body parses"));
+                // First reply: the scripted failure → corrective
+                // retry. Later replies: the counts tool call.
+                let seen = router_requests.lock().unwrap().len();
+                if seen == 1 {
+                    first_router_reply.to_string()
+                } else {
+                    ROUTER_COUNTS.to_string()
+                }
+            } else if body.contains("You are AnyMatter") {
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": PLAIN_ANSWER},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            } else {
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You convert a question', 'You are AnyMatter'",
+                    body.len()
+                );
+            }
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}
 
 #[tokio::test]
 async fn lists_exactly_the_six_tools_and_reports_health() {
@@ -378,6 +484,253 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     let answer = ask["answer"].as_str().unwrap();
     assert!(!answer.is_empty());
     assert_eq!(ask["model"], json!("fake-model"));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The corrective retry over the real wire: a prose (no tool call)
+/// first router reply must not fail the ask — one retry recovers a
+/// counts decision, and the retry request carries the same tools
+/// menu plus the protocol-correct failed-turn framing.
+#[tokio::test]
+async fn ask_recovers_from_prose_router_reply_via_corrective_retry() {
+    let dir = scratch_dir("ask-retry");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_first_reply_router(ROUTER_PROSE, Arc::clone(&router_requests));
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "how many messages?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["router"]["provenance"], json!("retried"));
+    assert_eq!(ask["router"]["action"], json!("counts"));
+    let answer = ask["answer"].as_str().unwrap();
+    assert!(
+        answer.contains('2'),
+        "counts answer over two messages: {answer}"
+    );
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        2,
+        "exactly one corrective retry over the wire"
+    );
+    assert_eq!(
+        requests[0]["tools"], requests[1]["tools"],
+        "the retry carried the same tools menu"
+    );
+    let names: Vec<&str> = requests[1]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["search_mail", "count_mail", "answer_directly"]);
+    let retry_turns = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(retry_turns.len(), 3);
+    assert_eq!(retry_turns[0]["role"], json!("user"));
+    assert_eq!(retry_turns[1]["role"], json!("assistant"));
+    assert!(retry_turns[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("prose"));
+    assert!(retry_turns[2]["content"]
+        .as_str()
+        .unwrap()
+        .contains(CORRECTIVE_MARKER));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The false-unavailable regression over the real wire: a reply with
+/// recognizable assistant evidence (null content, EMPTY tool_calls,
+/// finish_reason tool_calls) has no usable channel — the corrective
+/// retry must fire and recover, never the unavailability terminal.
+#[tokio::test]
+async fn ask_recovers_from_empty_tool_calls_reply_over_the_wire() {
+    let dir = scratch_dir("ask-retry-empty-tools");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_first_reply_router(
+        ROUTER_EMPTY_TOOL_CALLS,
+        Arc::clone(&router_requests),
+    );
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "how many messages?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["router"]["provenance"], json!("retried"));
+    assert_eq!(ask["router"]["action"], json!("counts"));
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        2,
+        "empty tool_calls fired the corrective retry, not unavailability"
+    );
+    let retry_turns = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(retry_turns.len(), 3);
+    assert_eq!(retry_turns[1]["role"], json!("assistant"));
+    assert_eq!(retry_turns[1]["content"], json!(""));
+    assert!(retry_turns[2]["content"]
+        .as_str()
+        .unwrap()
+        .contains(CORRECTIVE_MARKER));
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The corrective retry echo for a failed TOOL call is
+/// protocol-correct: the assistant turn carries its tool_calls, a
+/// tool-role message keyed to the call id answers it with the fixed
+/// invalid-tool string, and only then does the corrective instruction
+/// arrive as the user turn.
+#[tokio::test]
+async fn ask_retry_echoes_failed_tool_call_with_tool_role_message() {
+    let dir = scratch_dir("ask-retry-tool-echo");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_first_reply_router(ROUTER_BAD_TOOL, Arc::clone(&router_requests));
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "how many messages?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["router"]["provenance"], json!("retried"));
+    assert_eq!(ask["router"]["action"], json!("counts"));
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let retry_turns = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(retry_turns.len(), 4);
+    assert_eq!(retry_turns[0]["role"], json!("user"));
+    assert_eq!(retry_turns[1]["role"], json!("assistant"));
+    let echoed_call = &retry_turns[1]["tool_calls"][0];
+    assert_eq!(echoed_call["id"], json!("c0"));
+    assert_eq!(echoed_call["function"]["name"], json!("delete_mail"));
+    assert_eq!(
+        echoed_call["function"]["arguments"],
+        json!("{\"everything\":true}")
+    );
+    assert_eq!(retry_turns[2]["role"], json!("tool"));
+    assert_eq!(retry_turns[2]["tool_call_id"], json!("c0"));
+    assert_eq!(
+        retry_turns[2]["content"],
+        json!("invalid tool or arguments")
+    );
+    assert_eq!(retry_turns[3]["role"], json!("user"));
+    assert!(retry_turns[3]["content"]
+        .as_str()
+        .unwrap()
+        .contains(CORRECTIVE_MARKER));
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);

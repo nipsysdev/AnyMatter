@@ -22,8 +22,8 @@
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
 
 pub mod chat;
-// One-shot completion: ask flows call complete_outcome (content plus
-// finish_reason); ingest extraction calls complete_with_messages.
+// One-shot completions: the ask router calls complete_outcome_with_tools
+// (function-calling menu); ingest extraction calls complete_with_messages.
 pub(crate) mod complete;
 pub mod health;
 pub(crate) mod json;

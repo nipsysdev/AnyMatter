@@ -52,7 +52,7 @@ fn scratch_dir(tag: &str) -> PathBuf {
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-const ROUTER_COUNTS: &str = r#"{"action":"counts","terms":[],"sender":null,"to":null,"mailbox":"any","since_days":null,"unread_only":false,"order":null,"conversation":false}"#;
+const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
 const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
 
 /// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
@@ -106,12 +106,25 @@ fn spawn_fake_swiftlm() -> u16 {
             let content = if body.contains("You extract structured facts") {
                 EXTRACTION_REPLY
             } else if body.contains("You convert a question") {
+                // Wire contract of the tools seam: the router request
+                // must carry the menu and disabled thinking.
+                assert!(
+                    body.contains("\"tools\"") && body.contains("search_mail"),
+                    "router request missing the tools menu"
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap()["enable_thinking"],
+                    Value::Bool(false),
+                    "router request must disable thinking"
+                );
                 ROUTER_COUNTS
             } else if body.contains("You are AnyMatter") {
                 PLAIN_ANSWER
             } else {
                 panic!(
-                    "fake swiftlm: completion request matched no discriminator (len={})",
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You extract structured facts', 'You convert a question', \
+                     'You are AnyMatter'",
                     body.len()
                 );
             };
