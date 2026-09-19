@@ -12,7 +12,7 @@ use super::form::{FormRow, Lang};
 /// trim: model-provided scope names and mail-authored row fields must
 /// never break a rendered line (a forged second line is
 /// indistinguishable from a real one).
-fn sanitize_line(text: &str) -> String {
+pub(crate) fn sanitize_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
         .replace("RETRIEVED_MAIL", "RETRIEVED MAIL")
         .trim()
