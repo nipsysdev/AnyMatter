@@ -268,8 +268,8 @@ mod tests {
         );
     }
 
-    /// Pre-scope-field counts JSON (schema v2's first cut) still
-    /// decodes: the breakdown extension is additive.
+    /// Counts JSON carrying only the two numbers still decodes:
+    /// every scope field defaults when absent.
     #[test]
     fn counts_breakdown_decodes_the_legacy_two_field_shape() {
         let counts: CountBreakdown = serde_json::from_str(r#"{"total":3,"unread":1}"#).unwrap();

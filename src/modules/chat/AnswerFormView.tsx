@@ -58,8 +58,8 @@ function countLine(counts: CountBreakdown, lang: AnswerLang): string {
   if (counts.sinceDays != null) {
     parts.push(
       fr
-        ? `sur les ${counts.sinceDays} ${plural(counts.sinceDays, "dernier jour", "derniers jours")}`
-        : `in the last ${counts.sinceDays} ${plural(counts.sinceDays, "day", "days")}`,
+        ? `(${counts.sinceDays} derniers jours)`
+        : `(last ${counts.sinceDays} days)`,
     );
   }
   return parts.join(", ");
@@ -75,7 +75,9 @@ function RowLine({ row, lang }: { row: FormRow; lang: AnswerLang }) {
     <li className="answer-row">
       <div className="answer-row-main">
         <span className="answer-row-who">{who}</span>
-        {address && <span className="answer-row-address">{address}</span>}
+        {address && address !== who && (
+          <span className="answer-row-address">{address}</span>
+        )}
         <span className="answer-row-subject">{subject}</span>
       </div>
       {date && <span className="answer-row-date">{date}</span>}

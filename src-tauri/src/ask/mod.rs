@@ -801,7 +801,9 @@ pub(crate) fn ask_once(
         }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
-    let lang = decision.lang.unwrap_or(Lang::En);
+    let lang = decision
+        .lang
+        .unwrap_or_else(|| fixed::lang_without_router(question));
     *trace = Some(RouterTrace {
         action: action_label(decision.action),
         sender: decision.sender.clone(),
@@ -1229,6 +1231,38 @@ mod tests {
         assert_eq!(
             result,
             "From Alice: 12 unread of 40 messages in your inbox. (last 30 days)"
+        );
+    }
+
+    /// A routed decision that omits the language hint falls back to
+    /// the question's lexical language, so a French question never
+    /// renders English sentences by accident.
+    #[test]
+    fn langless_decision_on_a_french_question_renders_french() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "Combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Counts(executor::CountsSummary {
+                    total: 40,
+                    unread: 12,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "count_mail",
+                r#"{"since_days":7,"unread_only":true}"#,
+            ))]),
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(form.unwrap().lang, Lang::Fr);
+        assert_eq!(
+            result,
+            "12 non lus sur 40 messages dans votre messagerie indexée. (7 derniers jours)"
         );
     }
 

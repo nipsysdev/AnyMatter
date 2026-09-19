@@ -111,7 +111,7 @@ function ChatPanel() {
             )}
           </div>
           {reply && !form && sending && (
-            <div className="generating">Generating…</div>
+            <div className="generating">{statusText ?? "Generating…"}</div>
           )}
           <div className="input-row">
             <input
