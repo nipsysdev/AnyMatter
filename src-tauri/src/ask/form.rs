@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// look the question up, even after the corrective retry.
 /// `Unavailable`: the inference endpoint is down or warming.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Answered,
     NoTool,
@@ -94,18 +94,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn outcome_and_lang_serialize_to_lowercase() {
+    fn outcome_and_lang_serialize_to_snake_case() {
         assert_eq!(
             serde_json::to_value(Outcome::Answered).unwrap(),
             serde_json::json!("answered")
         );
         assert_eq!(
             serde_json::to_value(Outcome::NoTool).unwrap(),
-            serde_json::json!("notool")
+            serde_json::json!("no_tool")
         );
         assert_eq!(
             serde_json::to_value(Outcome::NoMatch).unwrap(),
-            serde_json::json!("nomatch")
+            serde_json::json!("no_match")
         );
         assert_eq!(
             serde_json::to_value(Outcome::Undecided).unwrap(),
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn minimal_json_decodes_with_defaults() {
         let form: AnswerForm =
-            serde_json::from_str(r#"{"outcome":"nomatch","lang":"fr"}"#).unwrap();
+            serde_json::from_str(r#"{"outcome":"no_match","lang":"fr"}"#).unwrap();
         assert_eq!(
             form,
             AnswerForm {

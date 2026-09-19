@@ -45,7 +45,7 @@ pub struct AskEnvelope {
 
 pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> AskEnvelope {
     let failure = |code: &str| AskEnvelope {
-        schema_version: 2,
+        schema_version: 1,
         answer: None,
         status: code.to_string(),
         model: None,
@@ -79,7 +79,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
     );
     match outcome {
         Ok(text) => AskEnvelope {
-            schema_version: 2,
+            schema_version: 1,
             answer: Some(text),
             status: "ok".to_string(),
             model: Some(model.to_string()),
@@ -94,7 +94,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
                 "ask failed".to_string()
             };
             AskEnvelope {
-                schema_version: 2,
+                schema_version: 1,
                 answer: None,
                 status: code,
                 model: Some(model.to_string()),
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(envelope.status, "model not configured");
         assert_eq!(envelope.answer, None);
         assert_eq!(envelope.model, None);
-        assert_eq!(envelope.schema_version, 2);
+        assert_eq!(envelope.schema_version, 1);
         assert_eq!(envelope.extraction_version, EXTRACTION_VERSION);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn envelope_serializes_the_router_trace() {
         let envelope = AskEnvelope {
-            schema_version: 2,
+            schema_version: 1,
             answer: Some("I don't have any messages with Jean Perron.".to_string()),
             status: "ok".to_string(),
             model: Some("m".to_string()),
@@ -412,7 +412,7 @@ mod tests {
             form: None,
         };
         let json = serde_json::to_value(&envelope).unwrap();
-        assert_eq!(json["schema_version"], serde_json::json!(2));
+        assert_eq!(json["schema_version"], serde_json::json!(1));
         assert_eq!(json["router"]["action"], serde_json::json!("search"));
         assert_eq!(json["router"]["sender"], serde_json::json!("Jean Perron"));
         assert_eq!(json["router"]["provenance"], serde_json::json!("model"));
@@ -425,7 +425,7 @@ mod tests {
         // Pre-trace clients (the eval envelope) decode envelopes with
         // the field absent; failure envelopes omit it entirely.
         let failure = AskEnvelope {
-            schema_version: 2,
+            schema_version: 1,
             answer: None,
             status: "model warming".to_string(),
             model: None,
