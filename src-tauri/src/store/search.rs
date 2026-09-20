@@ -25,6 +25,11 @@ pub struct SearchHit {
     /// Head of the cleaned body — the only body text non-MATCH paths
     /// (recency/filters) can carry, since FTS snippets need a match.
     pub body_excerpt: Option<String>,
+    /// The sender's display name as the mirror stored it (the address
+    /// book comment). Precedence for what to SHOW is the ask layer's:
+    /// directory facts first, this column second, the bare address
+    /// last.
+    pub sender_display: Option<String>,
 }
 
 /// Shared core of both FTS consumers — store search and the ask
@@ -41,7 +46,8 @@ pub(crate) const FTS_MATCH_SQL: &str =
                 COALESCE(mb.kind = 'sent', 0),
                 snippet(messages_fts, -1, '', '', '…', 24),
                 messages_fts.rank AS rank,
-                substr(m.body_text, 1, 300)
+                substr(m.body_text, 1, 300),
+                m.sender_name
          FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
          LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE messages_fts MATCH ?1 AND m.deleted = 0";
@@ -90,6 +96,7 @@ pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
         snippet: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
         rank: row.get(9)?,
         body_excerpt: row.get(10)?,
+        sender_display: row.get(11)?,
     })
 }
 
@@ -296,6 +303,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, "3001");
         assert!(hits[0].snippet.contains("Northlight"));
+        assert_eq!(hits[0].sender_display.as_deref(), Some("Northlight Studio"));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
 
+use super::fixed::sanitize_line;
+use super::form::{AnswerForm, RowKind};
 use super::{ask_once, execute, AskEvent, Responder, ToolsRouter, RESPONDER_MAX_TOKENS};
 use crate::ask::greeting::greeting;
 use crate::ask::router::RouterDecision;
@@ -328,13 +330,14 @@ fn run_question(
     base: &str,
     model: &str,
     legacy: bool,
-) -> Result<(String, serde_json::Value), String> {
+) -> Result<(String, Option<AnswerForm>, serde_json::Value), String> {
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
     let mut events: Vec<AskEvent> = Vec::new();
     let mut emit = |ev: AskEvent| events.push(ev);
+    let mut form: Option<AnswerForm> = None;
     let mut router = ToolsRouter {
         base_url: base,
         model,
@@ -370,6 +373,7 @@ fn run_question(
         &mut responder,
         &mut emit,
         &mut None,
+        &mut form,
     )?;
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
@@ -388,7 +392,7 @@ fn run_question(
         "terms": f.terms,
         "since_days": f.since_days,
     });
-    Ok((answer, retrieval))
+    Ok((answer, form, retrieval))
 }
 
 fn second_person(answer: &str) -> bool {
@@ -396,7 +400,7 @@ fn second_person(answer: &str) -> bool {
     lower.contains("you") || lower.contains("your")
 }
 
-fn zorbia_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+fn zorbia_sent_invariants(answer: &str, _form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
     vec![
         ("second_person", second_person(answer)),
         ("no_access_denial", !denies_access(answer)),
@@ -404,18 +408,42 @@ fn zorbia_sent_invariants(answer: &str) -> Vec<(&'static str, bool)> {
     ]
 }
 
-fn zorbia_conv_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+/// The conversation question pins the typed-form answer shape: a
+/// form with exactly one message row — the conversation's latest
+/// message — whose subject and sender display name are populated,
+/// and a legacy Done string that is the bridge rendering of that
+/// same row (so it must reference the row's subject).
+fn zorbia_conv_invariants(answer: &str, form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
     let lower = answer.to_lowercase();
+    let row = form.and_then(|f| f.rows.first());
+    let subject = row
+        .and_then(|r| r.subject.as_deref())
+        .map(sanitize_line)
+        .filter(|s| !s.is_empty());
+    let sender_display = row
+        .and_then(|r| r.sender_display.as_deref())
+        .map(sanitize_line)
+        .filter(|s| !s.is_empty());
     vec![
-        ("second_person", second_person(answer)),
         ("no_via_an_mms", !lower.contains("via an mms")),
         ("no_access_denial", !denies_access(answer)),
         ("not_empty_match", !answer.contains("No matching mail")),
-        ("substantive", answer.chars().count() >= 40),
+        ("form_emitted", form.is_some()),
+        ("one_row", form.is_some_and(|f| f.rows.len() == 1)),
+        (
+            "row_kind_message",
+            row.is_some_and(|r| r.kind == RowKind::Message),
+        ),
+        ("row_has_subject", subject.is_some()),
+        ("row_has_sender_display", sender_display.is_some()),
+        (
+            "legacy_references_subject",
+            subject.is_some_and(|s| answer.contains(&s)),
+        ),
     ]
 }
 
-fn capabilities_invariants(answer: &str) -> Vec<(&'static str, bool)> {
+fn capabilities_invariants(answer: &str, _form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
     let lower = answer.to_lowercase();
     vec![
         ("no_access_denial", !denies_access(answer)),
@@ -558,10 +586,11 @@ fn unknown_person_check(
         },
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
             "search_mail",
-            &format!(r#"{{"sender":"{UNKNOWN_PERSON}"}}"#),
+            &format!(r#"{{"sender":"{UNKNOWN_PERSON}","lang":"en"}}"#),
         ))]),
         &mut responder,
         &mut |_| {},
+        &mut None,
         &mut None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
@@ -600,9 +629,13 @@ fn who_is_backstop_check(
             seen_sender = decision.sender.clone();
             execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
         },
-        &mut super::FakeRouter::new(vec![Ok(super::tool_reply("answer_directly", "{}"))]),
+        &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
+            "answer_directly",
+            r#"{"lang":"en"}"#,
+        ))]),
         &mut responder,
         &mut |_| {},
+        &mut None,
         &mut None,
     )?;
     let expected = format!("I don't have any messages with {BACKSTOP_PERSON}.");
@@ -733,38 +766,38 @@ fn livecheck_run_inner() {
         (
             "contact-sent-system",
             sent_q.as_str(),
-            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            zorbia_sent_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
         (
             "contact-sent-legacy",
             sent_q.as_str(),
-            zorbia_sent_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            zorbia_sent_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
         (
             "contact-conversation-system",
             conv_q.as_str(),
-            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            zorbia_conv_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
         (
             "contact-conversation-legacy",
             conv_q.as_str(),
-            zorbia_conv_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            zorbia_conv_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
         (
             "capabilities",
             CAPABILITIES_Q,
-            capabilities_invariants as fn(&str) -> Vec<(&'static str, bool)>,
+            capabilities_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
     ] {
         let legacy = id.ends_with("-legacy");
-        let (answer, retrieval) = run_question(question, &conn, &base, &model, legacy)
+        let (answer, form, retrieval) = run_question(question, &conn, &base, &model, legacy)
             .unwrap_or_else(|e| {
                 panic!("livecheck {id} failed to run: {e}");
             });
         answers.push_str(&format!("===== {id} =====\n{answer}\n\n"));
         outcomes.push(CheckOutcome {
             id: id.to_string(),
-            invariants: invariants(&answer),
+            invariants: invariants(&answer, form.as_ref()),
             answer_hash: hash_text(&answer),
             answer_chars: answer.chars().count(),
             retrieval,
@@ -859,7 +892,7 @@ fn livecheck_adhoc() {
 
     let mut answers = String::new();
     for question in &questions {
-        let (answer, retrieval) = run_question(question, &conn, &base, &model, false)
+        let (answer, _form, retrieval) = run_question(question, &conn, &base, &model, false)
             .unwrap_or_else(|e| panic!("adhoc question failed to run: {e}"));
         answers.push_str(&format!("===== {question} =====\n{answer}\n\n"));
         println!(
@@ -944,6 +977,50 @@ fn denial_invariant_targets_mail_not_credentials_or_disclaimers() {
 fn second_person_invariant_matches_pronouns() {
     assert!(second_person("You sent it, and your reply came later."));
     assert!(!second_person("The message was delivered on Tuesday."));
+}
+
+#[test]
+fn conversation_invariants_pin_the_typed_row_shape() {
+    use super::form::{FormRow, Lang, Outcome};
+    let form = AnswerForm {
+        outcome: Outcome::Answered,
+        lang: Lang::En,
+        tool: Some("search_mail".to_string()),
+        rows: vec![FormRow {
+            kind: RowKind::Message,
+            subject: Some("Re: contract".to_string()),
+            sender_display: Some("Sarah Chen".to_string()),
+            sender_address: Some("sarah@x.test".to_string()),
+            date_unix_s: Some(1_740_000_000),
+        }],
+        counts: None,
+        plain_text: None,
+        notes: Vec::new(),
+        dropped_rows: 0,
+    };
+    let answer = "Sarah Chen — Re: contract (2025-02-19)";
+    for (name, pass) in zorbia_conv_invariants(answer, Some(&form)) {
+        assert!(pass, "expected {name} to pass");
+    }
+
+    let named = |answer: &str, form: Option<&AnswerForm>, needle: &str| {
+        zorbia_conv_invariants(answer, form)
+            .into_iter()
+            .find(|(name, _)| *name == needle)
+            .map(|(_, pass)| pass)
+    };
+    let doubled = AnswerForm {
+        rows: form.rows.iter().cloned().chain(form.rows.clone()).collect(),
+        ..form.clone()
+    };
+    assert!(!named(answer, Some(&doubled), "one_row").unwrap());
+    assert!(!named(
+        "Sarah Chen — unrelated",
+        Some(&form),
+        "legacy_references_subject"
+    )
+    .unwrap());
+    assert!(!named("I couldn't find any matching mail.", None, "form_emitted").unwrap());
 }
 
 #[test]

@@ -6,7 +6,7 @@
 
 use rusqlite::{params_from_iter, types::Value, Connection};
 
-use crate::ask::router::{Mailbox, Order, RouterDecision};
+use crate::ask::router::{Mailbox, RouterDecision};
 use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL};
 
 pub(crate) struct CountsSummary {
@@ -285,14 +285,13 @@ fn fts_rows(
     let mut sql = String::from(FTS_MATCH_SQL);
     let mut values = vec![Value::Text(query.to_string())];
     append_filters(&mut sql, &mut values, decision, cutoff);
-    // Recency questions answer from the newest matches, not the
-    // best-ranked ones.
-    let ordering = if decision.order == Some(Order::Recent) {
-        "m.date_sent DESC"
-    } else {
-        "messages_fts.rank"
-    };
-    sql.push_str(&format!(" ORDER BY {ordering} LIMIT {FETCH}"));
+    // Search rows render newest-first, so the fetch window is
+    // newest-first too — a rank-ordered window would let older
+    // keyword-dense mail crowd the newest match out of the display
+    // cap. bm25 still lives in each hit's rank field.
+    sql.push_str(&format!(
+        " ORDER BY m.date_sent DESC, m.mail_rowid DESC LIMIT {FETCH}"
+    ));
     query_hits(conn, &sql, values)
 }
 
@@ -313,7 +312,7 @@ fn recent_rows(
         "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
                 COALESCE(mb.kind = 'sent', 0),
-                NULL, 0.0, substr(m.body_text, 1, 300)
+                NULL, 0.0, substr(m.body_text, 1, 300), m.sender_name
          FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
          WHERE m.deleted = 0",
     );
@@ -382,12 +381,13 @@ fn contact_messages_chronological(
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut sql = String::from(
         "SELECT mail_rowid, message_id, subject, sender, summary, recipients,
-                date_received, sent, snippet, rank, body_excerpt FROM (
+                date_received, sent, snippet, rank, body_excerpt, sender_name FROM (
           SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                  m.recipients, m.date_received,
                  COALESCE(mb.kind = 'sent', 0) AS sent,
                  NULL AS snippet, 0.0 AS rank,
                  substr(m.body_text, 1, 300) AS body_excerpt,
+                 m.sender_name AS sender_name,
                  ROW_NUMBER() OVER (
                    PARTITION BY m.message_id
                    ORDER BY COALESCE(mb.kind = 'sent', 0) DESC, m.mail_rowid DESC) AS rn,
@@ -520,6 +520,7 @@ mod tests {
             unread_only,
             order: None,
             conversation: false,
+            lang: None,
         }
     }
 
@@ -588,8 +589,10 @@ mod tests {
             10,
         )
         .unwrap();
+        // Display order is newest-first; relevance lives in rank alone.
         assert_eq!(ids(&hits), vec!["1003", "1001"]);
-        assert!(hits[0].rank < hits[1].rank);
+        let rank_of = |mid: &str| hits.iter().find(|hit| hit.message_id == mid).unwrap().rank;
+        assert!(rank_of("1003") < rank_of("1001"));
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
@@ -1207,17 +1210,17 @@ mod tests {
     }
 
     #[test]
-    fn order_recent_ranks_by_date_sent_not_bm25() {
+    fn search_rows_order_newest_first_with_or_without_order() {
         let h = synced();
         set_body(&h, 2, "a quarterly note buried in the body only");
-        let ranked = search_decision_scoped(
+        let default = search_decision_scoped(
             &h.conn,
             &decision(&["quarterly"], None, None, false),
             NOW,
             10,
         )
         .unwrap();
-        assert_eq!(ids(&ranked), vec!["1003", "1001", "1002"]);
+        assert_eq!(ids(&default), vec!["1003", "1002", "1001"]);
 
         let recency = RouterDecision {
             order: Some(crate::ask::router::Order::Recent),
@@ -1225,6 +1228,41 @@ mod tests {
         };
         let ordered = search_decision_scoped(&h.conn, &recency, NOW, 10).unwrap();
         assert_eq!(ids(&ordered), vec!["1003", "1002", "1001"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The newest matching email must render as a top row under
+    /// default routing even when an older, keyword-dense match has the
+    /// better bm25 rank — and must survive a display cap that
+    /// rank-ordered fetching would have filled with the older mail.
+    #[test]
+    fn default_order_keeps_newest_short_match_above_old_dense_match() {
+        let h = synced();
+        set_body(&h, 1, "quarterly quarterly quarterly quarterly quarterly");
+        set_body(&h, 2, "one quarterly mention");
+        let hits = search_decision_scoped(
+            &h.conn,
+            &decision(&["quarterly"], None, None, false),
+            NOW,
+            10,
+        )
+        .unwrap();
+        assert_eq!(ids(&hits), vec!["1003", "1002", "1001"]);
+        let rank_of = |mid: &str| hits.iter().find(|hit| hit.message_id == mid).unwrap().rank;
+        assert!(
+            rank_of("1002") > rank_of("1001"),
+            "display is newest-first while rank still prefers the dense older match"
+        );
+
+        let capped = search_decision_scoped(
+            &h.conn,
+            &decision(&["quarterly"], None, None, false),
+            NOW,
+            2,
+        )
+        .unwrap();
+        assert_eq!(ids(&capped), vec!["1003", "1002"]);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

@@ -114,6 +114,7 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
                 query_id: query.query_id.clone(),
                 answer,
                 answered: true,
+                form: Some(oracle_form(query)),
             }
         })
         .collect();
@@ -142,6 +143,45 @@ fn refusal_answer(
     };
     let display = entity.aliases.first().unwrap_or(&entity.name);
     format!("I don't have any messages with {display}.")
+}
+
+/// The form a perfect pipeline would attach: refusals end no_match,
+/// counts carry the expected total, name answers carry one row per
+/// expected name, everything else is a plain answered form.
+fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
+    if query.refusal {
+        return model::AskForm {
+            outcome: "no_match".to_string(),
+            lang: None,
+            counts: None,
+            rows: Vec::new(),
+        };
+    }
+    if let Some(expected) = query.expected_count {
+        return model::AskForm {
+            outcome: "answered".to_string(),
+            lang: None,
+            counts: Some(model::AskFormCounts { total: expected }),
+            rows: Vec::new(),
+        };
+    }
+    let rows = query
+        .answer_json
+        .as_ref()
+        .and_then(|json| json.get("name"))
+        .and_then(|value| value.as_str())
+        .map(|name| {
+            vec![model::AskFormRow {
+                sender_display: Some(name.to_string()),
+            }]
+        })
+        .unwrap_or_default();
+    model::AskForm {
+        outcome: "answered".to_string(),
+        lang: None,
+        counts: None,
+        rows,
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +283,12 @@ mod tests {
                     answer_json: Some(serde_json::json!({ "entity": "P" })),
                 },
                 model::TruthQuery {
+                    query_id: "q-name".to_string(),
+                    refusal: false,
+                    expected_count: None,
+                    answer_json: Some(serde_json::json!({ "name": "Priya Nair" })),
+                },
+                model::TruthQuery {
                     query_id: "q-prose".to_string(),
                     refusal: false,
                     expected_count: None,
@@ -299,10 +345,11 @@ mod tests {
         assert_eq!(resolution.missed_merges, 0);
 
         let ask = &card.ask;
-        assert_eq!(ask.strict_total, 2);
+        assert_eq!(ask.strict_total, 3);
         assert_eq!(ask.strict_correct, ask.strict_total);
         assert_eq!(ask.no_path, 0);
         assert_eq!(ask.prose, 1);
+        assert_eq!(ask.no_match_literal, 1, "the refusal form lands no_match");
 
         let trust = &card.trust;
         assert_eq!(trust.trap_inventions, 0);
@@ -349,7 +396,12 @@ mod tests {
             .iter_mut()
             .find(|ask| ask.query_id == "q-refusal")
             .expect("fixture has the refusal query");
-        refusal.answer = Some("Bob? Never heard of him.".to_string());
+        refusal.form = Some(model::AskForm {
+            outcome: "answered".to_string(),
+            lang: None,
+            counts: None,
+            rows: Vec::new(),
+        });
         let card = dims::score(&predictions, &truth);
         assert_eq!(card.ask.strict_correct, card.ask.strict_total - 1);
         assert_eq!(card.trust.missed_refusals, 1);

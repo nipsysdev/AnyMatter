@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::model;
-use crate::client::docs::{HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
+use crate::client::docs::{AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
 use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RunRecord};
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +31,7 @@ struct AskRecordJson {
     answer: Option<String>,
     status: String,
     latency_ms: u64,
+    form: Option<AskFormDoc>,
 }
 
 #[derive(Default, Deserialize)]
@@ -72,6 +73,25 @@ struct RunRecordJson {
     repeats: Vec<RepeatRecordJson>,
 }
 
+impl From<AskFormDoc> for model::AskForm {
+    fn from(doc: AskFormDoc) -> Self {
+        model::AskForm {
+            outcome: doc.outcome,
+            lang: doc.lang,
+            counts: doc.counts.map(|counts| model::AskFormCounts {
+                total: counts.total,
+            }),
+            rows: doc
+                .rows
+                .into_iter()
+                .map(|row| model::AskFormRow {
+                    sender_display: row.sender_display,
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<AskRecordJson> for AskRecord {
     fn from(json: AskRecordJson) -> Self {
         AskRecord {
@@ -80,6 +100,7 @@ impl From<AskRecordJson> for AskRecord {
             answer: json.answer,
             status: json.status,
             latency_ms: json.latency_ms,
+            form: json.form,
         }
     }
 }
@@ -224,6 +245,7 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
             // Ask failure arrives as status != "ok" (see AskEnvelope);
             // an answer string alone is not success.
             answered: ask.answer.is_some() && ask.status == "ok",
+            form: ask.form.clone().map(Into::into),
         })
         .collect();
 
@@ -285,6 +307,18 @@ mod tests {
             answer: answer.map(str::to_string),
             status: status.to_string(),
             latency_ms: 5,
+            form: None,
+        }
+    }
+
+    fn ask_with_form(query_id: &str, form: AskFormDoc) -> AskRecord {
+        AskRecord {
+            query_id: query_id.to_string(),
+            question: "question".to_string(),
+            answer: Some("rendered answer text".to_string()),
+            status: "ok".to_string(),
+            latency_ms: 5,
+            form: Some(form),
         }
     }
 
@@ -354,7 +388,17 @@ mod tests {
         let mut repeat = RepeatRecord::new(0);
         repeat.labels = Some(labels);
         repeat.asks = vec![
-            ask("Q01", Some("observed answer text"), "ok"),
+            ask_with_form(
+                "Q01",
+                AskFormDoc {
+                    outcome: "answered".to_string(),
+                    lang: Some("en".to_string()),
+                    counts: Some(crate::client::docs::AskFormCountsDoc { total: 5 }),
+                    rows: vec![crate::client::docs::AskFormRowDoc {
+                        sender_display: Some("Sarah Chen".to_string()),
+                    }],
+                },
+            ),
             ask("Q02", None, "model warming"),
             ask("Q03", Some("partial"), "error"),
         ];
@@ -417,7 +461,7 @@ mod tests {
 
         let answered = &predictions.asks[0];
         assert_eq!(answered.query_id, "Q01");
-        assert_eq!(answered.answer.as_deref(), Some("observed answer text"));
+        assert_eq!(answered.answer.as_deref(), Some("rendered answer text"));
         assert!(answered.answered);
 
         let unanswered = &predictions.asks[1];
@@ -431,6 +475,20 @@ mod tests {
         assert!(
             !errored.answered,
             "an answer string with a non-ok status is not a success"
+        );
+    }
+
+    #[test]
+    fn ask_forms_map_into_the_scoring_ir() {
+        let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
+        let form = predictions.asks[0].form.as_ref().expect("form mapped");
+        assert_eq!(form.outcome, "answered");
+        assert_eq!(form.lang.as_deref(), Some("en"));
+        assert_eq!(form.counts.as_ref().map(|counts| counts.total), Some(5));
+        assert_eq!(form.rows[0].sender_display.as_deref(), Some("Sarah Chen"));
+        assert!(
+            predictions.asks[1].form.is_none(),
+            "formless records stay formless through the adapter"
         );
     }
 
@@ -477,14 +535,16 @@ mod tests {
         assert_eq!(repeat.asks[0].status, "ok");
         assert_eq!(
             repeat.asks[0].answer.as_deref(),
-            Some("observed answer text")
+            Some("rendered answer text")
         );
+        assert!(repeat.asks[0].form.is_some(), "the form round-trips");
 
         // The adapter runs unchanged over the loaded record.
         let predictions = predictions_from_repeat(repeat).unwrap();
         assert_eq!(predictions.messages.len(), 2);
         assert_eq!(predictions.mentions.len(), 2);
         assert_eq!(predictions.asks.len(), 3);
+        assert!(predictions.asks[0].form.is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
