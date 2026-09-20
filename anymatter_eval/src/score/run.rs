@@ -924,7 +924,7 @@ PRAGMA user_version = 1;
     fn french_lang_pin_fails_a_wrongly_tagged_repeat() {
         let (dir, _record_path, manifest, truth) = setup("fr-pin-fail");
         let mut record = record_for(&truth);
-        record.repeats[0].asks.push(french_ask("en"));
+        record.repeats[0].asks.push(french_ask(Some("en")));
         let path = write_record(&dir, &record, "fr-pin-fail.json");
         let err = score_run(
             &path,
@@ -953,7 +953,7 @@ PRAGMA user_version = 1;
     fn french_lang_pin_passes_on_fr_and_scores_normally() {
         let (dir, _record_path, manifest, truth) = setup("fr-pin-pass");
         let mut record = record_for(&truth);
-        record.repeats[0].asks.push(french_ask("fr"));
+        record.repeats[0].asks.push(french_ask(Some("fr")));
         let path = write_record(&dir, &record, "fr-pin-pass.json");
         let outcome = score_run(
             &path,
@@ -973,8 +973,31 @@ PRAGMA user_version = 1;
         );
     }
 
+    /// A French-query form with no lang field (a record stored before
+    /// the additive field existed) passes the pin and scores normally:
+    /// only a present-but-wrong tag is a regression.
+    #[test]
+    fn french_lang_pin_tolerates_a_form_without_lang() {
+        let (dir, _record_path, manifest, truth) = setup("fr-pin-absent");
+        let mut record = record_for(&truth);
+        record.repeats[0].asks.push(french_ask(None));
+        let path = write_record(&dir, &record, "fr-pin-absent.json");
+        let outcome = score_run(
+            &path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap();
+        assert!(outcome.oracle_pass, "{}", outcome.report);
+        assert!(dir.join("fr-pin-absent.report.txt").exists());
+    }
+
     /// The record's French-query ask carrying the pinned form.
-    fn french_ask(lang: &str) -> AskRecord {
+    fn french_ask(lang: Option<&str>) -> AskRecord {
         AskRecord {
             query_id: dims::FRENCH_QUERY_ID.to_string(),
             question: "Qui est Amélie Lavoie ?".to_string(),
@@ -983,7 +1006,7 @@ PRAGMA user_version = 1;
             latency_ms: 1,
             form: Some(AskFormDoc {
                 outcome: "answered".to_string(),
-                lang: Some(lang.to_string()),
+                lang: lang.map(str::to_string),
                 rows: Vec::new(),
                 counts: None,
             }),

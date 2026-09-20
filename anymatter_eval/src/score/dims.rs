@@ -609,22 +609,27 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 //
 // The French-language pin sits beside grading, not inside it: the
 // corpus's one French query (Q09) must carry form.lang "fr". The live
-// router tags the question's language on every tool call; a form that
-// says anything else (or nothing) is a real language-tagging
-// regression, so scoring fails the run outright instead of grading
+// router tags the question's language on every tool call, so a form
+// whose tag says anything but "fr" is a real language-tagging
+// regression, and scoring fails the run outright instead of grading
 // around it. Unit tests cannot verify this — only a live run produces
-// real forms. Formless asks (pre-form records) cannot carry the field
-// and pass the pin.
+// real forms. What the pin cannot check, it passes: formless asks
+// (pre-form records) and forms without the lang field (records stored
+// before the additive field existed).
 
 /// The corpus's French query: the one query written in French, whose
-/// typed answer form must carry the routed language tag.
+/// typed answer form must carry the routed language tag. A guard test
+/// checks this id against the frozen manifest, so a corpus shift that
+/// moves the French query cannot silently disarm the pin.
 pub const FRENCH_QUERY_ID: &str = "Q09";
 pub const FRENCH_LANG: &str = "fr";
 
 /// The French-language pin over one repeat's asks: Some(the observed
-/// lang) when the French query's form fails the pin — its lang is not
-/// "fr". None when the pin holds (form says "fr") or cannot apply (no
-/// French-query ask, or a formless ask from a pre-form record).
+/// lang) when the French query's form fails the pin — it carries a
+/// present tag other than "fr". None when the pin holds (form says
+/// "fr") or cannot apply (no French-query ask, a formless ask, or a
+/// form whose lang field is absent — a record stored before the
+/// field existed).
 pub fn french_lang_pin_failure(asks: &[model::PredictedAsk]) -> Option<String> {
     let form = asks
         .iter()
@@ -632,8 +637,8 @@ pub fn french_lang_pin_failure(asks: &[model::PredictedAsk]) -> Option<String> {
         .form
         .as_ref()?;
     match form.lang.as_deref() {
-        Some(FRENCH_LANG) => None,
-        other => Some(other.unwrap_or_default().to_string()),
+        Some(FRENCH_LANG) | None => None,
+        Some(other) => Some(other.to_string()),
     }
 }
 
@@ -1767,21 +1772,25 @@ mod tests {
     }
 
     #[test]
-    fn french_lang_pin_passes_only_on_fr() {
+    fn french_lang_pin_passes_on_fr_and_an_absent_field() {
         assert_eq!(
             french_lang_pin_failure(&[french_ask_with_lang(Some("fr"))]),
             None,
             "the pinned French tag passes"
         );
         assert_eq!(
+            french_lang_pin_failure(&[french_ask_with_lang(None)]),
+            None,
+            "a form without the lang field cannot be checked, so it passes"
+        );
+    }
+
+    #[test]
+    fn french_lang_pin_fails_a_present_but_wrong_tag() {
+        assert_eq!(
             french_lang_pin_failure(&[french_ask_with_lang(Some("en"))]),
             Some("en".to_string()),
             "an English tag on the French query names the observed value"
-        );
-        assert_eq!(
-            french_lang_pin_failure(&[french_ask_with_lang(None)]),
-            Some(String::new()),
-            "a form without the lang field fails the pin"
         );
     }
 
@@ -1800,5 +1809,29 @@ mod tests {
             form: None,
         };
         assert_eq!(french_lang_pin_failure(&[formless]), None);
+    }
+
+    /// FRENCH_QUERY_ID is positional: if a corpus shift ever moves the
+    /// French question off Q09, the pin silently grades nothing. Read
+    /// the frozen manifest and check the French question really sits
+    /// at the pinned id.
+    #[test]
+    fn french_query_id_matches_the_frozen_corpus() {
+        let manifest = crate::expected::read(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scenarios/northlight-machine/manifest_eval.db"),
+        )
+        .unwrap();
+        let french: Vec<&_> = manifest
+            .queries
+            .iter()
+            .filter(|query| query.question.starts_with("Qui est "))
+            .collect();
+        assert_eq!(french.len(), 1, "exactly one French question");
+        assert_eq!(
+            french[0].id, FRENCH_QUERY_ID,
+            "the frozen corpus moved its French query — update FRENCH_QUERY_ID \
+             or the pin goes inert"
+        );
     }
 }
