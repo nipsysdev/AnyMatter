@@ -152,6 +152,7 @@ async fn phases(
             answer: envelope.answer,
             status: envelope.status,
             latency_ms: elapsed_ms(ask_started),
+            form: envelope.form,
         });
     }
     record.phases_ms.insert("asks".into(), elapsed_ms(started));

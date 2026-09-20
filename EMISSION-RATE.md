@@ -52,6 +52,13 @@ Run took ~191 s (~4.2 s/call — the tool envelope renders the menu into
 every request, slightly slower per call than the prompt-JSON seam's
 ~3.9 s).
 
+Bucket-semantics note: since 7b0254a the `retried` bucket also admits
+omitted-`lang` retries — a usable tool call missing only its language
+tag gets its own corrective retry, and a failed or unusable retry still
+lands `retried` (the first decision proceeds in English). Numbers
+recorded before that change measured only unusable-call retries and are
+not comparable.
+
 ## Reading
 
 On this fixed battery at temperature 0, both seams emit 45/45 clean —

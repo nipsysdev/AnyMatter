@@ -103,11 +103,13 @@ fn spawn_fake_swiftlm() -> u16 {
             HEALTH_OK.to_string()
         } else {
             let body = String::from_utf8_lossy(&body);
-            let content = if body.contains("You extract structured facts") {
-                EXTRACTION_REPLY
-            } else if body.contains("You convert a question") {
+            if body.contains("You convert a question") {
                 // Wire contract of the tools seam: the router request
-                // must carry the menu and disabled thinking.
+                // must carry the menu and disabled thinking, and the
+                // reply must put the tool call in the top-level
+                // tool_calls channel — decide() reads only that
+                // channel, so a content-wrapped canned reply routes
+                // to the undecided terminal.
                 assert!(
                     body.contains("\"tools\"") && body.contains("search_mail"),
                     "router request missing the tools menu"
@@ -117,24 +119,28 @@ fn spawn_fake_swiftlm() -> u16 {
                     Value::Bool(false),
                     "router request must disable thinking"
                 );
-                ROUTER_COUNTS
-            } else if body.contains("You are AnyMatter") {
-                PLAIN_ANSWER
+                ROUTER_COUNTS.to_string()
             } else {
-                panic!(
-                    "fake swiftlm: completion request matched no discriminator (len={}): \
-                     tried 'You extract structured facts', 'You convert a question', \
-                     'You are AnyMatter'",
-                    body.len()
-                );
-            };
-            json!({
-                "choices": [{
-                    "message": {"role": "assistant", "content": content},
-                    "finish_reason": "stop"
-                }]
-            })
-            .to_string()
+                let content = if body.contains("You extract structured facts") {
+                    EXTRACTION_REPLY
+                } else if body.contains("You are AnyMatter") {
+                    PLAIN_ANSWER
+                } else {
+                    panic!(
+                        "fake swiftlm: completion request matched no discriminator (len={}): \
+                         tried 'You extract structured facts', 'You convert a question', \
+                         'You are AnyMatter'",
+                        body.len()
+                    );
+                };
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            }
         };
         let http = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
@@ -310,7 +316,31 @@ fn happy_path_single_repeat() {
     for ask in asks {
         assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
         assert_eq!(ask["status"], json!("ok"));
+        // The typed form survives the whole chain — CLI envelope to
+        // client doc to run record. The fake router always decides
+        // count_mail over the whole corpus; the who-is shaped
+        // questions escape that shape through the deterministic
+        // backstop rewrite (person rows, or the zero-hit refusal).
+        let outcome = ask["form"]["outcome"].as_str().unwrap();
+        assert!(["answered", "no_match"].contains(&outcome));
+        if ask["form"]["counts"].is_object() {
+            assert_eq!(ask["form"]["counts"]["total"], json!(149));
+        }
     }
+    let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
+    assert_eq!(
+        by_id("Q01")["form"]["rows"].as_array().map(Vec::len),
+        Some(8),
+        "who-is question answers as person rows"
+    );
+    assert!(by_id("Q01")["form"]["rows"][0]["senderDisplay"].is_string());
+    assert_eq!(
+        by_id("Q09")["form"]["rows"].as_array().map(Vec::len),
+        Some(3),
+        "french who-is question answers as person rows"
+    );
+    assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
+    assert!(by_id("Q10")["form"]["rows"].as_array().unwrap().is_empty());
 
     let record_text = std::fs::read_to_string(&record_path).unwrap();
     for query in &expected.queries {
@@ -358,6 +388,7 @@ fn determinism_self_test_two_repeats() {
         assert_eq!(a["question"], b["question"]);
         assert_eq!(a["answer"], b["answer"]);
         assert_eq!(a["status"], b["status"]);
+        assert_eq!(a["form"], b["form"], "typed forms are deterministic");
     }
 
     for field in ["extracted", "processed", "terminal_failed"] {

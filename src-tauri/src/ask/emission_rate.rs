@@ -186,7 +186,10 @@ fn corrective_retry_probe() {
         // A non-2xx retry response surfaces as Err (fixed string);
         // Ok means HTTP 200 with a parseable outcome.
         let retried = router
-            .call(&prompt, Some(&failed))
+            .call(
+                &prompt,
+                Some((&failed, super::router::corrective_instruction())),
+            )
             .unwrap_or_else(|e| panic!("corrective retry ({label}) failed: {e}"));
         println!(
             "corrective-retry-probe: {label} usable_decision={}",

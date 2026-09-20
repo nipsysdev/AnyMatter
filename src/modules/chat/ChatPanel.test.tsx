@@ -18,8 +18,8 @@ import {
   readyStatus,
   startingStatus,
 } from "../mlx/fixtures";
-import { $error, $greeting, $input, $phase, $reply, $sending, setInput } from "./store";
-import type { AskEvent, Greeting } from "./store";
+import { $error, $form, $greeting, $input, $phase, $reply, $sending, $statusText, setInput } from "./store";
+import type { AskEvent, AnswerForm, FormRow, Greeting } from "./store";
 
 type AskInvokePayload = {
   question: string;
@@ -33,6 +33,8 @@ beforeEach(() => {
   $sending.set(false);
   $error.set(null);
   $phase.set(null);
+  $statusText.set(null);
+  $form.set(null);
   $greeting.set(null);
 });
 
@@ -248,6 +250,338 @@ describe("chat store setInput", () => {
     setInput("world");
     expect($input.get()).toBe("world");
     expect($error.get()).toBeNull();
+  });
+});
+
+describe("ChatPanel answer forms", () => {
+  // 2026-09-12T12:00:00Z — mid-day UTC keeps the local date stable on
+  // dev/CI hosts (UTC-11 through UTC+11).
+  const ROW_DATE_UNIX_S = 1_789_214_400;
+  const FR_DATE = "12 sept. 2026";
+
+  function startAsk(): {
+    emit: (msg: AskEvent) => void;
+    finish: (value: string) => void;
+  } {
+    let emitEvent: ((msg: AskEvent) => void) | null = null;
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    mockCommands((cmd, payload) => {
+      if (cmd === COMMANDS.ask) {
+        emitEvent = (payload as AskInvokePayload).onEvent?.onmessage ?? null;
+        return pending;
+      }
+      return null;
+    });
+    return {
+      emit: (msg: AskEvent) => emitEvent?.(msg),
+      finish,
+    };
+  }
+
+  async function beginAsk(question: string) {
+    const io = startAsk();
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, `${question}{Enter}`);
+    return io;
+  }
+
+  function form(overrides?: Partial<AnswerForm>): AnswerForm {
+    return {
+      outcome: "answered",
+      lang: "en",
+      tool: null,
+      rows: [],
+      counts: null,
+      plainText: null,
+      notes: [],
+      droppedRows: 0,
+      ...overrides,
+    };
+  }
+
+  it("renders rows from a Form event (fr dates) in place of the legacy done text", async () => {
+    const io = await beginAsk("messages de Sarah");
+    const legacy = "Sarah Kinney — Compte rendu (2026-09-12)\nRapport";
+
+    act(() =>
+      io.emit({ event: "status", data: { phase: "searching_mail" } }),
+    );
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            lang: "fr",
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Sarah Kinney",
+                senderAddress: "sarah.kinney@northlight.example",
+                subject: "Compte rendu",
+                dateUnixS: ROW_DATE_UNIX_S,
+              },
+              { kind: "message", subject: "Rapport", senderDisplay: null, senderAddress: null, dateUnixS: null },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(screen.getByText("Sarah Kinney")).toBeDefined();
+    expect(screen.getByText("Compte rendu")).toBeDefined();
+    expect(screen.getByText(FR_DATE)).toBeDefined();
+    // the sender address rides along as a subtle secondary detail
+    expect(
+      screen.getByText("sarah.kinney@northlight.example"),
+    ).toBeDefined();
+    // sender-less row: the French fallback label stands in
+    expect(screen.getByText("expéditeur inconnu")).toBeDefined();
+    expect(screen.getByText("Rapport")).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: legacy } }));
+    expect(screen.queryByText(legacy)).toBeNull(); // the form replaces the bridge text
+    expect(screen.getByText("Sarah Kinney")).toBeDefined();
+
+    await act(async () => {
+      io.finish(legacy);
+    });
+    expect(screen.getByText(FR_DATE)).toBeDefined();
+    expect(screen.queryByText("Generating…")).toBeNull();
+  });
+
+  it("renders the count line from typed fields (en)", async () => {
+    const io = await beginAsk("how many from Sarah this week");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "count_mail",
+            counts: { total: 12, unread: 3, sender: "Sarah", to: null, sinceDays: 7, unreadOnly: false, mailbox: null },
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("From Sarah, 12 messages, 3 unread, (last 7 days)"),
+    ).toBeDefined();
+
+    act(() =>
+      io.emit({
+        event: "done",
+        data: { text: "From Sarah: 12 messages (3 unread) in your indexed mail. (last 7 days)" },
+      }),
+    );
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("renders the count line from typed fields (fr, unreadOnly + to)", async () => {
+    const io = await beginAsk("non lus pour Marc");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            lang: "fr",
+            tool: "count_mail",
+            counts: { total: 2, unread: 2, sender: null, to: "Marc", sinceDays: null, unreadOnly: true, mailbox: null },
+          }),
+        },
+      }),
+    );
+    expect(screen.getByText("À Marc, 2 non lus")).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: "À Marc : 2 non lus sur 2 messages dans votre messagerie indexée." } }));
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("restates the scoped mailbox and the zero-unread clause (en)", async () => {
+    const io = await beginAsk("how many did I send this month");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "count_mail",
+            counts: { total: 4, unread: 0, sender: null, to: null, sinceDays: 30, unreadOnly: false, mailbox: "sent" },
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("4 messages, 0 unread, in your sent mail, (last 30 days)"),
+    ).toBeDefined();
+
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("prints the address once when senderDisplay fell back to the address", async () => {
+    const io = await beginAsk("messages from sarah");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                subject: "Hello",
+                senderDisplay: "sarah@northlight.example",
+                senderAddress: "sarah@northlight.example",
+                dateUnixS: null,
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.queryAllByText("sarah@northlight.example"),
+    ).toHaveLength(1);
+
+    act(() => io.emit({ event: "done", data: { text: "done" } }));
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("renders the backend generating text instead of the hardcoded fallback", async () => {
+    const io = await beginAsk("raconte-moi une blague");
+    act(() =>
+      io.emit({
+        event: "status",
+        data: { phase: "generating", text: "Génération…" },
+      }),
+    );
+    act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
+    expect(screen.getByText("Génération…")).toBeDefined();
+    expect(screen.queryByText("Generating…")).toBeNull();
+
+    act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));
+    await act(async () => {
+      io.finish("Voilà !");
+    });
+  });
+
+  it("renders the localized no-subject fallback by form lang", async () => {
+    const io = await beginAsk("recent messages");
+    const noSubjectRow: FormRow = {
+      kind: "message",
+      subject: null,
+      senderDisplay: "Sarah",
+      senderAddress: null,
+      dateUnixS: null,
+    };
+    act(() =>
+      io.emit({ event: "form", data: { form: form({ rows: [noSubjectRow] }) } }),
+    );
+    expect(screen.getByText("(no subject)")).toBeDefined();
+    expect(screen.queryByText("(sans objet)")).toBeNull();
+
+    act(() =>
+      io.emit({
+        event: "form",
+        data: { form: form({ lang: "fr", rows: [noSubjectRow] }) },
+      }),
+    );
+    expect(screen.getByText("(sans objet)")).toBeDefined();
+    expect(screen.queryByText("(no subject)")).toBeNull();
+
+    act(() => io.emit({ event: "done", data: { text: "done" } }));
+    await act(async () => {
+      io.finish("done");
+    });
+  });
+
+  it("shows the backend Done sentence in the quiet card on no_match", async () => {
+    const io = await beginAsk("anything about project zeta");
+    const sentence = "I couldn't find any matching mail.";
+    act(() =>
+      io.emit({
+        event: "form",
+        data: { form: form({ outcome: "no_match", tool: "search_mail" }) },
+      }),
+    );
+    expect(screen.queryByText(sentence)).toBeNull(); // sentence only arrives with Done
+
+    act(() => io.emit({ event: "done", data: { text: sentence } }));
+    expect(screen.getByText(sentence)).toBeDefined();
+    const quiet = document.querySelector(".answer-quiet");
+    expect(quiet?.textContent).toBe(sentence);
+
+    await act(async () => {
+      io.finish(sentence);
+    });
+    expect(screen.getByText(sentence)).toBeDefined();
+  });
+
+  it("clears the form when the next ask runs the plain delta path", async () => {
+    const io = await beginAsk("first");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: { form: form({ rows: [{ kind: "message", subject: "Old answer", senderDisplay: null, senderAddress: null, dateUnixS: null }] }) },
+      }),
+    );
+    act(() => io.emit({ event: "done", data: { text: "Old answer" } }));
+    await act(async () => {
+      io.finish("Old answer");
+    });
+    expect(screen.getByText("Old answer")).toBeDefined();
+
+    // one panel, second ask: only the mock is swapped, no re-render
+    const io2 = startAsk();
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, "second{Enter}");
+    expect(screen.queryByText("Old answer")).toBeNull(); // reset per ask
+    act(() => io2.emit({ event: "status", data: { phase: "generating" } }));
+    act(() => io2.emit({ event: "delta", data: { text: "Hi!" } }));
+    expect(screen.getByText("Hi!")).toBeDefined();
+    act(() => io2.emit({ event: "done", data: { text: "Hi!" } }));
+    await act(async () => {
+      io2.finish("Hi!");
+    });
+    expect(screen.getByText("Hi!")).toBeDefined();
+    expect(screen.queryByText("Old answer")).toBeNull();
+  });
+
+  it("surfaces the backend Status text while pending, before any delta", async () => {
+    const io = await beginAsk("qui m'a écrit");
+    act(() =>
+      io.emit({
+        event: "status",
+        data: { phase: "searching_mail", text: "Recherche dans vos messages…" },
+      }),
+    );
+    expect(screen.getByText("Recherche dans vos messages…")).toBeDefined();
+    expect(screen.queryByText("Searching your mail…")).toBeNull(); // backend text wins over the fallback
+
+    act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
+    expect(screen.getByText("Voilà")).toBeDefined();
+    // the status text leaves the response area but keeps labeling
+    // the generating strip while the stream continues
+    expect(document.querySelector(".response")?.textContent).not.toContain(
+      "Recherche dans vos messages…",
+    );
+    expect(document.querySelector(".generating")?.textContent).toBe(
+      "Recherche dans vos messages…",
+    );
+
+    act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));
+    await act(async () => {
+      io.finish("Voilà !");
+    });
+    expect(screen.getByText("Voilà !")).toBeDefined();
   });
 });
 

@@ -13,7 +13,8 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::ask::{
-    grounded_ask, AskEvent, Responder, RouterTrace, GROUNDED_ASK_FIXED_ERRORS, RESPONDER_MAX_TOKENS,
+    form::AnswerForm, grounded_ask, AskEvent, Responder, RouterTrace, GROUNDED_ASK_FIXED_ERRORS,
+    RESPONDER_MAX_TOKENS,
 };
 use crate::mlx::complete::complete_with_messages;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
@@ -35,6 +36,11 @@ pub struct AskEnvelope {
     /// None when the ask failed before routing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) router: Option<RouterTrace>,
+    /// Typed answer form: outcome, language, the router tool, and
+    /// code-rendered rows/counts or direct-answer text. None when no
+    /// form was produced for this ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form: Option<AnswerForm>,
 }
 
 pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> AskEnvelope {
@@ -45,6 +51,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         model: None,
         extraction_version: EXTRACTION_VERSION,
         router: None,
+        form: None,
     };
     let endpoint = match status.ready() {
         Ok(endpoint) => endpoint,
@@ -59,6 +66,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
     };
     let mut emit = |_event: AskEvent| {};
     let mut trace = None;
+    let mut form = None;
     // grounded_ask's documented fixed errors pass through; anything
     // else is transport text and collapses to a single code.
     let outcome = grounded_ask(
@@ -69,6 +77,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         &mut responder,
         &mut emit,
         &mut trace,
+        &mut form,
     );
     match outcome {
         Ok(text) => AskEnvelope {
@@ -78,6 +87,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
             model: Some(model.to_string()),
             extraction_version: EXTRACTION_VERSION,
             router: trace,
+            form,
         },
         Err(e) => {
             let code = if GROUNDED_ASK_FIXED_ERRORS.contains(&e.as_str()) {
@@ -92,6 +102,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
                 model: Some(model.to_string()),
                 extraction_version: EXTRACTION_VERSION,
                 router: trace,
+                form: None,
             }
         }
     }
@@ -137,13 +148,15 @@ impl Responder for CompleteResponder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ask::fixed;
+    use crate::ask::form::{Lang, Outcome};
     use crate::headless::model::ModelEndpoint;
     use crate::store::testutil::scratch;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
 
-    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
     const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
 
     fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {
@@ -314,6 +327,15 @@ mod tests {
         assert_eq!(trace.provenance, "model");
         assert!(!trace.degraded);
         assert_eq!(trace.hit_count, None);
+        // The typed form rides the envelope: answered, count-backed,
+        // no rows, no model prose.
+        let form = envelope.form.clone().unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.lang, Lang::En);
+        assert_eq!(form.tool.as_deref(), Some("count_mail"));
+        assert!(form.rows.is_empty());
+        assert_eq!(form.counts.as_ref().unwrap().total, 0);
+        assert_eq!(form.plain_text, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -333,8 +355,8 @@ mod tests {
         assert_eq!(envelope.status, "ok");
         assert_eq!(
             envelope.answer.as_deref(),
-            Some(crate::ask::ROUTER_UNAVAILABLE_REPLY),
-            "the user-visible wording is the pinned constant"
+            Some(fixed::unavailable(Lang::En).as_str()),
+            "the user-visible wording is the fixed sentence"
         );
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["router"]["action"], serde_json::json!("unavailable"));
@@ -344,6 +366,8 @@ mod tests {
         );
         assert_eq!(json["router"]["degraded"], serde_json::json!(true));
         assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        assert_eq!(json["form"]["outcome"], serde_json::json!("unavailable"));
+        assert_eq!(json["form"]["lang"], serde_json::json!("en"));
         let vocabulary = ["model", "retried", "unavailable", "undecided"];
         assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -364,14 +388,15 @@ mod tests {
         assert_eq!(envelope.status, "ok");
         assert_eq!(
             envelope.answer.as_deref(),
-            Some(crate::ask::ROUTER_UNDECIDED_REPLY),
-            "the user-visible wording is the pinned constant"
+            Some(fixed::undecided(Lang::En).as_str()),
+            "the user-visible wording is the fixed sentence"
         );
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["router"]["action"], serde_json::json!("undecided"));
         assert_eq!(json["router"]["provenance"], serde_json::json!("undecided"));
         assert_eq!(json["router"]["degraded"], serde_json::json!(true));
         assert_eq!(json["router"]["hit_count"], serde_json::Value::Null);
+        assert_eq!(json["form"]["outcome"], serde_json::json!("undecided"));
         let vocabulary = ["model", "retried", "unavailable", "undecided"];
         assert!(vocabulary.contains(&json["router"]["provenance"].as_str().unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -400,6 +425,7 @@ mod tests {
                 degraded: false,
                 hit_count: Some(0),
             }),
+            form: None,
         };
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["schema_version"], serde_json::json!(1));
@@ -421,6 +447,7 @@ mod tests {
             model: None,
             extraction_version: 1,
             router: None,
+            form: None,
         };
         let json = serde_json::to_string(&failure).unwrap();
         assert!(!json.contains("router"), "{json}");

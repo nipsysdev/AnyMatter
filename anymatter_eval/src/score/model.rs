@@ -32,6 +32,29 @@ pub struct PredictedMention {
     pub name: String,
 }
 
+/// The graded subset of the typed answer form the CLI attaches to ask
+/// envelopes: how the ask ended, the language it rendered in, the
+/// count total it claims, and the sender display names its rows
+/// carry. The wire form holds more (tool, notes, ...); the adapter
+/// keeps only what scoring reads.
+#[derive(Debug, Clone)]
+pub struct AskForm {
+    pub outcome: String,
+    pub lang: Option<String>,
+    pub counts: Option<AskFormCounts>,
+    pub rows: Vec<AskFormRow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AskFormCounts {
+    pub total: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct AskFormRow {
+    pub sender_display: Option<String>,
+}
+
 /// One ask query as the pipeline answered it.
 #[derive(Debug, Clone)]
 pub struct PredictedAsk {
@@ -40,6 +63,9 @@ pub struct PredictedAsk {
     /// false when the ask never produced an answer text (transport failure,
     /// model unavailable) — the no-path bucket.
     pub answered: bool,
+    /// The typed answer form when the CLI emitted one; None on old
+    /// records, which grade through the string heuristics.
+    pub form: Option<AskForm>,
 }
 
 /// Predicted matter membership once the pipeline emits matters; None until
