@@ -305,10 +305,10 @@ pub(crate) enum Retrieval {
 }
 
 /// Which retrieval shape produced the hits — row capping depends on
-/// it: a conversation keeps its newest tail, a listing goes wider.
+/// it: a conversation keeps its newest tail, a listing goes wider;
+/// every other shape's rows already arrive newest-first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HitOrder {
-    Relevance,
     Newest,
     Conversation,
     Listing,
@@ -564,17 +564,15 @@ fn order_label(order: crate::ask::router::Order) -> &'static str {
 }
 
 /// Which retrieval shape the decision produces: conversations are
-/// chronological, listings sender-diverse, recency-ordered searches
-/// newest-first, everything else relevance-ordered.
-fn hit_order(decision: &RouterDecision, listing: bool, thread_shaped: bool) -> HitOrder {
+/// chronological, listings sender-diverse, every other search
+/// newest-first.
+fn hit_order(listing: bool, thread_shaped: bool) -> HitOrder {
     if thread_shaped {
         HitOrder::Conversation
     } else if listing {
         HitOrder::Listing
-    } else if decision.order == Some(crate::ask::router::Order::Recent) {
-        HitOrder::Newest
     } else {
-        HitOrder::Relevance
+        HitOrder::Newest
     }
 }
 
@@ -784,11 +782,11 @@ pub(crate) fn execute(
             let (outcome, order) = if decision.conversation {
                 let (outcome, thread_shaped) =
                     conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
-                (outcome, hit_order(decision, false, thread_shaped))
+                (outcome, hit_order(false, thread_shaped))
             } else {
                 let (outcome, listing) =
                     search_with_term_fallback(conn, decision, &scopes, now_unix)?;
-                (outcome, hit_order(decision, listing, false))
+                (outcome, hit_order(listing, false))
             };
             Ok(Retrieval::Hits {
                 hits: outcome.hits,
@@ -802,7 +800,7 @@ pub(crate) fn execute(
             hits: Vec::new(),
             total_matched: 0,
             directory: identity::Directory::from_rows(Vec::new(), Vec::new()),
-            order: HitOrder::Relevance,
+            order: HitOrder::Newest,
         }),
     }
 }
@@ -1493,7 +1491,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![
@@ -1557,7 +1555,7 @@ mod tests {
                     ],
                     total_matched: 5,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -1683,7 +1681,7 @@ mod tests {
         hostile.sender_display = Some("Display\nName".to_string());
         let rows = form_rows(
             &[hostile],
-            HitOrder::Relevance,
+            HitOrder::Newest,
             &crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
         );
         assert_eq!(rows[0].subject.as_deref(), Some("line one line two tabbed"));
@@ -1710,7 +1708,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Err("completion request failed".to_string())]),
@@ -1738,7 +1736,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![
@@ -1791,7 +1789,7 @@ mod tests {
         );
         let rows = form_rows(
             &[with_column, unknown_with_column, bare],
-            HitOrder::Relevance,
+            HitOrder::Newest,
             &directory,
         );
         let displays: Vec<&str> = rows
@@ -1817,7 +1815,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2088,7 +2086,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2125,7 +2123,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2160,7 +2158,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
@@ -2205,7 +2203,7 @@ mod tests {
                     )],
                     total_matched: 1,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
@@ -2328,7 +2326,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
@@ -2389,7 +2387,7 @@ mod tests {
                     )],
                     total_matched: 1,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut router,
@@ -2436,7 +2434,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut router,
@@ -2471,7 +2469,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut router,
@@ -2530,7 +2528,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut router,
@@ -2563,7 +2561,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut router,
@@ -2598,7 +2596,7 @@ mod tests {
                     hits: Vec::new(),
                     total_matched: 0,
                     directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
-                    order: HitOrder::Relevance,
+                    order: HitOrder::Newest,
                 })
             },
             &mut FakeRouter::new(vec![Ok(CompletionOutcome {
