@@ -33,12 +33,14 @@ pub struct PredictedMention {
 }
 
 /// The graded subset of the typed answer form the CLI attaches to ask
-/// envelopes: how the ask ended, the count total it claims, and the
-/// sender display names its rows carry. The wire form holds more
-/// (lang, tool, notes, ...); the adapter keeps only what scoring reads.
+/// envelopes: how the ask ended, the language it rendered in, the
+/// count total it claims, and the sender display names its rows
+/// carry. The wire form holds more (tool, notes, ...); the adapter
+/// keeps only what scoring reads.
 #[derive(Debug, Clone)]
 pub struct AskForm {
     pub outcome: String,
+    pub lang: Option<String>,
     pub counts: Option<AskFormCounts>,
     pub rows: Vec<AskFormRow>,
 }

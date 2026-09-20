@@ -126,7 +126,10 @@ const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
 const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
 const ROUTER_EMPTY_TOOL_CALLS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_BAD_TOOL: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"delete_mail","arguments":"{\"everything\":true}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_SEARCH_NO_LANG: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"sender\":\"ann@example.test\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const CORRECTIVE_MARKER: &str = "was not a valid call to one of the tools";
+const MISSING_LANG_MARKER: &str = "omitted the lang parameter";
+const MISSING_LANG_TOOL_REPLY: &str = "tool call is missing the lang parameter";
 
 /// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
 /// the ready probe; POST /v1/chat/completions is classified by the
@@ -294,6 +297,94 @@ fn spawn_fake_swiftlm_first_reply_router(
                 } else {
                     ROUTER_COUNTS.to_string()
                 }
+            } else if body.contains("You are AnyMatter") {
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": PLAIN_ANSWER},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            } else {
+                panic!(
+                    "fake swiftlm: completion request matched no discriminator (len={}): \
+                     tried 'You convert a question', 'You are AnyMatter'",
+                    body.len()
+                );
+            }
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}
+
+/// Router fake with a SCRIPTED reply sequence: router calls answer
+/// from the list in order, and anything past the script gets the
+/// counts tool call — so a test scripting a two-call retry sequence
+/// is never starved by a later unexpected call. Every router request
+/// body is captured for assertions.
+fn spawn_fake_swiftlm_scripted_router(
+    script: Vec<&'static str>,
+    router_requests: Arc<Mutex<Vec<Value>>>,
+) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind scripted fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(0usize));
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) => break,
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            let _ = reader.read_exact(&mut body);
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            if body.contains("You convert a question") {
+                router_requests
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&body).expect("router body parses"));
+                let call = {
+                    let mut seen = seen.lock().unwrap();
+                    let reply = script.get(*seen).copied().unwrap_or(ROUTER_COUNTS);
+                    *seen += 1;
+                    reply
+                };
+                call.to_string()
             } else if body.contains("You are AnyMatter") {
                 json!({
                     "choices": [{
@@ -822,11 +913,102 @@ async fn ask_retry_echoes_failed_tool_call_with_tool_role_message() {
         retry_turns[2]["content"],
         json!("invalid tool or arguments")
     );
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The missing-lang retry over the real wire: a first reply carrying
+/// a VALID search call without `lang` is its own corrective class —
+/// the tool-role echo names the missing parameter (not
+/// invalid-arguments) and the user turn is the missing-lang
+/// instruction — and the retry's tagged call answers with retried
+/// provenance and the envelope's lang field set.
+#[tokio::test]
+async fn ask_missing_lang_retry_recovers_over_the_wire() {
+    let dir = scratch_dir("ask-retry-missing-lang");
+    let db = dir.join("m.db");
+    let mbox_path = dir.join("corpus.mbox");
+    std::fs::write(&mbox_path, two_message_mbox()).unwrap();
+    let router_requests = Arc::new(Mutex::new(Vec::new()));
+    let port = spawn_fake_swiftlm_scripted_router(
+        vec![ROUTER_SEARCH_NO_LANG, ROUTER_SEARCH],
+        Arc::clone(&router_requests),
+    );
+    let client = spawn_cli(
+        &db,
+        &[(
+            "ANYMATTER_MLX_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        )],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let health = call_tool(&client, "health", json!({})).await;
+        if health["model"]["configured"] == json!(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "model endpoint never resolved: {health}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": mbox_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(report["messages"], json!(2));
+
+    let ask = call_tool(
+        &client,
+        "ask_query",
+        json!({ "question": "what did ann send?" }),
+    )
+    .await;
+    assert_eq!(ask["status"], json!("ok"));
+    assert_eq!(ask["router"]["action"], json!("search"));
+    assert_eq!(ask["router"]["provenance"], json!("retried"));
+    assert_eq!(ask["form"]["outcome"], json!("answered"));
+    assert_eq!(ask["form"]["lang"], json!("en"));
+    assert_eq!(ask["form"]["tool"], json!("search_mail"));
+
+    let requests = router_requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        2,
+        "exactly one missing-lang retry over the wire"
+    );
+    let retry_turns = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(retry_turns.len(), 4);
+    assert_eq!(retry_turns[0]["role"], json!("user"));
+    assert_eq!(retry_turns[1]["role"], json!("assistant"));
+    let echoed_call = &retry_turns[1]["tool_calls"][0];
+    assert_eq!(echoed_call["function"]["name"], json!("search_mail"));
+    assert_eq!(
+        echoed_call["function"]["arguments"],
+        json!("{\"sender\":\"ann@example.test\"}"),
+        "the languageless call echoes verbatim"
+    );
+    assert_eq!(retry_turns[2]["role"], json!("tool"));
+    assert_eq!(retry_turns[2]["tool_call_id"], json!("c0"));
+    assert_eq!(retry_turns[2]["content"], json!(MISSING_LANG_TOOL_REPLY));
     assert_eq!(retry_turns[3]["role"], json!("user"));
     assert!(retry_turns[3]["content"]
         .as_str()
         .unwrap()
-        .contains(CORRECTIVE_MARKER));
+        .contains(MISSING_LANG_MARKER));
+    assert!(
+        !retry_turns[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains(CORRECTIVE_MARKER),
+        "the missing-lang class must not reuse the invalid-tool instruction"
+    );
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);

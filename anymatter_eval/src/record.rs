@@ -377,4 +377,25 @@ mod tests {
         assert_eq!(ask.status, "ok");
         assert_eq!(ask.answer.as_deref(), Some("text"));
     }
+
+    /// The typed form's language tag rides the record verbatim — the
+    /// per-query rendered language stays observable from a stored run.
+    #[test]
+    fn ask_form_lang_rides_the_record_serialization() {
+        let ask = AskRecord {
+            query_id: "Q09".to_string(),
+            question: "Qui est Amélie Lavoie ?".to_string(),
+            answer: Some("Amélie Lavoie — Fondation Rivière".to_string()),
+            status: "ok".to_string(),
+            latency_ms: 1,
+            form: Some(AskFormDoc {
+                outcome: "answered".to_string(),
+                lang: Some("fr".to_string()),
+                rows: Vec::new(),
+                counts: None,
+            }),
+        };
+        let json = serde_json::to_string(&ask).unwrap();
+        assert!(json.contains("\"lang\":\"fr\""), "{json}");
+    }
 }

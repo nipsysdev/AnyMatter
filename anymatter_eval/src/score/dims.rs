@@ -606,6 +606,36 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 // one; formless records (older runs) grade via the string heuristics.
 // Expected shapes the form cannot cover (value, email, multi-field
 // projections) stay unscored by design — never silently wrong.
+//
+// The French-language pin sits beside grading, not inside it: the
+// corpus's one French query (Q09) must carry form.lang "fr". The live
+// router tags the question's language on every tool call; a form that
+// says anything else (or nothing) is a real language-tagging
+// regression, so scoring fails the run outright instead of grading
+// around it. Unit tests cannot verify this — only a live run produces
+// real forms. Formless asks (pre-form records) cannot carry the field
+// and pass the pin.
+
+/// The corpus's French query: the one query written in French, whose
+/// typed answer form must carry the routed language tag.
+pub const FRENCH_QUERY_ID: &str = "Q09";
+pub const FRENCH_LANG: &str = "fr";
+
+/// The French-language pin over one repeat's asks: Some(the observed
+/// lang) when the French query's form fails the pin — its lang is not
+/// "fr". None when the pin holds (form says "fr") or cannot apply (no
+/// French-query ask, or a formless ask from a pre-form record).
+pub fn french_lang_pin_failure(asks: &[model::PredictedAsk]) -> Option<String> {
+    let form = asks
+        .iter()
+        .find(|ask| ask.query_id == FRENCH_QUERY_ID)?
+        .form
+        .as_ref()?;
+    match form.lang.as_deref() {
+        Some(FRENCH_LANG) => None,
+        other => Some(other.unwrap_or_default().to_string()),
+    }
+}
 
 const NO_MATCH_ANSWER: &str = "I couldn't find any matching mail.";
 const OUTCOME_NO_MATCH: &str = "no_match";
@@ -1186,6 +1216,7 @@ mod tests {
     fn form(outcome: &str) -> model::AskForm {
         model::AskForm {
             outcome: outcome.to_string(),
+            lang: None,
             counts: None,
             rows: vec![],
         }
@@ -1194,6 +1225,7 @@ mod tests {
     fn counts_form(total: i64) -> model::AskForm {
         model::AskForm {
             outcome: "answered".to_string(),
+            lang: None,
             counts: Some(model::AskFormCounts { total }),
             rows: vec![],
         }
@@ -1202,6 +1234,7 @@ mod tests {
     fn rows_form(sender_displays: &[&str]) -> model::AskForm {
         model::AskForm {
             outcome: "answered".to_string(),
+            lang: None,
             counts: None,
             rows: sender_displays
                 .iter()
@@ -1209,6 +1242,20 @@ mod tests {
                     sender_display: Some(name.to_string()),
                 })
                 .collect(),
+        }
+    }
+
+    fn french_ask_with_lang(lang: Option<&str>) -> model::PredictedAsk {
+        model::PredictedAsk {
+            query_id: FRENCH_QUERY_ID.to_string(),
+            answer: Some("Amélie Lavoie — Fondation Rivière".to_string()),
+            answered: true,
+            form: Some(model::AskForm {
+                outcome: "answered".to_string(),
+                lang: lang.map(str::to_string),
+                counts: None,
+                rows: vec![],
+            }),
         }
     }
 
@@ -1717,5 +1764,41 @@ mod tests {
             assert_eq!(line.strict_correct, 0);
             assert_eq!(line.prose, 0);
         }
+    }
+
+    #[test]
+    fn french_lang_pin_passes_only_on_fr() {
+        assert_eq!(
+            french_lang_pin_failure(&[french_ask_with_lang(Some("fr"))]),
+            None,
+            "the pinned French tag passes"
+        );
+        assert_eq!(
+            french_lang_pin_failure(&[french_ask_with_lang(Some("en"))]),
+            Some("en".to_string()),
+            "an English tag on the French query names the observed value"
+        );
+        assert_eq!(
+            french_lang_pin_failure(&[french_ask_with_lang(None)]),
+            Some(String::new()),
+            "a form without the lang field fails the pin"
+        );
+    }
+
+    #[test]
+    fn french_lang_pin_skips_what_it_cannot_check() {
+        // No French-query ask at all: the ask dimension's own buckets
+        // grade the missing query; the pin has nothing to check.
+        let plain = ask("Q01", Some("answered in prose"), true);
+        assert_eq!(french_lang_pin_failure(&[plain]), None);
+        // A formless French-query ask (pre-form record): no field to
+        // check, the pin passes.
+        let formless = model::PredictedAsk {
+            query_id: FRENCH_QUERY_ID.to_string(),
+            answer: Some("Amélie Lavoie".to_string()),
+            answered: true,
+            form: None,
+        };
+        assert_eq!(french_lang_pin_failure(&[formless]), None);
     }
 }

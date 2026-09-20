@@ -147,13 +147,16 @@ pub struct LabelsDoc {
 }
 
 /// The typed answer form the CLI attaches to ask envelopes. Only the
-/// fields scoring reads are mirrored (outcome, rows' senderDisplay,
-/// counts.total); lang, tool, notes, and future additive fields decode
-/// as unknown and drop.
+/// fields scoring reads are mirrored (outcome, lang, rows'
+/// senderDisplay, counts.total); tool, notes, and future additive
+/// fields decode as unknown and drop.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormDoc {
     pub outcome: String,
+    /// The routed language tag ("en"/"fr") the answer rendered in —
+    /// additive; older forms decode without it.
+    pub lang: Option<String>,
     pub rows: Vec<AskFormRowDoc>,
     pub counts: Option<AskFormCountsDoc>,
 }
@@ -301,6 +304,7 @@ mod tests {
         .unwrap();
         let form = envelope.form.expect("form decodes");
         assert_eq!(form.outcome, "answered");
+        assert_eq!(form.lang.as_deref(), Some("en"));
         assert_eq!(form.counts.map(|counts| counts.total), Some(5));
         assert!(form.rows.is_empty());
     }

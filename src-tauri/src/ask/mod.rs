@@ -7,9 +7,11 @@
 //! with an unavailability message, a reply with no usable tool call
 //! gets one corrective retry and then a couldn't-decide message, and
 //! a usable decision missing its language tag gets the same single
-//! retry before proceeding in English. PII rule: the question,
-//! prompts, and retrieved content stay in process and reach only the
-//! local model — never logs, error strings, or events.
+//! retry — whose failure falls back to the first decision in English,
+//! so a missing tag never discards an otherwise-good answer. PII
+//! rule: the question, prompts, and retrieved content stay in process
+//! and reach only the local model — never logs, error strings, or
+//! events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -353,7 +355,15 @@ impl Router for ToolsRouter<'_> {
             // echoes as plain assistant content; a tool attempt echoes
             // as the assistant turn carrying its tool_calls, followed
             // by a tool-role message keyed to the call id — the OpenAI
-            // conversation shape a tool call obligates.
+            // conversation shape a tool call obligates. The tool-role
+            // string matches the instruction class: a call that was
+            // valid minus the language tag is told exactly that, not
+            // that its arguments were invalid.
+            let tool_reply = if instruction == missing_lang_instruction() {
+                crate::ask::router::MISSING_LANG_TOOL_REPLY
+            } else {
+                crate::ask::router::INVALID_TOOL_REPLY
+            };
             match &failed.tool_calls {
                 Some(call) => {
                     messages.push(serde_json::json!({
@@ -363,7 +373,7 @@ impl Router for ToolsRouter<'_> {
                     }));
                     messages.push(serde_json::json!({
                         "role": "tool", "tool_call_id": "c0",
-                        "content": crate::ask::router::INVALID_TOOL_REPLY
+                        "content": tool_reply
                     }));
                 }
                 None => {
@@ -413,10 +423,12 @@ fn decide(outcome: &CompletionOutcome) -> Option<RouterDecision> {
 /// One router call plus at most one corrective retry. A transport
 /// failure never retries — Unavailable. A reply with no usable tool
 /// call gets exactly one retry carrying the failure back, then
-/// Undecided; a usable decision missing its language tag gets the
-/// same single retry, and a decision that still lacks the tag after
-/// it proceeds — the caller defaults the language. A decision from a
-/// length-truncated reply keeps the degraded flag.
+/// Undecided. A usable decision missing its language tag gets the
+/// same single retry, and that retry can only improve it: a retry
+/// that fails at the transport or comes back unusable proceeds with
+/// the FIRST decision in English — a missing tag never discards an
+/// otherwise-good answer. A decision from a length-truncated reply
+/// keeps the degraded flag.
 pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOutcome {
     let prompt = router_prompt(question);
     let truncated =
@@ -434,25 +446,50 @@ pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOu
         usable => {
             // A usable decision missing its language tag is
             // correctable like an unusable reply — the instruction
-            // names the gap.
-            let instruction = if usable.is_some() {
+            // names the gap. `usable` doubles as the floor: Some means
+            // a first decision exists to fall back to when the retry
+            // cannot improve on it.
+            let missing_lang = usable.is_some();
+            let instruction = if missing_lang {
                 missing_lang_instruction()
             } else {
                 corrective_instruction()
             };
             let retry = match router.call(&prompt, Some((&first, instruction))) {
                 Ok(outcome) => outcome,
-                Err(_) => return RouteOutcome::Unavailable,
+                Err(_) => return retry_floor(usable, truncated(&first), true),
             };
-            match decide(&retry) {
-                Some(decision) => RouteOutcome::Decided {
+            match (usable, decide(&retry)) {
+                (_, Some(decision)) => RouteOutcome::Decided {
                     decision,
                     provenance: ROUTE_RETRIED,
                     degraded: truncated(&retry),
                 },
-                None => RouteOutcome::Undecided,
+                (first_decision, None) => retry_floor(first_decision, truncated(&first), false),
             }
         }
+    }
+}
+
+/// Where a failed retry lands: the missing-lang class proceeds with
+/// its first (usable, languageless) decision under the retried
+/// provenance — the English default happens at the caller. The
+/// unusable-call class has no first decision to keep, so its honest
+/// terminals stand: Undecided for a bad retry, Unavailable for a
+/// transport failure.
+fn retry_floor(
+    usable: Option<RouterDecision>,
+    degraded: bool,
+    transport_failed: bool,
+) -> RouteOutcome {
+    match usable {
+        Some(decision) => RouteOutcome::Decided {
+            decision,
+            provenance: ROUTE_RETRIED,
+            degraded,
+        },
+        None if transport_failed => RouteOutcome::Unavailable,
+        None => RouteOutcome::Undecided,
     }
 }
 
@@ -778,8 +815,9 @@ pub(crate) fn execute(
 /// transport failure answers with the unavailability message (never
 /// retried); a reply with no usable tool call gets ONE corrective
 /// retry, then the couldn't-decide message; a usable decision
-/// missing its language tag gets the same single retry and then
-/// proceeds in English. A routed decision whose
+/// missing its language tag gets the same single retry, and when
+/// that retry fails or turns unusable the FIRST decision proceeds in
+/// English. A routed decision whose
 /// reply stopped at the token limit is still executed when the parse
 /// ladder repairs it, but the trace keeps the degraded flag.
 pub(crate) fn ask_once(
@@ -1060,6 +1098,21 @@ impl Router for FakeRouter {
                     .push(call.arguments.clone());
             }
         }
+        let wanted = match corrective_for {
+            Some((_, instruction)) if instruction == missing_lang_instruction() => {
+                "a missing-lang corrective retry"
+            }
+            Some(_) => "an unusable-call corrective retry",
+            None => "a first router call",
+        };
+        if self.replies.is_empty() {
+            // Shape-only message: the scripted strings are test data,
+            // but naming the call class pinpoints which seam broke.
+            return Err(format!(
+                "no scripted replies left: call #{} wanted {wanted}",
+                self.calls
+            ));
+        }
         self.replies.remove(0)
     }
 }
@@ -1338,6 +1391,140 @@ mod tests {
         let trace = trace.unwrap();
         assert_eq!(trace.provenance, ROUTE_RETRIED);
         assert_eq!(trace.action, "counts");
+    }
+
+    /// The first-decision floor: a missing-lang retry that returns an
+    /// UNUSABLE call proceeds with the first (usable, languageless)
+    /// decision in English — the good answer is never discarded.
+    #[test]
+    fn missing_lang_retry_returning_unusable_proceeds_with_the_first_decision() {
+        let mut responder = unused_responder();
+        let mut trace = None;
+        let mut form = None;
+        let mut router = FakeRouter::new(vec![
+            Ok(tool_reply(
+                "count_mail",
+                r#"{"since_days":7,"unread_only":true}"#,
+            )),
+            Ok(reply("no tool this time, sorry")),
+        ]);
+        let result = ask_once(
+            "Combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Counts(executor::CountsSummary {
+                    total: 40,
+                    unread: 12,
+                }))
+            },
+            &mut router,
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(router.calls, 2, "the retry ran");
+        assert_eq!(
+            router.corrective_instructions[0],
+            missing_lang_instruction()
+        );
+        assert_eq!(form.as_ref().unwrap().outcome, Outcome::Answered);
+        assert_eq!(form.unwrap().lang, Lang::En);
+        assert_eq!(
+            result,
+            "12 unread of 40 messages in your indexed mail. (last 7 days)"
+        );
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_RETRIED);
+        assert_eq!(trace.action, "counts");
+    }
+
+    /// The floor also covers a missing-lang retry that dies at the
+    /// transport: the first decision answers in English, never the
+    /// unavailability terminal.
+    #[test]
+    fn missing_lang_retry_transport_error_proceeds_with_the_first_decision() {
+        let mut responder = unused_responder();
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "Combien de messages ai-je reçus ?",
+            &mut |_| {
+                Ok(Retrieval::Counts(executor::CountsSummary {
+                    total: 40,
+                    unread: 12,
+                }))
+            },
+            &mut FakeRouter::new(vec![
+                Ok(tool_reply(
+                    "count_mail",
+                    r#"{"since_days":7,"unread_only":true}"#,
+                )),
+                Err("completion request failed".to_string()),
+            ]),
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(form.as_ref().unwrap().outcome, Outcome::Answered);
+        assert_eq!(form.unwrap().lang, Lang::En);
+        assert_eq!(
+            result,
+            "12 unread of 40 messages in your indexed mail. (last 7 days)"
+        );
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_RETRIED);
+        assert_eq!(trace.action, "counts");
+    }
+
+    /// The floor belongs to the missing-lang class alone: an UNUSABLE
+    /// first reply whose retry is also unusable stays Undecided.
+    #[test]
+    fn unusable_first_reply_with_unusable_retry_stays_undecided() {
+        let mut responder = unused_responder();
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "quarterly numbers",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Relevance,
+                })
+            },
+            &mut FakeRouter::new(vec![
+                Ok(tool_reply("delete_mail", r#"{"everything":true}"#)),
+                Ok(tool_reply("purge_mail", r#"{"everything":true}"#)),
+            ]),
+            &mut responder,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, fixed::undecided(Lang::En));
+        assert_eq!(form.unwrap().outcome, Outcome::Undecided);
+        let trace = trace.unwrap();
+        assert_eq!(trace.provenance, ROUTE_UNDECIDED);
+    }
+
+    /// Script exhaustion surfaces as a readable error naming the call
+    /// class, instead of a remove(0) panic.
+    #[test]
+    fn fake_router_exhaustion_names_the_wanted_call() {
+        let mut router = FakeRouter::new(vec![Ok(tool_reply("count_mail", r#"{"since_days":7}"#))]);
+        let first = router.call("p", None).unwrap();
+        let err = router
+            .call("p", Some((&first, missing_lang_instruction())))
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "no scripted replies left: call #2 wanted a missing-lang corrective retry"
+        );
     }
 
     #[test]

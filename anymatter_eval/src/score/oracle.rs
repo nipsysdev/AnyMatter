@@ -152,6 +152,7 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
     if query.refusal {
         return model::AskForm {
             outcome: "no_match".to_string(),
+            lang: None,
             counts: None,
             rows: Vec::new(),
         };
@@ -159,6 +160,7 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
     if let Some(expected) = query.expected_count {
         return model::AskForm {
             outcome: "answered".to_string(),
+            lang: None,
             counts: Some(model::AskFormCounts { total: expected }),
             rows: Vec::new(),
         };
@@ -176,6 +178,7 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
         .unwrap_or_default();
     model::AskForm {
         outcome: "answered".to_string(),
+        lang: None,
         counts: None,
         rows,
     }
@@ -395,6 +398,7 @@ mod tests {
             .expect("fixture has the refusal query");
         refusal.form = Some(model::AskForm {
             outcome: "answered".to_string(),
+            lang: None,
             counts: None,
             rows: Vec::new(),
         });

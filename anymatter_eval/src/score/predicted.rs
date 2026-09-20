@@ -77,6 +77,7 @@ impl From<AskFormDoc> for model::AskForm {
     fn from(doc: AskFormDoc) -> Self {
         model::AskForm {
             outcome: doc.outcome,
+            lang: doc.lang,
             counts: doc.counts.map(|counts| model::AskFormCounts {
                 total: counts.total,
             }),
@@ -391,6 +392,7 @@ mod tests {
                 "Q01",
                 AskFormDoc {
                     outcome: "answered".to_string(),
+                    lang: Some("en".to_string()),
                     counts: Some(crate::client::docs::AskFormCountsDoc { total: 5 }),
                     rows: vec![crate::client::docs::AskFormRowDoc {
                         sender_display: Some("Sarah Chen".to_string()),
@@ -481,6 +483,7 @@ mod tests {
         let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
         let form = predictions.asks[0].form.as_ref().expect("form mapped");
         assert_eq!(form.outcome, "answered");
+        assert_eq!(form.lang.as_deref(), Some("en"));
         assert_eq!(form.counts.as_ref().map(|counts| counts.total), Some(5));
         assert_eq!(form.rows[0].sender_display.as_deref(), Some("Sarah Chen"));
         assert!(

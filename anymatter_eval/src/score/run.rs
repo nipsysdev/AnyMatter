@@ -43,6 +43,16 @@ pub enum ScoreError {
     ManifestShaMismatch { run: String, manifest: String },
     #[error("no scoreable repeats: every repeat failed or carried no labels")]
     NoScoreableRepeats,
+    #[error(
+        "repeat {repeat}: the French query ({query}) must carry lang \"{want}\" in its answer form \
+         but says {got:?} — live language tagging regressed"
+    )]
+    FrenchLangPin {
+        repeat: usize,
+        query: &'static str,
+        want: &'static str,
+        got: String,
+    },
     #[error("the comparison run has no scoreable repeats")]
     NoScoreableComparisonRepeats,
     #[error("cannot write the report to {path}")]
@@ -78,6 +88,17 @@ pub fn score_run(
             skipped_repeats += 1;
             continue;
         };
+        // The French-language pin is a hard gate, not a graded line: a
+        // wrong tag is a live regression, so scoring fails before any
+        // report could soften it.
+        if let Some(got) = dims::french_lang_pin_failure(&predictions.asks) {
+            return Err(ScoreError::FrenchLangPin {
+                repeat: repeat.index,
+                query: dims::FRENCH_QUERY_ID,
+                want: dims::FRENCH_LANG,
+                got,
+            });
+        }
         if first_scoreable.is_none() {
             let versions = repeat
                 .labels
@@ -269,7 +290,9 @@ fn write_report(path: &Path, text: &str) -> Result<(), ScoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::docs::{ClassificationLabel, FactLabel, LabelsDoc, MessageLabel, Versions};
+    use crate::client::docs::{
+        AskFormDoc, ClassificationLabel, FactLabel, LabelsDoc, MessageLabel, Versions,
+    };
     use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RUN_RECORD_SCHEMA_VERSION};
     use crate::score::oracle;
     use rusqlite::{params, Connection};
@@ -892,6 +915,79 @@ PRAGMA user_version = 1;
         .unwrap_err();
         assert!(matches!(err, ScoreError::NoScoreableRepeats), "{err}");
         assert!(!dir.join("labels-less.report.txt").exists());
+    }
+
+    /// A French-query form tagged anything but "fr" fails scoring
+    /// outright: the pin is a hard gate, so no report is written to
+    /// soften the regression.
+    #[test]
+    fn french_lang_pin_fails_a_wrongly_tagged_repeat() {
+        let (dir, _record_path, manifest, truth) = setup("fr-pin-fail");
+        let mut record = record_for(&truth);
+        record.repeats[0].asks.push(french_ask("en"));
+        let path = write_record(&dir, &record, "fr-pin-fail.json");
+        let err = score_run(
+            &path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ScoreError::FrenchLangPin { repeat: 0, .. }),
+            "{err}"
+        );
+        let text = err.to_string();
+        assert!(text.contains(dims::FRENCH_QUERY_ID), "{text}");
+        assert!(text.contains("\"fr\""), "{text}");
+        assert!(text.contains("\"en\""), "{text}");
+        assert!(!dir.join("fr-pin-fail.report.txt").exists());
+    }
+
+    /// The pinned tag passing changes nothing else: the report renders
+    /// exactly as it would without the French query.
+    #[test]
+    fn french_lang_pin_passes_on_fr_and_scores_normally() {
+        let (dir, _record_path, manifest, truth) = setup("fr-pin-pass");
+        let mut record = record_for(&truth);
+        record.repeats[0].asks.push(french_ask("fr"));
+        let path = write_record(&dir, &record, "fr-pin-pass.json");
+        let outcome = score_run(
+            &path,
+            &manifest,
+            &ScoreOptions {
+                draws: 0,
+                compare: None,
+                out_path: None,
+            },
+        )
+        .unwrap();
+        assert!(outcome.oracle_pass);
+        assert!(
+            outcome.report.contains("2/2 deterministic answers correct"),
+            "{}",
+            outcome.report
+        );
+    }
+
+    /// The record's French-query ask carrying the pinned form.
+    fn french_ask(lang: &str) -> AskRecord {
+        AskRecord {
+            query_id: dims::FRENCH_QUERY_ID.to_string(),
+            question: "Qui est Amélie Lavoie ?".to_string(),
+            answer: Some("Amélie Lavoie — Fondation Rivière".to_string()),
+            status: "ok".to_string(),
+            latency_ms: 1,
+            form: Some(AskFormDoc {
+                outcome: "answered".to_string(),
+                lang: Some(lang.to_string()),
+                rows: Vec::new(),
+                counts: None,
+            }),
+        }
     }
 
     #[test]

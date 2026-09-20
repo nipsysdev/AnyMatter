@@ -107,27 +107,27 @@ Parameter semantics (shared by search_mail and count_mail):
 
 Example:
 Question: how many unread emails are from Alice this week?
-count_mail with {{\"sender\": \"Alice\", \"since_days\": 7, \"unread_only\": true}}
+count_mail with {{\"sender\": \"Alice\", \"since_days\": 7, \"unread_only\": true, \"lang\": \"en\"}}
 
 Example:
 Question: what did Sarah send me about the contract?
-search_mail with {{\"terms\": [\"contract\"], \"sender\": \"Sarah\"}}
+search_mail with {{\"terms\": [\"contract\"], \"sender\": \"Sarah\", \"lang\": \"en\"}}
 
 Example:
 Question: what did I send to Bob about the contract last month?
-search_mail with {{\"terms\": [\"contract\"], \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30}}
+search_mail with {{\"terms\": [\"contract\"], \"to\": \"Bob\", \"mailbox\": \"sent\", \"since_days\": 30, \"lang\": \"en\"}}
 
 Example:
 Question: what was my most recent conversation with Bob about?
-search_mail with {{\"sender\": \"Bob\", \"order\": \"recent\", \"conversation\": true}}
+search_mail with {{\"sender\": \"Bob\", \"order\": \"recent\", \"conversation\": true, \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
-answer_directly with no parameters.
+answer_directly with {{\"lang\": \"en\"}}.
 
 Example:
 Question: who is Rollo Dupont?
-search_mail with {{\"sender\": \"Rollo Dupont\"}}
+search_mail with {{\"sender\": \"Rollo Dupont\", \"lang\": \"en\"}}
 
 Question: {question}
 Call exactly one tool now."
@@ -266,8 +266,12 @@ pub(crate) fn missing_lang_instruction() -> &'static str {
 
 /// The tool-role message answering the failed assistant tool call in
 /// the corrective retry (the OpenAI protocol shape): a fixed string
-/// keyed to the echoed call id.
+/// keyed to the echoed call id. Two classes: an unusable call gets
+/// the invalid-tool string; a usable call that omitted only the
+/// language tag gets the missing-lang string, because the call was
+/// otherwise valid.
 pub(crate) const INVALID_TOOL_REPLY: &str = "invalid tool or arguments";
+pub(crate) const MISSING_LANG_TOOL_REPLY: &str = "tool call is missing the lang parameter";
 
 /// Strict → lenient → repaired over the tool-call arguments STRING:
 /// strict JSON, then think spans and fences stripped with the JSON
@@ -1115,6 +1119,24 @@ mod tests {
         }
     }
 
+    /// The schema-level lever for the mandatory language tag: every
+    /// tool's lang description must carry the always-included wording,
+    /// so a menu edit cannot quietly drop the requirement the retry
+    /// ladder depends on.
+    #[test]
+    fn lang_parameter_description_pins_mandatory_inclusion() {
+        for tool in router_tools() {
+            let description = tool.parameters["properties"]["lang"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(
+                description.contains("Must always be included, on every tool call"),
+                "{}: lang description lost the mandatory wording: {description}",
+                tool.name
+            );
+        }
+    }
+
     #[test]
     fn corrective_instruction_covers_prose_and_malformed_calls() {
         let instruction = corrective_instruction();
@@ -1131,6 +1153,10 @@ mod tests {
         assert!(instruction.contains("include the lang parameter"));
         assert!(instruction.contains("\"fr\""));
         assert!(instruction.contains("\"en\""));
+        assert_eq!(
+            MISSING_LANG_TOOL_REPLY, "tool call is missing the lang parameter",
+            "the missing-lang retry's tool-role echo names its own class, not invalid-arguments"
+        );
     }
 
     #[test]
