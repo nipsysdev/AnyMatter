@@ -289,7 +289,9 @@ fn fts_rows(
     // newest-first too — a rank-ordered window would let older
     // keyword-dense mail crowd the newest match out of the display
     // cap. bm25 still lives in each hit's rank field.
-    sql.push_str(&format!(" ORDER BY m.date_sent DESC LIMIT {FETCH}"));
+    sql.push_str(&format!(
+        " ORDER BY m.date_sent DESC, m.mail_rowid DESC LIMIT {FETCH}"
+    ));
     query_hits(conn, &sql, values)
 }
 
