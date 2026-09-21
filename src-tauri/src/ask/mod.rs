@@ -25,6 +25,11 @@ pub(crate) mod identity;
 mod livecheck;
 #[cfg(test)]
 mod pick_stress;
+/// Source-neutral sectioned selection over pre-rendered digest lines
+/// (test-pinned; no production caller yet — the sender-list answer
+/// wiring is the first consumer).
+#[allow(dead_code)]
+pub(crate) mod picker;
 pub(crate) mod router;
 pub(crate) mod senders;
 

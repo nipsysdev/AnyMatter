@@ -1,10 +1,10 @@
-//! Sectioned-selection stress battery for the upcoming sender-list
-//! picker: synthetic sender rows (fixed-seed, zero real PII — example
-//! domains only) are handed to the live model in numbered sections
-//! under two numbering schemes, the model replies with row numbers,
-//! and a pure validator classifies the reply. Pins section size and
-//! numbering behavior BEFORE the production picker exists; the
-//! validator here seeds that picker's validator.
+//! Sectioned-selection stress battery for the production picker
+//! (`ask::picker`): synthetic sender rows (fixed-seed, zero real PII —
+//! example domains only) are handed to the live model in numbered
+//! sections under two numbering schemes, the model replies with row
+//! numbers, and the shared pure validator from `ask::picker`
+//! classifies the reply, pinning section size and numbering behavior
+//! against the live model.
 //!
 //! Two dev-machine entry points (from src-tauri/):
 //! ```text
@@ -29,19 +29,15 @@
 
 mod relevance;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::is_loopback_base_url;
+use crate::ask::picker::{validate_reply, PickValidation, PICK_MAX_TOKENS, SECTION_SIZE};
 use crate::mlx::complete::complete_with_messages;
 
-/// Section size under test — the knob the whole battery pins.
-const SECTION_SIZE: usize = 40;
 /// Battery repeats per cell. The smoke uses 1.
 const REPEATS: usize = 3;
-/// Reply budget: up to 40 in-range numbers plus separators.
-const PICK_MAX_TOKENS: u32 = 256;
 /// Prefill grows with section size (~1k tokens at 40 rows); decode is
 /// short. Generous beats a wedged-looking timeout in a measurement.
 const PICK_READ_TIMEOUT: Duration = Duration::from_secs(120);
@@ -285,103 +281,6 @@ fn selection_prompt(topic: &str, min: u32, max: u32, handout: &str) -> String {
          \n\
          {handout}"
     )
-}
-
-// ---- validator (pure — seeds the production picker validator) ----
-
-/// Classification of one model reply against one section's number
-/// range. NONE and a clean number list are the two valid shapes;
-/// everything else is catalogued, not guessed at.
-#[derive(Default, Debug, PartialEq, Eq)]
-struct PickValidation {
-    /// In-range numbers, deduped, ascending.
-    picks: Vec<u32>,
-    /// Integers outside [min, max] — one entry per occurrence.
-    invented: Vec<i64>,
-    /// In-range numbers emitted two or more times — one entry each.
-    duplicates: Vec<u32>,
-    /// Tokens that are not integers at all.
-    garbage: Vec<String>,
-    none_reply: bool,
-    empty: bool,
-}
-
-impl PickValidation {
-    /// A reply worth a fixture: any format failure (garbage tokens or
-    /// an empty reply) or any invented/duplicate number.
-    fn is_failure(&self) -> bool {
-        self.empty
-            || !self.garbage.is_empty()
-            || !self.invented.is_empty()
-            || !self.duplicates.is_empty()
-    }
-
-    /// Parsed on the first pass: no garbage tokens, not empty. NONE
-    /// and clean lists both count; fences are stripped, not failed.
-    fn parsed_first_pass(&self) -> bool {
-        !self.empty && self.garbage.is_empty()
-    }
-}
-
-/// Strip surrounding whitespace and a markdown code fence wrapping the
-/// whole reply (a leading ``` line and a trailing one).
-fn strip_fences(raw: &str) -> String {
-    let mut lines: Vec<&str> = raw.trim().lines().collect();
-    if lines
-        .first()
-        .is_some_and(|l| l.trim_start().starts_with("```"))
-    {
-        lines.remove(0);
-        if lines
-            .last()
-            .is_some_and(|l| l.trim_start().starts_with("```"))
-        {
-            lines.pop();
-        }
-    }
-    lines.join("\n").trim().to_string()
-}
-
-/// Tokenize a stripped reply: split on commas, newlines, tabs, and
-/// spaces; a standalone "and" (case-insensitive) separates numbers
-/// too ("3 and 7") and is dropped. Empty tokens (trailing commas) are
-/// skipped, not garbage.
-fn number_tokens(text: &str) -> Vec<String> {
-    text.split([',', '\n', '\r', '\t', ' '])
-        .map(str::trim)
-        .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("and"))
-        .map(str::to_string)
-        .collect()
-}
-
-fn validate_reply(raw: &str, min: u32, max: u32) -> PickValidation {
-    let mut out = PickValidation::default();
-    let text = strip_fences(raw);
-    if text.is_empty() {
-        out.empty = true;
-        return out;
-    }
-    if text.eq_ignore_ascii_case("none") {
-        out.none_reply = true;
-        return out;
-    }
-    let mut occurrences: BTreeMap<u32, usize> = BTreeMap::new();
-    for token in number_tokens(&text) {
-        match token.parse::<i64>() {
-            Ok(n) if (min as i64..=max as i64).contains(&n) => {
-                *occurrences.entry(n as u32).or_insert(0) += 1;
-            }
-            Ok(n) => out.invented.push(n),
-            Err(_) => out.garbage.push(token),
-        }
-    }
-    for (number, count) in occurrences {
-        out.picks.push(number);
-        if count > 1 {
-            out.duplicates.push(number);
-        }
-    }
-    out
 }
 
 /// Valid picks scored against the section's ground-truth numbers:
@@ -1074,93 +973,8 @@ fn pick_stress_run_inner() {
 mod tests {
     use super::*;
 
-    // validator classification
-
-    #[test]
-    fn validator_clean_mixed_list_parses_all() {
-        let v = validate_reply("3, 7, 12", 1, 40);
-        assert_eq!(v.picks, vec![3, 7, 12]);
-        assert!(v.invented.is_empty() && v.duplicates.is_empty() && v.garbage.is_empty());
-        assert!(v.parsed_first_pass());
-    }
-
-    #[test]
-    fn validator_invented_numbers_are_out_of_range_integers() {
-        let v = validate_reply("3, 45, 0, -2", 1, 40);
-        assert_eq!(v.picks, vec![3]);
-        assert_eq!(v.invented, vec![45, 0, -2]);
-        assert!(v.duplicates.is_empty() && v.garbage.is_empty());
-    }
-
-    #[test]
-    fn validator_duplicates_are_repeat_numbers() {
-        let v = validate_reply("5, 5, 9, 12, 12, 12", 1, 40);
-        assert_eq!(v.picks, vec![5, 9, 12]);
-        assert_eq!(v.duplicates, vec![5, 12]);
-        assert!(v.invented.is_empty() && v.garbage.is_empty());
-    }
-
-    #[test]
-    fn validator_prose_and_punctuated_numbers_are_garbage() {
-        let v = validate_reply("The matching rows are 3 and 7.", 1, 40);
-        assert_eq!(v.picks, vec![3]);
-        assert_eq!(v.garbage, vec!["The", "matching", "rows", "are", "7."]);
-        assert!(!v.parsed_first_pass());
-        assert!(v.is_failure());
-    }
-
-    #[test]
-    fn validator_none_is_a_valid_reply() {
-        let v = validate_reply("NONE", 1, 40);
-        assert!(v.none_reply);
-        assert!(v.picks.is_empty());
-        assert!(v.parsed_first_pass());
-        assert!(!v.is_failure());
-        assert!(validate_reply("none", 1, 40).none_reply);
-    }
-
-    #[test]
-    fn validator_empty_and_blank_replies_are_empty() {
-        assert!(validate_reply("", 1, 40).empty);
-        assert!(validate_reply("  \n\t", 1, 40).empty);
-        assert!(!validate_reply("", 1, 40).parsed_first_pass());
-    }
-
-    #[test]
-    fn validator_strips_markdown_fences() {
-        let v = validate_reply("```\n1, 2, 3\n```", 1, 40);
-        assert_eq!(v.picks, vec![1, 2, 3]);
-        assert!(v.garbage.is_empty() && v.parsed_first_pass());
-    }
-
-    #[test]
-    fn validator_newline_and_and_separated_lists_parse() {
-        let v = validate_reply("4\n5\n6", 1, 40);
-        assert_eq!(v.picks, vec![4, 5, 6]);
-        let v = validate_reply("3 and 8 AND 11", 1, 40);
-        assert_eq!(v.picks, vec![3, 8, 11]);
-        assert!(v.garbage.is_empty());
-    }
-
-    #[test]
-    fn validator_word_bearing_and_is_not_a_separator() {
-        // "Anderson" contains "and" but is one token — garbage, not split.
-        let v = validate_reply("2, Anderson", 1, 40);
-        assert_eq!(v.picks, vec![2]);
-        assert_eq!(v.garbage, vec!["Anderson"]);
-    }
-
-    #[test]
-    fn validator_range_basics_at_boundaries() {
-        let v = validate_reply("1, 40", 1, 40);
-        assert_eq!(v.picks, vec![1, 40]);
-        let v = validate_reply("41, 80", 41, 80);
-        assert_eq!(v.picks, vec![41, 80]);
-        assert!(v.invented.is_empty());
-        let v = validate_reply("5, 39", 41, 80);
-        assert_eq!(v.invented, vec![5, 39]);
-        assert!(v.picks.is_empty());
-    }
+    // validator classification lives with the validator in
+    // ask::picker; this module keeps the battery-specific tests.
 
     #[test]
     fn scoring_counts_hits_omissions_and_irrelevant() {
