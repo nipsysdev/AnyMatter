@@ -784,5 +784,224 @@
         "latency_ms_p95": 3611
       }
     }
-  ]
+  ],
+  "relevance_battery": {
+    "model": "mlx-community/Qwen3.5-4B-4bit",
+    "repeats": 3,
+    "pass_bar": {
+      "precision_after": 0.8,
+      "recall_after": 0.95
+    },
+    "cells": [
+      {
+        "label": "s30-per-low",
+        "lang": "English",
+        "selection": {
+          "calls": 3,
+          "parse_ok": 3,
+          "transport_failures": 0,
+          "picks": 9,
+          "targets": 9,
+          "hits": 9,
+          "precision_before": 1.0,
+          "latency_ms_mean": 2666,
+          "latency_ms_p95": 2740
+        },
+        "oneliner": {
+          "calls": 9,
+          "parsed_first": 9,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 9,
+          "verdict_false": 0,
+          "rung_strict": 9,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1198,
+          "latency_ms_p95": 1310
+        },
+        "after": {
+          "kept": 9,
+          "kept_hits": 9,
+          "precision_after": 1.0,
+          "recall_after": 1.0
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": true
+      },
+      {
+        "label": "s100-per-low",
+        "lang": "English",
+        "selection": {
+          "calls": 9,
+          "parse_ok": 9,
+          "transport_failures": 0,
+          "picks": 17,
+          "targets": 9,
+          "hits": 9,
+          "precision_before": 0.5294117647058824,
+          "latency_ms_mean": 2755,
+          "latency_ms_p95": 3410
+        },
+        "oneliner": {
+          "calls": 17,
+          "parsed_first": 17,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 9,
+          "verdict_false": 8,
+          "rung_strict": 17,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1062,
+          "latency_ms_p95": 1271
+        },
+        "after": {
+          "kept": 9,
+          "kept_hits": 9,
+          "precision_after": 1.0,
+          "recall_after": 1.0
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": true
+      },
+      {
+        "label": "s300-per-low",
+        "lang": "English",
+        "selection": {
+          "calls": 24,
+          "parse_ok": 24,
+          "transport_failures": 0,
+          "picks": 40,
+          "targets": 9,
+          "hits": 9,
+          "precision_before": 0.225,
+          "latency_ms_mean": 3106,
+          "latency_ms_p95": 3621
+        },
+        "oneliner": {
+          "calls": 40,
+          "parsed_first": 40,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 9,
+          "verdict_false": 31,
+          "rung_strict": 40,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 975,
+          "latency_ms_p95": 1206
+        },
+        "after": {
+          "kept": 9,
+          "kept_hits": 9,
+          "precision_after": 1.0,
+          "recall_after": 1.0
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": true
+      },
+      {
+        "label": "s300-per-high",
+        "lang": "English",
+        "selection": {
+          "calls": 24,
+          "parse_ok": 24,
+          "transport_failures": 0,
+          "picks": 54,
+          "targets": 36,
+          "hits": 36,
+          "precision_before": 0.6666666666666666,
+          "latency_ms_mean": 3215,
+          "latency_ms_p95": 3744
+        },
+        "oneliner": {
+          "calls": 54,
+          "parsed_first": 54,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 36,
+          "verdict_false": 18,
+          "rung_strict": 54,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1114,
+          "latency_ms_p95": 1286
+        },
+        "after": {
+          "kept": 36,
+          "kept_hits": 36,
+          "precision_after": 1.0,
+          "recall_after": 1.0
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": true
+      },
+      {
+        "label": "s30-per-low-fr",
+        "lang": "French",
+        "selection": {
+          "calls": 3,
+          "parse_ok": 3,
+          "transport_failures": 0,
+          "picks": 9,
+          "targets": 9,
+          "hits": 9,
+          "precision_before": 1.0,
+          "latency_ms_mean": 2719,
+          "latency_ms_p95": 2747
+        },
+        "oneliner": {
+          "calls": 9,
+          "parsed_first": 9,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 9,
+          "verdict_false": 0,
+          "rung_strict": 9,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1198,
+          "latency_ms_p95": 1313
+        },
+        "after": {
+          "kept": 9,
+          "kept_hits": 9,
+          "precision_after": 1.0,
+          "recall_after": 1.0
+        },
+        "dropped_true_picks": [],
+        "fr_language": {
+          "french": 9,
+          "total": 9,
+          "rate": 1.0
+        },
+        "pass": true
+      }
+    ]
+  }
 }

@@ -17,11 +17,17 @@
 //! PICK_STRESS_SIDECAR_CMD="..." \
 //!   cargo test --lib pick_stress_run -- --ignored --nocapture
 //! ```
+//! The phase-2 relevance-verification battery lives in
+//! [`relevance`]: every picked row gets a fused one-liner verdict
+//! call; run it with `pick_stress_relevance_run`.
+//!
 //! `PICK_STRESS_SIDECAR_CMD` (falls back to LIVECHECK_SIDECAR_CMD,
 //! then GOLDEN_SIDECAR_CMD) spawns a harness-owned sidecar; otherwise
 //! `ANYMATTER_MLX_BASE_URL` attaches to a serving one (loopback
 //! only). Stdout carries counts and latencies only — synthetic rows
 //! may not be message-derived, but the shape-only habit holds.
+
+mod relevance;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -801,7 +807,7 @@ fn write_report(model: &str, results: &[(CellSpec, CellMetrics)], repeats: usize
     let mut md = String::new();
     md.push_str("# Sectioned-selection stress battery (story #116)\n\n");
     md.push_str(&format!(
-        "Instrument: `src-tauri/src/ask/pick_stress.rs` — `#[ignore]`d live test\n\
+        "Instrument: `src-tauri/src/ask/pick_stress/mod.rs` — `#[ignore]`d live test\n\
          (`PICK_STRESS_SIDECAR_CMD=... cargo test --lib pick_stress_run -- --ignored --nocapture`\n\
          from `src-tauri/`). Synthetic sender rows (fixed-seed, example.* domains, zero real\n\
          PII) in sections of {SECTION_SIZE} under two numbering schemes; the model replies with\n\
@@ -929,7 +935,15 @@ fn spawn_managed() -> Option<(String, String)> {
     if command.is_empty() {
         return None;
     }
-    let port: u16 = PORT_BASE + (std::process::id() % 500) as u16;
+    let mut port: u16 = PORT_BASE + (std::process::id() % 500) as u16;
+    // A busy port in this band is someone else's listener (the app's
+    // own sidecar lands here) — never sweep or bind it; walk up.
+    for _ in 0..8 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            break;
+        }
+        port += 1;
+    }
     sweep_port(port);
     let mut builder = std::process::Command::new(&command[0]);
     builder
@@ -1355,9 +1369,13 @@ mod tests {
         assert!(!entries.is_empty(), "seed fixtures must exist");
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
+            let raw = std::fs::read_to_string(entry.path()).unwrap();
+            if name.starts_with("rel-") {
+                relevance::replay_rel_fixture(&name, &raw);
+                continue;
+            }
             let (inv, dup, fmt, min, max) = fixture_expectations(&name)
                 .unwrap_or_else(|| panic!("unparseable fixture name: {name}"));
-            let raw = std::fs::read_to_string(entry.path()).unwrap();
             let v = validate_reply(&raw, min, max);
             assert_eq!(v.invented.is_empty(), !inv, "{name}: invented mismatch");
             assert_eq!(v.duplicates.is_empty(), !dup, "{name}: duplicates mismatch");

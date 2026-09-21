@@ -28,3 +28,41 @@ Run: model `mlx-community/Qwen3.5-4B-4bit`.
 
 Position histograms (position within section → times picked) and full
 per-cell JSON live in `PICK-STRESS.json` beside this file.
+## Relevance-verification battery
+
+Instrument: `src-tauri/src/ask/pick_stress/relevance.rs` — phase-2 live test
+(`PICK_STRESS_SIDECAR_CMD=... cargo test --lib pick_stress_relevance_run -- --ignored
+--nocapture` from `src-tauri/`). The sparse phase-1 cells (per-section numbering)
+plus one French-criterion cell, 3 repeats each: the pinned selection call runs
+per section, then EVERY picked row gets one fused verdict call — strict relevance
+judgment plus one descriptive line (no dates, no numbers), temperature 0,
+`enable_thinking:false`, one corrective retry, fail-closed, digit-fenced line.
+Pass bar per cell: precision-after ≥ 0.80 AND recall-after ≥ 0.95.
+
+Run: model `mlx-community/Qwen3.5-4B-4bit`.
+
+| cell | lang | picks | kept | precision before | precision after | recall after | verdict |
+|---|---|---|---|---|---|---|---|
+| s30-per-low | EN | 9 | 9 | 1.00 | 1.00 | 1.00 | PASS |
+| s100-per-low | EN | 17 | 9 | 0.53 | 1.00 | 1.00 | PASS |
+| s300-per-low | EN | 40 | 9 | 0.23 | 1.00 | 1.00 | PASS |
+| s300-per-high | EN | 54 | 36 | 0.67 | 1.00 | 1.00 | PASS |
+| s30-per-low-fr | FR | 9 | 9 | 1.00 | 1.00 | 1.00 | PASS |
+
+One-liner health per cell:
+
+| cell | calls | parsed 1st | retry-recovered | fail-closed | transport | fence | empty line | rungs S/L/R | mean ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| s30-per-low | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1198 | 1310 |
+| s100-per-low | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 17/0/0 | 1062 | 1271 |
+| s300-per-low | 40 | 40 | 0 | 0 | 0 | 0 | 0 | 40/0/0 | 975 | 1206 |
+| s300-per-high | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 54/0/0 | 1114 | 1286 |
+| s30-per-low-fr | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1198 | 1313 |
+
+### Wrongly dropped true picks
+
+None — every true pick survived the fused check.
+
+### FR language pin (s30-per-low-fr)
+
+Verdict accuracy is the cell's precision/recall row above. Lines in French: 9/9 (1.00) → PASS.
