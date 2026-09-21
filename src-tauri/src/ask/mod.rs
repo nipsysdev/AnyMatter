@@ -23,6 +23,8 @@ pub(crate) mod greeting;
 pub(crate) mod identity;
 #[cfg(test)]
 mod livecheck;
+#[cfg(test)]
+mod pick_stress;
 pub(crate) mod router;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
