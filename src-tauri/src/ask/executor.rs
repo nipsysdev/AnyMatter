@@ -7,6 +7,7 @@
 use rusqlite::{params_from_iter, types::Value, Connection};
 
 use crate::ask::router::{Mailbox, RouterDecision};
+use crate::ask::senders::{effective_sender_classes, SenderClassifier, SenderKind};
 use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL};
 
 pub(crate) struct CountsSummary {
@@ -68,7 +69,7 @@ pub(crate) fn search_decision(
         // sender's newest) so a day of automated mail cannot bury the
         // only human message out of the card.
         Ok(SearchOutcome {
-            hits: diverse_take(unique, limit),
+            hits: diverse_take(conn, unique, now_unix, limit)?,
             total_matched,
         })
     } else {
@@ -453,28 +454,47 @@ fn dedup_keep_best(rows: Vec<SearchHit>) -> Vec<SearchHit> {
 /// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every
 /// person sender in the window claims a slot before automated senders
 /// fill the rest, so a day of machine mail cannot bury the humans out
-/// of a listing card.
-fn diverse_take(rows: Vec<SearchHit>, limit: u32) -> Vec<SearchHit> {
+/// of a listing card. People and automated are separated by the
+/// shared classification cascade — the same facts > address >
+/// cadence law the briefing and the sender rollup use.
+fn diverse_take(
+    conn: &Connection,
+    rows: Vec<SearchHit>,
+    now_unix: i64,
+    limit: u32,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let mut seen = std::collections::HashSet::new();
     let mut per_sender: Vec<SearchHit> = Vec::new();
+    let mut ids_newest_first: std::collections::HashMap<String, Vec<i64>> =
+        std::collections::HashMap::new();
     for hit in rows {
         if !seen.insert(hit.message_id.clone()) {
             continue;
         }
         let sender = hit.sender.clone().unwrap_or_default();
+        if let Ok(id) = hit.message_id.parse::<i64>() {
+            ids_newest_first.entry(sender.clone()).or_default().push(id);
+        }
         if seen.insert(format!("s:{sender}")) {
             per_sender.push(hit);
         }
     }
+    let facts = effective_sender_classes(conn)?;
+    let mut classifier = SenderClassifier::new(conn, &facts, now_unix * 1000)?;
     let (people, automated): (Vec<SearchHit>, Vec<SearchHit>) =
         per_sender.into_iter().partition(|hit| {
-            !crate::ask::identity::automated_sender(hit.sender.as_deref().unwrap_or_default())
+            let sender = hit.sender.as_deref().unwrap_or_default();
+            let ids = ids_newest_first
+                .get(sender)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            classifier.kind(sender, ids) == SenderKind::Human
         });
-    people
+    Ok(people
         .into_iter()
         .chain(automated)
         .take(limit as usize)
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -692,6 +712,44 @@ mod tests {
             Some("the cleaned body of the newest message")
         );
         assert_eq!(hits[1].body_excerpt, None);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The listing partition runs the shared classification cascade,
+    /// not the address heuristic alone: a high-volume no-reply sender
+    /// whose address reads human demotes behind the people even when
+    /// its newest mail outranks theirs.
+    #[test]
+    fn listing_partition_uses_the_shared_cascade() {
+        let h = synced();
+        for i in 0..12 {
+            h.conn
+                .execute(
+                    "INSERT INTO messages
+                       (mailbox_id, message_id, sender, subject,
+                        date_sent, date_received, read, flagged, deleted)
+                     VALUES (1, ?1, 'chatty@brand.example', 'offer', ?2, ?2, 0, 0, 0)",
+                    rusqlite::params![20_000 + i, NOW - 10 - i],
+                )
+                .unwrap();
+        }
+        h.conn
+            .execute(
+                "INSERT INTO messages
+                   (mailbox_id, message_id, sender, subject,
+                    date_sent, date_received, read, flagged, deleted)
+                 VALUES (1, 20020, 'friend@humans.example', 'lunch', ?1, ?1, 0, 0, 0)",
+                rusqlite::params![NOW - 50],
+            )
+            .unwrap();
+        let hits =
+            search_decision_scoped(&h.conn, &decision(&[], None, None, false), NOW, 20).unwrap();
+        let position = |mid: &str| hits.iter().position(|hit| hit.message_id == mid);
+        assert!(
+            position("20020").unwrap() < position("20000").unwrap(),
+            "the cadence-classified sender sits behind the person despite newer mail"
+        );
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

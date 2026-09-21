@@ -18,12 +18,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use crate::ask::executor::own_addresses;
-use crate::ask::identity::automated_sender;
-use crate::store::facts::{contact_display_names, effective_facts_by_kind};
+use crate::ask::senders::{
+    contact_name_map, effective_sender_classes, SenderClassifier, SenderKind,
+};
 use crate::store::Store;
 
 const WATERMARK_KEY: &str = "briefing_watermark_unix_ms";
@@ -33,8 +33,6 @@ const AUTOMATED_CAP: usize = 20;
 const CONVERSATIONS_CAP: usize = 50;
 const ACTIVE_WINDOW_DAYS: i64 = 14;
 const FIRST_RUN_WINDOW_HOURS: i64 = 24;
-const CADENCE_VOLUME_MIN: i64 = 10;
-const CADENCE_WINDOW_DAYS: i64 = 90;
 
 /// One bounded newest-first scan serves the briefing window; anything
 /// beyond it is mail-system pathology, not a briefing.
@@ -46,7 +44,6 @@ const THREAD_ROWS_FETCH: i64 = 20_000;
 
 const MS_PER_DAY: i64 = 86_400_000;
 const MS_PER_HOUR: i64 = 3_600_000;
-const SECONDS_PER_DAY: i64 = 86_400;
 
 #[derive(Debug, Serialize)]
 pub struct BriefingDoc {
@@ -121,175 +118,6 @@ pub(crate) fn advance_watermark(conn: &Connection, now_unix_ms: i64) -> rusqlite
         |r| r.get(0),
     )?;
     Ok(stored.parse().unwrap_or(now_unix_ms))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SenderKind {
-    Human,
-    Automated,
-}
-
-/// Decision table for one sender: a live sender_class fact outranks
-/// the address heuristics — "person" is human, the machine vocab is
-/// automated — then the sender's own address declaration, then the
-/// cadence probe. Unknown fact values fall through to the heuristics;
-/// writers only emit the four known ones.
-fn sender_kind(fact: Option<&str>, address: &str, cadence_automated: bool) -> SenderKind {
-    match fact {
-        Some("person") => SenderKind::Human,
-        Some("business") | Some("system") | Some("newsletter") => SenderKind::Automated,
-        _ if automated_sender(address) => SenderKind::Automated,
-        _ if cadence_automated => SenderKind::Automated,
-        _ => SenderKind::Human,
-    }
-}
-
-/// Effective sender_class value per message id: the canonical facts
-/// precedence law via `effective_facts_by_kind`, narrowed to the
-/// sender_class predicate. User authority is the STATUS — a promoted
-/// row keeps source='model' and still outranks every model row.
-fn effective_sender_classes(conn: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
-    let mut effective = HashMap::new();
-    for fact in effective_facts_by_kind(conn, "message_meta")? {
-        if fact.predicate == "sender_class" {
-            if let Ok(message_id) = fact.subject.parse::<i64>() {
-                effective.insert(message_id, fact.value);
-            }
-        }
-    }
-    Ok(effective)
-}
-
-/// Contact display names keyed by lowercase address (contact_name
-/// facts resolve their own user-over-model precedence internally).
-fn contact_name_map(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
-    Ok(contact_display_names(conn)?
-        .into_iter()
-        .map(|(address, name)| (address.to_lowercase(), name))
-        .collect())
-}
-
-/// High-volume, zero-reply senders behave like machines even when the
-/// address reads human: at least CADENCE_VOLUME_MIN messages inside
-/// the trailing CADENCE_WINDOW_DAYS and no own-sent message in any
-/// conversation that also carries one of theirs. Both halves load
-/// set-wide in two queries (senders lowercase everywhere, matching
-/// `is_own`'s case-insensitive own-address matching).
-struct Cadence {
-    volume: HashMap<String, i64>,
-    replied: HashSet<String>,
-}
-
-impl Cadence {
-    fn load(conn: &Connection, now_unix: i64, own: &[String]) -> rusqlite::Result<Self> {
-        let cutoff_s = now_unix - CADENCE_WINDOW_DAYS * SECONDS_PER_DAY;
-        let mut volume = HashMap::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT lower(sender), COUNT(*)
-                   FROM messages
-                  WHERE date_received > ? AND deleted = 0
-                    AND sender IS NOT NULL AND sender != ''
-                  GROUP BY lower(sender)",
-            )?;
-            let rows = stmt.query_map(params![cutoff_s], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            for row in rows {
-                let (sender, count) = row?;
-                volume.insert(sender, count);
-            }
-        }
-        // No own addresses means no sent mail at all: zero reply
-        // evidence by definition (and an empty IN list is not valid
-        // SQL).
-        let replied = if own.is_empty() {
-            HashSet::new()
-        } else {
-            let placeholders = vec!["?"; own.len()].join(",");
-            let sql = format!(
-                "SELECT DISTINCT lower(s.sender)
-                   FROM messages s
-                   JOIN messages mine ON mine.conversation_id = s.conversation_id
-                   JOIN mailboxes mb ON mb.mail_rowid = mine.mailbox_id
-                  WHERE s.deleted = 0
-                    AND s.conversation_id IS NOT NULL AND s.conversation_id > 0
-                    AND mb.kind = 'sent'
-                    AND lower(mine.sender) IN ({placeholders})"
-            );
-            let own_lower: Vec<String> = own.iter().map(|a| a.to_lowercase()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(params_from_iter(own_lower.iter()), |row| {
-                row.get::<_, String>(0)
-            })?;
-            rows.collect::<rusqlite::Result<HashSet<_>>>()?
-        };
-        Ok(Self { volume, replied })
-    }
-
-    fn automated(&self, address: &str) -> bool {
-        let key = address.to_lowercase();
-        self.volume
-            .get(&key)
-            .is_some_and(|&count| count >= CADENCE_VOLUME_MIN)
-            && !self.replied.contains(&key)
-    }
-}
-
-/// Sender classification: facts come from the preloaded map and the
-/// cadence evidence from set-wide maps loaded once — no per-sender
-/// SQL anywhere on the path.
-struct SenderClassifier<'a> {
-    facts: &'a HashMap<i64, String>,
-    own_lower: HashSet<String>,
-    cadence: Cadence,
-    cache: HashMap<String, SenderKind>,
-}
-
-impl<'a> SenderClassifier<'a> {
-    fn new(
-        conn: &'a Connection,
-        facts: &'a HashMap<i64, String>,
-        now_unix_ms: i64,
-    ) -> rusqlite::Result<Self> {
-        let own = own_addresses(conn)?;
-        let own_lower = own.iter().map(|a| a.to_lowercase()).collect();
-        let cadence = Cadence::load(conn, now_unix_ms / 1000, &own)?;
-        Ok(Self {
-            facts,
-            own_lower,
-            cadence,
-            cache: HashMap::new(),
-        })
-    }
-
-    fn is_own(&self, address: &str) -> bool {
-        self.own_lower.contains(&address.to_lowercase())
-    }
-
-    /// `ids_newest_first` are the sender's messages in scope: the
-    /// newest message carrying a sender_class fact decides the sender,
-    /// else the heuristics run on the address alone.
-    fn kind(&mut self, address: &str, ids_newest_first: &[i64]) -> SenderKind {
-        if let Some(kind) = self.cache.get(address) {
-            return *kind;
-        }
-        let fact = ids_newest_first
-            .iter()
-            .find_map(|id| self.facts.get(id).map(String::as_str));
-        let fact_decides = matches!(
-            fact,
-            Some("person") | Some("business") | Some("system") | Some("newsletter")
-        );
-        let cadence = if fact_decides || automated_sender(address) {
-            false
-        } else {
-            self.cadence.automated(address)
-        };
-        let kind = sender_kind(fact, address, cadence);
-        self.cache.insert(address.to_string(), kind);
-        kind
-    }
 }
 
 struct WindowMessage {
@@ -781,38 +609,6 @@ mod tests {
             1_000,
         )
         .unwrap();
-    }
-
-    // ---- classification table ----
-
-    #[test]
-    fn sender_kind_fact_then_heuristics() {
-        use SenderKind::{Automated, Human};
-        assert_eq!(
-            sender_kind(Some("person"), "noreply@machines.example", true),
-            Human
-        );
-        for value in ["business", "system", "newsletter"] {
-            assert_eq!(
-                sender_kind(Some(value), "friend@humans.example", false),
-                Automated
-            );
-        }
-        assert_eq!(
-            sender_kind(None, "noreply@machines.example", false),
-            Automated
-        );
-        assert_eq!(sender_kind(None, "friend@humans.example", true), Automated);
-        assert_eq!(sender_kind(None, "friend@humans.example", false), Human);
-        // Unknown fact values are not writer vocabulary: heuristics decide.
-        assert_eq!(
-            sender_kind(Some("guessed"), "friend@humans.example", false),
-            Human
-        );
-        assert_eq!(
-            sender_kind(Some("guessed"), "friend@humans.example", true),
-            Automated
-        );
     }
 
     // ---- watermark ----

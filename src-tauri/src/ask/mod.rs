@@ -26,6 +26,7 @@ mod livecheck;
 #[cfg(test)]
 mod pick_stress;
 pub(crate) mod router;
+pub(crate) mod senders;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
