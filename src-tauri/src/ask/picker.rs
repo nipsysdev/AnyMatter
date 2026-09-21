@@ -54,7 +54,9 @@ pub(crate) struct PickValidation {
 
 impl PickValidation {
     /// A reply worth a fixture: any format failure (garbage tokens or
-    /// an empty reply) or any invented/duplicate number.
+    /// an empty reply) or any invented/duplicate number. Consumed by
+    /// the pick-stress battery and the validator tests only.
+    #[cfg(test)]
     pub(crate) fn is_failure(&self) -> bool {
         self.empty
             || !self.garbage.is_empty()

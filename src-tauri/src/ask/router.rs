@@ -19,6 +19,7 @@ pub(crate) enum Action {
     None,
     Search,
     Counts,
+    Senders,
 }
 
 /// Result ordering for search actions: relevance (bm25) by default,
@@ -87,15 +88,16 @@ impl Default for RouterDecision {
 
 pub(crate) fn router_prompt(question: &str) -> String {
     format!(
-        "You convert a question about the user's email into a lookup decision. Always call exactly one of the tools — search_mail, count_mail, or answer_directly. Never answer the question in prose: a reply that calls no tool is a failure.
+        "You convert a question about the user's email into a lookup decision. Always call exactly one of the tools — search_mail, count_mail, list_senders, or answer_directly. Never answer the question in prose: a reply that calls no tool is a failure.
 
 Choose the tool:
 - search_mail finds specific messages. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as search_mail with unread_only true. Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as search_mail with the person's name in sender and empty terms.
 - count_mail answers questions about how many messages there are.
+- list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms.
 - answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
-Parameter semantics (shared by search_mail and count_mail):
-- terms: one to six search keywords taken from the question; empty for answer_directly, and usually empty for count_mail.
+Parameter semantics (shared by search_mail, count_mail, and list_senders):
+- terms: one to six search keywords taken from the question; empty for answer_directly, usually empty for count_mail, and empty for list_senders unless the question narrows the senders by topic.
 - sender: the name or email address the mail is FROM, but only if the question names one; otherwise omit it. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
 - to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone. Same bare-name-or-address rule.
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
@@ -120,6 +122,14 @@ search_mail with {{\"terms\": [\"contract\"], \"to\": \"Bob\", \"mailbox\": \"se
 Example:
 Question: what was my most recent conversation with Bob about?
 search_mail with {{\"sender\": \"Bob\", \"order\": \"recent\", \"conversation\": true, \"lang\": \"en\"}}
+
+Example:
+Question: who emailed me this week?
+list_senders with {{\"since_days\": 7, \"lang\": \"en\"}}
+
+Example:
+Question: which of them mentioned the loft?
+list_senders with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
@@ -224,6 +234,27 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "list_senders",
+            description: "List the people who sent the user mail (who emailed me, who wrote to me). With terms, narrow to the senders whose mail matches the keywords.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "terms": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "One to six keywords narrowing which senders to list (which of them mentioned X); omit for the plain who-emailed-me list."
+                    },
+                    "since_days": {
+                        "type": "integer",
+                        "description": "Day window for an implied time range (this week = 7, this month = 30); omit when none."
+                    },
+                    "lang": {
+                        "type": "string", "enum": ["en", "fr"],
+                        "description": "Language of the question itself: en for English, fr for French. Must always be included, on every tool call."
+                    }
+                }
+            }),
+        },
+        ToolSpec {
             name: "answer_directly",
             description: "The question is not about the user's email: chat, greetings, capabilities questions, weather. The answer is produced without a mail lookup.",
             parameters: serde_json::json!({
@@ -245,6 +276,7 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
     match name {
         "search_mail" => Some(Action::Search),
         "count_mail" => Some(Action::Counts),
+        "list_senders" => Some(Action::Senders),
         "answer_directly" => Some(Action::None),
         _ => None,
     }
@@ -255,7 +287,7 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
 /// Covers both failure shapes: a prose answer (no tool call at all)
 /// and a call to an unknown or malformed tool.
 pub(crate) fn corrective_instruction() -> &'static str {
-    "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, or answer_directly — and never answer in prose. Call the right tool for the question above now."
+    "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, list_senders, or answer_directly — and never answer in prose. Call the right tool for the question above now."
 }
 
 /// The corrective user turn for a usable tool call that omitted the
@@ -649,6 +681,7 @@ mod tests {
     fn tool_name_selects_the_action() {
         assert_eq!(tool_action("search_mail"), Some(Action::Search));
         assert_eq!(tool_action("count_mail"), Some(Action::Counts));
+        assert_eq!(tool_action("list_senders"), Some(Action::Senders));
         assert_eq!(tool_action("answer_directly"), Some(Action::None));
         assert_eq!(tool_action("searchmail"), None);
         assert_eq!(tool_action("delete_mail"), None);
@@ -969,6 +1002,30 @@ mod tests {
         }
     }
 
+    /// The sender-list action coerces through the same field ladder:
+    /// terms-as-string, string since_days clamping, and the bare
+    /// no-parameters call (the plain listing).
+    #[test]
+    fn sender_list_arguments_coerce_like_the_other_tools() {
+        let d = parse_tool_arguments(
+            Action::Senders,
+            r#"{"terms":"loft","since_days":"400","lang":"fr"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Senders);
+        assert_eq!(d.terms, vec!["loft".to_string()]);
+        assert_eq!(d.since_days, Some(365));
+        assert_eq!(d.lang, Some(Lang::Fr));
+
+        let d = parse_tool_arguments(Action::Senders, r#"{"lang":"en"}"#).unwrap();
+        assert_eq!(d.terms, Vec::<String>::new());
+        assert_eq!(d.since_days, None);
+
+        let d = parse_tool_arguments(Action::Senders, "").unwrap();
+        assert_eq!(d.action, Action::Senders);
+        assert_eq!(d.terms, Vec::<String>::new());
+    }
+
     #[test]
     fn double_encoded_terms_string_degrades_to_one_sanitized_term() {
         // One layer deeper than the array-as-string quirk: the ladder
@@ -1065,14 +1122,32 @@ mod tests {
         assert!(p.contains("Never answer the question in prose"));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Call exactly one tool now."));
-        assert_eq!(p.matches("Question:").count(), 7);
+        assert_eq!(p.matches("Question:").count(), 9);
     }
 
     #[test]
-    fn router_menu_lists_exactly_the_three_tools() {
+    fn router_prompt_teaches_the_sender_list_tool() {
+        let p = router_prompt("who emailed me");
+        assert!(p.contains("list_senders answers who-sent questions"));
+        assert!(p.contains("call it WITHOUT terms for the plain list of people"));
+        assert!(p.contains("call it WITH the topic keywords in terms"));
+        assert!(p.contains("Question: who emailed me this week?\nlist_senders with {\"since_days\": 7, \"lang\": \"en\"}"));
+        assert!(p.contains("Question: which of them mentioned the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"));
+    }
+
+    #[test]
+    fn router_menu_lists_exactly_the_four_tools() {
         let tools = router_tools();
         let names: Vec<&str> = tools.iter().map(|t| t.name).collect();
-        assert_eq!(names, vec!["search_mail", "count_mail", "answer_directly"]);
+        assert_eq!(
+            names,
+            vec![
+                "search_mail",
+                "count_mail",
+                "list_senders",
+                "answer_directly"
+            ]
+        );
         for tool in &tools {
             assert!(!tool.description.is_empty());
             assert_eq!(tool.parameters["type"], "object");
@@ -1111,6 +1186,7 @@ mod tests {
                 "lang"
             ]
         );
+        assert_eq!(props("list_senders"), vec!["terms", "since_days", "lang"]);
         assert_eq!(props("answer_directly"), vec!["lang"]);
         for tool in &tools {
             let lang = &tool.parameters["properties"]["lang"];

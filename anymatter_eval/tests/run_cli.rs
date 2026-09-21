@@ -54,6 +54,11 @@ const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
 const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
+/// Canned replies for the sender-list seams: the sectioned picker
+/// wants a row-number list, the one-liner a {relevant, line} JSON
+/// object (digit-free line, so the fence keeps it).
+const SELECTION_REPLY: &str = "1";
+const ONELINER_REPLY: &str = r#"{"relevant": true, "line": "writes about the loft"}"#;
 
 /// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
 /// the ready probe (status must be exactly "ok"); POST
@@ -125,11 +130,16 @@ fn spawn_fake_swiftlm() -> u16 {
                     EXTRACTION_REPLY
                 } else if body.contains("You are AnyMatter") {
                     PLAIN_ANSWER
+                } else if body.contains("You are selecting rows from a numbered list.") {
+                    SELECTION_REPLY
+                } else if body.contains("You verify one row against a criterion.") {
+                    ONELINER_REPLY
                 } else {
                     panic!(
                         "fake swiftlm: completion request matched no discriminator (len={}): \
                          tried 'You extract structured facts', 'You convert a question', \
-                         'You are AnyMatter'",
+                         'You are AnyMatter', 'You are selecting rows from a numbered list.', \
+                         'You verify one row against a criterion.'",
                         body.len()
                     );
                 };

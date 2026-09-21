@@ -1,9 +1,10 @@
 //! Grounded Q&A over the local mail store: a router LLM call turns
 //! the question into a lookup decision via native function calling,
-//! and Rust executes it against the mirror. Search and counts answers
-//! are deterministic typed forms rendered by code — the model never
-//! narrates them; only tool-less questions (chit-chat) get model
-//! prose. Router failures are honest: a transport failure answers
+//! and Rust executes it against the mirror. Search, counts, and plain
+//! sender-list answers are deterministic typed forms rendered by code
+//! — the model never narrates them; only tool-less questions
+//! (chit-chat) get model prose, and a terms-narrowed sender list adds
+//! the verified picking seams. Router failures are honest: a transport failure answers
 //! with an unavailability message, a reply with no usable tool call
 //! gets one corrective retry and then a couldn't-decide message, and
 //! a usable decision missing its language tag gets the same single
@@ -23,19 +24,16 @@ pub(crate) mod greeting;
 pub(crate) mod identity;
 #[cfg(test)]
 mod livecheck;
-/// Source-neutral fused one-liner verdict for already-selected rows
-/// (test-pinned; no production caller yet — the sender-list answer
-/// wiring is the first consumer).
-#[allow(dead_code)]
+/// Source-neutral fused one-liner verdict for already-selected rows:
+/// the narrowed sender-list answer is the consumer.
 pub(crate) mod oneliner;
 #[cfg(test)]
 mod pick_stress;
-/// Source-neutral sectioned selection over pre-rendered digest lines
-/// (test-pinned; no production caller yet — the sender-list answer
-/// wiring is the first consumer).
-#[allow(dead_code)]
+/// Source-neutral sectioned selection over pre-rendered digest lines:
+/// the narrowed sender-list answer is the consumer.
 pub(crate) mod picker;
 pub(crate) mod router;
+pub(crate) mod sender_list;
 pub(crate) mod senders;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -222,6 +220,8 @@ pub(crate) fn grounded_ask(
         .unwrap_or_default();
 
     let mut router = ToolsRouter { base_url, model };
+    let mut selector = picker::MlxSectionSelector::new(base_url, model);
+    let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
         store
             .with_conn(|conn| execute(conn, decision, now_unix))
@@ -233,6 +233,8 @@ pub(crate) fn grounded_ask(
         &mut exec,
         &mut router,
         responder,
+        &mut selector,
+        &mut oneliner,
         emit,
         trace,
         form,
@@ -315,6 +317,7 @@ pub(crate) enum Retrieval {
         order: HitOrder,
     },
     Counts(executor::CountsSummary),
+    Senders(senders::rollup::SenderRollup),
 }
 
 /// Which retrieval shape produced the hits — row capping depends on
@@ -559,6 +562,7 @@ fn action_label(action: Action) -> &'static str {
         Action::None => "none",
         Action::Search => "search",
         Action::Counts => "counts",
+        Action::Senders => "senders",
     }
 }
 
@@ -786,6 +790,16 @@ pub(crate) fn execute(
                 conn, decision, &scopes, now_unix,
             )?))
         }
+        Action::Senders => {
+            let window_days = decision
+                .since_days
+                .unwrap_or(senders::rollup::DEFAULT_WINDOW_DAYS);
+            Ok(Retrieval::Senders(senders::rollup::sender_rollup(
+                conn,
+                now_unix,
+                window_days,
+            )?))
+        }
         Action::Search => {
             let directory = identity::Directory::load(conn)?;
             let own = executor::own_addresses(conn)?;
@@ -819,23 +833,27 @@ pub(crate) fn execute(
 }
 
 /// The full ask flow with every effect injected: store access, the
-/// router LLM call, the one remaining responder call, and event
-/// emission. Search and counts decisions answer as typed forms
-/// rendered by code — no narration call; only the tool-less
-/// answer_directly path produces model prose. Routing is honest: a
-/// transport failure answers with the unavailability message (never
-/// retried); a reply with no usable tool call gets ONE corrective
-/// retry, then the couldn't-decide message; a usable decision
-/// missing its language tag gets the same single retry, and when
-/// that retry fails or turns unusable the FIRST decision proceeds in
-/// English. A routed decision whose
+/// router LLM call, the sender-list selection/one-liner seams, the
+/// one remaining responder call, and event emission. Search, counts,
+/// and plain sender-list decisions answer as typed forms rendered by
+/// code — no narration call; only the tool-less answer_directly path
+/// (and the narrowed sender-list verification) produce model calls.
+/// Routing is honest: a transport failure answers with the
+/// unavailability message (never retried); a reply with no usable
+/// tool call gets ONE corrective retry, then the couldn't-decide
+/// message; a usable decision missing its language tag gets the same
+/// single retry, and when that retry fails or turns unusable the
+/// FIRST decision proceeds in English. A routed decision whose
 /// reply stopped at the token limit is still executed when the parse
 /// ladder repairs it, but the trace keeps the degraded flag.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_once(
     question: &str,
     exec: &mut dyn FnMut(&RouterDecision) -> Result<Retrieval, String>,
     router: &mut dyn Router,
     responder: &mut dyn Responder,
+    selector: &mut dyn picker::SectionSelector,
+    oneliner: &mut dyn oneliner::OneLinerSelector,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
@@ -897,6 +915,9 @@ pub(crate) fn ask_once(
     if let (Some(trace), Retrieval::Hits { total_matched, .. }) = (trace.as_mut(), &retrieval) {
         trace.hit_count = Some(*total_matched);
     }
+    if let (Some(trace), Retrieval::Senders(rollup)) = (trace.as_mut(), &retrieval) {
+        trace.hit_count = Some(rollup.people.len());
+    }
     match retrieval {
         Retrieval::Counts(c) => {
             let breakdown = CountBreakdown {
@@ -924,6 +945,15 @@ pub(crate) fn ask_once(
             deliver_form(counted, emit, form);
             Ok(answer)
         }
+        Retrieval::Senders(rollup) => Ok(sender_list_outcome(
+            rollup,
+            &decision.terms,
+            lang,
+            selector,
+            oneliner,
+            emit,
+            form,
+        )),
         // A question about a person that retrieved nothing is answered
         // by code — the literal refusal, no model call to confabulate.
         Retrieval::Hits { hits, .. } if hits.is_empty() => {
@@ -968,6 +998,83 @@ fn bare_form(outcome: Outcome, lang: Lang) -> AnswerForm {
     }
 }
 
+/// Deliver the sender-list answer for a decided `list_senders` call.
+/// Without terms the answer is deterministic — every person row plus
+/// the automated-mail sentence, zero model calls. With terms the
+/// picker selects and the one-liner verifies; the two honest picker
+/// terminals (unusable, unavailable) answer with their fixed
+/// sentences and never fake rows.
+#[allow(clippy::too_many_arguments)]
+fn sender_list_outcome(
+    rollup: senders::rollup::SenderRollup,
+    terms: &[String],
+    lang: Lang,
+    selector: &mut dyn picker::SectionSelector,
+    oneliner: &mut dyn oneliner::OneLinerSelector,
+    emit: &mut dyn FnMut(AskEvent),
+    form: &mut Option<AnswerForm>,
+) -> String {
+    if terms.is_empty() {
+        let rows = sender_list::person_rows(&rollup);
+        let automated = fixed::automated_counts_line(lang, &rollup.automated);
+        if rows.is_empty() && automated.is_none() {
+            let mut empty = bare_form(Outcome::NoMatch, lang);
+            empty.tool = Some("list_senders".to_string());
+            deliver_form(empty, emit, form);
+            return fixed::no_match(lang);
+        }
+        let answer = fixed::sender_list_bridge(lang, &rows, &[], automated.as_deref());
+        let mut answered = bare_form(Outcome::Answered, lang);
+        answered.tool = Some("list_senders".to_string());
+        answered.rows = rows;
+        answered.plain_text = automated;
+        deliver_form(answered, emit, form);
+        return answer;
+    }
+    let criterion = terms.join(" ");
+    match sender_list::narrowed(&rollup, &criterion, lang, selector, oneliner) {
+        sender_list::Narrowed::Unavailable => {
+            let mut unavailable = bare_form(Outcome::Unavailable, lang);
+            unavailable.tool = Some("list_senders".to_string());
+            deliver_form(unavailable, emit, form);
+            fixed::unavailable(lang)
+        }
+        sender_list::Narrowed::Unusable => {
+            let mut undecided = bare_form(Outcome::Undecided, lang);
+            undecided.tool = Some("list_senders".to_string());
+            deliver_form(undecided, emit, form);
+            fixed::undecided(lang)
+        }
+        sender_list::Narrowed::NoMatch { dropped_rows } => {
+            let mut empty = bare_form(Outcome::NoMatch, lang);
+            empty.tool = Some("list_senders".to_string());
+            empty.dropped_rows = dropped_rows;
+            let mut answer = fixed::no_match(lang);
+            if dropped_rows > 0 {
+                answer.push('\n');
+                answer.push_str(&fixed::dropped_rows_note(lang));
+            }
+            deliver_form(empty, emit, form);
+            answer
+        }
+        sender_list::Narrowed::Answer {
+            rows,
+            notes,
+            dropped_rows,
+        } => {
+            let tail = (dropped_rows > 0).then(|| fixed::dropped_rows_note(lang));
+            let answer = fixed::sender_list_bridge(lang, &rows, &notes, tail.as_deref());
+            let mut answered = bare_form(Outcome::Answered, lang);
+            answered.tool = Some("list_senders".to_string());
+            answered.rows = rows;
+            answered.notes = notes;
+            answered.dropped_rows = dropped_rows;
+            deliver_form(answered, emit, form);
+            answer
+        }
+    }
+}
+
 /// Hand the finished form to both consumers: the event channel (GUI)
 /// and the envelope slot (headless).
 fn deliver_form(form: AnswerForm, emit: &mut dyn FnMut(AskEvent), out: &mut Option<AnswerForm>) {
@@ -1006,6 +1113,7 @@ fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Director
             sender_display: Some(fixed::sanitize_line(&sender_display(hit, directory))),
             sender_address: hit.sender.as_deref().map(fixed::sanitize_line),
             date_unix_s: hit.date_received,
+            message_count: None,
         })
         .collect()
 }
@@ -1213,6 +1321,81 @@ mod tests {
         }
     }
 
+    /// Scripted seam fake for the picker: pops one reply per call,
+    /// recording every prompt. An empty script errors shape-only, so
+    /// a test that never narrows fails loudly if the seam fires.
+    struct FakeSectionSelector {
+        replies: Vec<Result<CompletionOutcome, String>>,
+        calls: usize,
+        prompts: Vec<String>,
+    }
+
+    impl FakeSectionSelector {
+        fn new(replies: Vec<Result<CompletionOutcome, String>>) -> Self {
+            Self {
+                replies,
+                calls: 0,
+                prompts: Vec::new(),
+            }
+        }
+    }
+
+    impl picker::SectionSelector for FakeSectionSelector {
+        fn select(
+            &mut self,
+            prompt: &str,
+            corrective_for: Option<(&CompletionOutcome, &'static str)>,
+        ) -> Result<CompletionOutcome, String> {
+            self.calls += 1;
+            self.prompts.push(prompt.to_string());
+            if self.replies.is_empty() {
+                return Err(format!(
+                    "no scripted selection replies left: call #{} corrective={}",
+                    self.calls,
+                    corrective_for.is_some()
+                ));
+            }
+            self.replies.remove(0)
+        }
+    }
+
+    /// Scripted seam fake for the one-liner: pops one reply per call,
+    /// recording every digest it was asked to verify.
+    struct FakeOneLinerSelector {
+        replies: Vec<Result<CompletionOutcome, String>>,
+        calls: usize,
+        digests: Vec<String>,
+    }
+
+    impl FakeOneLinerSelector {
+        fn new(replies: Vec<Result<CompletionOutcome, String>>) -> Self {
+            Self {
+                replies,
+                calls: 0,
+                digests: Vec::new(),
+            }
+        }
+    }
+
+    impl oneliner::OneLinerSelector for FakeOneLinerSelector {
+        fn describe(
+            &mut self,
+            _system: &str,
+            user: &str,
+            _corrective_for: Option<(&CompletionOutcome, &'static str)>,
+        ) -> Result<CompletionOutcome, String> {
+            self.calls += 1;
+            self.digests.push(user.to_string());
+            if self.replies.is_empty() {
+                return Err(format!(
+                    "no scripted one-liner replies left: call #{}",
+                    self.calls
+                ));
+            }
+            self.replies.remove(0)
+        }
+    }
+
     #[test]
     fn counts_question_answers_without_responder() {
         let mut responder = unused_responder();
@@ -1232,6 +1415,8 @@ mod tests {
                 r#"{"since_days":7,"unread_only":true,"lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut emit,
             &mut None,
             &mut form,
@@ -1293,6 +1478,8 @@ mod tests {
                 r#"{"sender":"Alice","since_days":30,"unread_only":true,"mailbox":"inbox","lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -1342,6 +1529,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -1388,6 +1577,8 @@ mod tests {
                 )),
             ]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -1429,6 +1620,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -1474,6 +1667,8 @@ mod tests {
                 Err("completion request failed".to_string()),
             ]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -1512,6 +1707,8 @@ mod tests {
                 Ok(tool_reply("purge_mail", r#"{"everything":true}"#)),
             ]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -1576,6 +1773,8 @@ mod tests {
                 r#"{"terms":["contract"],"sender":"sarah","lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut emit,
             &mut None,
             &mut form,
@@ -1600,6 +1799,7 @@ mod tests {
                     sender_display: Some("sarah@x.test".to_string()),
                     sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: Some(1_740_000_000),
+                    message_count: None,
                 },
                 FormRow {
                     kind: RowKind::Message,
@@ -1607,6 +1807,7 @@ mod tests {
                     sender_display: Some("me@x.test".to_string()),
                     sender_address: Some("me@x.test".to_string()),
                     date_unix_s: Some(1_740_008_600),
+                    message_count: None,
                 },
             ]
         );
@@ -1726,6 +1927,8 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Err("completion request failed".to_string())]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut emit,
             &mut None,
             &mut form,
@@ -1757,6 +1960,8 @@ mod tests {
                 Ok(reply("toujours pas d'outil.")),
             ]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -1836,6 +2041,8 @@ mod tests {
                 r#"{"terms":["ninjas"],"lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut emit,
             &mut None,
             &mut form,
@@ -2107,6 +2314,8 @@ mod tests {
                 r#"{"sender":"Zorblax","lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -2144,6 +2353,8 @@ mod tests {
                 r#"{"sender":"Zorblax","lang":"fr"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -2176,6 +2387,8 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2221,6 +2434,8 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -2293,6 +2508,8 @@ mod tests {
                 r#"{"sender":"Northlight Studio","lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -2344,6 +2561,8 @@ mod tests {
             },
             &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut emit,
             &mut None,
             &mut form,
@@ -2405,6 +2624,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2452,6 +2673,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2487,6 +2710,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2546,6 +2771,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2579,6 +2806,8 @@ mod tests {
             },
             &mut router,
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2621,6 +2850,8 @@ mod tests {
                 }),
             })]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut trace,
             &mut form,
@@ -2650,6 +2881,8 @@ mod tests {
                 r#"{"terms":["anything"],"lang":"en"}"#,
             ))]),
             &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
             &mut |_| {},
             &mut None,
             &mut form,
@@ -2732,5 +2965,552 @@ mod tests {
         assert!(!is_loopback_base_url("http://[::2]:1"));
         assert!(!is_loopback_base_url("https://127.0.0.1:8080"));
         assert!(!is_loopback_base_url("localhost:8080"));
+    }
+
+    // ---- list_senders ----
+
+    fn sender_row(
+        address: &str,
+        display: &str,
+        count: u32,
+        subject: &str,
+        date: i64,
+    ) -> senders::rollup::SenderRow {
+        senders::rollup::SenderRow {
+            address: address.to_string(),
+            display: display.to_string(),
+            message_count: count,
+            latest_subject: subject.to_string(),
+            latest_date_unix: date,
+            group: 0,
+        }
+    }
+
+    /// The plain who-emailed-me question answers deterministically:
+    /// the rollup's people become person rows matching the SQL ground
+    /// truth (uncapped past twenty), automated senders compress into
+    /// the fixed sentence, and no model seam fires.
+    #[test]
+    fn plain_sender_list_answers_from_the_rollup_without_model_calls() {
+        let (conn, dir, fix) = synced_store("ask-senders-plain");
+        let now = 1_740_086_900i64;
+        for i in 0..25i64 {
+            conn.execute(
+                "INSERT INTO messages
+                   (mailbox_id, message_id, sender, sender_name, subject,
+                    date_sent, date_received, read, flagged, deleted)
+                 VALUES (1, ?1, ?2, ?3, 'note', ?4, ?4, 0, 0, 0)",
+                rusqlite::params![
+                    20_000 + i,
+                    format!("p{i}@humans.example"),
+                    format!("Person {i}"),
+                    now - 10 - i
+                ],
+            )
+            .unwrap();
+        }
+        for i in 0..3i64 {
+            conn.execute(
+                "INSERT INTO messages
+                   (mailbox_id, message_id, sender, subject,
+                    date_sent, date_received, read, flagged, deleted)
+                 VALUES (1, ?1, 'noreply@machines.example', 'digest', ?2, ?2, 0, 0, 0)",
+                rusqlite::params![21_000 + i, now - 5 - i],
+            )
+            .unwrap();
+        }
+
+        let mut responder = unused_responder();
+        let mut events = Vec::new();
+        let mut emit = |ev: AskEvent| events.push(ev);
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "who emailed me?",
+            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply("list_senders", r#"{"lang":"en"}"#))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut emit,
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert!(
+            !responder.called,
+            "the plain path never calls the responder"
+        );
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert_eq!(form.dropped_rows, 0);
+        assert!(form.notes.is_empty());
+        assert_eq!(
+            form.plain_text.as_deref(),
+            Some("Plus automated mail: noreply@machines.example \u{d7}3.")
+        );
+
+        // SQL ground truth: every distinct live in-window sender
+        // except the own address, exactly the rollup's people.
+        let cutoff = now - i64::from(senders::rollup::DEFAULT_WINDOW_DAYS) * 86_400;
+        let mut expected: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT m.sender FROM messages m
+                       JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+                      WHERE m.deleted = 0
+                        AND m.sender IS NOT NULL AND m.sender != ''
+                        AND COALESCE(m.date_received, 0) >= ?
+                        AND mb.kind != 'sent'",
+                )
+                .unwrap();
+            let rows = stmt
+                .query_map(rusqlite::params![cutoff], |r| r.get::<_, String>(0))
+                .unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        // Ground truth is the raw sender set minus the own address
+        // and the address-heuristic-automated senders, which the
+        // rollup compresses into the counted labels instead.
+        expected.retain(|s| {
+            !s.eq_ignore_ascii_case("b@example.test") && !identity::automated_sender(s)
+        });
+        expected.sort();
+        assert!(expected.len() > 20, "the fixture seeds an uncapped set");
+        let mut addresses: Vec<String> = form
+            .rows
+            .iter()
+            .map(|row| row.sender_address.clone().unwrap())
+            .collect();
+        addresses.sort();
+        assert_eq!(addresses, expected);
+
+        assert!(form.rows.iter().all(|row| row.kind == RowKind::Person));
+        let first = form
+            .rows
+            .iter()
+            .find(|row| row.sender_address.as_deref() == Some("p0@humans.example"))
+            .unwrap();
+        assert_eq!(first.sender_display.as_deref(), Some("Person 0"));
+        assert_eq!(first.subject.as_deref(), Some("note"));
+        assert_eq!(first.message_count, Some(1));
+        assert_eq!(first.date_unix_s, Some(now - 10));
+        assert_eq!(
+            result,
+            fixed::sender_list_bridge(Lang::En, &form.rows, &[], form.plain_text.as_deref())
+        );
+        let trace = trace.unwrap();
+        assert_eq!(trace.action, "senders");
+        assert_eq!(trace.hit_count, Some(expected.len()));
+        assert_eq!(trace.since_days, None);
+        assert!(trace.terms.is_empty());
+
+        // The same store answers in French: the automated sentence
+        // and the row labels render in the question's language.
+        let mut form = None;
+        let result = ask_once(
+            "qui m'a \u{e9}crit ?",
+            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply("list_senders", r#"{"lang":"fr"}"#))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        let form = form.unwrap();
+        assert_eq!(form.lang, Lang::Fr);
+        assert_eq!(
+            form.plain_text.as_deref(),
+            Some("Plus de messages automatiques : noreply@machines.example \u{d7}3.")
+        );
+        assert!(
+            result.ends_with("Plus de messages automatiques : noreply@machines.example \u{d7}3.")
+        );
+
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An empty window answers no_match: no people, no automated
+    /// senders, no invented rows.
+    #[test]
+    fn plain_sender_list_over_an_empty_window_answers_no_match() {
+        let (conn, dir, fix) = synced_store("ask-senders-empty");
+        let now = 1_740_086_900i64;
+        // The fixture mail is months old relative to now: a 1-day
+        // window sees nothing.
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "who emailed me today?",
+            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"since_days":1,"lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert!(!responder.called);
+        assert_eq!(result, "I couldn't find any matching mail.");
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::NoMatch);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert!(form.rows.is_empty());
+        assert_eq!(form.plain_text, None);
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn selection_reply(content: &str) -> Result<CompletionOutcome, String> {
+        Ok(reply(content))
+    }
+
+    fn judged(content: &'static str) -> Result<CompletionOutcome, String> {
+        Ok(reply(content))
+    }
+
+    /// The narrowed path: the picker picks rows, the one-liner
+    /// verifies each, and only verified rows survive with their lines
+    /// as notes.
+    #[test]
+    fn narrowed_sender_list_keeps_verified_rows_with_notes() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![
+                sender_row("a@x.test", "Ann Alpha", 3, "Loft plans", 1_740_000_000),
+                sender_row("b@x.test", "Bob Beta", 1, "", 1_740_000_100),
+                sender_row("c@x.test", "Cleo Gamma", 2, "Loft storage", 1_740_000_200),
+                sender_row("d@x.test", "Dee Delta", 1, "unrelated", 1_740_000_300),
+            ],
+            automated: Vec::new(),
+        };
+        let mut responder = unused_responder();
+        let mut selector = FakeSectionSelector::new(vec![selection_reply("2, 4")]);
+        let mut oneliner = FakeOneLinerSelector::new(vec![
+            judged(r#"{"relevant": true, "line": "writes about the loft"}"#),
+            judged(r#"{"relevant": true, "line": ""}"#),
+        ]);
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| {
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: rollup.people.clone(),
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut selector,
+            &mut oneliner,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert_eq!(form.dropped_rows, 0);
+        assert_eq!(
+            form.rows
+                .iter()
+                .map(|row| row.sender_address.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["b@x.test", "d@x.test"],
+            "the picker's rows 2 and 4 are people[1] and people[3]"
+        );
+        assert_eq!(
+            form.notes,
+            vec![form::NoteLine {
+                row_index: 0,
+                text: "writes about the loft".to_string(),
+            }]
+        );
+        assert_eq!(
+            result,
+            "Bob Beta \u{2014} (no subject) (2025-02-19)\n  writes about the loft\nDee Delta \u{2014} unrelated (2025-02-19)"
+        );
+        // The picker saw the digest lines under the joined criterion.
+        assert!(selector.prompts[0].contains("matches this criterion: loft"));
+        assert!(selector.prompts[0].contains(&sender_list::digest_line(&rollup.people[0])));
+        // The one-liner verified exactly the picked rows' digests.
+        assert_eq!(oneliner.calls, 2);
+        assert!(oneliner.digests[0].contains("Criterion: loft"));
+        assert!(oneliner.digests[0].contains("Bob Beta <b@x.test>"));
+        let trace = trace.unwrap();
+        assert_eq!(trace.action, "senders");
+        assert_eq!(trace.terms, vec!["loft".to_string()]);
+        assert_eq!(
+            trace.hit_count,
+            Some(4),
+            "hit_count is the pre-picking people count"
+        );
+    }
+
+    /// Irrelevant verdicts drop rows silently: not in rows, not in
+    /// dropped_rows, not in the answer.
+    #[test]
+    fn narrowed_sender_list_drops_irrelevant_rows_silently() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![
+                sender_row("a@x.test", "Ann Alpha", 1, "Loft plans", 1_740_000_000),
+                sender_row("b@x.test", "Bob Beta", 1, "Loft storage", 1_740_000_100),
+            ],
+            automated: Vec::new(),
+        };
+        let mut form = None;
+        let result = ask_once(
+            "which senders mentioned the loft?",
+            &mut |_| {
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: rollup.people.clone(),
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![selection_reply("1, 2")]),
+            &mut FakeOneLinerSelector::new(vec![
+                judged(r#"{"relevant": false, "line": ""}"#),
+                judged(r#"{"relevant": true, "line": "writes about the loft"}"#),
+            ]),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(
+            form.rows
+                .iter()
+                .map(|row| row.sender_address.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["b@x.test"]
+        );
+        assert_eq!(form.dropped_rows, 0, "irrelevant rows are not drop counts");
+        assert_eq!(form.notes.len(), 1);
+        assert_eq!(form.notes[0].row_index, 0);
+        assert_eq!(
+            result,
+            "Bob Beta \u{2014} Loft storage (2025-02-19)\n  writes about the loft"
+        );
+    }
+
+    /// A digit-bearing line keeps its row but loses the note (the
+    /// fence), and invented or duplicate pick numbers count into
+    /// dropped_rows with the fixed note appended to the answer.
+    #[test]
+    fn narrowed_sender_list_fences_lines_and_counts_dropped_picks() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![
+                sender_row("a@x.test", "Ann Alpha", 1, "Loft plans", 1_740_000_000),
+                sender_row("b@x.test", "Bob Beta", 1, "Loft storage", 1_740_000_100),
+            ],
+            automated: Vec::new(),
+        };
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| {
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: rollup.people.clone(),
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![selection_reply("1, 45, 1")]),
+            &mut FakeOneLinerSelector::new(vec![judged(
+                r#"{"relevant": true, "line": "shipped on Sep 18"}"#,
+            )]),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.dropped_rows, 2, "one invented number, one duplicate");
+        assert!(form.notes.is_empty(), "the digit fence dropped the line");
+        assert_eq!(form.rows.len(), 1);
+        assert_eq!(
+            result,
+            "Ann Alpha \u{2014} Loft plans (2025-02-19)\nOne unrecognized row was ignored."
+        );
+    }
+
+    /// A NONE selection answers the honest empty outcome with the
+    /// picker's drop count carried on the form.
+    #[test]
+    fn narrowed_sender_list_with_a_none_selection_answers_no_match() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![sender_row(
+                "a@x.test",
+                "Ann Alpha",
+                1,
+                "note",
+                1_740_000_000,
+            )],
+            automated: Vec::new(),
+        };
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| {
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: rollup.people.clone(),
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![selection_reply("NONE")]),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, "I couldn't find any matching mail.");
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::NoMatch);
+        assert_eq!(form.dropped_rows, 0);
+    }
+
+    /// Every picked row judged irrelevant is still the honest empty
+    /// answer, never a fabricated row.
+    #[test]
+    fn narrowed_sender_list_with_all_irrelevant_answers_no_match() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![sender_row(
+                "a@x.test",
+                "Ann Alpha",
+                1,
+                "note",
+                1_740_000_000,
+            )],
+            automated: Vec::new(),
+        };
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| {
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: rollup.people.clone(),
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![selection_reply("1")]),
+            &mut FakeOneLinerSelector::new(vec![judged(r#"{"relevant": false, "line": ""}"#)]),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, "I couldn't find any matching mail.");
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
+    }
+
+    /// The picker's two honest terminals answer with their fixed
+    /// sentences: transport failure is unavailability, a reply that
+    /// stays unparseable after its retry is the couldn't-decide
+    /// wording — never fake rows.
+    #[test]
+    fn narrowed_sender_list_honest_terminals() {
+        let rollup = senders::rollup::SenderRollup {
+            people: vec![sender_row(
+                "a@x.test",
+                "Ann Alpha",
+                1,
+                "note",
+                1_740_000_000,
+            )],
+            automated: Vec::new(),
+        };
+        let exec = || {
+            Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                people: rollup.people.clone(),
+                automated: Vec::new(),
+            }))
+        };
+
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| exec(),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![Err("completion request failed".to_string())]),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, fixed::unavailable(Lang::En));
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Unavailable);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert!(form.rows.is_empty());
+
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |_| exec(),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(vec![
+                selection_reply("nope"),
+                selection_reply("still nope"),
+            ]),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(result, fixed::undecided(Lang::En));
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Undecided);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert!(form.rows.is_empty());
     }
 }

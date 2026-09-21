@@ -749,7 +749,15 @@ async fn ask_recovers_from_prose_router_reply_via_corrective_retry() {
         .iter()
         .map(|tool| tool["function"]["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["search_mail", "count_mail", "answer_directly"]);
+    assert_eq!(
+        names,
+        vec![
+            "search_mail",
+            "count_mail",
+            "list_senders",
+            "answer_directly"
+        ]
+    );
     let retry_turns = requests[1]["messages"].as_array().unwrap();
     assert_eq!(retry_turns.len(), 3);
     assert_eq!(retry_turns[0]["role"], json!("user"));

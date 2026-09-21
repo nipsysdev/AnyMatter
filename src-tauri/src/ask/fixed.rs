@@ -4,7 +4,8 @@
 //! pre-form pipeline already rendered are byte-pinned to the strings
 //! that shipped then, so rewiring onto this module changed no wording.
 
-use super::form::{FormRow, Lang};
+use super::form::{FormRow, Lang, NoteLine};
+use super::senders::rollup::AutomatedSenderCount;
 
 /// Flatten control characters, neutralize the old trusted-block
 /// delimiter, and trim: mail-authored row fields must never break a
@@ -184,6 +185,15 @@ fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
 /// forms natively: one sanitized line per row. Not the final surface
 /// — the form's rows are.
 pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
+    rows.iter()
+        .map(|row| row_line(lang, row))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One sanitized bridge line for one row — the unit shared by the
+/// search and sender-list renderings.
+fn row_line(lang: Lang, row: &FormRow) -> String {
     let unknown_sender = match lang {
         Lang::En => "unknown sender",
         Lang::Fr => "expéditeur inconnu",
@@ -192,32 +202,86 @@ pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
         Lang::En => "(no subject)",
         Lang::Fr => "(sans objet)",
     };
-    rows.iter()
-        .map(|row| {
-            let who = row
-                .sender_display
-                .as_deref()
-                .map(sanitize_line)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| unknown_sender.to_string());
-            let subject = row
-                .subject
-                .as_deref()
-                .map(sanitize_line)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| no_subject.to_string());
-            match row.date_unix_s {
-                Some(ts) => format!("{who} — {subject} ({})", epoch_to_date(ts)),
-                None => format!("{who} — {subject}"),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let who = row
+        .sender_display
+        .as_deref()
+        .map(sanitize_line)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| unknown_sender.to_string());
+    let subject = row
+        .subject
+        .as_deref()
+        .map(sanitize_line)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| no_subject.to_string());
+    match row.date_unix_s {
+        Some(ts) => format!("{who} — {subject} ({})", epoch_to_date(ts)),
+        None => format!("{who} — {subject}"),
+    }
 }
 
-/// Rows come from retrieval only today, so nothing is ever dropped;
-/// the note ships for the future that revisits model-picked rows.
-#[allow(dead_code)]
+/// How many automated senders the sender-list bridge names before the
+/// "+K more" suffix takes over.
+const AUTOMATED_LINE_CAP: usize = 5;
+
+/// The automated-mail sentence of a sender-list answer: counted
+/// labels in the rollup's volume order, capped at
+/// [`AUTOMATED_LINE_CAP`] names with a "+K more" suffix for the rest.
+/// `None` when no automated sender wrote in the window.
+pub(crate) fn automated_counts_line(lang: Lang, counts: &[AutomatedSenderCount]) -> Option<String> {
+    if counts.is_empty() {
+        return None;
+    }
+    let mut sentence = match lang {
+        Lang::En => String::from("Plus automated mail: "),
+        Lang::Fr => String::from("Plus de messages automatiques : "),
+    };
+    let shown = counts.len().min(AUTOMATED_LINE_CAP);
+    let labels = counts[..shown]
+        .iter()
+        .map(|c| format!("{} ×{}", sanitize_line(&c.display), c.message_count));
+    sentence.push_str(&labels.collect::<Vec<_>>().join(", "));
+    if counts.len() > shown {
+        let hidden = counts.len() - shown;
+        match lang {
+            Lang::En => sentence.push_str(&format!(", +{hidden} more")),
+            Lang::Fr => sentence.push_str(&format!(", +{hidden} autres")),
+        }
+    }
+    sentence.push('.');
+    Some(sentence)
+}
+
+/// The bridge rendering of a sender-list answer: one sanitized row
+/// line per person, each followed by its indented note line, then the
+/// automated-mail sentence (plain path) or the dropped-rows note when
+/// either exists.
+pub(crate) fn sender_list_bridge(
+    lang: Lang,
+    rows: &[FormRow],
+    notes: &[NoteLine],
+    tail: Option<&str>,
+) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        lines.push(row_line(lang, row));
+        if let Some(note) = notes
+            .iter()
+            .find(|note| note.row_index as usize == index)
+            .filter(|note| !note.text.is_empty())
+        {
+            lines.push(format!("  {}", sanitize_line(&note.text)));
+        }
+    }
+    if let Some(tail) = tail {
+        lines.push(tail.to_string());
+    }
+    lines.join("\n")
+}
+
+/// Appended to a narrowed sender-list bridge when the picker dropped
+/// invented or duplicate row numbers: the selection ran, but not
+/// every emitted number became a row.
 pub(crate) fn dropped_rows_note(lang: Lang) -> String {
     match lang {
         Lang::En => "One unrecognized row was ignored.",
@@ -447,6 +511,7 @@ mod tests {
                 sender_display: Some("Sarah Chen".to_string()),
                 sender_address: None,
                 date_unix_s: Some(1_740_000_000),
+                message_count: None,
             },
             FormRow {
                 kind: RowKind::Message,
@@ -454,6 +519,7 @@ mod tests {
                 sender_display: None,
                 sender_address: None,
                 date_unix_s: None,
+                message_count: None,
             },
         ];
         assert_eq!(
@@ -475,6 +541,7 @@ mod tests {
             sender_display: Some("Rollo".to_string()),
             sender_address: None,
             date_unix_s: Some(0),
+            message_count: None,
         }];
         assert_eq!(
             search_rows(Lang::En, &rows),
@@ -503,6 +570,93 @@ mod tests {
         assert_eq!(
             dropped_rows_note(Lang::Fr),
             "Une ligne non reconnue a été ignorée."
+        );
+    }
+
+    fn automated(display: &str, count: u32) -> AutomatedSenderCount {
+        AutomatedSenderCount {
+            display: display.to_string(),
+            message_count: count,
+        }
+    }
+
+    #[test]
+    fn automated_counts_line_renders_both_languages() {
+        let counts = [
+            automated("service@brand.example", 5),
+            automated("noreply@machines.example", 2),
+        ];
+        assert_eq!(
+            automated_counts_line(Lang::En, &counts).as_deref(),
+            Some("Plus automated mail: service@brand.example ×5, noreply@machines.example ×2.")
+        );
+        assert_eq!(
+            automated_counts_line(Lang::Fr, &counts).as_deref(),
+            Some("Plus de messages automatiques : service@brand.example ×5, noreply@machines.example ×2.")
+        );
+        assert_eq!(automated_counts_line(Lang::En, &[]), None);
+    }
+
+    /// Past five names the sentence truncates with a "+K more"
+    /// suffix; a hostile display name sanitizes inside its label.
+    #[test]
+    fn automated_counts_line_caps_at_five_with_a_more_suffix() {
+        let counts: Vec<_> = (0..7)
+            .map(|i| automated(&format!("bot{i}@machines.example"), i + 1))
+            .collect();
+        assert_eq!(
+            automated_counts_line(Lang::En, &counts).as_deref(),
+            Some("Plus automated mail: bot0@machines.example ×1, bot1@machines.example ×2, bot2@machines.example ×3, bot3@machines.example ×4, bot4@machines.example ×5, +2 more.")
+        );
+        assert!(automated_counts_line(Lang::Fr, &counts)
+            .unwrap()
+            .ends_with("+2 autres."));
+        let hostile = [automated("line\nbreak", 1)];
+        assert_eq!(
+            automated_counts_line(Lang::En, &hostile).as_deref(),
+            Some("Plus automated mail: line break ×1.")
+        );
+    }
+
+    /// The sender-list bridge renders row lines with indented notes
+    /// and the tail sentence on its own line.
+    #[test]
+    fn sender_list_bridge_renders_rows_notes_and_tail() {
+        use super::super::form::{NoteLine, RowKind};
+        let rows = vec![
+            FormRow {
+                kind: RowKind::Person,
+                subject: Some("Loft plans".to_string()),
+                sender_display: Some("Noa Sender".to_string()),
+                sender_address: Some("noa@humans.example".to_string()),
+                date_unix_s: Some(1_740_000_000),
+                message_count: Some(3),
+            },
+            FormRow {
+                kind: RowKind::Person,
+                subject: None,
+                sender_display: Some("Bare Sender".to_string()),
+                sender_address: Some("bare@humans.example".to_string()),
+                date_unix_s: None,
+                message_count: None,
+            },
+        ];
+        let notes = vec![NoteLine {
+            row_index: 0,
+            text: "writes about the loft".to_string(),
+        }];
+        assert_eq!(
+            sender_list_bridge(Lang::En, &rows, &notes, None),
+            "Noa Sender — Loft plans (2025-02-19)\n  writes about the loft\nBare Sender — (no subject)"
+        );
+        assert_eq!(
+            sender_list_bridge(Lang::Fr, &rows, &[], Some("tail.")),
+            "Noa Sender — Loft plans (2025-02-19)\nBare Sender — (sans objet)\ntail."
+        );
+        // An empty row set with a tail renders the tail alone.
+        assert_eq!(
+            sender_list_bridge(Lang::En, &[], &[], Some("tail.")),
+            "tail."
         );
     }
 

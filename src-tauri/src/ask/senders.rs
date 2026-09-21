@@ -197,10 +197,8 @@ impl<'a> SenderClassifier<'a> {
     }
 }
 
-/// The uncapped sender-list rollup. Query and row construction are
-/// test-pinned; no production caller exists yet — the sender-list
-/// picker is the first consumer.
-#[allow(dead_code)]
+/// The uncapped sender-list rollup: query and row construction are
+/// test-pinned; the sender-list answer path is the consumer.
 pub(crate) mod rollup {
     use std::collections::{HashMap, HashSet};
 

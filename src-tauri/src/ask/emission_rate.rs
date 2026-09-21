@@ -1,6 +1,7 @@
 //! Malformed-emission measurement for the ask router: a fixed
-//! question battery — the ten northlight eval queries plus
-//! five chit-chat questions, three repeats each — driven through the
+//! question battery — the ten northlight eval queries, five
+//! chit-chat questions, and three sender-list questions, three
+//! repeats each — driven through the
 //! router seam against the live sidecar, reporting only outcome
 //! counts. Questions are synthetic scenario text, so ids may print;
 //! answers and raw model output never do (PII rule).
@@ -39,6 +40,15 @@ const CHAT: [&str; 5] = [
     "hello!",
     "what's the weather tomorrow?",
     "thanks, that's all for now",
+];
+
+/// Sender-list shapes: the plain who-emailed-me question, the
+/// terms-narrowed follow-up, and the French plain form — the
+/// list_senders tool's emission coverage.
+const SENDERS: [&str; 3] = [
+    "Who emailed me this week?",
+    "which of them mentioned the loft?",
+    "Qui m'a écrit ce mois-ci ?",
 ];
 
 const REPEATS: usize = 3;
@@ -116,7 +126,11 @@ fn emission_rate_run() {
     let model = health_model(&base).expect("sidecar healthy at ANYMATTER_MLX_BASE_URL");
 
     let mut counts = std::collections::BTreeMap::new();
-    for (group, battery) in [("northlight", &NORTHLIGHT[..]), ("chat", &CHAT[..])] {
+    for (group, battery) in [
+        ("northlight", &NORTHLIGHT[..]),
+        ("chat", &CHAT[..]),
+        ("senders", &SENDERS[..]),
+    ] {
         for (qi, question) in battery.iter().enumerate() {
             for repeat in 1..=REPEATS {
                 let mut router = super::ToolsRouter {
@@ -131,7 +145,7 @@ fn emission_rate_run() {
         }
     }
     println!("emission-rate: model={model} repeats={REPEATS}");
-    for group in ["northlight", "chat"] {
+    for group in ["northlight", "chat", "senders"] {
         for e in [
             Emission::Clean,
             Emission::Degraded,
@@ -148,7 +162,7 @@ fn emission_rate_run() {
     }
     println!(
         "emission-rate: total = {}",
-        NORTHLIGHT.len() * REPEATS + CHAT.len() * REPEATS
+        (NORTHLIGHT.len() + CHAT.len() + SENDERS.len()) * REPEATS
     );
 }
 
