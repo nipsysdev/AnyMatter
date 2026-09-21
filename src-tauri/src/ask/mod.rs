@@ -23,6 +23,11 @@ pub(crate) mod greeting;
 pub(crate) mod identity;
 #[cfg(test)]
 mod livecheck;
+/// Source-neutral fused one-liner verdict for already-selected rows
+/// (test-pinned; no production caller yet — the sender-list answer
+/// wiring is the first consumer).
+#[allow(dead_code)]
+pub(crate) mod oneliner;
 #[cfg(test)]
 mod pick_stress;
 /// Source-neutral sectioned selection over pre-rendered digest lines

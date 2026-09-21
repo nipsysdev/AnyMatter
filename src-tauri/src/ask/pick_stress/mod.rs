@@ -47,6 +47,16 @@ const TARGETS_HIGH: usize = 12;
 /// The target criterion keyword. Absent from the subject word list,
 /// so distractors can never contain it.
 const TOPIC: &str = "loft";
+
+/// The verdict-stage criterion for each language: the fused one-liner
+/// call judges each picked row against it.
+fn criterion_en() -> String {
+    format!("The subject mentions {TOPIC}")
+}
+
+fn criterion_fr() -> String {
+    format!("Le sujet mentionne {TOPIC}")
+}
 const DOMAINS: [&str; 3] = ["example.com", "example.org", "example.net"];
 
 // ---- deterministic RNG (splitmix64; no rand dependency) ----

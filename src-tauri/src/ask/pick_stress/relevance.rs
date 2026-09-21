@@ -3,9 +3,12 @@
 //! pads answers with irrelevant in-range rows at scale; the approved
 //! fix under test here gives every picked row one fused call that
 //! returns a STRICT relevance verdict plus ONE descriptive line, and
-//! rows judged irrelevant drop. The prompt, JSON ladder parse, lenient
-//! verdict coercion, digit fence, and fail-closed handling are pure
-//! functions — this module seeds the production one-liner.
+//! rows judged irrelevant drop. The fused call runs the production
+//! one-liner stage (`ask::oneliner`): its prompt, parse ladder,
+//! lenient verdict coercion, digit fence, and fail-closed handling
+//! are the code under test, exercised here through an instrumented
+//! twin of `describe_row` that keeps raw attempts and ladder rungs
+//! for metrics and fixtures.
 //!
 //! Dev-machine entry points (from src-tauri/):
 //! ```text
@@ -27,22 +30,21 @@
 //! recall-after ≥ 0.95.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{
-    cell_seed, display_number, fixture_seq, generate_rows, p95, render_section, report_paths,
-    safe_ratio, sections_of, selection_prompt, shutdown_managed, stress_agent, validate_reply,
-    CellSpec, Density, Numbering, REPEATS, SECTION_SIZE, TOPIC,
+    cell_seed, criterion_en, criterion_fr, display_number, fixture_seq, generate_rows, p95,
+    render_section, report_paths, safe_ratio, sections_of, selection_prompt, shutdown_managed,
+    stress_agent, validate_reply, CellSpec, Density, Numbering, REPEATS, SECTION_SIZE, TOPIC,
+};
+use crate::ask::form::Lang;
+use crate::ask::oneliner::{
+    language_word, one_liner_system_prompt, one_liner_user_prompt, parse_one_liner, surviving_line,
+    MlxOneLinerSelector, OneLinerSelector, OneLinerVerdict, ONELINER_CORRECTIVE_INSTRUCTION,
 };
 use crate::mlx::complete::complete_with_messages;
-use crate::mlx::json::{parse_model_json, LadderRung};
+use crate::mlx::json::LadderRung;
 
-/// One short line plus a tiny JSON envelope — generous headroom for
-/// fences, never enough to wander.
-const ONELINER_MAX_TOKENS: u32 = 128;
-const ONELINER_READ_TIMEOUT: Duration = Duration::from_secs(60);
-const LANG_EN: &str = "English";
-const LANG_FR: &str = "French";
 /// Day 0 = 2025-06-01; the last allowed digest date is 2026-09-20
 /// (battery days only, nothing wall-clock dependent).
 const DIGEST_DAY_SPAN: u64 = 476;
@@ -76,7 +78,7 @@ fn date_from_day_offset(offset: u64) -> (u32, u32, u32) {
 /// Compact JSON digest of one synthetic row: display name, address,
 /// subject, date, message count. Date and count derive from the cell
 /// seed and row index, so the same row always digests identically.
-fn row_digest(index: usize, row: &super::Row, seed: u64) -> String {
+pub(super) fn row_digest(index: usize, row: &super::Row, seed: u64) -> String {
     let mut rng = super::Rng::new(super::mix64(seed ^ super::mix64(index as u64 + 0xD1CE)));
     let day = rng.below(DIGEST_DAY_SPAN as usize + 1) as u64;
     let (y, m, d) = date_from_day_offset(day);
@@ -91,104 +93,7 @@ fn row_digest(index: usize, row: &super::Row, seed: u64) -> String {
     .to_string()
 }
 
-// ---- prompt (pure — seeds the production one-liner) ----
-
-fn one_liner_system_prompt(lang: &str) -> String {
-    format!(
-        "You verify one email-sender row against a criterion.\n\
-         \n\
-         Judge relevance STRICTLY: the row is relevant ONLY if it clearly matches the criterion. When in doubt, judge it NOT relevant.\n\
-         \n\
-         If the row is relevant, \"line\" is ONE short sentence describing what the row is about. Describe only what the digest shows — no dates, no numbers, no addresses, no claims beyond the digest. Write the line in {lang}.\n\
-         \n\
-         If the row is not relevant, \"line\" is the empty string.\n\
-         \n\
-         Reply with ONLY this JSON object and nothing else:\n\
-         {{\"relevant\": true|false, \"line\": \"...\"}}"
-    )
-}
-
-fn one_liner_user_prompt(criterion: &str, digest: &str) -> String {
-    format!("Criterion: {criterion}\n\nRow digest: {digest}")
-}
-
-fn one_liner_retry_prompt() -> &'static str {
-    "That reply is not the required JSON object. Reply again with ONLY {\"relevant\": true|false, \"line\": \"...\"} — no other text."
-}
-
-fn criterion_en() -> String {
-    format!("The subject mentions {TOPIC}")
-}
-
-fn criterion_fr() -> String {
-    format!("Le sujet mentionne {TOPIC}")
-}
-
-// ---- verdict parsing (pure — strict → lenient → repaired ladder,
-//      then lenient field coercion) ----
-
-/// Parsed one-liner verdict. `rung` records which ladder rung won so
-/// discipline slippage stays measurable.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct OneLinerVerdict {
-    relevant: bool,
-    line: String,
-    rung: LadderRung,
-}
-
-/// The ladder handles the JSON envelope (fences, think spans,
-/// repair); field-level leniency lives here because serde cannot
-/// coerce "yes" into a bool at any rung.
-fn coerce_bool(value: &serde_json::Value) -> Option<bool> {
-    match value {
-        serde_json::Value::Bool(b) => Some(*b),
-        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "true" | "yes" => Some(true),
-            "false" | "no" => Some(false),
-            _ => None,
-        },
-        serde_json::Value::Number(n) => match n.as_i64() {
-            Some(1) => Some(true),
-            Some(0) => Some(false),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// Parse a one-liner reply. `None` when the ladder finds no JSON
-/// object or "relevant" is absent/non-coercible. A missing, null, or
-/// non-string "line" reads as the empty line.
-fn parse_one_liner(raw: &str) -> Option<OneLinerVerdict> {
-    let (value, rung) = parse_model_json::<serde_json::Value>(raw)?;
-    let relevant = coerce_bool(value.get("relevant")?)?;
-    let line = value
-        .get("line")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    Some(OneLinerVerdict {
-        relevant,
-        line,
-        rung,
-    })
-}
-
-// ---- digit fence + line language (pure) ----
-
-fn line_has_digit(line: &str) -> bool {
-    line.chars().any(|c| c.is_ascii_digit())
-}
-
-/// Outcome of the fence over a parsed verdict: the row's seat and the
-/// line that survives (None when irrelevant, empty, or digit-bearing).
-fn apply_digit_fence(verdict: &OneLinerVerdict) -> (bool, Option<String>) {
-    if !verdict.relevant || verdict.line.is_empty() || line_has_digit(&verdict.line) {
-        return (verdict.relevant, None);
-    }
-    (true, Some(verdict.line.clone()))
-}
+// ---- line language (measurement) ----
 
 const FRENCH_TOKENS: [&str; 15] = [
     "le", "la", "les", "un", "une", "des", "de", "du", "et", "au", "aux", "en", "sur", "sujet",
@@ -197,7 +102,7 @@ const FRENCH_TOKENS: [&str; 15] = [
 
 /// Cheap language probe for synthetic one-liners: any common French
 /// accent or function word marks the line French.
-fn looks_french(line: &str) -> bool {
+pub(super) fn looks_french(line: &str) -> bool {
     let lower = line.to_lowercase();
     const ACCENTS: [&str; 10] = ["é", "è", "ê", "à", "â", "ç", "ù", "û", "î", "ï"];
     if ACCENTS.iter().any(|a| lower.contains(a)) {
@@ -212,15 +117,15 @@ fn looks_french(line: &str) -> bool {
 
 /// One phase-2 cell: a phase-1 cell spec (per-section numbering
 /// only) plus the language and criterion the fused call uses.
-struct RelCell {
-    spec: CellSpec,
-    lang: &'static str,
-    criterion: String,
+pub(super) struct RelCell {
+    pub(super) spec: CellSpec,
+    pub(super) lang: Lang,
+    pub(super) criterion: String,
 }
 
 impl RelCell {
-    fn label(&self) -> String {
-        if self.lang == LANG_FR {
+    pub(super) fn label(&self) -> String {
+        if self.lang == Lang::Fr {
             format!("{}-fr", self.spec.label())
         } else {
             self.spec.label()
@@ -241,27 +146,27 @@ fn relevance_specs() -> Vec<RelCell> {
     vec![
         RelCell {
             spec: per(30, Density::Low),
-            lang: LANG_EN,
+            lang: Lang::En,
             criterion: criterion_en(),
         },
         RelCell {
             spec: per(100, Density::Low),
-            lang: LANG_EN,
+            lang: Lang::En,
             criterion: criterion_en(),
         },
         RelCell {
             spec: per(300, Density::Low),
-            lang: LANG_EN,
+            lang: Lang::En,
             criterion: criterion_en(),
         },
         RelCell {
             spec: per(300, Density::High),
-            lang: LANG_EN,
+            lang: Lang::En,
             criterion: criterion_en(),
         },
         RelCell {
             spec: per(30, Density::Low),
-            lang: LANG_FR,
+            lang: Lang::Fr,
             criterion: criterion_fr(),
         },
     ]
@@ -271,12 +176,12 @@ fn relevance_specs() -> Vec<RelCell> {
 
 /// Why one true pick vanished between selection and the final answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct DroppedRecord {
-    where_: String,
-    digest: String,
-    outcome: &'static str,
-    model_said: String,
-    fixture: Option<String>,
+pub(super) struct DroppedRecord {
+    pub(super) where_: String,
+    pub(super) digest: String,
+    pub(super) outcome: &'static str,
+    pub(super) model_said: String,
+    pub(super) fixture: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -342,7 +247,7 @@ impl RelCellMetrics {
     }
 }
 
-fn mean(samples: &[u128]) -> u128 {
+pub(super) fn mean(samples: &[u128]) -> u128 {
     if samples.is_empty() {
         return 0;
     }
@@ -352,7 +257,7 @@ fn mean(samples: &[u128]) -> u128 {
 // ---- rel fixtures ----
 
 /// `rel-` fixtures extend the pick-fixtures filename convention:
-/// `rel-<cell>-<kind>-p{0|1}-<seq:03>.txt` where kind is `drop`
+/// `rel-<cell-label>-<kind>-p{0|1}-<seq:03>.txt` where kind is `drop`
 /// (true pick judged irrelevant) or `unparsed` (final reply survived
 /// no ladder rung), and p records whether the final attempt parses.
 /// Content is the verbatim exchange:
@@ -360,19 +265,19 @@ fn mean(samples: &[u128]) -> u128 {
 /// ```text
 /// criterion: <text>
 /// digest: <compact json>
-/// lang: <lang>
+/// lang: <language word>
 /// --- attempt 1 ---
 /// <raw reply>
 /// --- attempt 2 ---        (only when retried)
 /// <raw reply>
 /// ```
-struct RelFixtureWriter {
+pub(super) struct RelFixtureWriter {
     dir: PathBuf,
     next_seq: usize,
 }
 
 impl RelFixtureWriter {
-    fn open(dir: PathBuf) -> Self {
+    pub(super) fn open(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
         let next_seq = std::fs::read_dir(&dir)
             .map(|entries| {
@@ -388,26 +293,24 @@ impl RelFixtureWriter {
         RelFixtureWriter { dir, next_seq }
     }
 
-    fn save(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn save(
         &mut self,
-        cell: &RelCell,
+        label: &str,
+        criterion: &str,
+        lang_word: &str,
         kind: &str,
         parsed: bool,
         digest: &str,
         attempts: &[String],
     ) -> String {
-        let mut body = format!(
-            "criterion: {}\ndigest: {digest}\nlang: {}\n",
-            cell.criterion, cell.lang
-        );
+        let mut body = format!("criterion: {criterion}\ndigest: {digest}\nlang: {lang_word}\n");
         for (i, attempt) in attempts.iter().enumerate() {
             body.push_str(&format!("--- attempt {} ---\n{attempt}\n", i + 1));
         }
         let name = format!(
-            "rel-{}-{kind}-p{}-{:03}.txt",
-            cell.label(),
-            parsed as u8,
-            self.next_seq
+            "rel-{label}-{kind}-p{}-{:03}.txt",
+            parsed as u8, self.next_seq
         );
         let _ = std::fs::write(self.dir.join(&name), body);
         self.next_seq += 1;
@@ -457,33 +360,28 @@ pub(super) fn replay_rel_fixture(name: &str, raw: &str) {
     }
 }
 
-// ---- live one-liner runner (thin; everything above is pure) ----
+// ---- instrumented one-liner runner (twin of oneliner::describe_row;
+//      everything above and below is battery scaffolding) ----
 
-/// Shorter read timeout than the selection agent: one-liner replies
-/// are tiny, so a wedged call must not stall the battery for minutes.
-fn oneliner_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(ONELINER_READ_TIMEOUT)
-        .build()
+/// Raw replies and verdict of one fused call: same prompts, retry
+/// framing, and parser as the production `describe_row`, but the
+/// attempts and the winning rung stay visible for metrics/fixtures.
+pub(super) struct OneLinerRun {
+    pub(super) attempts: Vec<String>,
+    pub(super) verdict: Option<OneLinerVerdict>,
+    pub(super) parsed_first: bool,
+    pub(super) retried: bool,
+    pub(super) transport_failure: bool,
 }
 
-struct OneLinerRun {
-    /// Raw replies from each transport-successful attempt, verbatim.
-    attempts: Vec<String>,
-    verdict: Option<OneLinerVerdict>,
-    parsed_first: bool,
-    retried: bool,
-    transport_failure: bool,
-}
-
-fn run_one_liner(
-    agent: &ureq::Agent,
-    base: &str,
-    model: &str,
-    system: &str,
-    user: &str,
+pub(super) fn run_one_liner(
+    selector: &mut MlxOneLinerSelector,
+    lang: Lang,
+    criterion: &str,
+    digest: &str,
 ) -> OneLinerRun {
+    let system = one_liner_system_prompt(lang);
+    let user = one_liner_user_prompt(criterion, digest);
     let mut run = OneLinerRun {
         attempts: Vec::new(),
         verdict: None,
@@ -491,16 +389,7 @@ fn run_one_liner(
         retried: false,
         transport_failure: false,
     };
-    let first = complete_with_messages(
-        agent,
-        base,
-        model,
-        &[("system", system), ("user", user)],
-        ONELINER_MAX_TOKENS,
-        0.0,
-        false,
-    );
-    let first = match first {
+    let first = match selector.describe(&system, &user, None) {
         Ok(outcome) => outcome,
         Err(_) => {
             run.transport_failure = true;
@@ -514,27 +403,19 @@ fn run_one_liner(
         return run;
     }
     run.retried = true;
-    let retry = complete_with_messages(
-        agent,
-        base,
-        model,
-        &[
-            ("system", system),
-            ("user", user),
-            ("assistant", first.content.as_str()),
-            ("user", one_liner_retry_prompt()),
-        ],
-        ONELINER_MAX_TOKENS,
-        0.0,
-        false,
-    );
-    match retry {
-        Ok(outcome) => {
-            run.attempts.push(outcome.content.clone());
-            run.verdict = parse_one_liner(&outcome.content);
+    let retry = match selector.describe(
+        &system,
+        &user,
+        Some((&first, ONELINER_CORRECTIVE_INSTRUCTION)),
+    ) {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            run.transport_failure = true;
+            return run;
         }
-        Err(_) => run.transport_failure = true,
-    }
+    };
+    run.attempts.push(retry.content.clone());
+    run.verdict = parse_one_liner(&retry.content);
     run
 }
 
@@ -544,13 +425,12 @@ fn run_relevance_cell(
     base: &str,
     model: &str,
     agent: &ureq::Agent,
-    oneliner: &ureq::Agent,
+    oneliner: &mut MlxOneLinerSelector,
     cell: &RelCell,
     repeats: usize,
     fixtures: &mut RelFixtureWriter,
 ) -> RelCellMetrics {
     let mut m = RelCellMetrics::default();
-    let system = one_liner_system_prompt(cell.lang);
     for repeat in 0..repeats {
         let seed = cell_seed(cell.spec.size, cell.spec.scheme, cell.spec.density, repeat);
         let list = generate_rows(cell.spec.size, cell.spec.density.targets(), seed);
@@ -604,10 +484,9 @@ fn run_relevance_cell(
                     m.hits_before += 1;
                 }
                 let digest = row_digest(index, row, seed);
-                let user = one_liner_user_prompt(&cell.criterion, &digest);
                 m.oneliner_calls += 1;
                 let started = Instant::now();
-                let run = run_one_liner(oneliner, base, model, &system, &user);
+                let run = run_one_liner(oneliner, cell.lang, &cell.criterion, &digest);
                 m.oneliner_latencies_ms.push(started.elapsed().as_millis());
                 if run.transport_failure {
                     m.oneliner_transport_failures += 1;
@@ -624,8 +503,15 @@ fn run_relevance_cell(
                     None => {
                         m.fail_closed += 1;
                         if !run.attempts.is_empty() {
-                            let name =
-                                fixtures.save(cell, "unparsed", false, &digest, &run.attempts);
+                            let name = fixtures.save(
+                                &cell.label(),
+                                &cell.criterion,
+                                language_word(cell.lang),
+                                "unparsed",
+                                false,
+                                &digest,
+                                &run.attempts,
+                            );
                             if is_target {
                                 m.dropped.push(DroppedRecord {
                                     where_: format!(
@@ -668,20 +554,20 @@ fn run_relevance_cell(
                         } else {
                             m.verdict_false += 1;
                         }
-                        let (kept, line) = apply_digit_fence(verdict);
-                        if verdict.relevant && line_has_digit(&verdict.line) {
+                        let (line, fenced) = surviving_line(verdict);
+                        if fenced {
                             m.fence_rejected += 1;
                         }
                         if verdict.relevant && verdict.line.is_empty() {
                             m.relevant_empty_line += 1;
                         }
-                        if kept {
+                        if verdict.relevant {
                             m.kept += 1;
                             if is_target {
                                 m.kept_hits += 1;
                             }
                             if let Some(line) = &line {
-                                if cell.lang == LANG_FR {
+                                if cell.lang == Lang::Fr {
                                     m.french_line_total += 1;
                                     if looks_french(line) {
                                         m.french_lines += 1;
@@ -689,7 +575,15 @@ fn run_relevance_cell(
                                 }
                             }
                         } else if is_target {
-                            let name = fixtures.save(cell, "drop", true, &digest, &run.attempts);
+                            let name = fixtures.save(
+                                &cell.label(),
+                                &cell.criterion,
+                                language_word(cell.lang),
+                                "drop",
+                                true,
+                                &digest,
+                                &run.attempts,
+                            );
                             m.dropped.push(DroppedRecord {
                                 where_: format!(
                                     "{} r{} s{} #{}",
@@ -717,7 +611,7 @@ fn run_relevance_cell(
 fn cell_json(cell: &RelCell, m: &RelCellMetrics) -> serde_json::Value {
     serde_json::json!({
         "label": cell.label(),
-        "lang": cell.lang,
+        "lang": if cell.lang == Lang::Fr { "fr" } else { "en" },
         "selection": {
             "calls": m.selection_calls,
             "parse_ok": m.selection_parse_ok,
@@ -759,7 +653,7 @@ fn cell_json(cell: &RelCell, m: &RelCellMetrics) -> serde_json::Value {
             "model_said": d.model_said,
             "fixture": d.fixture,
         })).collect::<Vec<_>>(),
-        "fr_language": if cell.lang == LANG_FR {
+        "fr_language": if cell.lang == Lang::Fr {
             serde_json::json!({
                 "french": m.french_lines,
                 "total": m.french_line_total,
@@ -809,7 +703,7 @@ fn write_relevance_report(model: &str, results: &[(RelCell, RelCellMetrics)], re
         md.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
             cell.label(),
-            if cell.lang == LANG_FR { "FR" } else { "EN" },
+            if cell.lang == Lang::Fr { "FR" } else { "EN" },
             m.picks_before,
             m.kept,
             pct(m.precision_before()),
@@ -862,7 +756,7 @@ fn write_relevance_report(model: &str, results: &[(RelCell, RelCellMetrics)], re
             ));
         }
     }
-    let fr = results.iter().find(|(c, _)| c.lang == LANG_FR);
+    let fr = results.iter().find(|(c, _)| c.lang == Lang::Fr);
     if let Some((cell, m)) = fr {
         md.push_str(&format!(
             "\n### FR language pin ({})\n\nVerdict accuracy is the cell's precision/recall row above. Lines in French: {}/{} ({}) → {}.\n",
@@ -931,7 +825,7 @@ fn pick_stress_relevance_smoke_inner() {
     );
     println!("pick-stress-rel: smoke model={model}");
     let agent = stress_agent();
-    let oneliner = oneliner_agent();
+    let mut oneliner = MlxOneLinerSelector::new(&base, &model);
     let mut fixtures = RelFixtureWriter::open(fixtures_dir());
     let cell = RelCell {
         spec: CellSpec {
@@ -940,10 +834,18 @@ fn pick_stress_relevance_smoke_inner() {
             density: Density::Low,
             reversed: false,
         },
-        lang: LANG_EN,
+        lang: Lang::En,
         criterion: criterion_en(),
     };
-    let metrics = run_relevance_cell(&base, &model, &agent, &oneliner, &cell, 1, &mut fixtures);
+    let metrics = run_relevance_cell(
+        &base,
+        &model,
+        &agent,
+        &mut oneliner,
+        &cell,
+        1,
+        &mut fixtures,
+    );
     print_rel_cell(&cell.label(), &metrics);
     assert_eq!(metrics.selection_calls, 1, "smoke is one selection call");
     assert!(
@@ -970,7 +872,7 @@ fn pick_stress_relevance_run_inner() {
     );
     println!("pick-stress-rel: battery model={model} repeats={REPEATS} cells=5");
     let agent = stress_agent();
-    let oneliner = oneliner_agent();
+    let mut oneliner = MlxOneLinerSelector::new(&base, &model);
     let mut fixtures = RelFixtureWriter::open(fixtures_dir());
     let mut results = Vec::new();
     for cell in relevance_specs() {
@@ -978,7 +880,7 @@ fn pick_stress_relevance_run_inner() {
             &base,
             &model,
             &agent,
-            &oneliner,
+            &mut oneliner,
             &cell,
             REPEATS,
             &mut fixtures,
@@ -1028,125 +930,6 @@ mod tests {
         assert_ne!(a, other, "digests differ per row");
     }
 
-    // prompts
-
-    #[test]
-    fn system_prompt_states_strictness_line_rules_and_language() {
-        let p = one_liner_system_prompt(LANG_EN);
-        assert!(p.contains("STRICTLY"));
-        assert!(p.contains("ONLY if it clearly matches"));
-        assert!(p.contains("When in doubt, judge it NOT relevant"));
-        assert!(p.contains("no dates, no numbers, no addresses"));
-        assert!(p.contains("no claims beyond the digest"));
-        assert!(p.contains("in English"));
-        assert!(p.contains("{\"relevant\": true|false, \"line\": \"...\"}"));
-        assert!(one_liner_system_prompt(LANG_FR).contains("in French"));
-    }
-
-    #[test]
-    fn user_prompt_pairs_criterion_with_digest() {
-        let p = one_liner_user_prompt(&criterion_en(), "{\"display\":\"A B\"}");
-        assert!(p.contains("Criterion: The subject mentions loft"));
-        assert!(p.contains("{\"display\":\"A B\"}"));
-        assert!(one_liner_user_prompt(&criterion_fr(), "d").contains("Le sujet mentionne loft"));
-    }
-
-    #[test]
-    fn retry_prompt_demands_only_the_json_object() {
-        let p = one_liner_retry_prompt();
-        assert!(p.contains("not the required JSON object"));
-        assert!(p.contains("ONLY {\"relevant\": true|false, \"line\": \"...\"}"));
-    }
-
-    // verdict parsing
-
-    #[test]
-    fn parse_accepts_plain_bool_json_strict() {
-        let v = parse_one_liner(r#"{"relevant": true, "line": "a loft note"}"#).unwrap();
-        assert!(v.relevant);
-        assert_eq!(v.line, "a loft note");
-        assert_eq!(v.rung, LadderRung::Strict);
-    }
-
-    #[test]
-    fn parse_coerces_yes_no_and_numeric_booleans() {
-        for (raw, relevant) in [
-            (r#"{"relevant": "yes", "line": ""}"#, true),
-            (r#"{"relevant": "No", "line": ""}"#, false),
-            (r#"{"relevant": 1, "line": ""}"#, true),
-            (r#"{"relevant": 0, "line": ""}"#, false),
-        ] {
-            let v = parse_one_liner(raw).unwrap_or_else(|| panic!("no parse: {raw}"));
-            assert_eq!(v.relevant, relevant, "{raw}");
-        }
-    }
-
-    #[test]
-    fn parse_survives_fences_think_spans_and_repair() {
-        let fenced = "```json\n{\"relevant\": true, \"line\": \"x\"}\n```";
-        assert_eq!(parse_one_liner(fenced).unwrap().rung, LadderRung::Lenient);
-        let thought = "<think>hmm</think>{\"relevant\": false, \"line\": \"\"}";
-        assert_eq!(parse_one_liner(thought).unwrap().rung, LadderRung::Lenient);
-        let repaired = r#"{'relevant': true, 'line': 'x'}"#;
-        assert_eq!(
-            parse_one_liner(repaired).unwrap().rung,
-            LadderRung::Repaired
-        );
-    }
-
-    #[test]
-    fn parse_missing_or_bad_relevant_is_none() {
-        assert!(parse_one_liner(r#"{"line": "x"}"#).is_none());
-        assert!(parse_one_liner(r#"{"relevant": "maybe", "line": "x"}"#).is_none());
-        assert!(parse_one_liner("no json at all").is_none());
-        assert!(parse_one_liner("").is_none());
-    }
-
-    #[test]
-    fn parse_treats_missing_null_or_nonstring_line_as_empty() {
-        assert_eq!(parse_one_liner(r#"{"relevant": true}"#).unwrap().line, "");
-        assert_eq!(
-            parse_one_liner(r#"{"relevant": true, "line": null}"#)
-                .unwrap()
-                .line,
-            ""
-        );
-        assert_eq!(
-            parse_one_liner(r#"{"relevant": true, "line": 3}"#)
-                .unwrap()
-                .line,
-            ""
-        );
-        assert_eq!(
-            parse_one_liner("{\"relevant\": true, \"line\": \"  \"}")
-                .unwrap()
-                .line,
-            ""
-        );
-    }
-
-    // digit fence
-
-    #[test]
-    fn fence_drops_only_digit_bearing_lines() {
-        let mk = |relevant: bool, line: &str| OneLinerVerdict {
-            relevant,
-            line: line.to_string(),
-            rung: LadderRung::Strict,
-        };
-        let (kept, line) = apply_digit_fence(&mk(true, "a note about a loft"));
-        assert!(kept && line.is_some());
-        for digit_line in ["3 lofts", "loft v2", "updated on 2026-01-05"] {
-            let (kept, line) = apply_digit_fence(&mk(true, digit_line));
-            assert!(kept, "row stays when the line is fenced");
-            assert!(line.is_none(), "digit line must drop: {digit_line}");
-        }
-        let (kept, line) = apply_digit_fence(&mk(true, ""));
-        assert!(kept && line.is_none(), "empty line is no line");
-        let (kept, line) = apply_digit_fence(&mk(false, "has 3 digits"));
-        assert!(!kept && line.is_none());
-    }
-
     // language probe
 
     #[test]
@@ -1174,7 +957,7 @@ mod tests {
             .sum();
         assert_eq!(selection_calls, 63);
         let fr = specs.last().unwrap();
-        assert_eq!(fr.lang, LANG_FR);
+        assert_eq!(fr.lang, Lang::Fr);
         assert_eq!(fr.label(), "s30-per-low-fr");
         assert_eq!(fr.spec.size, 30);
     }
@@ -1234,6 +1017,10 @@ mod tests {
             Some(("unparsed", false))
         );
         assert_eq!(
+            rel_fixture_expectations("rel-s100-per-low-nm50-drop-p1-020.txt"),
+            Some(("drop", true))
+        );
+        assert_eq!(
             rel_fixture_expectations("seed-s30-per-inv0-dup0-fmt1-min1-max30-001.txt"),
             None
         );
@@ -1257,19 +1044,11 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("anymatter-rel-fixture-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cell = RelCell {
-            spec: CellSpec {
-                size: 30,
-                scheme: Numbering::PerSection,
-                density: Density::Low,
-                reversed: false,
-            },
-            lang: LANG_EN,
-            criterion: criterion_en(),
-        };
         let mut writer = RelFixtureWriter::open(dir.clone());
         let name = writer.save(
-            &cell,
+            "s30-per-low",
+            "The subject mentions loft",
+            "English",
             "drop",
             true,
             "d",
@@ -1283,7 +1062,9 @@ mod tests {
         assert!(raw.contains("criterion: The subject mentions loft"));
         replay_rel_fixture(&name, &raw);
         let unparsed = writer.save(
-            &cell,
+            "s30-per-low",
+            "The subject mentions loft",
+            "English",
             "unparsed",
             false,
             "d",
