@@ -3184,6 +3184,168 @@ mod tests {
         Ok(reply(content))
     }
 
+    /// The people-vs-messages boundary, search direction: an explicit
+    /// email ask dispatches through search_mail even though it
+    /// carries topic keywords — the pinned dispatch for the tool
+    /// choice the taught router must make for "which email…"
+    /// questions.
+    #[test]
+    fn explicit_email_question_dispatches_to_search_not_the_sender_list() {
+        let mut captured_decision = None;
+        let mut responder = unused_responder();
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "which email opened the Halcyon rebrand work?",
+            &mut |decision: &RouterDecision| {
+                captured_decision = Some(decision.clone());
+                Ok(Retrieval::Hits {
+                    hits: vec![hit(
+                        "1",
+                        Some("a@x.test"),
+                        1_740_000_000,
+                        "Halcyon rebrand kickoff",
+                        None,
+                        false,
+                    )],
+                    total_matched: 1,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["Halcyon","rebrand"],"lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        let decision = captured_decision.unwrap();
+        assert_eq!(decision.action, Action::Search);
+        assert_eq!(
+            decision.terms,
+            vec!["Halcyon".to_string(), "rebrand".to_string()]
+        );
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("search_mail"));
+        assert_eq!(form.rows.len(), 1);
+        assert_eq!(
+            form.rows[0].subject.as_deref(),
+            Some("Halcyon rebrand kickoff")
+        );
+        let trace = trace.unwrap();
+        assert_eq!(trace.action, "search");
+        assert_eq!(result, "a@x.test — Halcyon rebrand kickoff (2025-02-19)");
+    }
+
+    /// The French explicit-message shape ("quel message a ouvert…")
+    /// dispatches through search_mail the same way, with the
+    /// question's language carried onto the form.
+    #[test]
+    fn french_explicit_message_question_dispatches_to_search() {
+        let mut captured_decision = None;
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "quel message a ouvert le chantier de la refonte Halcyon ?",
+            &mut |decision: &RouterDecision| {
+                captured_decision = Some(decision.clone());
+                Ok(Retrieval::Hits {
+                    hits: vec![hit(
+                        "1",
+                        Some("a@x.test"),
+                        1_740_000_000,
+                        "Refonte Halcyon",
+                        None,
+                        false,
+                    )],
+                    total_matched: 1,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["Halcyon","refonte"],"lang":"fr"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert_eq!(captured_decision.unwrap().action, Action::Search);
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.lang, Lang::Fr);
+        assert_eq!(form.tool.as_deref(), Some("search_mail"));
+        assert!(result.contains("Refonte Halcyon"));
+    }
+
+    /// People direction of the boundary: the narrowing follow-up
+    /// keeps the list_senders dispatch — the taught boundary must not
+    /// steal genuine who-sent questions from the sender list.
+    #[test]
+    fn people_narrowing_question_keeps_the_sender_list_dispatch() {
+        let mut captured_decision = None;
+        let mut selector = FakeSectionSelector::new(vec![selection_reply("1")]);
+        let mut oneliner = FakeOneLinerSelector::new(vec![judged(
+            r#"{"relevant": true, "line": "writes about the loft"}"#,
+        )]);
+        let mut trace = None;
+        let mut form = None;
+        let result = ask_once(
+            "which of them mentioned the loft?",
+            &mut |decision: &RouterDecision| {
+                captured_decision = Some(decision.clone());
+                Ok(Retrieval::Senders(senders::rollup::SenderRollup {
+                    people: vec![sender_row(
+                        "a@x.test",
+                        "Ann Alpha",
+                        2,
+                        "Loft plans",
+                        1_740_000_000,
+                    )],
+                    automated: Vec::new(),
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"terms":["loft"],"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut selector,
+            &mut oneliner,
+            &mut |_| {},
+            &mut trace,
+            &mut form,
+        )
+        .unwrap();
+        let decision = captured_decision.unwrap();
+        assert_eq!(decision.action, Action::Senders);
+        assert_eq!(decision.terms, vec!["loft".to_string()]);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("list_senders"));
+        assert_eq!(form.rows.len(), 1);
+        assert_eq!(form.rows[0].kind, RowKind::Person);
+        assert_eq!(trace.unwrap().action, "senders");
+        assert!(
+            result.contains("Ann Alpha"),
+            "the bridge renders the verified person: {result}"
+        );
+    }
+
     /// The narrowed path: the picker picks rows, the one-liner
     /// verifies each, and only verified rows survive with their lines
     /// as notes.

@@ -93,7 +93,7 @@ pub(crate) fn router_prompt(question: &str) -> String {
 Choose the tool:
 - search_mail finds specific messages. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as search_mail with unread_only true. Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as search_mail with the person's name in sender and empty terms.
 - count_mail answers questions about how many messages there are.
-- list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms.
+- list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms. It is for questions about the people who sent mail, never the messages themselves — when the question explicitly asks for an email or message itself (\"which email…\", \"find the message…\"), use search_mail.
 - answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
 Parameter semantics (shared by search_mail, count_mail, and list_senders):
@@ -130,6 +130,10 @@ list_senders with {{\"since_days\": 7, \"lang\": \"en\"}}
 Example:
 Question: which of them mentioned the loft?
 list_senders with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
+
+Example:
+Question: which email mentioned the loft?
+search_mail with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
@@ -235,7 +239,7 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "list_senders",
-            description: "List the people who sent the user mail (who emailed me, who wrote to me). With terms, narrow to the senders whose mail matches the keywords.",
+            description: "List the people who sent the user mail (who emailed me, who wrote to me). With terms, narrow to the senders whose mail matches the keywords. For questions about people who sent mail; when the user explicitly asks for an email or message itself, use search_mail instead.",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -1122,7 +1126,7 @@ mod tests {
         assert!(p.contains("Never answer the question in prose"));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Call exactly one tool now."));
-        assert_eq!(p.matches("Question:").count(), 9);
+        assert_eq!(p.matches("Question:").count(), 10);
     }
 
     #[test]
@@ -1131,8 +1135,43 @@ mod tests {
         assert!(p.contains("list_senders answers who-sent questions"));
         assert!(p.contains("call it WITHOUT terms for the plain list of people"));
         assert!(p.contains("call it WITH the topic keywords in terms"));
+        assert!(p.contains(
+            "It is for questions about the people who sent mail, never the messages themselves"
+        ));
         assert!(p.contains("Question: who emailed me this week?\nlist_senders with {\"since_days\": 7, \"lang\": \"en\"}"));
         assert!(p.contains("Question: which of them mentioned the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"));
+    }
+
+    /// The people-vs-messages boundary on the explicit-email side: a
+    /// question asking for an email or message itself belongs to
+    /// search_mail even when it carries topic keywords — pinned as
+    /// the bullet rule, a minimal-pair example against the
+    /// "which of them" list_senders shape, and the menu
+    /// description's redirect.
+    #[test]
+    fn router_prompt_sends_explicit_email_asks_to_search_mail() {
+        let p = router_prompt("which email opened the Halcyon rebrand work?");
+        assert!(p.contains(
+            "It is for questions about the people who sent mail, never the messages themselves — when the question explicitly asks for an email or message itself (\"which email…\", \"find the message…\"), use search_mail."
+        ));
+        // The minimal pair: one word apart, opposite tools.
+        assert!(p.contains(
+            "Question: which of them mentioned the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"
+        ));
+        assert!(p.contains(
+            "Question: which email mentioned the loft?\nsearch_mail with {\"terms\": [\"loft\"], \"lang\": \"en\"}"
+        ));
+        let list_senders = router_tools()
+            .into_iter()
+            .find(|tool| tool.name == "list_senders")
+            .unwrap();
+        assert!(
+            list_senders.description.contains(
+                "when the user explicitly asks for an email or message itself, use search_mail instead"
+            ),
+            "list_senders description lost the explicit-email redirect: {}",
+            list_senders.description
+        );
     }
 
     #[test]
