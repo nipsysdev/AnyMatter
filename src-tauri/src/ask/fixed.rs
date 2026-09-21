@@ -512,6 +512,7 @@ mod tests {
                 sender_address: None,
                 date_unix_s: Some(1_740_000_000),
                 message_count: None,
+                group: None,
             },
             FormRow {
                 kind: RowKind::Message,
@@ -520,6 +521,7 @@ mod tests {
                 sender_address: None,
                 date_unix_s: None,
                 message_count: None,
+                group: None,
             },
         ];
         assert_eq!(
@@ -542,6 +544,7 @@ mod tests {
             sender_address: None,
             date_unix_s: Some(0),
             message_count: None,
+            group: None,
         }];
         assert_eq!(
             search_rows(Lang::En, &rows),
@@ -631,6 +634,7 @@ mod tests {
                 sender_address: Some("noa@humans.example".to_string()),
                 date_unix_s: Some(1_740_000_000),
                 message_count: Some(3),
+                group: None,
             },
             FormRow {
                 kind: RowKind::Person,
@@ -639,6 +643,7 @@ mod tests {
                 sender_address: Some("bare@humans.example".to_string()),
                 date_unix_s: None,
                 message_count: None,
+                group: None,
             },
         ];
         let notes = vec![NoteLine {

@@ -26,6 +26,7 @@ fn person_row(sender: &SenderRow) -> FormRow {
         sender_address: Some(fixed::sanitize_line(&sender.address)),
         date_unix_s: Some(sender.latest_date_unix),
         message_count: Some(sender.message_count),
+        group: Some(sender.group),
     }
 }
 
@@ -201,13 +202,16 @@ mod tests {
     fn person_rows_render_every_sender_as_a_counted_person_row() {
         let rollup = SenderRollup {
             people: vec![
-                row(
-                    "noa@humans.example",
-                    "Noa Sender",
-                    3,
-                    "Loft plans",
-                    1_740_000_000,
-                ),
+                SenderRow {
+                    group: 1,
+                    ..row(
+                        "noa@humans.example",
+                        "Noa Sender",
+                        3,
+                        "Loft plans",
+                        1_740_000_000,
+                    )
+                },
                 row(
                     "bare@humans.example",
                     "bare@humans.example",
@@ -228,6 +232,7 @@ mod tests {
                     sender_address: Some("noa@humans.example".to_string()),
                     date_unix_s: Some(1_740_000_000),
                     message_count: Some(3),
+                    group: Some(1),
                 },
                 FormRow {
                     kind: RowKind::Person,
@@ -236,6 +241,7 @@ mod tests {
                     sender_address: Some("bare@humans.example".to_string()),
                     date_unix_s: Some(1_740_000_100),
                     message_count: Some(1),
+                    group: Some(0),
                 },
             ]
         );

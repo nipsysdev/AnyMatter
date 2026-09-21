@@ -1114,6 +1114,7 @@ fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Director
             sender_address: hit.sender.as_deref().map(fixed::sanitize_line),
             date_unix_s: hit.date_received,
             message_count: None,
+            group: None,
         })
         .collect()
 }
@@ -1800,6 +1801,7 @@ mod tests {
                     sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: Some(1_740_000_000),
                     message_count: None,
+                    group: None,
                 },
                 FormRow {
                     kind: RowKind::Message,
@@ -1808,6 +1810,7 @@ mod tests {
                     sender_address: Some("me@x.test".to_string()),
                     date_unix_s: Some(1_740_008_600),
                     message_count: None,
+                    group: None,
                 },
             ]
         );

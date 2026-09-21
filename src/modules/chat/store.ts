@@ -7,7 +7,9 @@ export type AskPhase = "searching_mail" | "generating";
 // Typed mirror of the Rust AnswerForm contract (ask/form.rs,
 // camelCase). Rust serializes every field (no skip), absent options
 // as explicit null — so all fields are required here, never
-// optional-undefined.
+// optional-undefined. Exception: messageCount and group use serde
+// skip_serializing_if, so they are absent (not null) when unset and
+// stay optional.
 export type FormRowKind = "message" | "person" | "conversation";
 
 export type FormRow = {
@@ -16,6 +18,8 @@ export type FormRow = {
   senderDisplay: string | null;
   senderAddress: string | null;
   dateUnixS: number | null;
+  messageCount?: number;
+  group?: number;
 };
 
 export type CountBreakdown = {

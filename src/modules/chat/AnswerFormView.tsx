@@ -65,16 +65,44 @@ function countLine(counts: CountBreakdown, lang: AnswerLang): string {
   return parts.join(", ");
 }
 
-function RowLine({ row, lang }: { row: FormRow; lang: AnswerLang }) {
+// "message"/"messages" spells the same in English and French, so
+// the count label needs no language branch.
+function messageCountLabel(count: number): string {
+  return `${count} ${plural(count, "message", "messages")}`;
+}
+
+// The dropped-rows caveat mirrors the bridge's fixed sentence
+// (fixed::dropped_rows_note): the form carries only the count, and
+// the GUI replaces the bridge text with the form, so without this
+// line the caveat would never reach the row-backed surface.
+function droppedRowsNote(lang: AnswerLang): string {
+  return lang === "fr"
+    ? "Une ligne non reconnue a été ignorée."
+    : "One unrecognized row was ignored.";
+}
+
+function RowLine({
+  row,
+  lang,
+  grouped,
+}: {
+  row: FormRow;
+  lang: AnswerLang;
+  grouped: boolean;
+}) {
   const fr = lang === "fr";
   const address = row.senderAddress?.trim() || null;
   const who = row.senderDisplay?.trim() || (fr ? "expéditeur inconnu" : "unknown sender");
   const subject = row.subject?.trim() || (fr ? "(sans objet)" : "(no subject)");
   const date = rowDate(row, lang);
+  const person = row.kind === "person";
   return (
-    <li className="answer-row">
+    <li className={grouped ? "answer-row answer-row-grouped" : "answer-row"}>
       <div className="answer-row-main">
         <span className="answer-row-who">{who}</span>
+        {person && row.messageCount != null && (
+          <span className="answer-row-count">{messageCountLabel(row.messageCount)}</span>
+        )}
         {address && address !== who && (
           <span className="answer-row-address">{address}</span>
         )}
@@ -85,16 +113,52 @@ function RowLine({ row, lang }: { row: FormRow; lang: AnswerLang }) {
   );
 }
 
+// One row plus its note line: a row carries a note when the form's
+// notes anchor its index; grouped members sit tight under the row
+// sharing their group ordinal.
+function RowGroup({
+  row,
+  form,
+  index,
+}: {
+  row: FormRow;
+  form: AnswerForm;
+  index: number;
+}) {
+  const grouped =
+    row.group != null && index > 0 && form.rows[index - 1].group === row.group;
+  const note = form.notes.find((note) => note.rowIndex === index);
+  return (
+    <>
+      <RowLine row={row} lang={form.lang} grouped={grouped} />
+      {note && <li className="answer-row-note">{note.text}</li>}
+    </>
+  );
+}
+
 // The outcome's fixed sentence (no_match, no_tool, undecided,
 // unavailable) comes from the backend's Done text — never restated here.
 function AnswerFormView({ form, doneText }: { form: AnswerForm; doneText: string }) {
   if (form.rows.length > 0) {
+    // Trailing lines the bridge appends after the rows: the plain
+    // sender-list path's automated-mail sentence and the narrowed
+    // path's dropped-rows caveat (restated from the typed count).
+    const tails: string[] = [];
+    if (form.plainText) tails.push(form.plainText);
+    if (form.droppedRows > 0) tails.push(droppedRowsNote(form.lang));
     return (
-      <ul className="answer-rows">
-        {form.rows.map((row, i) => (
-          <RowLine key={i} row={row} lang={form.lang} />
+      <>
+        <ul className="answer-rows">
+          {form.rows.map((row, i) => (
+            <RowGroup key={i} row={row} form={form} index={i} />
+          ))}
+        </ul>
+        {tails.map((tail) => (
+          <div key={tail} className="answer-tail">
+            {tail}
+          </div>
         ))}
-      </ul>
+      </>
     );
   }
   if (form.counts) {

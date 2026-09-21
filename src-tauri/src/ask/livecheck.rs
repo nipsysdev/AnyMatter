@@ -1070,6 +1070,7 @@ fn conversation_invariants_pin_the_typed_row_shape() {
             sender_address: Some("sarah@x.test".to_string()),
             date_unix_s: Some(1_740_000_000),
             message_count: None,
+            group: None,
         }],
         counts: None,
         plain_text: None,
