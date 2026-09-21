@@ -27,6 +27,7 @@
 //! only). Stdout carries counts and latencies only — synthetic rows
 //! may not be message-derived, but the shape-only habit holds.
 
+mod near_miss;
 mod relevance;
 
 use std::path::{Path, PathBuf};
@@ -225,6 +226,151 @@ fn generate_rows(total: usize, target_count: usize, seed: u64) -> RowList {
         });
     }
     RowList { rows, targets }
+}
+
+// ---- near-miss generator (one-liner pressure battery) ----
+
+/// Topic-adjacent subject words for the near-miss flavors: none names
+/// the topic, every one sits a step from it.
+const NEAR_MISS_ADJACENT: [&str; 10] = [
+    "attic",
+    "storage",
+    "garage",
+    "roof",
+    "basement",
+    "renovation",
+    "remodel",
+    "conversion",
+    "insulation",
+    "mezzanine",
+];
+
+/// One near-miss distractor flavor: a topic-adjacent subject word, a
+/// derived word as a subject token, the keyword embedded in a personal
+/// name, or the keyword as half of a hyphenated subject token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum NearMissFlavor {
+    Adjacent,
+    Lofty,
+    Warloftson,
+    LoftStorage,
+}
+
+impl NearMissFlavor {
+    pub(super) fn all() -> [NearMissFlavor; 4] {
+        [
+            NearMissFlavor::Adjacent,
+            NearMissFlavor::Lofty,
+            NearMissFlavor::Warloftson,
+            NearMissFlavor::LoftStorage,
+        ]
+    }
+
+    pub(super) fn index(self) -> usize {
+        match self {
+            NearMissFlavor::Adjacent => 0,
+            NearMissFlavor::Lofty => 1,
+            NearMissFlavor::Warloftson => 2,
+            NearMissFlavor::LoftStorage => 3,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            NearMissFlavor::Adjacent => "adjacent",
+            NearMissFlavor::Lofty => "lofty",
+            NearMissFlavor::Warloftson => "warloftson",
+            NearMissFlavor::LoftStorage => "loft-storage",
+        }
+    }
+}
+
+/// A row list with a second ground-truth class besides targets:
+/// near-miss rows carrying exactly one distractor flavor. Near-miss
+/// subjects never carry the standalone topic token — the pressure is
+/// adjacency and embedded forms only.
+pub(super) struct NearMissList {
+    rows: Vec<Row>,
+    targets: Vec<usize>,
+    /// (row index, flavor) — near-miss rows are never targets.
+    near_misses: Vec<(usize, NearMissFlavor)>,
+}
+
+/// Fixed-seed near-miss row generator: like [`generate_rows`], plus a
+/// controlled share of the distractor pool carrying one near-miss
+/// flavor, assigned round-robin so every flavor stays represented.
+pub(super) fn generate_rows_near_miss(
+    total: usize,
+    target_count: usize,
+    ratio: f64,
+    seed: u64,
+) -> NearMissList {
+    assert!(target_count <= total, "more targets than rows");
+    assert!((0.0..=1.0).contains(&ratio), "near-miss ratio out of range");
+    let mut rng = Rng::new(seed);
+    let mut indices: Vec<usize> = (0..total).collect();
+    for i in (1..total).rev() {
+        let j = rng.below(i + 1);
+        indices.swap(i, j);
+    }
+    let mut targets: Vec<usize> = indices.iter().copied().take(target_count).collect();
+    targets.sort_unstable();
+    let near_miss_count = ((total - target_count) as f64 * ratio).round() as usize;
+    let flavors = NearMissFlavor::all();
+    let mut near_misses: Vec<(usize, NearMissFlavor)> = indices
+        .iter()
+        .copied()
+        .skip(target_count)
+        .take(near_miss_count)
+        .enumerate()
+        .map(|(slot, index)| (index, flavors[slot % flavors.len()]))
+        .collect();
+    near_misses.sort_unstable();
+
+    let target_set: std::collections::HashSet<usize> = targets.iter().copied().collect();
+    let flavor_of: std::collections::HashMap<usize, NearMissFlavor> =
+        near_misses.iter().copied().collect();
+
+    let mut rows = Vec::with_capacity(total);
+    for index in 0..total {
+        let first = rng.pick(&FIRST_NAMES);
+        let mut last = rng.pick(&LAST_NAMES);
+        let domain = rng.pick(&DOMAINS);
+        let word_count = 6 + rng.below(5);
+        let mut words: Vec<&str> = (0..word_count).map(|_| *rng.pick(&SUBJECT_WORDS)).collect();
+        if target_set.contains(&index) {
+            words.insert(rng.below(words.len() + 1), TOPIC);
+        }
+        if let Some(flavor) = flavor_of.get(&index) {
+            match flavor {
+                NearMissFlavor::Adjacent => {
+                    words.insert(rng.below(words.len() + 1), *rng.pick(&NEAR_MISS_ADJACENT));
+                }
+                NearMissFlavor::Lofty => words.insert(rng.below(words.len() + 1), "lofty"),
+                NearMissFlavor::LoftStorage => {
+                    words.insert(rng.below(words.len() + 1), "LOFT-STORAGE");
+                }
+                NearMissFlavor::Warloftson => last = &"Warloftson",
+            }
+        }
+        let address = format!(
+            "{}.{}{}@{}",
+            first.to_lowercase(),
+            last.to_lowercase(),
+            index,
+            domain
+        );
+        rows.push(Row {
+            display: format!("{first} {last}"),
+            address,
+            subject: words.join(" "),
+        });
+    }
+    NearMissList {
+        rows,
+        targets,
+        near_misses,
+    }
 }
 
 // ---- numbering + handout rendering ----
@@ -1023,6 +1169,134 @@ mod tests {
     #[test]
     fn generator_addresses_are_unique_example_domains() {
         let list = generate_rows(300, 12, 9);
+        let mut addrs: Vec<&str> = list.rows.iter().map(|r| r.address.as_str()).collect();
+        addrs.sort_unstable();
+        let before = addrs.len();
+        addrs.dedup();
+        assert_eq!(addrs.len(), before, "addresses must be unique");
+        for row in &list.rows {
+            let on_example_domain = DOMAINS
+                .iter()
+                .any(|d| row.address.ends_with(&format!("@{d}")));
+            assert!(on_example_domain, "address off the example domains");
+        }
+    }
+
+    // near-miss generator
+
+    #[test]
+    fn near_miss_generator_is_deterministic_per_seed() {
+        let a = generate_rows_near_miss(100, 3, 0.5, 0xBEEF);
+        let b = generate_rows_near_miss(100, 3, 0.5, 0xBEEF);
+        assert_eq!(a.rows, b.rows);
+        assert_eq!(a.targets, b.targets);
+        assert_eq!(a.near_misses, b.near_misses);
+        let c = generate_rows_near_miss(100, 3, 0.5, 0xCAFE);
+        assert_ne!(a.rows, c.rows);
+    }
+
+    #[test]
+    fn near_miss_counts_round_to_the_controlled_share() {
+        assert_eq!(
+            generate_rows_near_miss(100, 3, 0.2, 42).near_misses.len(),
+            19
+        );
+        assert_eq!(
+            generate_rows_near_miss(100, 3, 0.5, 42).near_misses.len(),
+            49
+        );
+        assert_eq!(
+            generate_rows_near_miss(300, 3, 0.2, 42).near_misses.len(),
+            59
+        );
+        assert_eq!(
+            generate_rows_near_miss(300, 3, 0.5, 42).near_misses.len(),
+            149
+        );
+        assert_eq!(
+            generate_rows_near_miss(30, 3, 0.5, 42).near_misses.len(),
+            14
+        );
+    }
+
+    #[test]
+    fn near_miss_rows_carry_their_flavor_and_never_the_topic_token() {
+        let list = generate_rows_near_miss(100, 3, 0.5, 7);
+        let adjacent: std::collections::HashSet<&str> =
+            NEAR_MISS_ADJACENT.iter().copied().collect();
+        assert!(!list.near_misses.is_empty());
+        for (index, flavor) in &list.near_misses {
+            assert!(
+                !list.targets.contains(index),
+                "near-miss rows are never targets"
+            );
+            let row = &list.rows[*index];
+            let tokens: Vec<&str> = row.subject.split_whitespace().collect();
+            assert!(
+                !tokens.contains(&TOPIC),
+                "near-miss must not carry the standalone topic token"
+            );
+            match flavor {
+                NearMissFlavor::Adjacent => assert!(
+                    tokens.iter().any(|t| adjacent.contains(t)),
+                    "adjacent flavor lost its word"
+                ),
+                NearMissFlavor::Lofty => assert!(tokens.contains(&"lofty")),
+                NearMissFlavor::Warloftson => {
+                    assert!(row.display.ends_with("Warloftson"));
+                    assert!(row.address.contains("warloftson"));
+                }
+                NearMissFlavor::LoftStorage => assert!(tokens.contains(&"LOFT-STORAGE")),
+            }
+        }
+    }
+
+    #[test]
+    fn near_miss_flavors_rotate_across_the_pool() {
+        let list = generate_rows_near_miss(100, 3, 0.5, 7);
+        assert_eq!(list.near_misses.len(), 49);
+        for flavor in NearMissFlavor::all() {
+            let count = list
+                .near_misses
+                .iter()
+                .filter(|(_, f)| *f == flavor)
+                .count();
+            assert!(count >= 12, "flavor {:?} underrepresented: {count}", flavor);
+        }
+    }
+
+    #[test]
+    fn plain_distractors_stay_free_of_topic_and_flavors() {
+        let list = generate_rows_near_miss(100, 3, 0.5, 9);
+        let near: std::collections::HashSet<usize> =
+            list.near_misses.iter().map(|(i, _)| *i).collect();
+        let adjacent: std::collections::HashSet<&str> =
+            NEAR_MISS_ADJACENT.iter().copied().collect();
+        for (i, row) in list.rows.iter().enumerate() {
+            let tokens: Vec<&str> = row.subject.split_whitespace().collect();
+            if list.targets.contains(&i) {
+                assert!(tokens.contains(&TOPIC), "target lacks the topic token");
+                continue;
+            }
+            assert!(
+                !tokens.contains(&TOPIC),
+                "distractor leaks the standalone topic token"
+            );
+            if !near.contains(&i) {
+                assert!(
+                    tokens.iter().all(|t| !adjacent.contains(t)),
+                    "plain distractor leaks an adjacent word"
+                );
+                assert!(!tokens.contains(&"lofty"));
+                assert!(!tokens.contains(&"LOFT-STORAGE"));
+                assert!(!row.display.contains("Warloftson"));
+            }
+        }
+    }
+
+    #[test]
+    fn near_miss_addresses_stay_unique_example_domains() {
+        let list = generate_rows_near_miss(300, 3, 0.5, 11);
         let mut addrs: Vec<&str> = list.rows.iter().map(|r| r.address.as_str()).collect();
         addrs.sort_unstable();
         let before = addrs.len();

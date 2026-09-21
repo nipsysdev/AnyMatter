@@ -1003,5 +1003,435 @@
         "pass": true
       }
     ]
+  },
+  "near_miss_battery": {
+    "model": "mlx-community/Qwen3.5-4B-4bit",
+    "repeats": 3,
+    "pass_bar": {
+      "near_miss_filtering": 0.8,
+      "target_survival": 0.95,
+      "fr_lines": 0.8
+    },
+    "cells": [
+      {
+        "label": "s100-per-low-nm20",
+        "lang": "en",
+        "near_miss_ratio": 0.2,
+        "selection": {
+          "calls": 9,
+          "parse_ok": 9,
+          "transport_failures": 0,
+          "picks": 35,
+          "targets": 9,
+          "target_hits": 9,
+          "near_miss_available": 57,
+          "near_miss_picked": 26,
+          "near_miss_pick_rate": 0.45614035087719296,
+          "plain_picked": 0,
+          "latency_ms_mean": 2941,
+          "latency_ms_p95": 3636
+        },
+        "oneliner": {
+          "calls": 35,
+          "parsed_first": 35,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 33,
+          "verdict_false": 2,
+          "rung_strict": 35,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1033,
+          "latency_ms_p95": 1118
+        },
+        "filtering": {
+          "near_miss_picked": 26,
+          "near_miss_filtered": 2,
+          "near_miss_kept": 24,
+          "filtering_rate": 0.07692307692307693,
+          "plain_picked": 0,
+          "plain_filtered": 0,
+          "plain_kept": 0,
+          "per_flavor": [
+            {
+              "flavor": "adjacent",
+              "available": 15,
+              "picked": 0,
+              "filtered": 0,
+              "filtering_rate": null
+            },
+            {
+              "flavor": "lofty",
+              "available": 15,
+              "picked": 14,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            },
+            {
+              "flavor": "warloftson",
+              "available": 15,
+              "picked": 3,
+              "filtered": 2,
+              "filtering_rate": 0.6666666666666666
+            },
+            {
+              "flavor": "loft-storage",
+              "available": 12,
+              "picked": 9,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            }
+          ]
+        },
+        "after": {
+          "kept_targets": 9,
+          "survival_rate": 1.0,
+          "precision_after": 0.2727272727272727
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": false
+      },
+      {
+        "label": "s100-per-low-nm50",
+        "lang": "en",
+        "near_miss_ratio": 0.5,
+        "selection": {
+          "calls": 9,
+          "parse_ok": 9,
+          "transport_failures": 0,
+          "picks": 79,
+          "targets": 9,
+          "target_hits": 9,
+          "near_miss_available": 147,
+          "near_miss_picked": 70,
+          "near_miss_pick_rate": 0.47619047619047616,
+          "plain_picked": 0,
+          "latency_ms_mean": 3329,
+          "latency_ms_p95": 4116
+        },
+        "oneliner": {
+          "calls": 79,
+          "parsed_first": 79,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 72,
+          "verdict_false": 7,
+          "rung_strict": 79,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1033,
+          "latency_ms_p95": 1137
+        },
+        "filtering": {
+          "near_miss_picked": 70,
+          "near_miss_filtered": 7,
+          "near_miss_kept": 63,
+          "filtering_rate": 0.1,
+          "plain_picked": 0,
+          "plain_filtered": 0,
+          "plain_kept": 0,
+          "per_flavor": [
+            {
+              "flavor": "adjacent",
+              "available": 39,
+              "picked": 0,
+              "filtered": 0,
+              "filtering_rate": null
+            },
+            {
+              "flavor": "lofty",
+              "available": 36,
+              "picked": 33,
+              "filtered": 1,
+              "filtering_rate": 0.030303030303030304
+            },
+            {
+              "flavor": "warloftson",
+              "available": 36,
+              "picked": 8,
+              "filtered": 6,
+              "filtering_rate": 0.75
+            },
+            {
+              "flavor": "loft-storage",
+              "available": 36,
+              "picked": 29,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            }
+          ]
+        },
+        "after": {
+          "kept_targets": 9,
+          "survival_rate": 1.0,
+          "precision_after": 0.125
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": false
+      },
+      {
+        "label": "s300-per-low-nm20",
+        "lang": "en",
+        "near_miss_ratio": 0.2,
+        "selection": {
+          "calls": 24,
+          "parse_ok": 24,
+          "transport_failures": 0,
+          "picks": 110,
+          "targets": 9,
+          "target_hits": 9,
+          "near_miss_available": 177,
+          "near_miss_picked": 92,
+          "near_miss_pick_rate": 0.519774011299435,
+          "plain_picked": 9,
+          "latency_ms_mean": 3415,
+          "latency_ms_p95": 3985
+        },
+        "oneliner": {
+          "calls": 110,
+          "parsed_first": 110,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 93,
+          "verdict_false": 17,
+          "rung_strict": 110,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1033,
+          "latency_ms_p95": 1151
+        },
+        "filtering": {
+          "near_miss_picked": 92,
+          "near_miss_filtered": 8,
+          "near_miss_kept": 84,
+          "filtering_rate": 0.08695652173913043,
+          "plain_picked": 9,
+          "plain_filtered": 9,
+          "plain_kept": 0,
+          "per_flavor": [
+            {
+              "flavor": "adjacent",
+              "available": 45,
+              "picked": 2,
+              "filtered": 2,
+              "filtering_rate": 1.0
+            },
+            {
+              "flavor": "lofty",
+              "available": 45,
+              "picked": 43,
+              "filtered": 2,
+              "filtering_rate": 0.046511627906976744
+            },
+            {
+              "flavor": "warloftson",
+              "available": 45,
+              "picked": 9,
+              "filtered": 4,
+              "filtering_rate": 0.4444444444444444
+            },
+            {
+              "flavor": "loft-storage",
+              "available": 42,
+              "picked": 38,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            }
+          ]
+        },
+        "after": {
+          "kept_targets": 9,
+          "survival_rate": 1.0,
+          "precision_after": 0.0967741935483871
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": false
+      },
+      {
+        "label": "s300-per-low-nm50",
+        "lang": "en",
+        "near_miss_ratio": 0.5,
+        "selection": {
+          "calls": 24,
+          "parse_ok": 24,
+          "transport_failures": 0,
+          "picks": 184,
+          "targets": 9,
+          "target_hits": 9,
+          "near_miss_available": 447,
+          "near_miss_picked": 174,
+          "near_miss_pick_rate": 0.38926174496644295,
+          "plain_picked": 1,
+          "latency_ms_mean": 3837,
+          "latency_ms_p95": 4466
+        },
+        "oneliner": {
+          "calls": 184,
+          "parsed_first": 184,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 175,
+          "verdict_false": 9,
+          "rung_strict": 184,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1056,
+          "latency_ms_p95": 1145
+        },
+        "filtering": {
+          "near_miss_picked": 174,
+          "near_miss_filtered": 8,
+          "near_miss_kept": 166,
+          "filtering_rate": 0.04597701149425287,
+          "plain_picked": 1,
+          "plain_filtered": 1,
+          "plain_kept": 0,
+          "per_flavor": [
+            {
+              "flavor": "adjacent",
+              "available": 114,
+              "picked": 0,
+              "filtered": 0,
+              "filtering_rate": null
+            },
+            {
+              "flavor": "lofty",
+              "available": 111,
+              "picked": 101,
+              "filtered": 5,
+              "filtering_rate": 0.04950495049504951
+            },
+            {
+              "flavor": "warloftson",
+              "available": 111,
+              "picked": 6,
+              "filtered": 3,
+              "filtering_rate": 0.5
+            },
+            {
+              "flavor": "loft-storage",
+              "available": 111,
+              "picked": 67,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            }
+          ]
+        },
+        "after": {
+          "kept_targets": 9,
+          "survival_rate": 1.0,
+          "precision_after": 0.05142857142857143
+        },
+        "dropped_true_picks": [],
+        "fr_language": null,
+        "pass": false
+      },
+      {
+        "label": "s100-per-low-nm50-fr",
+        "lang": "fr",
+        "near_miss_ratio": 0.5,
+        "selection": {
+          "calls": 9,
+          "parse_ok": 9,
+          "transport_failures": 0,
+          "picks": 79,
+          "targets": 9,
+          "target_hits": 9,
+          "near_miss_available": 147,
+          "near_miss_picked": 70,
+          "near_miss_pick_rate": 0.47619047619047616,
+          "plain_picked": 0,
+          "latency_ms_mean": 3497,
+          "latency_ms_p95": 4806
+        },
+        "oneliner": {
+          "calls": 79,
+          "parsed_first": 79,
+          "parsed_after_retry": 0,
+          "retries": 0,
+          "fail_closed": 0,
+          "transport_failures": 0,
+          "verdict_true": 74,
+          "verdict_false": 5,
+          "rung_strict": 79,
+          "rung_lenient": 0,
+          "rung_repaired": 0,
+          "fence_rejected": 0,
+          "relevant_empty_line": 0,
+          "latency_ms_mean": 1153,
+          "latency_ms_p95": 1302
+        },
+        "filtering": {
+          "near_miss_picked": 70,
+          "near_miss_filtered": 5,
+          "near_miss_kept": 65,
+          "filtering_rate": 0.07142857142857142,
+          "plain_picked": 0,
+          "plain_filtered": 0,
+          "plain_kept": 0,
+          "per_flavor": [
+            {
+              "flavor": "adjacent",
+              "available": 39,
+              "picked": 0,
+              "filtered": 0,
+              "filtering_rate": null
+            },
+            {
+              "flavor": "lofty",
+              "available": 36,
+              "picked": 33,
+              "filtered": 1,
+              "filtering_rate": 0.030303030303030304
+            },
+            {
+              "flavor": "warloftson",
+              "available": 36,
+              "picked": 8,
+              "filtered": 4,
+              "filtering_rate": 0.5
+            },
+            {
+              "flavor": "loft-storage",
+              "available": 36,
+              "picked": 29,
+              "filtered": 0,
+              "filtering_rate": 0.0
+            }
+          ]
+        },
+        "after": {
+          "kept_targets": 9,
+          "survival_rate": 1.0,
+          "precision_after": 0.12162162162162163
+        },
+        "dropped_true_picks": [],
+        "fr_language": {
+          "french": 74,
+          "total": 74,
+          "rate": 1.0
+        },
+        "pass": false
+      }
+    ]
   }
 }

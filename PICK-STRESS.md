@@ -66,3 +66,69 @@ None — every true pick survived the fused check.
 ### FR language pin (s30-per-low-fr)
 
 Verdict accuracy is the cell's precision/recall row above. Lines in French: 9/9 (1.00) → PASS.
+## Near-miss battery
+
+Instrument: `src-tauri/src/ask/pick_stress/near_miss.rs` — live test
+(`PICK_STRESS_SIDECAR_CMD=... cargo test --lib pick_stress_near_miss_run -- --ignored
+--nocapture` from `src-tauri/`). Distractors carry near-miss flavors at a controlled
+share of the pool: topic-adjacent subject words (attic, storage, garage, roof, basement,
+renovation…) and keyword-inside-word forms (lofty, Warloftson as a name, LOFT-STORAGE as
+a subject token) — never the standalone topic token. The pinned selection call runs per
+section, then EVERY picked row gets the PRODUCTION fused one-liner call (`ask::oneliner`):
+strict judgment plus one line, temperature 0, `enable_thinking:false`, one corrective
+retry, fail-closed, sanitized digit-fenced line. 3 repeats per cell. Pass bar per
+cell: near-miss filtering ≥ 0.80 AND true-target survival ≥ 0.95; the FR cell also pins
+French lines ≥ 0.80.
+
+Run: model `mlx-community/Qwen3.5-4B-4bit`.
+
+| cell | lang | picks | targets | target hits | nm avail | nm picked | nm pick rate | nm filtered | filtering | survival | precision after | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| s100-per-low-nm20 | EN | 35 | 9 | 9 | 57 | 26 | 0.46 | 2 | 0.08 | 1.00 | 0.27 | FAIL |
+| s100-per-low-nm50 | EN | 79 | 9 | 9 | 147 | 70 | 0.48 | 7 | 0.10 | 1.00 | 0.12 | FAIL |
+| s300-per-low-nm20 | EN | 110 | 9 | 9 | 177 | 92 | 0.52 | 8 | 0.09 | 1.00 | 0.10 | FAIL |
+| s300-per-low-nm50 | EN | 184 | 9 | 9 | 447 | 174 | 0.39 | 8 | 0.05 | 1.00 | 0.05 | FAIL |
+| s100-per-low-nm50-fr | FR | 79 | 9 | 9 | 147 | 70 | 0.48 | 5 | 0.07 | 1.00 | 0.12 | FAIL |
+
+Near-miss pressure by flavor:
+
+| cell | flavor | available | picked | filtered | filtering |
+|---|---|---|---|---|---|
+| s100-per-low-nm20 | adjacent | 15 | 0 | 0 | - |
+| s100-per-low-nm20 | lofty | 15 | 14 | 0 | 0.00 |
+| s100-per-low-nm20 | warloftson | 15 | 3 | 2 | 0.67 |
+| s100-per-low-nm20 | loft-storage | 12 | 9 | 0 | 0.00 |
+| s100-per-low-nm50 | adjacent | 39 | 0 | 0 | - |
+| s100-per-low-nm50 | lofty | 36 | 33 | 1 | 0.03 |
+| s100-per-low-nm50 | warloftson | 36 | 8 | 6 | 0.75 |
+| s100-per-low-nm50 | loft-storage | 36 | 29 | 0 | 0.00 |
+| s300-per-low-nm20 | adjacent | 45 | 2 | 2 | 1.00 |
+| s300-per-low-nm20 | lofty | 45 | 43 | 2 | 0.05 |
+| s300-per-low-nm20 | warloftson | 45 | 9 | 4 | 0.44 |
+| s300-per-low-nm20 | loft-storage | 42 | 38 | 0 | 0.00 |
+| s300-per-low-nm50 | adjacent | 114 | 0 | 0 | - |
+| s300-per-low-nm50 | lofty | 111 | 101 | 5 | 0.05 |
+| s300-per-low-nm50 | warloftson | 111 | 6 | 3 | 0.50 |
+| s300-per-low-nm50 | loft-storage | 111 | 67 | 0 | 0.00 |
+| s100-per-low-nm50-fr | adjacent | 39 | 0 | 0 | - |
+| s100-per-low-nm50-fr | lofty | 36 | 33 | 1 | 0.03 |
+| s100-per-low-nm50-fr | warloftson | 36 | 8 | 4 | 0.50 |
+| s100-per-low-nm50-fr | loft-storage | 36 | 29 | 0 | 0.00 |
+
+One-liner health per cell:
+
+| cell | calls | parsed 1st | retry-recovered | fail-closed | transport | fence | empty line | rungs S/L/R | mean ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| s100-per-low-nm20 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 35/0/0 | 1033 | 1118 |
+| s100-per-low-nm50 | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1033 | 1137 |
+| s300-per-low-nm20 | 110 | 110 | 0 | 0 | 0 | 0 | 0 | 110/0/0 | 1033 | 1151 |
+| s300-per-low-nm50 | 184 | 184 | 0 | 0 | 0 | 0 | 0 | 184/0/0 | 1056 | 1145 |
+| s100-per-low-nm50-fr | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1153 | 1302 |
+
+### Wrongly dropped true picks
+
+None — every true pick survived the fused check.
+
+### FR language pin (s100-per-low-nm50-fr)
+
+Verdict bars are the cell's row above. Lines in French: 74/74 (1.00) → PASS.
