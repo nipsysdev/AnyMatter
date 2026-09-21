@@ -203,6 +203,7 @@ pub(crate) mod rollup {
     use std::collections::{HashMap, HashSet};
 
     use rusqlite::{params, Connection};
+    use unicode_normalization::char::is_combining_mark;
 
     use super::SECONDS_PER_DAY;
     use super::{contact_name_map, effective_sender_classes, SenderClassifier, SenderKind};
@@ -286,16 +287,32 @@ pub(crate) mod rollup {
     }
 
     /// Grouping key for adjacency: the case-folded alphanumeric
-    /// content of the display name — punctuation and whitespace
-    /// differences do not distinguish two spellings of one name.
-    /// Deliberately simple and deterministic; no further
-    /// canonicalization.
-    fn normalized_name_key(display: &str) -> String {
-        display
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
+    /// content of the display name after Unicode accent folding
+    /// (NFKD, combining marks stripped) — punctuation, whitespace,
+    /// and accent differences do not distinguish two spellings of one
+    /// name. A display that folds to nothing (punctuation-only) falls
+    /// back to the address, so an empty key never groups distinct
+    /// senders.
+    fn normalized_name_key(display: &str, address: &str) -> String {
+        use unicode_normalization::UnicodeNormalization;
+
+        let fold = |text: &str| {
+            text.chars()
+                .nfkd()
+                .filter(|c| !is_combining_mark(*c))
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect::<String>()
+        };
+        let key = fold(display);
+        if !key.is_empty() {
+            return key;
+        }
+        let address_key = fold(address);
+        if !address_key.is_empty() {
+            return address_key;
+        }
+        address.to_string()
     }
 
     /// Re-order newest-first rows so same-normalized-name senders
@@ -307,7 +324,7 @@ pub(crate) mod rollup {
         let mut clusters: Vec<Vec<SenderRow>> = Vec::new();
         let mut cluster_of: HashMap<String, usize> = HashMap::new();
         for row in std::mem::take(rows) {
-            let key = normalized_name_key(&row.display);
+            let key = normalized_name_key(&row.display, &row.address);
             let index = *cluster_of.entry(key).or_insert_with(|| {
                 clusters.push(Vec::new());
                 clusters.len() - 1
@@ -926,6 +943,89 @@ mod tests {
         assert_ne!(doc.people[1].group, doc.people[2].group);
         assert_eq!(row(&doc, "c1@humans.example").message_count, 1);
         assert_eq!(row(&doc, "c2@humans.example").message_count, 2);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Accented and unaccented spellings of one name cluster together:
+    /// the key folds via NFKD, so "Élodie Martin" and "Elodie Martin"
+    /// share a group ordinal and sit adjacent.
+    #[test]
+    fn accented_name_variants_cluster_together() {
+        let h = synced("rollup-accents");
+        land_contact(&h.conn, "v1@humans.example", "Élodie Martin");
+        land_contact(&h.conn, "v2@humans.example", "Elodie Martin");
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("v1@humans.example"),
+                subject: Some("from v1"),
+                ..at(13_950, NOW_S - 100)
+            },
+        );
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("mid@humans.example"),
+                sender_name: Some("Bob Brier"),
+                ..at(13_951, NOW_S - 200)
+            },
+        );
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("v2@humans.example"),
+                subject: Some("from v2"),
+                ..at(13_952, NOW_S - 300)
+            },
+        );
+        let doc = rollup(&h.conn, 1);
+
+        let addresses: Vec<&str> = doc.people.iter().map(|row| row.address.as_str()).collect();
+        assert_eq!(
+            addresses,
+            vec![
+                "v1@humans.example",
+                "v2@humans.example",
+                "mid@humans.example"
+            ],
+            "accent-folded name variants sit side by side ahead of the newer in-between sender"
+        );
+        assert_eq!(doc.people[0].group, doc.people[1].group);
+        assert_ne!(doc.people[1].group, doc.people[2].group);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A display name that folds to nothing (punctuation-only) falls
+    /// back to the address key: distinct senders with punctuation-only
+    /// names never share one empty-key group.
+    #[test]
+    fn punctuation_only_names_key_to_unique_groups_by_address() {
+        let h = synced("rollup-punct");
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("p1@humans.example"),
+                sender_name: Some("..."),
+                ..at(13_960, NOW_S - 100)
+            },
+        );
+        seed(
+            &h.conn,
+            Seed {
+                sender: Some("p2@humans.example"),
+                sender_name: Some("***"),
+                ..at(13_961, NOW_S - 200)
+            },
+        );
+        let doc = rollup(&h.conn, 1);
+
+        assert_eq!(doc.people.len(), 2);
+        assert_ne!(
+            doc.people[0].group, doc.people[1].group,
+            "punctuation-only displays key by address, never one shared empty group"
+        );
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
     }

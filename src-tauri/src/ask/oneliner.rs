@@ -5,10 +5,14 @@
 //! already-rendered digest block and a criterion; this module knows
 //! nothing about where rows come from. Replies climb the shared JSON
 //! ladder with lenient field coercion; a reply that stays unparseable
-//! after ONE corrective retry fails closed (irrelevant, no line). The
-//! line is sanitized and digit-fenced: a digit anywhere in the line
-//! drops the line but keeps the row. A transport failure is the
-//! honest Unavailable terminal and never retries.
+//! after ONE corrective retry fails closed (irrelevant, no line). A
+//! reply whose generation stopped at the token limit is unparseable
+//! whatever its content — truncated evidence never becomes a verdict
+//! without the same one retry. The line is sanitized and
+//! digit-fenced: a digit anywhere in the line drops the line but
+//! keeps the row. A transport failure is the honest Unavailable
+//! terminal and never retries; the caller abandons the whole
+//! verification on it.
 
 use std::time::Duration;
 
@@ -201,7 +205,8 @@ impl OneLinerSelector for MlxOneLinerSelector {
 /// act on: an irrelevant row drops; a relevant row keeps its seat,
 /// with a line unless the fence dropped it. `Unavailable` means a
 /// completion call failed at the transport level — never retried;
-/// the caller decides how to render the row without a line.
+/// the caller treats it as a terminal for the whole verification,
+/// never as a verdict-less row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OneLinerOutcome {
     Judged {
@@ -211,6 +216,12 @@ pub(crate) enum OneLinerOutcome {
         fence_rejected: bool,
     },
     Unavailable,
+}
+
+/// A reply whose generation stopped at the token limit is cut
+/// evidence: never a verdict, whatever JSON it happens to contain.
+fn truncated(outcome: &CompletionOutcome) -> bool {
+    outcome.finish_reason.as_deref() == Some("length")
 }
 
 /// Verify one picked row against `criterion`: one fused call, at most
@@ -228,8 +239,10 @@ pub(crate) fn describe_row(
         Ok(outcome) => outcome,
         Err(_) => return OneLinerOutcome::Unavailable,
     };
-    if let Some(verdict) = parse_one_liner(&first.content) {
-        return judged(verdict, false);
+    if !truncated(&first) {
+        if let Some(verdict) = parse_one_liner(&first.content) {
+            return judged(verdict, false);
+        }
     }
     let retry = match selector.describe(
         &system,
@@ -239,7 +252,10 @@ pub(crate) fn describe_row(
         Ok(outcome) => outcome,
         Err(_) => return OneLinerOutcome::Unavailable,
     };
-    match parse_one_liner(&retry.content) {
+    match (!truncated(&retry))
+        .then(|| parse_one_liner(&retry.content))
+        .flatten()
+    {
         Some(verdict) => judged(verdict, true),
         None => OneLinerOutcome::Judged {
             relevant: false,
@@ -268,6 +284,16 @@ mod tests {
         CompletionOutcome {
             content: content.to_string(),
             finish_reason: None,
+            tool_calls: None,
+        }
+    }
+
+    /// A reply whose generation stopped at the token limit: cut
+    /// evidence, treated as unparseable whatever JSON it contains.
+    fn cut_off(content: &str) -> CompletionOutcome {
+        CompletionOutcome {
+            content: content.to_string(),
+            finish_reason: Some("length".to_string()),
             tool_calls: None,
         }
     }
@@ -580,6 +606,53 @@ mod tests {
         ]);
         let outcome = describe_row("digest", "criterion", Lang::En, &mut selector);
         assert_eq!(outcome, OneLinerOutcome::Unavailable);
+        assert_eq!(selector.calls, 2);
+    }
+
+    /// A length-truncated reply never becomes a verdict, even when
+    /// its content is valid JSON — the retry runs, and a clean retry
+    /// recovers.
+    #[test]
+    fn length_truncated_first_reply_retries_once_and_can_recover() {
+        let mut selector = FakeSelector::new(vec![
+            Ok(cut_off(r#"{"relevant": true, "line": "a loft note"}"#)),
+            Ok(reply(r#"{"relevant": true, "line": "a loft note"}"#)),
+        ]);
+        let outcome = describe_row("digest", "criterion", Lang::En, &mut selector);
+        assert_eq!(
+            outcome,
+            OneLinerOutcome::Judged {
+                relevant: true,
+                line: Some("a loft note".to_string()),
+                retried: true,
+                fence_rejected: false,
+            }
+        );
+        assert_eq!(selector.calls, 2);
+        assert_eq!(
+            selector.corrective_instructions,
+            vec![ONELINER_CORRECTIVE_INSTRUCTION]
+        );
+    }
+
+    /// A retry that also stopped at the token limit fails closed:
+    /// irrelevant, no line — never a verdict built on cut output.
+    #[test]
+    fn length_truncated_retry_fails_closed() {
+        let mut selector = FakeSelector::new(vec![
+            Ok(reply("garbled prose")),
+            Ok(cut_off(r#"{"relevant": true, "line": "a loft note"}"#)),
+        ]);
+        let outcome = describe_row("digest", "criterion", Lang::En, &mut selector);
+        assert_eq!(
+            outcome,
+            OneLinerOutcome::Judged {
+                relevant: false,
+                line: None,
+                retried: true,
+                fence_rejected: false,
+            }
+        );
         assert_eq!(selector.calls, 2);
     }
 

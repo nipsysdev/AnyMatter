@@ -690,8 +690,9 @@ fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
 /// The deterministic plain sender-list path, pinned with a scripted
 /// router reply: the REAL store's rollup answers as a form whose rows
 /// are all person rows, the automated sentence rides the form, and
-/// zero model calls run. No model dependency — the endpoints are only
-/// for the never-called responder.
+/// the responder never fires. No model dependency — the endpoints are
+/// only for the never-called responder; the invariant names only
+/// what it measures.
 fn sender_list_plain_check(
     conn: &Connection,
     base: &str,
@@ -739,7 +740,7 @@ fn sender_list_plain_check(
             "automated_line_present",
             form.as_ref().is_some_and(|f| f.plain_text.is_some()),
         ),
-        ("no_model_call", !responder.called),
+        ("no_responder_call", !responder.called),
     ];
     Ok(CheckOutcome {
         id: "sender-list-plain".to_string(),

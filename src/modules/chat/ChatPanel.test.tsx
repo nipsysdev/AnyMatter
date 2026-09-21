@@ -707,7 +707,9 @@ describe("ChatPanel answer forms", () => {
         },
       }),
     );
-    expect(screen.getByText("One unrecognized row was ignored.")).toBeDefined();
+    expect(
+      screen.getByText("2 invalid entries in the model's reply were discarded."),
+    ).toBeDefined();
 
     // zero drops (the plain path): no caveat anywhere
     act(() =>
@@ -719,10 +721,23 @@ describe("ChatPanel answer forms", () => {
       }),
     );
     expect(
-      screen.queryByText("One unrecognized row was ignored."),
+      screen.queryByText("2 invalid entries in the model's reply were discarded."),
     ).toBeNull();
 
-    // fr restates the fr sentence
+    // the singular count spells its own sentence
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ tool: "list_senders", rows, droppedRows: 1 }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("1 invalid entry in the model's reply was discarded."),
+    ).toBeDefined();
+
+    // fr restates the fr sentences, singular and plural
     act(() =>
       io.emit({
         event: "form",
@@ -731,7 +746,55 @@ describe("ChatPanel answer forms", () => {
         },
       }),
     );
-    expect(screen.getByText("Une ligne non reconnue a été ignorée.")).toBeDefined();
+    expect(
+      screen.getByText(
+        "1 entrée non valide dans la réponse du modèle a été ignorée.",
+      ),
+    ).toBeDefined();
+
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ lang: "fr", tool: "list_senders", rows, droppedRows: 2 }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText(
+        "2 entrées non valides dans la réponse du modèle ont été ignorées.",
+      ),
+    ).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders the narrowed path's window line and filtered-picks note from plainText", async () => {
+    const io = await beginAsk("who emailed me about the loft");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              { kind: "person" as const, senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
+            ],
+            plainText:
+              "People who wrote to you in the last 14 days.\n1 off-topic row was filtered from the picks.",
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("People who wrote to you in the last 14 days."),
+    ).toBeDefined();
+    expect(
+      screen.getByText("1 off-topic row was filtered from the picks."),
+    ).toBeDefined();
 
     act(() => io.emit({ event: "done", data: { text: "bridge" } }));
     await act(async () => {
@@ -781,8 +844,9 @@ describe("ChatPanel answer forms", () => {
     });
   });
 
-  it("renders the plain sender list as rows plus the automated tail", async () => {
+  it("renders the plain sender list as rows plus the lead and automated tails", async () => {
     const io = await beginAsk("who emailed me");
+    const lead = "1 person wrote to you in the last 14 days.";
     const tail =
       "Plus automated mail: service@brand.example ×5, noreply@machines.example ×2.";
     act(() =>
@@ -794,16 +858,17 @@ describe("ChatPanel answer forms", () => {
             rows: [
               { kind: "person", senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
             ],
-            plainText: tail,
+            plainText: `${lead}\n${tail}`,
           }),
         },
       }),
     );
     expect(screen.getByText("Noa Sender")).toBeDefined();
     expect(screen.getByText("3 messages")).toBeDefined();
+    expect(screen.getByText(lead)).toBeDefined(); // the lead rides plain_text
     expect(screen.getByText(tail)).toBeDefined(); // the tail rides plain_text
     expect(
-      screen.queryByText("One unrecognized row was ignored."),
+      screen.queryByText("1 invalid entry in the model's reply was discarded."),
     ).toBeNull(); // plain path drops nothing
 
     act(() => io.emit({ event: "done", data: { text: tail } }));
@@ -859,6 +924,25 @@ describe("ChatPanel answer forms", () => {
       }),
     );
     expect(document.querySelector(".answer-plain")?.textContent).toBe(tail);
+
+    // a multi-line plain text renders one div per line
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [],
+            plainText: "0 people wrote to you in the last 14 days.\n" + tail,
+          }),
+        },
+      }),
+    );
+    expect(
+      Array.from(document.querySelectorAll(".answer-plain")).map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["0 people wrote to you in the last 14 days.", tail]);
 
     act(() => io.emit({ event: "done", data: { text: tail } }));
     await act(async () => {

@@ -96,8 +96,8 @@ Choose the tool:
 - list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms. It is for questions about the people who sent mail, never the messages themselves — when the question explicitly asks for an email or message itself (\"which email…\", \"find the message…\"), use search_mail.
 - answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
-Parameter semantics (shared by search_mail, count_mail, and list_senders):
-- terms: one to six search keywords taken from the question; empty for answer_directly, usually empty for count_mail, and empty for list_senders unless the question narrows the senders by topic.
+Parameter semantics (shared by search_mail and count_mail):
+- terms: one to six search keywords taken from the question; empty for answer_directly and usually empty for count_mail.
 - sender: the name or email address the mail is FROM, but only if the question names one; otherwise omit it. Use the bare name or address (\"Rollo\", \"info@zorbia.com\"), never a phrase like \"the zorbia address\".
 - to: the name or email address the mail was sent TO — set this for questions about mail the user sent to someone. Same bare-name-or-address rule.
 - mailbox: \"sent\" when the question is about mail the user sent, \"inbox\" when explicitly about the inbox, otherwise \"any\".
@@ -106,6 +106,7 @@ Parameter semantics (shared by search_mail, count_mail, and list_senders):
 - order: \"recent\" when the question asks for the last/most recent/latest mail; omit it otherwise. Only for search_mail.
 - conversation: true when the question asks about a conversation or thread as a whole. Only for search_mail.
 - lang: the language the question itself is written in — \"fr\" for French, \"en\" for English. Set it on every call, answer_directly included.
+list_senders takes only three parameters: terms (the topic keywords when the question narrows the senders by topic), since_days (the day window), and lang.
 
 Example:
 Question: how many unread emails are from Alice this week?
@@ -129,6 +130,14 @@ list_senders with {{\"since_days\": 7, \"lang\": \"en\"}}
 
 Example:
 Question: which of them mentioned the loft?
+list_senders with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
+
+Example:
+Question: qui m'a écrit au sujet du loft ?
+list_senders with {{\"terms\": [\"loft\"], \"lang\": \"fr\"}}
+
+Example:
+Question: who's been emailing me about the loft?
 list_senders with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
 
 Example:
@@ -397,7 +406,11 @@ fn normalize(mut decision: RouterDecision) -> RouterDecision {
 /// strings, booleans as strings including capital-T "True", and
 /// singular/plural key drift ("term" for "terms"). Unknown values
 /// degrade the same way the prompt-JSON path always did (soft hints
-/// vanish, hard fields fail the decision).
+/// vanish, hard fields fail the decision). A list_senders call
+/// carries only terms/since_days/lang in the schema; sender/to/
+/// mailbox values the model attaches anyway are stripped here so the
+/// decision (and the trace built from it) never claims parameters
+/// the senders arm does not consume.
 fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
     // Only object-shaped arguments carry parameters; a repaired bare
     // string or array is not a decision.
@@ -444,6 +457,10 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         .and_then(coerce_bool)
         .unwrap_or(false);
     let lang = value.get("lang").and_then(coerce_lang);
+    let (sender, to, mailbox) = match action {
+        Action::Senders => (None, None, Mailbox::Any),
+        _ => (sender, to, mailbox),
+    };
     Some(RouterDecision {
         action,
         terms,
@@ -1030,6 +1047,35 @@ mod tests {
         assert_eq!(d.terms, Vec::<String>::new());
     }
 
+    /// The senders arm consumes only terms/since_days/lang; a call
+    /// that also carries sender/to/mailbox keeps its action but drops
+    /// the unconsumed parameters, so the decision and its trace never
+    /// claim scoping the sender list never applied.
+    #[test]
+    fn sender_list_arguments_strip_sender_to_and_mailbox() {
+        let d = parse_tool_arguments(
+            Action::Senders,
+            r#"{"terms":["loft"],"sender":"Bob","to":"Alice","mailbox":"sent","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Senders);
+        assert_eq!(d.terms, vec!["loft".to_string()]);
+        assert_eq!(d.sender, None);
+        assert_eq!(d.to, None);
+        assert_eq!(d.mailbox, Mailbox::Any);
+
+        // The strip is Senders-only: the same fields survive on the
+        // search action.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"terms":["loft"],"sender":"Bob","to":"Alice","mailbox":"sent"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.sender.as_deref(), Some("Bob"));
+        assert_eq!(d.to.as_deref(), Some("Alice"));
+        assert_eq!(d.mailbox, Mailbox::Sent);
+    }
+
     #[test]
     fn double_encoded_terms_string_degrades_to_one_sanitized_term() {
         // One layer deeper than the array-as-string quirk: the ladder
@@ -1126,7 +1172,7 @@ mod tests {
         assert!(p.contains("Never answer the question in prose"));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Call exactly one tool now."));
-        assert_eq!(p.matches("Question:").count(), 10);
+        assert_eq!(p.matches("Question:").count(), 12);
     }
 
     #[test]
@@ -1140,6 +1186,35 @@ mod tests {
         ));
         assert!(p.contains("Question: who emailed me this week?\nlist_senders with {\"since_days\": 7, \"lang\": \"en\"}"));
         assert!(p.contains("Question: which of them mentioned the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"));
+    }
+
+    /// The parameter block claims sharing only where sharing is real:
+    /// the header names search_mail and count_mail alone, and
+    /// list_senders gets its own line stating exactly its three
+    /// parameters — the prompt must not teach parameters the senders
+    /// tool does not accept.
+    #[test]
+    fn router_prompt_shares_parameter_semantics_across_only_search_and_count() {
+        let p = router_prompt("who emailed me");
+        assert!(p.contains("Parameter semantics (shared by search_mail and count_mail):"));
+        assert!(!p.contains("shared by search_mail, count_mail, and list_senders"));
+        assert!(p.contains(
+            "list_senders takes only three parameters: terms (the topic keywords when the question narrows the senders by topic), since_days (the day window), and lang."
+        ));
+    }
+
+    /// Narrowed sender-list examples in both languages: the French
+    /// person+topic shape and the English person+topic shape without
+    /// "of them" both land on list_senders with the topic keyword in
+    /// terms.
+    #[test]
+    fn router_prompt_carries_both_narrowed_sender_list_languages() {
+        let p = router_prompt("who emailed me");
+        assert!(p
+            .contains("Question: qui m'a écrit au sujet du loft ?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"fr\"}"));
+        assert!(p.contains(
+            "Question: who's been emailing me about the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"
+        ));
     }
 
     /// The people-vs-messages boundary on the explicit-email side: a

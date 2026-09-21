@@ -47,6 +47,28 @@ pub(crate) fn no_match(lang: Lang) -> String {
     .to_string()
 }
 
+/// The sender-list empty answer: a person-shaped sentence, not the
+/// search no-match — the question asked who wrote, and the honest
+/// answer is that no one did.
+pub(crate) fn sender_no_match(lang: Lang) -> String {
+    match lang {
+        Lang::En => "No one has written to you in this window.",
+        Lang::Fr => "Personne ne vous a écrit pendant cette période.",
+    }
+    .to_string()
+}
+
+/// The narrowed no-match: people did write in the window, none
+/// matched the topic — the plain no-match sentence would be false
+/// here.
+pub(crate) fn narrowed_sender_no_match(lang: Lang) -> String {
+    match lang {
+        Lang::En => "None of the people who wrote to you match that.",
+        Lang::Fr => "Aucune des personnes qui vous ont écrit ne correspond à cela.",
+    }
+    .to_string()
+}
+
 pub(crate) fn person_refusal(lang: Lang, name: &str) -> String {
     let name = sanitize_line(name);
     match lang {
@@ -181,6 +203,31 @@ fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
     }
 }
 
+/// How many people wrote in the sender-list window, stated up front
+/// of the plain bridge. Follows counts_sentence's structure — count
+/// and window in one sentence — including its day pluralization
+/// ("days"/"jours" at every count, 1 included).
+pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
+    match (lang, people) {
+        (Lang::En, 1) => format!("1 person wrote to you in the last {days} days."),
+        (Lang::En, _) => format!("{people} people wrote to you in the last {days} days."),
+        (Lang::Fr, 1) => format!("1 personne vous a écrit ces {days} derniers jours."),
+        (Lang::Fr, _) => {
+            format!("{people} personnes vous ont écrit ces {days} derniers jours.")
+        }
+    }
+}
+
+/// The window statement appended to a narrowed sender-list bridge:
+/// the candidate list the picker saw, scoped to the window actually
+/// used. Same day pluralization as counts_sentence.
+pub(crate) fn sender_window_note(lang: Lang, days: u32) -> String {
+    match lang {
+        Lang::En => format!("People who wrote to you in the last {days} days."),
+        Lang::Fr => format!("Personnes qui vous ont écrit ces {days} derniers jours."),
+    }
+}
+
 /// The bridge rendering of a row-backed answer while the UI renders
 /// forms natively: one sanitized line per row. Not the final surface
 /// — the form's rows are.
@@ -243,9 +290,19 @@ pub(crate) fn automated_counts_line(lang: Lang, counts: &[AutomatedSenderCount])
     sentence.push_str(&labels.collect::<Vec<_>>().join(", "));
     if counts.len() > shown {
         let hidden = counts.len() - shown;
+        let hidden_messages: u32 = counts[shown..].iter().map(|c| c.message_count).sum();
+        let plural = if hidden_messages == 1 {
+            "message"
+        } else {
+            "messages"
+        };
         match lang {
-            Lang::En => sentence.push_str(&format!(", +{hidden} more")),
-            Lang::Fr => sentence.push_str(&format!(", +{hidden} autres")),
+            Lang::En => {
+                sentence.push_str(&format!(", +{hidden} more ({hidden_messages} {plural})"));
+            }
+            Lang::Fr => {
+                sentence.push_str(&format!(", +{hidden} autres ({hidden_messages} {plural})"));
+            }
         }
     }
     sentence.push('.');
@@ -279,15 +336,30 @@ pub(crate) fn sender_list_bridge(
     lines.join("\n")
 }
 
-/// Appended to a narrowed sender-list bridge when the picker dropped
-/// invented or duplicate row numbers: the selection ran, but not
-/// every emitted number became a row.
-pub(crate) fn dropped_rows_note(lang: Lang) -> String {
-    match lang {
-        Lang::En => "One unrecognized row was ignored.",
-        Lang::Fr => "Une ligne non reconnue a été ignorée.",
+/// Appended to a sender-list answer when the picker dropped invented
+/// or duplicate row numbers: the count of model output that never
+/// became a row — nothing of the user's was ignored.
+pub(crate) fn dropped_entries_note(lang: Lang, count: u32) -> String {
+    match (lang, count) {
+        (Lang::En, 1) => "1 invalid entry in the model's reply was discarded.".to_string(),
+        (Lang::En, _) => format!("{count} invalid entries in the model's reply were discarded."),
+        (Lang::Fr, 1) => "1 entrée non valide dans la réponse du modèle a été ignorée.".to_string(),
+        (Lang::Fr, _) => {
+            format!("{count} entrées non valides dans la réponse du modèle ont été ignorées.")
+        }
     }
-    .to_string()
+}
+
+/// Appended to a narrowed sender-list bridge when the one-liner's
+/// verdicts (off-topic, or a reply that never became parseable)
+/// filtered picked rows out of the answer.
+pub(crate) fn filtered_picks_note(lang: Lang, count: u32) -> String {
+    match (lang, count) {
+        (Lang::En, 1) => "1 off-topic row was filtered from the picks.".to_string(),
+        (Lang::En, _) => format!("{count} off-topic rows were filtered from the picks."),
+        (Lang::Fr, 1) => "1 ligne hors sujet a été filtrée des résultats.".to_string(),
+        (Lang::Fr, _) => format!("{count} lignes hors sujet ont été filtrées des résultats."),
+    }
 }
 
 pub(crate) fn phase_searching(lang: Lang) -> String {
@@ -565,14 +637,105 @@ mod tests {
     }
 
     #[test]
-    fn dropped_rows_note_renders_both_languages() {
+    fn dropped_entries_note_pluralizes_both_languages() {
         assert_eq!(
-            dropped_rows_note(Lang::En),
-            "One unrecognized row was ignored."
+            dropped_entries_note(Lang::En, 1),
+            "1 invalid entry in the model's reply was discarded."
         );
         assert_eq!(
-            dropped_rows_note(Lang::Fr),
-            "Une ligne non reconnue a été ignorée."
+            dropped_entries_note(Lang::En, 2),
+            "2 invalid entries in the model's reply were discarded."
+        );
+        assert_eq!(
+            dropped_entries_note(Lang::Fr, 1),
+            "1 entrée non valide dans la réponse du modèle a été ignorée."
+        );
+        assert_eq!(
+            dropped_entries_note(Lang::Fr, 2),
+            "2 entrées non valides dans la réponse du modèle ont été ignorées."
+        );
+    }
+
+    #[test]
+    fn filtered_picks_note_pluralizes_both_languages() {
+        assert_eq!(
+            filtered_picks_note(Lang::En, 1),
+            "1 off-topic row was filtered from the picks."
+        );
+        assert_eq!(
+            filtered_picks_note(Lang::En, 2),
+            "2 off-topic rows were filtered from the picks."
+        );
+        assert_eq!(
+            filtered_picks_note(Lang::Fr, 1),
+            "1 ligne hors sujet a été filtrée des résultats."
+        );
+        assert_eq!(
+            filtered_picks_note(Lang::Fr, 2),
+            "2 lignes hors sujet ont été filtrées des résultats."
+        );
+    }
+
+    /// The sender-list lead and window sentences, byte-pinned in both
+    /// languages including the 1-person and 1-day shapes: days stay
+    /// plural at every count, matching counts_sentence.
+    #[test]
+    fn sender_list_lead_and_window_sentences_render_both_languages() {
+        assert_eq!(
+            people_count_lead(Lang::En, 23, 14),
+            "23 people wrote to you in the last 14 days."
+        );
+        assert_eq!(
+            people_count_lead(Lang::En, 1, 1),
+            "1 person wrote to you in the last 1 days."
+        );
+        assert_eq!(
+            people_count_lead(Lang::Fr, 23, 14),
+            "23 personnes vous ont écrit ces 14 derniers jours."
+        );
+        assert_eq!(
+            people_count_lead(Lang::Fr, 1, 7),
+            "1 personne vous a écrit ces 7 derniers jours."
+        );
+        assert_eq!(
+            sender_window_note(Lang::En, 14),
+            "People who wrote to you in the last 14 days."
+        );
+        assert_eq!(
+            sender_window_note(Lang::En, 1),
+            "People who wrote to you in the last 1 days."
+        );
+        assert_eq!(
+            sender_window_note(Lang::Fr, 14),
+            "Personnes qui vous ont écrit ces 14 derniers jours."
+        );
+        assert_eq!(
+            sender_window_note(Lang::Fr, 1),
+            "Personnes qui vous ont écrit ces 1 derniers jours."
+        );
+    }
+
+    #[test]
+    fn sender_no_match_renders_both_languages() {
+        assert_eq!(
+            sender_no_match(Lang::En),
+            "No one has written to you in this window."
+        );
+        assert_eq!(
+            sender_no_match(Lang::Fr),
+            "Personne ne vous a écrit pendant cette période."
+        );
+    }
+
+    #[test]
+    fn narrowed_sender_no_match_renders_both_languages() {
+        assert_eq!(
+            narrowed_sender_no_match(Lang::En),
+            "None of the people who wrote to you match that."
+        );
+        assert_eq!(
+            narrowed_sender_no_match(Lang::Fr),
+            "Aucune des personnes qui vous ont écrit ne correspond à cela."
         );
     }
 
@@ -601,7 +764,8 @@ mod tests {
     }
 
     /// Past five names the sentence truncates with a "+K more"
-    /// suffix; a hostile display name sanitizes inside its label.
+    /// suffix carrying the hidden senders' message total; a hostile
+    /// display name sanitizes inside its label.
     #[test]
     fn automated_counts_line_caps_at_five_with_a_more_suffix() {
         let counts: Vec<_> = (0..7)
@@ -609,11 +773,20 @@ mod tests {
             .collect();
         assert_eq!(
             automated_counts_line(Lang::En, &counts).as_deref(),
-            Some("Plus automated mail: bot0@machines.example ×1, bot1@machines.example ×2, bot2@machines.example ×3, bot3@machines.example ×4, bot4@machines.example ×5, +2 more.")
+            Some("Plus automated mail: bot0@machines.example ×1, bot1@machines.example ×2, bot2@machines.example ×3, bot3@machines.example ×4, bot4@machines.example ×5, +2 more (13 messages).")
         );
-        assert!(automated_counts_line(Lang::Fr, &counts)
-            .unwrap()
-            .ends_with("+2 autres."));
+        assert_eq!(
+            automated_counts_line(Lang::Fr, &counts).as_deref(),
+            Some("Plus de messages automatiques : bot0@machines.example ×1, bot1@machines.example ×2, bot2@machines.example ×3, bot3@machines.example ×4, bot4@machines.example ×5, +2 autres (13 messages).")
+        );
+        // A single hidden message spells the singular label.
+        let mut one_hidden_message = counts;
+        one_hidden_message.truncate(5);
+        one_hidden_message.push(automated("bot9@machines.example", 1));
+        assert_eq!(
+            automated_counts_line(Lang::En, &one_hidden_message).as_deref(),
+            Some("Plus automated mail: bot0@machines.example ×1, bot1@machines.example ×2, bot2@machines.example ×3, bot3@machines.example ×4, bot4@machines.example ×5, +1 more (1 message).")
+        );
         let hostile = [automated("line\nbreak", 1)];
         assert_eq!(
             automated_counts_line(Lang::En, &hostile).as_deref(),

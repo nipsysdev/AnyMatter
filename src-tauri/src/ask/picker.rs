@@ -44,7 +44,8 @@ pub(crate) struct PickValidation {
     pub(crate) appearance: Vec<u32>,
     /// Integers outside [min, max] — one entry per occurrence.
     pub(crate) invented: Vec<i64>,
-    /// In-range numbers emitted two or more times — one entry each.
+    /// One entry per DROPPED repeat of an in-range number ("12,12,12"
+    /// keeps one pick and counts two drops).
     pub(crate) duplicates: Vec<u32>,
     /// Tokens that are not integers at all.
     pub(crate) garbage: Vec<String>,
@@ -129,7 +130,7 @@ pub(crate) fn validate_reply(raw: &str, min: u32, max: u32) -> PickValidation {
     }
     for (number, count) in occurrences {
         out.picks.push(number);
-        if count > 1 {
+        for _ in 1..count {
             out.duplicates.push(number);
         }
     }
@@ -270,6 +271,14 @@ pub(crate) enum Selection {
     Unavailable,
 }
 
+/// A reply is unusable as a selection when it never parsed OR its
+/// generation stopped at the token limit — a truncated number list is
+/// cut evidence, never a complete selection, whatever it happens to
+/// contain.
+fn truncated(outcome: &CompletionOutcome) -> bool {
+    outcome.finish_reason.as_deref() == Some("length")
+}
+
 /// Run the sectioned selection over `lines`: one completion per
 /// section, per-section numbers mapped back to caller-global row
 /// indices.
@@ -292,14 +301,14 @@ pub(crate) fn select_rows(
         };
         let mut validation = validate_reply(&first.content, 1, max);
         let mut retried = false;
-        if !validation.parsed_first_pass() {
+        if !validation.parsed_first_pass() || truncated(&first) {
             retried = true;
             let retry = match selector.select(&prompt, Some((&first, CORRECTIVE_INSTRUCTION))) {
                 Ok(outcome) => outcome,
                 Err(_) => return Selection::Unavailable,
             };
             validation = validate_reply(&retry.content, 1, max);
-            if !validation.parsed_first_pass() {
+            if !validation.parsed_first_pass() || truncated(&retry) {
                 sections.push(SectionReport {
                     first_row: offset,
                     row_count: section.len(),
@@ -344,6 +353,16 @@ mod tests {
         CompletionOutcome {
             content: content.to_string(),
             finish_reason: None,
+            tool_calls: None,
+        }
+    }
+
+    /// A reply whose generation stopped at the token limit: cut
+    /// evidence, treated as unparseable whatever its content says.
+    fn cut_off(content: &str) -> CompletionOutcome {
+        CompletionOutcome {
+            content: content.to_string(),
+            finish_reason: Some("length".to_string()),
             tool_calls: None,
         }
     }
@@ -419,10 +438,10 @@ mod tests {
     }
 
     #[test]
-    fn validator_duplicates_are_repeat_numbers() {
+    fn validator_duplicates_count_every_dropped_repeat() {
         let v = validate_reply("5, 5, 9, 12, 12, 12", 1, 40);
         assert_eq!(v.picks, vec![5, 9, 12]);
-        assert_eq!(v.duplicates, vec![5, 12]);
+        assert_eq!(v.duplicates, vec![5, 12, 12]);
         assert!(v.invented.is_empty() && v.garbage.is_empty());
     }
 
@@ -629,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_numbers_dedup_and_count_once_each() {
+    fn duplicate_numbers_dedup_and_count_every_extra_occurrence() {
         let mut selector = FakeSelector::new(vec![Ok(reply("5, 5, 9, 12, 12, 12"))]);
         let selection = select_rows(&lines(40), "c", Lang::En, &mut selector);
         let Selection::Selected {
@@ -639,7 +658,7 @@ mod tests {
             panic!("expected a selected outcome, got {selection:?}");
         };
         assert_eq!(rows, vec![4, 8, 11]);
-        assert_eq!(dropped_rows, 2);
+        assert_eq!(dropped_rows, 3, "one extra 5 plus two extra 12s");
     }
 
     #[test]
@@ -689,6 +708,36 @@ mod tests {
         assert_eq!(sections.len(), 1);
         assert!(sections[0].retried);
         assert!(!sections[0].none_reply);
+    }
+
+    /// A length-truncated reply is unparseable even when its content
+    /// looks like a clean list: the cut means evidence is missing, so
+    /// the corrective retry runs — and a clean retry recovers.
+    #[test]
+    fn length_truncated_first_reply_retries_once_and_can_recover() {
+        let mut selector = FakeSelector::new(vec![Ok(cut_off("1, 2, 3")), Ok(reply("1, 2"))]);
+        let selection = select_rows(&lines(40), "c", Lang::En, &mut selector);
+        let Selection::Selected { rows, sections, .. } = selection else {
+            panic!("expected a selected outcome, got {selection:?}");
+        };
+        assert_eq!(rows, vec![0, 1]);
+        assert_eq!(selector.calls, 2);
+        assert_eq!(
+            selector.corrective_instructions,
+            vec![CORRECTIVE_INSTRUCTION]
+        );
+        assert!(sections[0].retried);
+    }
+
+    /// A retry that also stopped at the token limit stays unparseable:
+    /// the honest Unusable terminal, never a selection built on cut
+    /// output.
+    #[test]
+    fn length_truncated_retry_is_unusable() {
+        let mut selector = FakeSelector::new(vec![Ok(cut_off("1, 2")), Ok(cut_off("1, 2"))]);
+        let selection = select_rows(&lines(40), "c", Lang::En, &mut selector);
+        assert!(matches!(selection, Selection::Unusable { .. }));
+        assert_eq!(selector.calls, 2, "exactly one corrective retry");
     }
 
     #[test]

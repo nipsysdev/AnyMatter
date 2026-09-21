@@ -3,10 +3,12 @@
 //! action. The plain question (no terms) answers deterministically —
 //! every person row plus the automated-mail sentence, zero model
 //! calls. Terms narrow the answer through the source-neutral picker
-//! and one-liner: picked rows are verified once each, irrelevant rows
-//! drop silently, and survivors render as person rows with optional
-//! note lines. Mail vocabulary (names, addresses, subjects, counts)
-//! is rendered HERE — the picker and one-liner stay source-neutral.
+//! and one-liner: every picked row is verified exactly once,
+//! verdict-dropped rows (off-topic or fail-closed) filter out and are
+//! counted, and any transport failure abandons the whole run — a
+//! partially verified list is never presented. Mail vocabulary
+//! (names, addresses, subjects, counts) is rendered HERE — the picker
+//! and one-liner stay source-neutral.
 
 use crate::ask::fixed;
 use crate::ask::form::{FormRow, Lang, NoteLine, RowKind};
@@ -62,29 +64,42 @@ pub(crate) fn digest_line(sender: &SenderRow) -> String {
 /// What the narrowed path concluded; ask_once maps each terminal to
 /// its outcome form and fixed sentence.
 pub(crate) enum Narrowed {
-    /// Verified rows, their note lines, and the picker's
-    /// invented/duplicate drop count.
+    /// Verified rows, their note lines, the picker's
+    /// invented/duplicate drop count, and the verification counts:
+    /// `picked` rows entered the one-liner, verdicts `filtered` the
+    /// rest out.
     Answer {
         rows: Vec<FormRow>,
         notes: Vec<NoteLine>,
         dropped_rows: u32,
+        picked: u32,
+        filtered: u32,
     },
     /// Every section answered NONE, or every picked row dropped as
-    /// irrelevant: the honest empty answer.
-    NoMatch { dropped_rows: u32 },
+    /// irrelevant: the honest empty answer, carrying the same
+    /// verification counts.
+    NoMatch {
+        dropped_rows: u32,
+        picked: u32,
+        filtered: u32,
+    },
     /// A section's reply stayed unparseable after its one corrective
     /// retry — no partial selection is ever presented as complete.
     Unusable,
-    /// A completion call failed at the transport level.
+    /// A completion call failed at the transport level — at the
+    /// picker, or at any picked row's one-liner call.
     Unavailable,
 }
 
 /// The narrowed sender list: render digest lines, let the picker
 /// select by `criterion`, then verify each picked row with the
-/// one-liner. Irrelevant rows drop silently; a verified row keeps its
-/// seat with its line as a note unless the digit fence dropped it; a
-/// one-liner transport failure keeps the row without a note. Note
-/// indices anchor into the RETURNED rows, after irrelevant drops.
+/// one-liner. Rows the verdicts drop (off-topic, or a reply that
+/// never became parseable) filter out and count into `filtered`; a
+/// verified row keeps its seat with its line as a note unless the
+/// digit fence dropped it; ANY transport failure — picker or
+/// one-liner — abandons the run as Unavailable, so verified and
+/// unverified rows never mix. Note indices anchor into the RETURNED
+/// rows, after verdict drops.
 pub(crate) fn narrowed(
     rollup: &SenderRollup,
     criterion: &str,
@@ -98,23 +113,29 @@ pub(crate) fn narrowed(
         Selection::Unusable { .. } => Narrowed::Unusable,
         Selection::Empty { dropped_rows, .. } => Narrowed::NoMatch {
             dropped_rows: dropped_rows as u32,
+            picked: 0,
+            filtered: 0,
         },
         Selection::Selected {
             rows: picked,
             dropped_rows,
             ..
         } => {
+            let total_picked = picked.len() as u32;
             let mut rows: Vec<FormRow> = Vec::new();
             let mut notes: Vec<NoteLine> = Vec::new();
             for index in picked {
                 match oneliner::describe_row(&lines[index], criterion, lang, oneliner) {
+                    OneLinerOutcome::Unavailable => return Narrowed::Unavailable,
                     OneLinerOutcome::Judged {
                         relevant: false, ..
                     } => {}
                     verdict => {
                         let note = match verdict {
-                            OneLinerOutcome::Judged { line, .. } => line,
-                            OneLinerOutcome::Unavailable => None,
+                            OneLinerOutcome::Judged {
+                                line: Some(line), ..
+                            } => Some(line),
+                            _ => None,
                         };
                         let row_index = rows.len() as u32;
                         rows.push(person_row(&rollup.people[index]));
@@ -124,15 +145,20 @@ pub(crate) fn narrowed(
                     }
                 }
             }
+            let filtered = total_picked - rows.len() as u32;
             if rows.is_empty() {
                 Narrowed::NoMatch {
                     dropped_rows: dropped_rows as u32,
+                    picked: total_picked,
+                    filtered,
                 }
             } else {
                 Narrowed::Answer {
                     rows,
                     notes,
                     dropped_rows: dropped_rows as u32,
+                    picked: total_picked,
+                    filtered,
                 }
             }
         }

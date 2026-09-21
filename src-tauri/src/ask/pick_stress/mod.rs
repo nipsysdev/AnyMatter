@@ -425,6 +425,10 @@ fn render_section(rows: &[Row], numbering: Numbering, section_index: usize) -> S
 
 /// Single user message, no system role (router seam convention).
 /// `min`/`max` are the section's displayed number range.
+/// FROZEN ON PURPOSE: every battery number (parse rate, precision,
+/// recall, latencies) is comparable across runs and models only
+/// because this prompt never changes — do NOT sync it with the
+/// production picker's prompt wording.
 fn selection_prompt(topic: &str, min: u32, max: u32, handout: &str) -> String {
     format!(
         "You are selecting rows from a numbered list of email senders.\n\

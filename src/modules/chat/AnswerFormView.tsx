@@ -72,13 +72,18 @@ function messageCountLabel(count: number): string {
 }
 
 // The dropped-rows caveat mirrors the bridge's fixed sentence
-// (fixed::dropped_rows_note): the form carries only the count, and
+// (fixed::dropped_entries_note): the form carries only the count, and
 // the GUI replaces the bridge text with the form, so without this
 // line the caveat would never reach the row-backed surface.
-function droppedRowsNote(lang: AnswerLang): string {
-  return lang === "fr"
-    ? "Une ligne non reconnue a été ignorée."
-    : "One unrecognized row was ignored.";
+function droppedRowsNote(lang: AnswerLang, count: number): string {
+  if (lang === "fr") {
+    return count === 1
+      ? "1 entrée non valide dans la réponse du modèle a été ignorée."
+      : `${count} entrées non valides dans la réponse du modèle ont été ignorées.`;
+  }
+  return count === 1
+    ? "1 invalid entry in the model's reply was discarded."
+    : `${count} invalid entries in the model's reply were discarded.`;
 }
 
 function RowLine({
@@ -140,12 +145,18 @@ function RowGroup({
 // unavailable) comes from the backend's Done text — never restated here.
 function AnswerFormView({ form, doneText }: { form: AnswerForm; doneText: string }) {
   if (form.rows.length > 0) {
-    // Trailing lines the bridge appends after the rows: the plain
-    // sender-list path's automated-mail sentence and the narrowed
-    // path's dropped-rows caveat (restated from the typed count).
+    // Trailing lines the bridge appends after the rows — riding
+    // plainText, one line per div: the plain sender-list path's
+    // people-count lead and automated-mail sentence, the narrowed
+    // path's window line and filtered-picks note, plus the
+    // dropped-rows caveat (restated from the typed count). The GUI
+    // replaces the bridge text with the form, so without these lines
+    // none of those sentences would reach this surface.
     const tails: string[] = [];
-    if (form.plainText) tails.push(form.plainText);
-    if (form.droppedRows > 0) tails.push(droppedRowsNote(form.lang));
+    if (form.plainText) tails.push(...form.plainText.split("\n"));
+    if (form.droppedRows > 0) {
+      tails.push(droppedRowsNote(form.lang, form.droppedRows));
+    }
     return (
       <>
         <ul className="answer-rows">
@@ -168,7 +179,15 @@ function AnswerFormView({ form, doneText }: { form: AnswerForm; doneText: string
     return doneText ? <div className="answer-quiet">{doneText}</div> : null;
   }
   if (form.plainText) {
-    return <div className="answer-plain">{form.plainText}</div>;
+    return (
+      <>
+        {form.plainText.split("\n").map((line) => (
+          <div key={line} className="answer-plain">
+            {line}
+          </div>
+        ))}
+      </>
+    );
   }
   return null;
 }
