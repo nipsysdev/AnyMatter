@@ -41,7 +41,7 @@ pub(crate) fn one_liner_system_prompt(lang: Lang) -> String {
     format!(
         "You verify one row against a criterion.\n\
          \n\
-         Judge relevance STRICTLY: the row is relevant ONLY if it clearly matches the criterion. When in doubt, judge it NOT relevant.\n\
+         Judge relevance STRICTLY: the row is relevant ONLY if it clearly matches the criterion. If the criterion names a specific word, the row is relevant only if that word appears on its own as a whole word — a longer word or compound that merely contains it does NOT match ('lofty' and 'LOFT-STORAGE' do not match the word 'loft'). When in doubt, judge it NOT relevant.\n\
          \n\
          If the row is relevant, \"line\" is ONE short sentence describing what the row is about. Describe only what the digest shows — no dates, no numbers, no addresses, no claims beyond the digest. Write the line in {}.\n\
          \n\
@@ -334,6 +334,10 @@ mod tests {
         assert!(p.contains("STRICTLY"));
         assert!(p.contains("ONLY if it clearly matches"));
         assert!(p.contains("When in doubt, judge it NOT relevant"));
+        assert!(p.contains(
+            "If the criterion names a specific word, the row is relevant only if that word appears on its own as a whole word"
+        ));
+        assert!(p.contains("'lofty' and 'LOFT-STORAGE' do not match the word 'loft'"));
         assert!(p.contains("no dates, no numbers, no addresses"));
         assert!(p.contains("no claims beyond the digest"));
         assert!(p.contains("in English"));

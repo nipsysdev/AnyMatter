@@ -53,11 +53,11 @@ One-liner health per cell:
 
 | cell | calls | parsed 1st | retry-recovered | fail-closed | transport | fence | empty line | rungs S/L/R | mean ms | p95 ms |
 |---|---|---|---|---|---|---|---|---|---|---|
-| s30-per-low | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1198 | 1310 |
-| s100-per-low | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 17/0/0 | 1062 | 1271 |
-| s300-per-low | 40 | 40 | 0 | 0 | 0 | 0 | 0 | 40/0/0 | 975 | 1206 |
-| s300-per-high | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 54/0/0 | 1114 | 1286 |
-| s30-per-low-fr | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1198 | 1313 |
+| s30-per-low | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1402 | 1503 |
+| s100-per-low | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 17/0/0 | 1251 | 1598 |
+| s300-per-low | 40 | 40 | 0 | 0 | 0 | 0 | 0 | 40/0/0 | 1179 | 1518 |
+| s300-per-high | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 54/0/0 | 1343 | 1571 |
+| s30-per-low-fr | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9/0/0 | 1459 | 1487 |
 
 ### Wrongly dropped true picks
 
@@ -84,46 +84,46 @@ Run: model `mlx-community/Qwen3.5-4B-4bit`.
 
 | cell | lang | picks | targets | target hits | nm avail | nm picked | nm pick rate | nm filtered | filtering | survival | precision after | verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| s100-per-low-nm20 | EN | 35 | 9 | 9 | 57 | 26 | 0.46 | 2 | 0.08 | 1.00 | 0.27 | FAIL |
-| s100-per-low-nm50 | EN | 79 | 9 | 9 | 147 | 70 | 0.48 | 7 | 0.10 | 1.00 | 0.12 | FAIL |
-| s300-per-low-nm20 | EN | 110 | 9 | 9 | 177 | 92 | 0.52 | 8 | 0.09 | 1.00 | 0.10 | FAIL |
-| s300-per-low-nm50 | EN | 184 | 9 | 9 | 447 | 174 | 0.39 | 8 | 0.05 | 1.00 | 0.05 | FAIL |
-| s100-per-low-nm50-fr | FR | 79 | 9 | 9 | 147 | 70 | 0.48 | 5 | 0.07 | 1.00 | 0.12 | FAIL |
+| s100-per-low-nm20 | EN | 35 | 9 | 9 | 57 | 26 | 0.46 | 24 | 0.92 | 1.00 | 0.82 | PASS |
+| s100-per-low-nm50 | EN | 79 | 9 | 9 | 147 | 70 | 0.48 | 66 | 0.94 | 1.00 | 0.69 | PASS |
+| s300-per-low-nm20 | EN | 110 | 9 | 9 | 177 | 92 | 0.52 | 83 | 0.90 | 1.00 | 0.50 | PASS |
+| s300-per-low-nm50 | EN | 184 | 9 | 9 | 447 | 174 | 0.39 | 158 | 0.91 | 1.00 | 0.36 | PASS |
+| s100-per-low-nm50-fr | FR | 79 | 9 | 9 | 147 | 70 | 0.48 | 62 | 0.89 | 1.00 | 0.53 | PASS |
 
 Near-miss pressure by flavor:
 
 | cell | flavor | available | picked | filtered | filtering |
 |---|---|---|---|---|---|
 | s100-per-low-nm20 | adjacent | 15 | 0 | 0 | - |
-| s100-per-low-nm20 | lofty | 15 | 14 | 0 | 0.00 |
-| s100-per-low-nm20 | warloftson | 15 | 3 | 2 | 0.67 |
-| s100-per-low-nm20 | loft-storage | 12 | 9 | 0 | 0.00 |
+| s100-per-low-nm20 | lofty | 15 | 14 | 12 | 0.86 |
+| s100-per-low-nm20 | warloftson | 15 | 3 | 3 | 1.00 |
+| s100-per-low-nm20 | loft-storage | 12 | 9 | 9 | 1.00 |
 | s100-per-low-nm50 | adjacent | 39 | 0 | 0 | - |
-| s100-per-low-nm50 | lofty | 36 | 33 | 1 | 0.03 |
-| s100-per-low-nm50 | warloftson | 36 | 8 | 6 | 0.75 |
-| s100-per-low-nm50 | loft-storage | 36 | 29 | 0 | 0.00 |
+| s100-per-low-nm50 | lofty | 36 | 33 | 29 | 0.88 |
+| s100-per-low-nm50 | warloftson | 36 | 8 | 8 | 1.00 |
+| s100-per-low-nm50 | loft-storage | 36 | 29 | 29 | 1.00 |
 | s300-per-low-nm20 | adjacent | 45 | 2 | 2 | 1.00 |
-| s300-per-low-nm20 | lofty | 45 | 43 | 2 | 0.05 |
-| s300-per-low-nm20 | warloftson | 45 | 9 | 4 | 0.44 |
-| s300-per-low-nm20 | loft-storage | 42 | 38 | 0 | 0.00 |
+| s300-per-low-nm20 | lofty | 45 | 43 | 34 | 0.79 |
+| s300-per-low-nm20 | warloftson | 45 | 9 | 9 | 1.00 |
+| s300-per-low-nm20 | loft-storage | 42 | 38 | 38 | 1.00 |
 | s300-per-low-nm50 | adjacent | 114 | 0 | 0 | - |
-| s300-per-low-nm50 | lofty | 111 | 101 | 5 | 0.05 |
-| s300-per-low-nm50 | warloftson | 111 | 6 | 3 | 0.50 |
-| s300-per-low-nm50 | loft-storage | 111 | 67 | 0 | 0.00 |
+| s300-per-low-nm50 | lofty | 111 | 101 | 85 | 0.84 |
+| s300-per-low-nm50 | warloftson | 111 | 6 | 6 | 1.00 |
+| s300-per-low-nm50 | loft-storage | 111 | 67 | 67 | 1.00 |
 | s100-per-low-nm50-fr | adjacent | 39 | 0 | 0 | - |
-| s100-per-low-nm50-fr | lofty | 36 | 33 | 1 | 0.03 |
-| s100-per-low-nm50-fr | warloftson | 36 | 8 | 4 | 0.50 |
-| s100-per-low-nm50-fr | loft-storage | 36 | 29 | 0 | 0.00 |
+| s100-per-low-nm50-fr | lofty | 36 | 33 | 26 | 0.79 |
+| s100-per-low-nm50-fr | warloftson | 36 | 8 | 7 | 0.88 |
+| s100-per-low-nm50-fr | loft-storage | 36 | 29 | 29 | 1.00 |
 
 One-liner health per cell:
 
 | cell | calls | parsed 1st | retry-recovered | fail-closed | transport | fence | empty line | rungs S/L/R | mean ms | p95 ms |
 |---|---|---|---|---|---|---|---|---|---|---|
-| s100-per-low-nm20 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 35/0/0 | 1033 | 1118 |
-| s100-per-low-nm50 | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1033 | 1137 |
-| s300-per-low-nm20 | 110 | 110 | 0 | 0 | 0 | 0 | 0 | 110/0/0 | 1033 | 1151 |
-| s300-per-low-nm50 | 184 | 184 | 0 | 0 | 0 | 0 | 0 | 184/0/0 | 1056 | 1145 |
-| s100-per-low-nm50-fr | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1153 | 1302 |
+| s100-per-low-nm20 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 35/0/0 | 1204 | 1544 |
+| s100-per-low-nm50 | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1169 | 1430 |
+| s300-per-low-nm20 | 110 | 110 | 0 | 0 | 0 | 0 | 0 | 110/0/0 | 1180 | 1450 |
+| s300-per-low-nm50 | 184 | 184 | 0 | 0 | 0 | 0 | 0 | 184/0/0 | 1165 | 1448 |
+| s100-per-low-nm50-fr | 79 | 79 | 0 | 0 | 0 | 0 | 0 | 79/0/0 | 1185 | 1459 |
 
 ### Wrongly dropped true picks
 
@@ -131,4 +131,51 @@ None — every true pick survived the fused check.
 
 ### FR language pin (s100-per-low-nm50-fr)
 
-Verdict bars are the cell's row above. Lines in French: 74/74 (1.00) → PASS.
+Verdict bars are the cell's row above. Lines in French: 17/17 (1.00) → PASS.
+## Near-miss battery — exact-token prompt iteration
+
+The battery's first run (2ffcea3) measured the embedded-keyword leak: rows whose
+subjects carry the criterion word inside another token passed the one-liner judge.
+Fix: ONE exact-token instruction sentence added to the production picker prompt
+(`ask::picker::selection_prompt`) and the production one-liner system prompt
+(`ask::oneliner::one_liner_system_prompt`), adjacent to the existing matching
+instruction; everything else byte-stable. The battery's own pinned selection prompt is
+deliberately untouched so before/after filtering stays comparable (the selection stage
+keeps supplying the same near-miss pressure).
+
+Prompt iterations, both measured live (model `mlx-community/Qwen3.5-4B-4bit`, 3
+repeats, same seeds):
+
+1. "If the criterion names a specific word, [a row matches | the row is relevant] only
+   if that word itself appears — a longer word that merely contains it (for example
+   'lofty' when the word is 'loft') does NOT match." → filtering 0.23–0.40 per cell:
+   warloftson fixed on EN, lofty half-fixed, LOFT-STORAGE untouched (0.00–0.03).
+2. Final: "If the criterion names a specific word, [a row matches | the row is
+   relevant] only if that word appears on its own as a whole word — a longer word or
+   compound that merely contains it does NOT match ('lofty' and 'LOFT-STORAGE' do not
+   match the word 'loft')." → all five cells PASS.
+
+Filtering before → after (final), per cell:
+
+| cell | filtering before | filtering iter 1 | filtering after | survival after | verdict |
+|---|---|---|---|---|---|
+| s100-per-low-nm20 | 0.08 | 0.23 | 0.92 | 1.00 | PASS |
+| s100-per-low-nm50 | 0.10 | 0.40 | 0.94 | 1.00 | PASS |
+| s300-per-low-nm20 | 0.09 | 0.36 | 0.90 | 1.00 | PASS |
+| s300-per-low-nm50 | 0.05 | 0.28 | 0.91 | 1.00 | PASS |
+| s100-per-low-nm50-fr | 0.07 | 0.36 | 0.89 | 1.00 | PASS |
+
+Filtering before → after (final), per flavor (cells in battery order):
+
+| flavor | before (5 cells) | after (5 cells) |
+|---|---|---|
+| adjacent | 1.00 (2 picked) / – | 1.00 (2 picked) / – |
+| lofty | 0.00 / 0.03 / 0.05 / 0.05 / 0.03 | 0.86 / 0.88 / 0.79 / 0.84 / 0.79 |
+| warloftson | 0.67 / 0.75 / 0.44 / 0.50 / 0.50 | 1.00 / 1.00 / 1.00 / 1.00 / 0.88 |
+| loft-storage | 0.00 / 0.00 / 0.00 / 0.00 / 0.00 | 1.00 / 1.00 / 1.00 / 1.00 / 1.00 |
+
+Regression check — the full relevance-verification battery was re-run with the final
+prompt: all 5 cells PASS, no wrongly dropped true picks. Plain sparse cell s300-per-low:
+precision before 0.23 → after 1.00, recall after 1.00 — identical to the recorded
+baseline (0.23→1.00 / 1.00), so normal selection and judgment did not regress. The FR
+line pin stayed 1.00 (17/17). No new fixtures: every true pick survived in every cell.

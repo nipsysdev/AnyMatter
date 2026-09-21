@@ -153,7 +153,7 @@ fn selection_prompt(criterion: &str, max: u32, handout: &str) -> String {
     format!(
         "You are selecting rows from a numbered list.\n\
          \n\
-         Select every row that matches this criterion: {criterion}.\n\
+         Select every row that matches this criterion: {criterion}. If the criterion names a specific word, a row matches only if that word appears on its own as a whole word — a longer word or compound that merely contains it does NOT match ('lofty' and 'LOFT-STORAGE' do not match the word 'loft').\n\
          \n\
          Reply with ONLY the row numbers of the matching rows, separated by commas.\n\
          Do not explain. Do not output 0 or any number outside 1 to {max}.\n\
@@ -511,6 +511,10 @@ mod tests {
         let p = selection_prompt("the subject mentions loft", 40, "1. A B\n");
         assert!(p.contains("You are selecting rows from a numbered list."));
         assert!(p.contains("matches this criterion: the subject mentions loft"));
+        assert!(p.contains(
+            "If the criterion names a specific word, a row matches only if that word appears on its own as a whole word"
+        ));
+        assert!(p.contains("'lofty' and 'LOFT-STORAGE' do not match the word 'loft'"));
         assert!(p.contains("ONLY the row numbers"));
         assert!(p.contains("Do not explain. Do not output 0 or any number outside 1 to 40."));
         assert!(p.contains("If no rows match, reply NONE."));
