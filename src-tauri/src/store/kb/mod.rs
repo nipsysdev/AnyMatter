@@ -34,6 +34,18 @@
 //! because matters re-materialize at identical band ids from the
 //! identical ledger.
 //!
+//! ORG LAW: organizations are DERIVED, minted after ledger replay so
+//! the bar closes against the corrected person book. A non-freemail
+//! registrable domain mints an org entity exactly when ≥2 distinct
+//! PERSON entities hold an address alias on it; org ids allocate
+//! ascending from [`ORG_ID_BAND_BASE`] ordered by (date the bar was
+//! first met, domain BINARY) — see `orgs` for the full law. The
+//! org band sits above the matter band, so the three id spaces
+//! (persons 1..n, matters, orgs) stay disjoint forever.
+//! Employment `entity_links` are NOT minted here — that is the
+//! authored-correction/extraction layer's job; the links table stays
+//! empty until then.
+//!
 //! PROVENANCE LAW: an alias row points at the message or fact it
 //! came from. Apple-mirrored messages carry no RFC message id, so
 //! their alias rows land with `source_rfc_message_id` NULL and
@@ -64,7 +76,10 @@
 #[allow(dead_code)]
 pub(crate) mod actions;
 #[allow(dead_code)]
+pub(crate) mod facts;
+#[allow(dead_code)]
 pub(crate) mod matters;
+pub(crate) mod orgs;
 mod replay;
 mod seed;
 
@@ -78,11 +93,17 @@ use crate::store::rebuild::{wipe_kb_in_txn, KB_DERIVATION_VERSION, META_KB_STAMP
 #[allow(dead_code)]
 pub(crate) const MATTER_ID_BAND_BASE: i64 = 1 << 40;
 
+/// Bottom of the reserved organization-entity-id band: org ids
+/// allocate ascending from here, above the matter band, so persons,
+/// matters, and orgs never share a PK.
+pub(crate) const ORG_ID_BAND_BASE: i64 = 1 << 50;
+
 /// Row counts of one rebuild — counts only, never message-derived text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KbCounts {
     pub(crate) persons: u64,
     pub(crate) shared_mailboxes: u64,
+    pub(crate) orgs: u64,
     pub(crate) address_aliases: u64,
     pub(crate) name_aliases: u64,
     pub(crate) matters: u64,
@@ -100,9 +121,10 @@ pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbC
     let counts = rebuild_kb_in_txn(&tx, now_ms)?;
     tx.commit()?;
     eprintln!(
-        "[anymatter:store] kb rebuild (persons={} shared_mailboxes={} aliases={} matters={} sightings={} events={})",
+        "[anymatter:store] kb rebuild (persons={} shared_mailboxes={} orgs={} aliases={} matters={} sightings={} events={})",
         counts.persons,
         counts.shared_mailboxes,
+        counts.orgs,
         counts.address_aliases + counts.name_aliases,
         counts.matters,
         counts.sightings,
@@ -116,6 +138,7 @@ fn rebuild_kb_in_txn(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<KbCo
     let mut counts = seed::rebuild_persons(tx, now_ms)?;
     counts.sightings = seed::record_sightings(tx)?;
     counts.events_replayed = replay::replay_events(tx, now_ms)?;
+    counts.orgs = orgs::rebuild_orgs(tx, now_ms)?;
     counts.matters = matters::finalize_matters(tx)?;
     tx.execute(
         "INSERT INTO meta (k, v) VALUES (?1, ?2)
@@ -450,6 +473,7 @@ mod tests {
             dump(conn, "entities", "entity_id"),
             dump(conn, "persons", "entity_id"),
             dump(conn, "shared_mailboxes", "entity_id"),
+            dump(conn, "organizations", "entity_id"),
             dump(conn, "matters", "entity_id"),
             dump(conn, "matter_members", "matter_entity_id, conversation_id"),
             dump(conn, "matter_status_events", "id"),
@@ -1258,7 +1282,14 @@ mod tests {
         k.store
             .with_conn(|conn| {
                 assert_eq!(count(conn, "persons"), 2);
-                assert_eq!(count(conn, "entities"), 2);
+                let non_org: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entities WHERE type != 'organization'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(non_org, 2, "the split entity and its winner, orgs aside");
                 assert_eq!(entity_type(conn, 2), "person");
                 assert_eq!(entity_id_by_address(conn, "beta@x.test"), 2);
                 assert_eq!(entity_id_by_address(conn, "alpha@x.test"), 1);

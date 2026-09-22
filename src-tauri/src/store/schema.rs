@@ -56,8 +56,10 @@ use rusqlite_migration::{Migrations, M};
 ///
 /// The KB projection follows the same law under its own
 /// `derivation.kb` stamp (a wipe records scope `kb`). DERIVED:
-/// `entities`; `persons`; `shared_mailboxes`; `organizations`;
-/// `matters` — LEDGER-DERIVED: a matter exists iff its event history
+/// `entities`; `persons`; `shared_mailboxes`; `organizations`
+/// (rows carry the org's registrable domain, UNIQUE across rows —
+/// the deterministic mint's identity key, NULL only for rows
+/// predating the domain column); `matters` — LEDGER-DERIVED: a matter exists iff its event history
 /// says so (a matter_create, or any filing event naming it), and its
 /// current-status column is the derived view of the last
 /// `matter_status_events` row; `entity_aliases`; `matter_members`;
@@ -534,6 +536,16 @@ DROP TABLE entity_events;
 ALTER TABLE entity_events_v15 RENAME TO entity_events;
 ",
     ),
+    M::up(
+        "
+-- Organizations gain their domain identity: the registrable domain
+-- the deterministic mint resolved (eTLD+1, never freemail). Existing
+-- rows arrive NULL — the mint repopulates them on the next rebuild.
+-- UNIQUE admits many NULLs, so pre-mint rows coexist.
+ALTER TABLE organizations ADD COLUMN domain TEXT;
+CREATE UNIQUE INDEX idx_organizations_domain ON organizations(domain);
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -832,7 +844,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 15);
+        assert_eq!(user_version(&conn), 16);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -880,8 +892,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 15).unwrap();
-        assert_eq!(user_version(&conn), 15);
+        MIGRATIONS.to_version(&mut conn, 16).unwrap();
+        assert_eq!(user_version(&conn), 16);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -1744,6 +1756,105 @@ mod tests {
                 [],
             )
             .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v16 gives organizations their domain identity: an upgraded
+    /// store keeps its rows, which arrive with a NULL domain, the
+    /// UNIQUE index arrives, and duplicate non-null domains reject
+    /// while any number of NULLs coexist.
+    #[test]
+    fn v15_upgrade_adds_organization_domain_identity() {
+        let dir = scratch("v15-upgrade-org-domain");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 15).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+             VALUES (10, 1, 1001, 'pre-domain row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+              VALUES (7, 'organization', 1, 1), (8, 'organization', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO organizations (entity_id, display_name)
+              VALUES (7, 'Legacy One'), (8, 'Legacy Two')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 16).unwrap();
+        assert_eq!(user_version(&conn), 16);
+
+        let domains: Vec<Option<String>> = {
+            let mut stmt = conn
+                .prepare("SELECT domain FROM organizations ORDER BY entity_id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(domains, vec![None, None], "legacy rows gain NULL domains");
+        let names: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT display_name FROM organizations ORDER BY entity_id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            names,
+            vec!["Legacy One".to_string(), "Legacy Two".to_string()]
+        );
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_organizations_domain'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+
+        conn.execute(
+            "UPDATE organizations SET domain = 'halcyon.com' WHERE entity_id = 7",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE organizations SET domain = 'halcyon.com' WHERE entity_id = 8",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE organizations SET domain = 'atelier.co.uk' WHERE entity_id = 8",
+                [],
+            )
+            .is_ok());
+
+        // The mirror row and the FTS trigger survived the upgrade.
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '\"pre-domain\"'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 1);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

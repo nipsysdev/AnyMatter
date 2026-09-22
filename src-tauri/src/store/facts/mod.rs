@@ -25,7 +25,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod extraction;
@@ -38,6 +38,18 @@ pub(crate) mod layer1;
 const USER_STATUSES: &str = "'user_confirmed','user_rejected','user_override'";
 /// Statuses a model row may hold while still displacement-eligible.
 const MODEL_LIVE_STATUSES: &str = "'candidate','auto_accepted'";
+
+/// The per-message supersede scope, shared by the message-extraction
+/// write and the verified-fact seam: prior live model rows for the
+/// same key retire only when their evidence cites the message or
+/// their `message_id` stamp names it.
+pub(crate) const SUPERSEDE_MESSAGE_SCOPED_SQL: &str = "UPDATE facts SET status = 'superseded'
+   WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
+     AND source = 'model'
+     AND status IN ('candidate','auto_accepted')
+     AND (EXISTS (SELECT 1 FROM json_each(facts.evidence) je
+                   WHERE CAST(json_extract(je.value, '$.message_id') AS INTEGER) = ?4)
+          OR facts.message_id = ?5)";
 
 #[allow(dead_code)] // constructed only by tests; read-side mapping for legacy user rows
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,8 +172,28 @@ pub(crate) struct FactOutcome {
     pub(crate) source: FactSource,
     pub(crate) model_id: Option<String>,
     pub(crate) extraction_version: i64,
+    pub(crate) message_id: Option<i64>,
     pub(crate) evidence: Vec<EvidenceSpan>,
     pub(crate) created_at_unix_ms: i64,
+    pub(crate) entity_id: Option<i64>,
+    pub(crate) polarity: String,
+    pub(crate) valid_from_unix_ms: Option<i64>,
+    pub(crate) valid_to_unix_ms: Option<i64>,
+    pub(crate) temporal_status: String,
+}
+
+/// One full fact row by id — the read-back shape for write paths
+/// that must return exactly what landed.
+pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<FactOutcome>> {
+    conn.query_row(
+        "SELECT id, kind, subject, predicate, value, status, source, model_id,
+                extraction_version, message_id, evidence, created_at_unix_ms, entity_id,
+                polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status
+           FROM facts WHERE id = ?1",
+        params![id],
+        map_fact_outcome,
+    )
+    .optional()
 }
 
 /// Land one message's model-extracted facts in a single transaction.
@@ -193,15 +225,7 @@ pub(crate) fn record_model_facts_tx(
 ) -> rusqlite::Result<()> {
     validate_model_statuses(facts)?;
     {
-        let mut supersede = tx.prepare(&format!(
-            "UPDATE facts SET status = 'superseded'
-               WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
-                 AND source = 'model'
-                 AND status IN ({MODEL_LIVE_STATUSES})
-                 AND (EXISTS (SELECT 1 FROM json_each(facts.evidence) je
-                               WHERE CAST(json_extract(je.value, '$.message_id') AS INTEGER) = ?4)
-                      OR facts.message_id = ?5)"
-        ))?;
+        let mut supersede = tx.prepare(SUPERSEDE_MESSAGE_SCOPED_SQL)?;
         for fact in facts {
             supersede.execute(params![
                 fact.kind,
@@ -452,7 +476,9 @@ fn effective_sql(bind_subject: bool, bind_predicate: bool) -> String {
     };
     format!(
         "SELECT f.id, f.kind, f.subject, f.predicate, f.value, f.status, f.source,
-                f.model_id, f.extraction_version, f.evidence, f.created_at_unix_ms
+                f.model_id, f.extraction_version, f.message_id, f.evidence,
+                f.created_at_unix_ms, f.entity_id, f.polarity, f.valid_from_unix_ms,
+                f.valid_to_unix_ms, f.temporal_status
            FROM facts f
           WHERE f.kind = ?1{subject_filter}{predicate_filter}
             AND (
@@ -482,7 +508,7 @@ fn effective_sql(bind_subject: bool, bind_predicate: bool) -> String {
 fn map_fact_outcome(row: &rusqlite::Row<'_>) -> rusqlite::Result<FactOutcome> {
     let status: String = row.get(5)?;
     let source: String = row.get(6)?;
-    let evidence: String = row.get(9)?;
+    let evidence: String = row.get(10)?;
     Ok(FactOutcome {
         id: row.get(0)?,
         kind: row.get(1)?,
@@ -493,8 +519,14 @@ fn map_fact_outcome(row: &rusqlite::Row<'_>) -> rusqlite::Result<FactOutcome> {
         source: parse_column(6, &source)?,
         model_id: row.get(7)?,
         extraction_version: row.get(8)?,
+        message_id: row.get(9)?,
         evidence: parse_evidence(&evidence)?,
-        created_at_unix_ms: row.get(10)?,
+        created_at_unix_ms: row.get(11)?,
+        entity_id: row.get(12)?,
+        polarity: row.get(13)?,
+        valid_from_unix_ms: row.get(14)?,
+        valid_to_unix_ms: row.get(15)?,
+        temporal_status: row.get(16)?,
     })
 }
 
@@ -507,14 +539,14 @@ where
     })
 }
 
-fn evidence_json(evidence: &[EvidenceSpan]) -> rusqlite::Result<String> {
+pub(crate) fn evidence_json(evidence: &[EvidenceSpan]) -> rusqlite::Result<String> {
     serde_json::to_string(evidence)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
 fn parse_evidence(json: &str) -> rusqlite::Result<Vec<EvidenceSpan>> {
     serde_json::from_str(json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
     })
 }
 
@@ -603,10 +635,11 @@ mod tests {
     ) -> rusqlite::Result<Vec<FactOutcome>> {
         let mut stmt = conn.prepare(
             "SELECT id, kind, subject, predicate, value, status, source,
-                    model_id, extraction_version, evidence, created_at_unix_ms
-               FROM facts
-              WHERE kind = ?1 AND subject = ?2 AND status != 'superseded'
-              ORDER BY subject, predicate, created_at_unix_ms, id",
+                model_id, extraction_version, message_id, evidence, created_at_unix_ms,
+                entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status
+           FROM facts
+          WHERE kind = ?1 AND subject = ?2 AND status != 'superseded'
+          ORDER BY subject, predicate, created_at_unix_ms, id",
         )?;
         let rows = stmt.query_map(params![kind, subject], map_fact_outcome)?;
         rows.collect()
@@ -1497,7 +1530,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            15
+            16
         );
         assert!(conn
             .execute(

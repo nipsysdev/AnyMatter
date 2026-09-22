@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 
-use crate::store::kb::MATTER_ID_BAND_BASE;
+use crate::store::kb::{MATTER_ID_BAND_BASE, ORG_ID_BAND_BASE};
 
 /// Who authored a ledger write; SQL stores the lowercase form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,17 +37,19 @@ impl KbSource {
 }
 
 /// The next free band id: one past the largest matter id the ledger
-/// or the live projection already names. Retire events keep their
-/// create event in history, so the scan never re-offers a retired id.
+/// or the live projection already names, bounded above by the org
+/// band so organization ids never push matter allocation. Retire
+/// events keep their create event in history, so the scan never
+/// re-offers a retired id.
 fn next_matter_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let largest: Option<i64> = tx.query_row(
         "SELECT MAX(id) FROM (
            SELECT matter_entity_id AS id FROM entity_events
-            WHERE matter_entity_id >= ?1
+            WHERE matter_entity_id >= ?1 AND matter_entity_id < ?2
            UNION ALL
-           SELECT entity_id AS id FROM entities WHERE entity_id >= ?1
+           SELECT entity_id AS id FROM entities WHERE entity_id >= ?1 AND entity_id < ?2
          )",
-        params![MATTER_ID_BAND_BASE],
+        params![MATTER_ID_BAND_BASE, ORG_ID_BAND_BASE],
         |r| r.get(0),
     )?;
     Ok(largest.map_or(MATTER_ID_BAND_BASE, |id| id + 1))

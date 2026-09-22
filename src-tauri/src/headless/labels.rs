@@ -1,14 +1,15 @@
 //! The eval labels snapshot: a versioned, all-rows view of the store
-//! (messages, conversations, facts) for the synthetic eval harness to
-//! grade against. Plain SQL over one connection; nothing here writes
-//! or calls the model. `schema_version` bumps ONLY on breaking shape
-//! change — additive fields keep the version.
+//! (messages, conversations, facts, KB persons and matters) for the
+//! synthetic eval harness to grade against. Plain SQL over one
+//! connection; nothing here writes or calls the model.
+//! `schema_version` bumps ONLY on breaking shape change — additive
+//! fields keep the version.
 //!
 //! PRIVACY: this document is the deliberate exception to the
 //! never-emit-PII rule — it leaves the process only inside the eval
 //! harness's own tool channel, never logs. Errors stay fixed codes.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::facts::layer0::LAYER0_VERSION;
@@ -16,7 +17,7 @@ use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::sync::MIRROR_DERIVATION_VERSION;
 use crate::store::Store;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
@@ -35,13 +36,13 @@ impl Versions {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassificationLabel {
     pub category: String,
     pub source: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MessageLabel {
     pub rfc_message_id: Option<String>,
     pub message_id: i64,
@@ -57,14 +58,14 @@ pub struct MessageLabel {
     pub classification: Option<ClassificationLabel>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConversationLabel {
     pub conversation_id: i64,
     pub message_count: i64,
     pub last_date_sent: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FactLabel {
     pub kind: String,
     pub subject: String,
@@ -79,13 +80,35 @@ pub struct FactLabel {
     pub created_at_unix_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// One KB person-book entry: a person or a shared mailbox with its
+/// address aliases. Organizations stay out — they are domain-derived
+/// and carry no message-derived text beyond what the aliases hold.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PersonLabel {
+    pub entity_id: i64,
+    pub person_type: String,
+    pub display_name: String,
+    pub addresses: Vec<String>,
+}
+
+/// One KB matter with its member conversations.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MatterLabel {
+    pub entity_id: i64,
+    pub name: String,
+    pub status: String,
+    pub conversation_ids: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LabelsDoc {
     pub schema_version: u32,
     pub versions: Versions,
     pub messages: Vec<MessageLabel>,
     pub conversations: Vec<ConversationLabel>,
     pub facts: Vec<FactLabel>,
+    pub persons: Vec<PersonLabel>,
+    pub kb_matters: Vec<MatterLabel>,
 }
 
 pub fn eval_labels_snapshot(store: &Store) -> Result<LabelsDoc, String> {
@@ -145,7 +168,72 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
         messages,
         conversations,
         facts,
+        persons: person_labels(conn)?,
+        kb_matters: matter_labels(conn)?,
     })
+}
+
+/// The person book as labels: person and shared-mailbox entities in
+/// entity-id order, each with its display name (the bare address for
+/// shared mailboxes) and its address aliases in value order.
+fn person_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<PersonLabel>> {
+    let mut entities_stmt = conn.prepare(
+        "SELECT e.entity_id, e.type, COALESCE(p.display_name, sm.address, '')
+           FROM entities e
+           LEFT JOIN persons p ON p.entity_id = e.entity_id
+           LEFT JOIN shared_mailboxes sm ON sm.entity_id = e.entity_id
+          WHERE e.type IN ('person','shared_mailbox')
+          ORDER BY e.entity_id",
+    )?;
+    let mut labels = entities_stmt
+        .query_map([], |row| {
+            Ok(PersonLabel {
+                entity_id: row.get(0)?,
+                person_type: row.get(1)?,
+                display_name: row.get(2)?,
+                addresses: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    {
+        let mut aliases_stmt = conn.prepare(
+            "SELECT value FROM entity_aliases
+              WHERE entity_id = ?1 AND kind = 'address'
+              ORDER BY value",
+        )?;
+        for label in &mut labels {
+            let rows = aliases_stmt.query_map([label.entity_id], |row| row.get(0))?;
+            label.addresses = rows.collect::<Result<Vec<_>, _>>()?;
+        }
+    }
+    Ok(labels)
+}
+
+/// Every matter with its member conversations, both in id order.
+fn matter_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MatterLabel>> {
+    let mut matters_stmt =
+        conn.prepare("SELECT m.entity_id, m.name, m.status FROM matters m ORDER BY m.entity_id")?;
+    let mut labels = matters_stmt
+        .query_map([], |row| {
+            Ok(MatterLabel {
+                entity_id: row.get(0)?,
+                name: row.get(1)?,
+                status: row.get(2)?,
+                conversation_ids: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    {
+        let mut members_stmt = conn.prepare(
+            "SELECT conversation_id FROM matter_members
+              WHERE matter_entity_id = ?1 ORDER BY conversation_id",
+        )?;
+        for label in &mut labels {
+            let rows = members_stmt.query_map([label.entity_id], |row| row.get(0))?;
+            label.conversation_ids = rows.collect::<Result<Vec<_>, _>>()?;
+        }
+    }
+    Ok(labels)
 }
 
 fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLabel>> {
@@ -389,5 +477,116 @@ mod tests {
         let store = Store::new(dir.join("anymatter.db"));
         assert_eq!(eval_labels_snapshot(&store).unwrap_err(), "store inactive");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The additive KB fields: persons (with shared mailboxes) and
+    /// filed matters populate from the kb tables, round-trip through
+    /// serde JSON with their shapes intact, and leave the pinned
+    /// schema_version untouched.
+    #[test]
+    fn snapshot_carries_kb_persons_and_matters_additively() {
+        use crate::store::kb::matters::{create_matter, file_matter, KbSource};
+        use crate::store::kb::testkit::{kbh, msg, rebuild, Msg};
+
+        let k = kbh("labels-kb");
+        k.store
+            .with_conn(|conn| {
+                for (rowid, sender, name, conversation) in [
+                    (10, "alice@halcyon.com", Some("Alice Aster"), Some(30)),
+                    (11, "bob@halcyon.com", Some("Bob Brier"), None),
+                    (12, "noreply@news.halcyon.com", None, None),
+                ] {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 10,
+                            sender: Some(sender),
+                            sender_name: name,
+                            conversation,
+                            date: 100,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+            .unwrap();
+        rebuild(&k);
+        let matter = k
+            .store
+            .with_conn(|conn| {
+                let matter =
+                    create_matter(conn, "Estate transfer", "", 4_000, KbSource::User).unwrap();
+                file_matter(conn, matter, 30, 4_100, KbSource::User).unwrap();
+                Ok::<_, rusqlite::Error>(matter)
+            })
+            .unwrap()
+            .unwrap();
+
+        let doc = eval_labels_snapshot(&k.store).unwrap();
+        assert_eq!(
+            doc.schema_version, 1,
+            "additive fields never bump the version"
+        );
+
+        let alice_id = doc
+            .persons
+            .iter()
+            .find(|person| person.display_name == "Alice Aster")
+            .unwrap()
+            .entity_id;
+        let shared = doc
+            .persons
+            .iter()
+            .find(|person| person.person_type == "shared_mailbox")
+            .unwrap();
+        assert_eq!(shared.display_name, "noreply@news.halcyon.com");
+        assert_eq!(
+            shared.addresses,
+            vec!["noreply@news.halcyon.com".to_string()]
+        );
+        let alice = doc
+            .persons
+            .iter()
+            .find(|person| person.entity_id == alice_id)
+            .unwrap();
+        assert_eq!(alice.person_type, "person");
+        assert_eq!(alice.addresses, vec!["alice@halcyon.com".to_string()]);
+        assert_eq!(doc.persons.len(), 3, "two persons and one shared mailbox");
+
+        assert_eq!(doc.kb_matters.len(), 1);
+        assert_eq!(
+            doc.kb_matters[0].entity_id, matter,
+            "band ids serialize as plain integers"
+        );
+        assert_eq!(doc.kb_matters[0].name, "Estate transfer");
+        assert_eq!(doc.kb_matters[0].status, "active");
+        assert_eq!(doc.kb_matters[0].conversation_ids, vec![30]);
+
+        let json = serde_json::to_value(&doc).unwrap();
+        assert_eq!(
+            json["persons"][0],
+            serde_json::json!({
+                "entity_id": alice_id,
+                "person_type": "person",
+                "display_name": "Alice Aster",
+                "addresses": ["alice@halcyon.com"],
+            })
+        );
+        assert_eq!(
+            json["kb_matters"][0]["conversation_ids"],
+            serde_json::json!([30])
+        );
+        let round_tripped: LabelsDoc =
+            serde_json::from_value(serde_json::from_str(&json.to_string()).unwrap()).unwrap();
+        assert_eq!(round_tripped.schema_version, doc.schema_version);
+        assert_eq!(round_tripped.persons.len(), doc.persons.len());
+        assert_eq!(
+            round_tripped.kb_matters[0].conversation_ids,
+            doc.kb_matters[0].conversation_ids
+        );
+
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
     }
 }
