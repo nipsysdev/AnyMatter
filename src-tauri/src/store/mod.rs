@@ -9,6 +9,7 @@
 pub(crate) mod body_sync;
 pub(crate) mod briefing;
 pub(crate) mod facts;
+pub(crate) mod kb;
 
 // The ledger's tables ship in the schema and its precedence guard is
 // test-pinned, but no production writer exists yet — triage (#13) is
