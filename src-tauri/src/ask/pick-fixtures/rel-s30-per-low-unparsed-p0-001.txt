@@ -1,0 +1,7 @@
+criterion: The subject mentions loft
+digest: {"address":"maribel.okafor12@example.com","date":"2026-02-14","display":"Maribel Okafor","messages":3,"subject":"loft review notes attached"}
+lang: English
+--- attempt 1 ---
+The row is relevant because the subject mentions a loft, so it clearly matches the criterion.
+--- attempt 2 ---
+Sure — the answer is relevant: yes, and the line is: about a loft review.

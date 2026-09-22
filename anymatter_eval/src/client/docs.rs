@@ -322,4 +322,27 @@ mod tests {
         assert_eq!(rows[0].sender_display.as_deref(), Some("Sarah Chen"));
         assert_eq!(rows[1].sender_display, None);
     }
+
+    /// Person rows carry messageCount and group; the mirror drops
+    /// both (scoring reads senderDisplay only) but must keep
+    /// decoding rows that carry them.
+    #[test]
+    fn ask_form_rows_decode_and_drop_message_count_and_group() {
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"who","status":"ok",
+                "form":{"outcome":"answered","lang":"fr","tool":"list_senders",
+                        "notes":[{"rowIndex":0,"text":"writes about the loft"}],
+                        "droppedRows":2,
+                        "rows":[{"kind":"person","subject":null,"senderDisplay":"Noa Sender","senderAddress":"noa@humans.example","dateUnixS":null,"messageCount":3,"group":1},
+                                {"kind":"person","subject":null,"senderDisplay":"Noa Sender","senderAddress":"noa2@humans.example","dateUnixS":null,"messageCount":1,"group":1}]}}"#,
+        )
+        .unwrap();
+        let form = envelope.form.expect("form decodes");
+        assert_eq!(form.outcome, "answered");
+        assert_eq!(form.rows.len(), 2);
+        assert!(form
+            .rows
+            .iter()
+            .all(|row| row.sender_display.as_deref() == Some("Noa Sender")));
+    }
 }

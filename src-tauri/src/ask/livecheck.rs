@@ -1,9 +1,9 @@
 //! Golden-style live regression for the ask pipeline, pinned to the
-//! six pinned checks: the two contact questions (LIVECHECK_CONTACT),
+//! seven pinned checks: the two contact questions (LIVECHECK_CONTACT),
 //! the capabilities question, an unknown person, the who-is backstop
-//! rescue, and a fresh greeting. Runs ONLY on the dev machine against
-//! the LIVE store, opened strictly read-only — no migrations, no
-//! writes, no app launch.
+//! rescue, the deterministic plain sender list, and a fresh greeting.
+//! Runs ONLY on the dev machine against the LIVE store, opened
+//! strictly read-only — no migrations, no writes, no app launch.
 //!
 //! Answers are message-derived (PII): full text goes to artifacts
 //! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
@@ -343,6 +343,8 @@ fn run_question(
         model,
     };
     let mut responder = LiveResponder::new(base, model, legacy);
+    let mut selector = super::picker::MlxSectionSelector::new(base, model);
+    let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
     let facts = std::cell::RefCell::new(RetrievalFacts::default());
     let answer = ask_once(
         question,
@@ -364,6 +366,7 @@ fn run_question(
                     let hits = match retrieval {
                         super::Retrieval::Hits { hits, .. } => Some(hits.len()),
                         super::Retrieval::Counts(_) => None,
+                        super::Retrieval::Senders(rollup) => Some(rollup.people.len()),
                     };
                     facts.borrow_mut().hits = hits;
                 })
@@ -371,6 +374,8 @@ fn run_question(
         },
         &mut router,
         &mut responder,
+        &mut selector,
+        &mut oneliner,
         &mut emit,
         &mut None,
         &mut form,
@@ -579,6 +584,8 @@ fn unknown_person_check(
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
     let mut responder = LiveResponder::new(base, model, false);
+    let mut selector = super::picker::MlxSectionSelector::new(base, model);
+    let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
     let answer = ask_once(
         &format!("who is {UNKNOWN_PERSON}?"),
         &mut |decision: &RouterDecision| {
@@ -589,6 +596,8 @@ fn unknown_person_check(
             &format!(r#"{{"sender":"{UNKNOWN_PERSON}","lang":"en"}}"#),
         ))]),
         &mut responder,
+        &mut selector,
+        &mut oneliner,
         &mut |_| {},
         &mut None,
         &mut None,
@@ -622,6 +631,8 @@ fn who_is_backstop_check(
         .unwrap_or_default();
     let question = format!("Who is {BACKSTOP_PERSON}, mentioned in the newsletter?");
     let mut responder = LiveResponder::new(base, model, false);
+    let mut selector = super::picker::MlxSectionSelector::new(base, model);
+    let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
     let mut seen_sender: Option<String> = None;
     let answer = ask_once(
         question.as_str(),
@@ -634,6 +645,8 @@ fn who_is_backstop_check(
             r#"{"lang":"en"}"#,
         ))]),
         &mut responder,
+        &mut selector,
+        &mut oneliner,
         &mut |_| {},
         &mut None,
         &mut None,
@@ -671,6 +684,70 @@ fn greeting_check(conn: &Connection) -> Result<CheckOutcome, String> {
         answer_hash: hash_text(&greeting.examples.join("\n")),
         answer_chars: greeting.examples.iter().map(String::len).sum(),
         retrieval: serde_json::Value::Null,
+    })
+}
+
+/// The deterministic plain sender-list path, pinned with a scripted
+/// router reply: the REAL store's rollup answers as a form whose rows
+/// are all person rows, the automated sentence rides the form, and
+/// the responder never fires. No model dependency — the endpoints are
+/// only for the never-called responder; the invariant names only
+/// what it measures.
+fn sender_list_plain_check(
+    conn: &Connection,
+    base: &str,
+    model: &str,
+) -> Result<CheckOutcome, String> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let mut responder = LiveResponder::new(base, model, false);
+    let mut selector = super::picker::MlxSectionSelector::new(base, model);
+    let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
+    let mut form: Option<AnswerForm> = None;
+    let answer = ask_once(
+        "who emailed me?",
+        &mut |decision: &RouterDecision| {
+            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+        },
+        &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
+            "list_senders",
+            r#"{"lang":"en"}"#,
+        ))]),
+        &mut responder,
+        &mut selector,
+        &mut oneliner,
+        &mut |_| {},
+        &mut None,
+        &mut form,
+    )?;
+    let row_count = form.as_ref().map(|f| f.rows.len()).unwrap_or(0);
+    let invariants = vec![
+        ("form_emitted", form.is_some()),
+        (
+            "outcome_answered",
+            form.as_ref()
+                .is_some_and(|f| f.outcome == super::form::Outcome::Answered),
+        ),
+        (
+            "all_rows_person",
+            form.as_ref()
+                .is_some_and(|f| f.rows.iter().all(|r| r.kind == RowKind::Person)),
+        ),
+        ("rows_nonempty", row_count > 0),
+        (
+            "automated_line_present",
+            form.as_ref().is_some_and(|f| f.plain_text.is_some()),
+        ),
+        ("no_responder_call", !responder.called),
+    ];
+    Ok(CheckOutcome {
+        id: "sender-list-plain".to_string(),
+        invariants,
+        answer_hash: hash_text(&answer),
+        answer_chars: answer.chars().count(),
+        retrieval: serde_json::json!({"action": "senders", "rows": row_count}),
     })
 }
 
@@ -806,6 +883,7 @@ fn livecheck_run_inner() {
 
     outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
     outcomes.push(who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check"));
+    outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
     std::fs::create_dir_all(&env.out_dir).unwrap();
@@ -992,6 +1070,8 @@ fn conversation_invariants_pin_the_typed_row_shape() {
             sender_display: Some("Sarah Chen".to_string()),
             sender_address: Some("sarah@x.test".to_string()),
             date_unix_s: Some(1_740_000_000),
+            message_count: None,
+            group: None,
         }],
         counts: None,
         plain_text: None,

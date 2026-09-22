@@ -424,6 +424,9 @@ mod tests {
                 backstop: true,
                 degraded: false,
                 hit_count: Some(0),
+                picked: None,
+                verified: None,
+                filtered: None,
             }),
             form: None,
         };
