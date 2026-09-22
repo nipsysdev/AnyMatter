@@ -107,7 +107,11 @@ pub struct LabelsDoc {
     pub messages: Vec<MessageLabel>,
     pub conversations: Vec<ConversationLabel>,
     pub facts: Vec<FactLabel>,
+    /// Additive KB fields: older payloads predate them, so both
+    /// default to empty rather than failing the decode.
+    #[serde(default)]
     pub persons: Vec<PersonLabel>,
+    #[serde(default)]
     pub kb_matters: Vec<MatterLabel>,
 }
 
@@ -477,6 +481,25 @@ mod tests {
         let store = Store::new(dir.join("anymatter.db"));
         assert_eq!(eval_labels_snapshot(&store).unwrap_err(), "store inactive");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pre-KB labels JSON (no `persons` / `kb_matters` fields)
+    /// decodes with both vecs empty and the schema_version untouched.
+    #[test]
+    fn old_payload_without_kb_fields_decodes_with_empty_vecs() {
+        let old = serde_json::json!({
+            "schema_version": 1,
+            "versions": Versions::current(),
+            "messages": [],
+            "conversations": [],
+            "facts": [],
+        });
+        let doc: LabelsDoc =
+            serde_json::from_str(&old.to_string()).expect("old payload must decode");
+        assert_eq!(doc.schema_version, 1);
+        assert!(doc.persons.is_empty());
+        assert!(doc.kb_matters.is_empty());
+        assert!(doc.messages.is_empty());
     }
 
     /// The additive KB fields: persons (with shared mailboxes) and

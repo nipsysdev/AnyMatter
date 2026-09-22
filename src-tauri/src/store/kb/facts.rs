@@ -564,6 +564,33 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
+    /// Negated polarity persists exactly as given and reads back from
+    /// the stored row and the effective view — negation detection is
+    /// the caller's duty, never a write-time transformation.
+    #[test]
+    fn negated_polarity_persists_and_reads_back() {
+        let (k, alice, _) = book_with_body("vfact-negated");
+        k.store
+            .with_conn(|conn| {
+                let mut negated = verified("project lead   from April", FactSource::Model);
+                negated.polarity = Polarity::Negated;
+                negated.value = "project-lead";
+                let outcome = record_verified_fact(conn, &negated, 5_000, 6_000).unwrap();
+                assert_eq!(outcome.polarity, "negated");
+                assert_eq!(outcome.value, "project-lead");
+                assert_eq!(outcome.entity_id, Some(alice));
+
+                let read_back = fact_by_id(conn, outcome.id).unwrap().unwrap();
+                assert_eq!(read_back.polarity, "negated");
+                let effective = effective_facts_by_kind(conn, "role").unwrap();
+                assert_eq!(effective.len(), 1);
+                assert_eq!(effective[0].polarity, "negated");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
     /// The evidence law refuses tampered quotes with the fixed
     /// string and writes nothing — no quote, no row.
     #[test]

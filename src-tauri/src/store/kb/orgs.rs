@@ -7,11 +7,21 @@
 //! alias on that domain; one holder is a confidence claim the seed
 //! never makes. Shared mailboxes never count toward the bar.
 //!
+//! PIN LAW: authored `org_pin` events override the bar, the last pin
+//! per domain winning by event order. A suppressed domain never
+//! mints, however far above the bar it sits; a promoted domain mints
+//! with a single person holder (the one-person consultancy), ordered
+//! by that holder's first-seen date. A pin's optional `name` becomes
+//! the org's display name. Freemail stays excluded under pins too —
+//! the consumer-provider exclusion is a domain of the mint itself,
+//! not a bar the user needs to raise.
+//!
 //! ALLOCATION LAW: org ids allocate ascending from
 //! [`ORG_ID_BAND_BASE`] ordered by (the date the bar was first met,
 //! domain BINARY). The bar date for a domain is the second-smallest
 //! entity first-seen time — the moment the second person entity's
-//! earliest alias on that domain landed. Identical observations
+//! earliest alias on that domain landed (a promoted single-holder
+//! domain uses its one first-seen). Identical observations
 //! reproduce identical rows at identical ids; when a ledger merge
 //! drops a domain below the bar, the next rebuild un-mints its org
 //! and the survivors re-allocate by the same law.
@@ -26,12 +36,17 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{params, Transaction};
+use rusqlite::{params, Connection, Transaction};
+use serde_json::Value;
 
+use super::matters::KbSource;
 use super::ORG_ID_BAND_BASE;
 
 /// Consumer mailbox providers that never mint an org. `gmx.*` covers
-/// the provider's TLD family (gmx.de, gmx.com, …) by prefix.
+/// the provider's whole TLD family (gmx.de, gmx.com, gmx.net, …) by
+/// prefix; the country variants keep French, German, Spanish, and
+/// Italian consumer accounts from minting an "Outlook" or "Hotmail"
+/// org. `laposte.net` is the French postal consumer provider.
 const FREEMAIL_DOMAINS: &[&str] = &[
     "gmail.com",
     "googlemail.com",
@@ -52,6 +67,16 @@ const FREEMAIL_DOMAINS: &[&str] = &[
     "wanadoo.fr",
     "laposte.net",
     "sfr.fr",
+    "hotmail.fr",
+    "outlook.fr",
+    "live.fr",
+    "yahoo.fr",
+    "outlook.de",
+    "hotmail.de",
+    "hotmail.co.uk",
+    "outlook.es",
+    "outlook.it",
+    "t-online.de",
 ];
 const FREEMAIL_DOMAIN_PREFIXES: &[&str] = &["gmx."];
 
@@ -75,7 +100,7 @@ fn is_freemail(registrable: &str) -> bool {
 /// `halcyon.com` → "Halcyon"; the registrable domain's first label
 /// is by construction the first non-public label (`foo.co.uk` →
 /// "Foo").
-fn display_name_for_domain(registrable: &str) -> String {
+pub(crate) fn display_name_for_domain(registrable: &str) -> String {
     let label = registrable.split('.').next().unwrap_or(registrable);
     let lowered = label.to_ascii_lowercase();
     let mut chars = lowered.chars();
@@ -89,6 +114,42 @@ fn display_name_for_domain(registrable: &str) -> String {
 struct Mint {
     domain: String,
     bar_at_unix_ms: i64,
+}
+
+/// The authored pin state for one domain: the last `org_pin` event
+/// for the domain decides, so replay order is the pin order.
+struct OrgPin {
+    promote: bool,
+    name: Option<String>,
+}
+
+fn org_pins(tx: &Transaction<'_>) -> rusqlite::Result<HashMap<String, OrgPin>> {
+    let mut pins: HashMap<String, OrgPin> = HashMap::new();
+    let mut stmt =
+        tx.prepare("SELECT payload FROM entity_events WHERE kind = 'org_pin' ORDER BY id")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    for payload in rows {
+        let Some(value) = serde_json::from_str::<Value>(&payload?).ok() else {
+            continue;
+        };
+        let (Some(domain), Some(action)) = (
+            value.get("domain").and_then(Value::as_str),
+            value.get("action").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        pins.insert(
+            domain.to_string(),
+            OrgPin {
+                promote: action == "promote",
+                name: value
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            },
+        );
+    }
+    Ok(pins)
 }
 
 /// The per-domain, per-entity earliest alias landing time: the input
@@ -127,18 +188,32 @@ fn domain_entity_first_seen(
     Ok(by_domain)
 }
 
-fn mints_meeting_the_bar(by_domain: HashMap<String, HashMap<i64, i64>>) -> Vec<Mint> {
+fn mints_meeting_the_bar(
+    by_domain: HashMap<String, HashMap<i64, i64>>,
+    pins: &HashMap<String, OrgPin>,
+) -> Vec<Mint> {
     let mut mints = Vec::new();
     for (domain, entities) in by_domain {
-        if entities.len() < 2 {
-            continue;
-        }
         let mut firsts = entities.into_values().collect::<Vec<_>>();
         firsts.sort_unstable();
-        mints.push(Mint {
-            domain,
-            bar_at_unix_ms: firsts[1],
-        });
+        match pins.get(&domain) {
+            // Suppressed: never mint, however far above the bar.
+            Some(pin) if !pin.promote => continue,
+            // Promoted: the single holder's first-seen is the bar.
+            Some(_) => mints.push(Mint {
+                domain,
+                bar_at_unix_ms: firsts[0],
+            }),
+            None => {
+                if firsts.len() < 2 {
+                    continue;
+                }
+                mints.push(Mint {
+                    domain,
+                    bar_at_unix_ms: firsts[1],
+                });
+            }
+        }
     }
     mints.sort_by(|a, b| {
         a.bar_at_unix_ms
@@ -149,13 +224,16 @@ fn mints_meeting_the_bar(by_domain: HashMap<String, HashMap<i64, i64>>) -> Vec<M
 }
 
 /// Mint every org the person book qualifies, wiping nothing (the kb
-/// wipe already emptied the tables). Returns the org count.
-pub(super) fn rebuild_orgs(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<u64> {
-    let mints = mints_meeting_the_bar(domain_entity_first_seen(tx)?);
+/// wipe already emptied the tables); the authored pins steer the bar
+/// and pin display names. Row stamps derive from the bar date — the
+/// mint is clock-free. Returns the org count.
+pub(super) fn rebuild_orgs(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
+    let pins = org_pins(tx)?;
+    let mints = mints_meeting_the_bar(domain_entity_first_seen(tx)?, &pins);
     {
         let mut insert_entity = tx.prepare(
             "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
-             VALUES (?1, 'organization', ?2, ?3)",
+             VALUES (?1, 'organization', ?2, ?2)",
         )?;
         let mut insert_org = tx.prepare(
             "INSERT INTO organizations (entity_id, display_name, domain)
@@ -163,15 +241,50 @@ pub(super) fn rebuild_orgs(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Resul
         )?;
         for (index, mint) in mints.iter().enumerate() {
             let entity_id = ORG_ID_BAND_BASE + index as i64;
-            insert_entity.execute(params![entity_id, mint.bar_at_unix_ms, now_ms as i64])?;
-            insert_org.execute(params![
-                entity_id,
-                display_name_for_domain(&mint.domain),
-                mint.domain
-            ])?;
+            let display = pins
+                .get(&mint.domain)
+                .and_then(|pin| pin.name.clone())
+                .unwrap_or_else(|| display_name_for_domain(&mint.domain));
+            insert_entity.execute(params![entity_id, mint.bar_at_unix_ms])?;
+            insert_org.execute(params![entity_id, display, mint.domain])?;
         }
     }
     Ok(mints.len() as u64)
+}
+
+/// Pin a domain's mint behavior through an `org_pin` ledger event —
+/// `suppress` keeps the domain from ever minting, `promote` mints it
+/// below the two-person bar, and an optional name pins the display
+/// name. The domain canonicalizes to its registrable form, the same
+/// reduction the mint applies to addresses; the org projection
+/// reflects the pin on the next rebuild.
+#[allow(dead_code)]
+pub(crate) fn pin_org(
+    conn: &Connection,
+    domain: &str,
+    action: &str,
+    name: Option<&str>,
+    now_ms: u64,
+    source: KbSource,
+) -> rusqlite::Result<()> {
+    if !matches!(action, "suppress" | "promote") {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "org pin action must be suppress or promote".to_string(),
+        ));
+    }
+    let registrable = registrable_domain(domain).ok_or_else(|| {
+        rusqlite::Error::InvalidParameterName("org pin domain is not registrable".to_string())
+    })?;
+    let payload = match name {
+        Some(name) => serde_json::json!({ "domain": registrable, "action": action, "name": name }),
+        None => serde_json::json!({ "domain": registrable, "action": action }),
+    };
+    conn.execute(
+        "INSERT INTO entity_events (at_unix_ms, kind, payload, source)
+         VALUES (?1, 'org_pin', ?2, ?3)",
+        params![now_ms as i64, payload.to_string(), source.as_str()],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -180,6 +293,7 @@ mod tests {
 
     use crate::store::kb::matters::create_matter;
     use crate::store::kb::matters::KbSource;
+    use crate::store::kb::orgs::pin_org;
     use crate::store::kb::testkit::{count, dump, entity_type, event, kbh, msg, rebuild, Msg};
     use crate::store::kb::ORG_ID_BAND_BASE;
 
@@ -304,6 +418,68 @@ mod tests {
             .with_conn(|conn| {
                 assert_eq!(counts.orgs, 0);
                 assert_eq!(count(conn, "organizations"), 0);
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The country variants of the consumer providers: two persons on
+    /// outlook.fr mint nothing, and neither do the German, UK,
+    /// Spanish, and Italian variants or gmx.net under the prefix
+    /// rule.
+    #[test]
+    fn freemail_country_variants_never_mint() {
+        let k = kbh("orgs-freemail-country");
+        k.store
+            .with_conn(|conn| {
+                let senders = [
+                    (10, "a@outlook.fr"),
+                    (11, "b@outlook.fr"),
+                    (12, "c@hotmail.fr"),
+                    (13, "d@hotmail.fr"),
+                    (14, "e@live.fr"),
+                    (15, "f@live.fr"),
+                    (16, "g@yahoo.fr"),
+                    (17, "h@yahoo.fr"),
+                    (18, "i@outlook.de"),
+                    (19, "j@outlook.de"),
+                    (20, "k@hotmail.de"),
+                    (21, "l@hotmail.de"),
+                    (22, "m@hotmail.co.uk"),
+                    (23, "n@hotmail.co.uk"),
+                    (24, "o@outlook.es"),
+                    (25, "p@outlook.es"),
+                    (26, "q@outlook.it"),
+                    (27, "r@outlook.it"),
+                    (28, "s@t-online.de"),
+                    (29, "t@t-online.de"),
+                    (30, "u@gmx.net"),
+                    (31, "v@gmx.net"),
+                ];
+                for (rowid, sender) in senders {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 10,
+                            sender: Some(sender),
+                            date: 100,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+            .unwrap();
+        let counts = rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(counts.orgs, 0);
+                assert_eq!(
+                    count(conn, "organizations"),
+                    0,
+                    "no consumer-provider country variant closes the bar"
+                );
             })
             .unwrap();
         drop(k.store);
@@ -507,5 +683,185 @@ mod tests {
             Some("foo.co.uk")
         );
         assert_eq!(registrable_domain("nolabel").as_deref(), None);
+    }
+
+    /// Authored pins steer the mint: suppress keeps a bar-meeting
+    /// domain from minting (a subdomain pin suppresses the whole
+    /// registrable domain), promote mints below the bar, and the
+    /// last pin per domain wins.
+    #[test]
+    fn org_pins_suppress_and_promote_the_mint() {
+        let k = kbh("orgs-pins");
+        k.store
+            .with_conn(|conn| {
+                for (rowid, sender) in [
+                    (10, "alice@halcyon.com"),
+                    (11, "bob@halcyon.com"),
+                    (12, "solo@atelier.fr"),
+                ] {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 10,
+                            sender: Some(sender),
+                            date: 100,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(count(conn, "organizations"), 1, "halcyon meets the bar");
+                pin_org(conn, "halcyon.com", "suppress", None, 4_000, KbSource::User).unwrap();
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    count(conn, "organizations"),
+                    0,
+                    "a suppressed domain never mints, even above the bar"
+                );
+                pin_org(conn, "halcyon.com", "promote", None, 4_100, KbSource::User).unwrap();
+                pin_org(conn, "atelier.fr", "promote", None, 4_150, KbSource::Model).unwrap();
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let orgs: Vec<String> = {
+                    let mut stmt = conn
+                        .prepare("SELECT domain FROM organizations ORDER BY entity_id")
+                        .unwrap();
+                    let mapped = stmt.query_map([], |r| r.get(0)).unwrap();
+                    mapped.collect::<Result<Vec<_>, _>>().unwrap()
+                };
+                assert_eq!(
+                    orgs,
+                    vec!["atelier.fr".to_string(), "halcyon.com".to_string()],
+                    "promote revives the suppressed domain and mints the one-person consultancy; \
+                     atelier's earlier bar date sorts it first"
+                );
+                // The last pin wins: suppress after promote un-mints.
+                pin_org(
+                    conn,
+                    "news.halcyon.com",
+                    "suppress",
+                    None,
+                    4_200,
+                    KbSource::User,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let domains: Vec<String> = {
+                    let mut stmt = conn
+                        .prepare("SELECT domain FROM organizations ORDER BY entity_id")
+                        .unwrap();
+                    let mapped = stmt.query_map([], |r| r.get(0)).unwrap();
+                    mapped.collect::<Result<Vec<_>, _>>().unwrap()
+                };
+                assert_eq!(
+                    domains,
+                    vec!["atelier.fr".to_string()],
+                    "the later subdomain suppress pin wins over the earlier promote"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A promote pin may carry a display-name pin that holds across
+    /// rebuilds, and the writer rejects bad actions and junk domains
+    /// with fixed strings.
+    #[test]
+    fn org_pin_name_stays_pinned_across_rebuilds() {
+        let k = kbh("orgs-pin-name");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("solo@atelier.fr"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                pin_org(
+                    conn,
+                    "atelier.fr",
+                    "promote",
+                    Some("Atelier Architecture"),
+                    4_000,
+                    KbSource::User,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    org_row(conn, "atelier.fr"),
+                    (ORG_ID_BAND_BASE, "Atelier Architecture".to_string()),
+                    "the pinned name beats the derived one"
+                );
+                Ok::<_, rusqlite::Error>(dump(conn, "organizations", "entity_id"))
+            })
+            .unwrap()
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    org_row(conn, "atelier.fr"),
+                    (ORG_ID_BAND_BASE, "Atelier Architecture".to_string()),
+                    "the pin holds across rebuilds"
+                );
+                let fixed = |result: rusqlite::Result<()>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(pin_org(
+                        conn,
+                        "atelier.fr",
+                        "demote",
+                        None,
+                        4_100,
+                        KbSource::User
+                    )),
+                    "org pin action must be suppress or promote"
+                );
+                assert_eq!(
+                    fixed(pin_org(
+                        conn,
+                        "nolabel",
+                        "promote",
+                        None,
+                        4_100,
+                        KbSource::User
+                    )),
+                    "org pin domain is not registrable"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
     }
 }

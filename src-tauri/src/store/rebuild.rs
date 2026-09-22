@@ -24,9 +24,10 @@
 //! (unknown provenance); an older or unparseable stamp wipes the
 //! projection tables (scope `kb`) so the rebuild reprojects from the
 //! authored ledger and facts. The correction ledger
-//! (`entity_events`, `matter_status_events`) and `action_items` are
-//! authored and survive every wipe; a mirror wipe (`full`) empties
-//! the projection too and stamps both layers in one transaction.
+//! (`entity_events`, `matter_status_events`), the address-id map
+//! (`entity_id_assignments`), and `action_items` are authored and
+//! survive every wipe; a mirror wipe (`full`) empties the
+//! projection too and stamps both layers in one transaction.
 //!
 //! PRIVACY: log lines carry scope, layer, and versions only; stored
 //! stamps are hand-editable text and are truncated before logging.
@@ -118,15 +119,25 @@ fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     }
 }
 
-/// An empty projection over a non-empty mirror is unprojected, not
-/// authored emptiness (the correction ledger and action items live
-/// outside the projection): rebuild it now. Open-time reconcile is
-/// the only projection trigger besides the explicit call.
+/// An empty projection over a non-empty mirror OR correction ledger
+/// is unprojected, not authored emptiness (matters live in the
+/// ledger and need no mirror rows): rebuild it now. Open-time
+/// reconcile is the only projection trigger besides the explicit
+/// call.
 fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
-    if !kb_has_rows(conn)? && mirror_has_rows(conn)? {
+    if !kb_has_rows(conn)? && (mirror_has_rows(conn)? || ledger_has_events(conn)?) {
         crate::store::kb::rebuild_kb(conn, now_ms)?;
     }
     Ok(())
+}
+
+/// Existence probe on the correction ledger: matters re-materialize
+/// from `entity_events` alone, so ledger rows gate the heal exactly
+/// like mirror rows do.
+fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM entity_events)", [], |r| {
+        r.get(0)
+    })
 }
 
 /// What the mirror stamp tells this build to do.
@@ -248,8 +259,9 @@ fn wipe_and_stamp(
 /// The KB projection tables a `kb`-scope wipe empties wholesale: the
 /// rebuild engine reallocates every row deterministically, so rows
 /// are never partially retained. The correction ledger
-/// (`entity_events`, `matter_status_events`) and `action_items` are
-/// authored and never appear here.
+/// (`entity_events`, `matter_status_events`), the address-id map
+/// (`entity_id_assignments`), and `action_items` are authored and
+/// never appear here.
 pub(crate) const KB_PROJECTION_TABLES: &[&str] = &[
     "persons",
     "shared_mailboxes",
@@ -445,7 +457,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            16
+            18
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -459,7 +471,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 16);
+        assert_eq!(store.status().schema_version, 18);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -485,7 +497,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                16
+                18
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -777,6 +789,12 @@ mod tests {
         )
         .unwrap();
         conn.execute(
+            "INSERT INTO entity_id_assignments (address, entity_id)
+              VALUES ('alice@example.test', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
             "INSERT INTO entity_events (at_unix_ms, kind, winner_entity_id, loser_entity_id, source)
               VALUES (1, 'merge', 1, 2, 'user')",
             [],
@@ -811,7 +829,12 @@ mod tests {
     }
 
     fn assert_kb_authored_survives(conn: &Connection) {
-        for table in ["entity_events", "matter_status_events", "action_items"] {
+        for table in [
+            "entity_events",
+            "matter_status_events",
+            "action_items",
+            "entity_id_assignments",
+        ] {
             assert_eq!(count(conn, table), 1, "authored table {table} survives");
         }
     }
@@ -905,6 +928,40 @@ mod tests {
         assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The heal gate counts the correction ledger: an empty projection
+    /// over a ledger (no mirror rows at all) still rebuilds at open,
+    /// because matters and members are ledger-derived.
+    #[test]
+    fn ledger_only_store_heals_empty_projection_on_open() {
+        let (conn, dir) = seeded_conn("heal-ledger-only");
+        conn.execute(
+            "INSERT INTO entity_events
+                (at_unix_ms, kind, matter_entity_id, conversation_id, payload, source)
+              VALUES (1, 'matter_file', 5, 42, '{}', 'user')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&conn, "entities"), 0);
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        assert_eq!(
+            count(&conn, "matters"),
+            1,
+            "the ledger alone reprojections its matter"
+        );
+        let members: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM matter_members WHERE matter_entity_id = 5",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(members, 1);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

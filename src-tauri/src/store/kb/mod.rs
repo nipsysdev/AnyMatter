@@ -7,27 +7,28 @@
 //! Matters and action items live in their own modules under the same
 //! laws.
 //!
-//! ALLOCATION LAW: canonical addresses (lowercased sender text) get
-//! entity ids 1,2,3,… in ascending BINARY lexicographic order, and
-//! the ledger replays on top of that allocation. Event ids are not
-//! reserved during allocation: a merge or split only carries meaning
-//! if the ids it names are re-created exactly where the event writer
-//! saw them, which reproducing the pre-event allocation guarantees.
-//! After the replay, an id retired by an event is absent from the
-//! live set, and ids never migrate between addresses while the
-//! address set only grows (mail arrives; it is not un-arrived). If
-//! observations ever shrink below the set an event was written
-//! against, a retired id could be re-claimed by a different address —
-//! merge events that embed the loser's addresses in their payload
-//! would close that gap and are the recommended writer shape.
+//! ALLOCATION LAW: entity ids for canonical addresses (lowercased
+//! sender text) live in the authored `entity_id_assignments` map.
+//! A store's first allocation (empty map) assigns 1,2,3,… in
+//! ascending BINARY lexicographic order — the order events written
+//! before the map existed assume. Thereafter an unseen address takes
+//! one past the largest id below the matter band that the map, the
+//! live projection, or any ledger event column names; the
+//! assignment lands in the seed's transaction and is final — rows
+//! are never deleted, even when the address's mail is gone, so an
+//! id is never offered to a second address. The ledger replays on
+//! top of the map: rebuild determinism is same map + same
+//! observations + same ledger → byte-stable output, and events bind
+//! to stable ids. The split arm may still resurrect a retired id.
 //!
 //! MATTER LAW: matters are LEDGER-DERIVED — a matter exists iff its
 //! event history says so (a `matter_create`, or any filing event
 //! naming it). Matter entity ids allocate ascending from
 //! [`MATTER_ID_BAND_BASE`] in event order, never below the band and
 //! never reused: retire events keep their create event in history, so
-//! the allocation scan never re-offers a retired id. Persons occupy
-//! 1..n; the band keeps the two allocations disjoint forever.
+//! the allocation scan never re-offers a retired id. Person ids
+//! allocate below the band; the band keeps the two allocations
+//! disjoint forever.
 //! `matters.status` is the derived view of the authored
 //! `matter_status_events` log. Action items are authored — they
 //! survive rebuilds untouched, and their matter links stay valid
@@ -57,10 +58,13 @@
 //! SURVIVORSHIP: `persons.display_name` resolves as user word >
 //! corroborated contact-name fact (layer-0 promotes facts only at
 //! at-least-two distinct-message sightings) > most-recent header
-//! sender_name > smallest bare address. `display_source` records the
-//! tier; the bare-address tier records 'header' — the CHECK admits
-//! no fourth value. Ties break to the later date, then the
-//! lexicographically greater value.
+//! sender_name > smallest bare address. The override event's name
+//! alias (rule `user_override`) is the user tier's pin: recomputes
+//! after merges, splits, and unlinks resolve it before any other
+//! tier, so a pin holds regardless of replay order.
+//! `display_source` records the tier; the bare-address tier records
+//! 'header' — the CHECK admits no fourth value. Ties break to the
+//! later date, then the lexicographically greater value.
 //!
 //! SIGHTINGS cover person entities only. Recipient roles are
 //! best-effort: an address token in `recipients` maps to 'to' when
@@ -80,7 +84,7 @@ pub(crate) mod facts;
 #[allow(dead_code)]
 pub(crate) mod matters;
 pub(crate) mod orgs;
-mod replay;
+pub(crate) mod replay;
 mod seed;
 
 use rusqlite::{params, Connection, Transaction};
@@ -115,10 +119,14 @@ pub(crate) struct KbCounts {
 /// one transaction. Wipes every projection table first (the kb wipe
 /// scope, AUTOINCREMENT sequences included, so rebuilds are
 /// byte-identical); the correction ledger and action items are
-/// authored and never touched.
-pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbCounts> {
+/// authored and never touched. The rebuild is clock-free: `now_ms`
+/// is accepted for call-site symmetry but never reaches a row —
+/// every projection timestamp derives from observations (first-seen
+/// dates, bar dates) or ledger event times, and the differing-clock
+/// ratchet pins that.
+pub(crate) fn rebuild_kb(conn: &Connection, _now_ms: u64) -> rusqlite::Result<KbCounts> {
     let tx = conn.unchecked_transaction()?;
-    let counts = rebuild_kb_in_txn(&tx, now_ms)?;
+    let counts = rebuild_kb_in_txn(&tx)?;
     tx.commit()?;
     eprintln!(
         "[anymatter:store] kb rebuild (persons={} shared_mailboxes={} orgs={} aliases={} matters={} sightings={} events={})",
@@ -133,12 +141,12 @@ pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbC
     Ok(counts)
 }
 
-fn rebuild_kb_in_txn(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<KbCounts> {
+fn rebuild_kb_in_txn(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
     wipe_kb_in_txn(tx)?;
-    let mut counts = seed::rebuild_persons(tx, now_ms)?;
+    let mut counts = seed::rebuild_persons(tx)?;
     counts.sightings = seed::record_sightings(tx)?;
-    counts.events_replayed = replay::replay_events(tx, now_ms)?;
-    counts.orgs = orgs::rebuild_orgs(tx, now_ms)?;
+    counts.events_replayed = replay::replay_events(tx)?;
+    counts.orgs = orgs::rebuild_orgs(tx)?;
     counts.matters = matters::finalize_matters(tx)?;
     tx.execute(
         "INSERT INTO meta (k, v) VALUES (?1, ?2)
@@ -187,8 +195,14 @@ pub(crate) mod testkit {
     }
 
     pub(crate) fn rebuild(k: &Kb) -> KbCounts {
+        rebuild_at(k, NOW)
+    }
+
+    /// Rebuild with an explicit clock: the differing-clock ratchet's
+    /// probe — no row may depend on the value passed here.
+    pub(crate) fn rebuild_at(k: &Kb, now_ms: u64) -> KbCounts {
         k.store
-            .with_conn(|conn| rebuild_kb(conn, NOW))
+            .with_conn(|conn| rebuild_kb(conn, now_ms))
             .unwrap()
             .unwrap()
     }
@@ -467,7 +481,7 @@ mod tests {
     }
 
     /// The projection dump used by the byte-stability ratchet: every
-    /// derived table plus the authored ledger surfaces.
+    /// derived table plus the authored ledger and id-map surfaces.
     fn projection_dump(conn: &Connection) -> Vec<Vec<String>> {
         vec![
             dump(conn, "entities", "entity_id"),
@@ -481,6 +495,7 @@ mod tests {
             dump(conn, "person_sightings", "entity_id, message_id, role"),
             dump(conn, "entity_events", "id"),
             dump(conn, "action_items", "id"),
+            dump(conn, "entity_id_assignments", "address"),
         ]
     }
 
@@ -541,9 +556,12 @@ mod tests {
         rebuild(&k);
         let second = k.store.with_conn(projection_dump);
         assert_eq!(first, second);
-
         k.store
             .with_conn(|conn| {
+                assert!(
+                    count(conn, "entity_id_assignments") > 0,
+                    "the ratchet covers a populated id map"
+                );
                 assert_eq!(
                     count(conn, "matters"),
                     2,
@@ -632,6 +650,247 @@ mod tests {
                 let zoe = entity_id_by_address(conn, "zoe@x.test");
                 assert_eq!(alice_after, alice_before, "existing ids never move");
                 assert_eq!(zoe, 2, "the new address takes the next fresh id");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A newly observed address that sorts BINARY-before an existing
+    /// one takes a fresh id instead of renumbering the map, so a
+    /// merge event written earlier keeps binding the same two
+    /// people — and a second rebuild of the extended map is
+    /// byte-identical.
+    #[test]
+    fn front_inserted_address_keeps_ids_and_merge_binding() {
+        let k = kbh("kb-front-insert");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("alice@x.test"),
+                        sender_name: Some("Alice Aster"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        let alice = k
+            .store
+            .with_conn(|conn| entity_id_by_address(conn, "alice@x.test"))
+            .unwrap();
+
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("carol@x.test"),
+                        sender_name: Some("Carol Cade"),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        let carol = k
+            .store
+            .with_conn(|conn| entity_id_by_address(conn, "carol@x.test"))
+            .unwrap();
+        assert_eq!((alice, carol), (1, 2));
+
+        k.store
+            .with_conn(|conn| {
+                event(conn, "merge", Some(alice), Some(carol), None, None, "{}");
+            })
+            .unwrap();
+        rebuild(&k);
+
+        // aaron@ sorts before alice@: the ordinal allocation would
+        // have handed it id 1 and rebound the merge onto a stranger.
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 12,
+                        message_id: 1003,
+                        sender: Some("aaron@x.test"),
+                        date: 300,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    entity_id_by_address(conn, "alice@x.test"),
+                    alice,
+                    "existing ids never move"
+                );
+                let aaron = entity_id_by_address(conn, "aaron@x.test");
+                assert_eq!(aaron, 3, "the front-inserted address takes a fresh id");
+                assert_eq!(count(conn, "persons"), 2, "merged pair plus the newcomer");
+                let merged_aliases: Vec<String> = {
+                    let mut stmt = conn
+                        .prepare(
+                            "SELECT value FROM entity_aliases
+                              WHERE entity_id = ?1 AND kind = 'address' ORDER BY value",
+                        )
+                        .unwrap();
+                    let mapped = stmt.query_map([alice], |r| r.get(0)).unwrap();
+                    mapped.collect::<Result<Vec<_>, _>>().unwrap()
+                };
+                assert_eq!(
+                    merged_aliases,
+                    vec!["alice@x.test".to_string(), "carol@x.test".to_string()],
+                    "the merge still binds the same two people"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+
+        let first = k.store.with_conn(projection_dump);
+        rebuild(&k);
+        let second = k.store.with_conn(projection_dump);
+        assert_eq!(first, second, "the extended map rebuilds byte-identically");
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Shrinking observations removes a person's projection rows but
+    /// not their id assignment: the id stays reserved, a later
+    /// address never takes it, and the merge event naming it no-ops
+    /// without binding anyone.
+    #[test]
+    fn shrunk_observations_keep_ids_reserved_and_merge_no_ops() {
+        let k = kbh("kb-shrink");
+        k.store
+            .with_conn(|conn| {
+                for (rowid, sender, date) in [(10, "alice@x.test", 100), (11, "carol@x.test", 200)]
+                {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 100,
+                            sender: Some(sender),
+                            date,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+            .unwrap();
+        rebuild(&k);
+        let (alice, carol) = k
+            .store
+            .with_conn(|conn| {
+                (
+                    entity_id_by_address(conn, "alice@x.test"),
+                    entity_id_by_address(conn, "carol@x.test"),
+                )
+            })
+            .unwrap();
+        assert_eq!((alice, carol), (1, 2));
+
+        k.store
+            .with_conn(|conn| {
+                event(conn, "merge", Some(alice), Some(carol), None, None, "{}");
+            })
+            .unwrap();
+        rebuild(&k);
+
+        // Carol's mail leaves; the merge event stays behind naming
+        // an entity the seed no longer creates.
+        k.store
+            .with_conn(|conn| {
+                conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])
+                    .unwrap();
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(count(conn, "persons"), 1);
+                let gone: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entities WHERE entity_id = ?1",
+                        [carol],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(gone, 0, "the shrunk entity row is gone");
+                let reserved: i64 = conn
+                    .query_row(
+                        "SELECT entity_id FROM entity_id_assignments
+                          WHERE address = 'carol@x.test'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(reserved, carol, "the assignment row remains");
+                let alice_aliases: Vec<String> = {
+                    let mut stmt = conn
+                        .prepare(
+                            "SELECT value FROM entity_aliases
+                              WHERE entity_id = ?1 AND kind = 'address'",
+                        )
+                        .unwrap();
+                    let mapped = stmt.query_map([alice], |r| r.get(0)).unwrap();
+                    mapped.collect::<Result<Vec<_>, _>>().unwrap()
+                };
+                assert_eq!(
+                    alice_aliases,
+                    vec!["alice@x.test".to_string()],
+                    "the stale merge binds no one"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 12,
+                        message_id: 1200,
+                        sender: Some("zed@x.test"),
+                        date: 300,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let zed = entity_id_by_address(conn, "zed@x.test");
+                assert_eq!(zed, 3, "the reserved id is never handed to a new address");
+                let holder: String = conn
+                    .query_row(
+                        "SELECT address FROM entity_id_assignments WHERE entity_id = ?1",
+                        [carol],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    holder, "carol@x.test",
+                    "the reserved id's only row is the retired address's own"
+                );
             })
             .unwrap();
         drop(k.store);
@@ -1415,6 +1674,226 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
+    /// The override pin is replay-order-independent: with the
+    /// override before or after the merge in the ledger, the merged
+    /// person's display stays the pinned user word — the pin's alias
+    /// row is the tier recomputes resolve first.
+    #[test]
+    fn override_pin_survives_merge_in_any_replay_order() {
+        let pin_and_merge = |tag: &str, override_first: bool| {
+            let k = kbh(tag);
+            k.store
+                .with_conn(|conn| {
+                    for (rowid, sender, name, date) in [
+                        (10, "ox@x.test", "Ox Header", 100),
+                        (11, "oz@x.test", "Oz Header", 200),
+                    ] {
+                        msg(
+                            conn,
+                            Msg {
+                                rowid,
+                                message_id: rowid * 100,
+                                sender: Some(sender),
+                                sender_name: Some(name),
+                                date,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                })
+                .unwrap();
+            rebuild(&k);
+            let (ox, oz) = k
+                .store
+                .with_conn(|conn| {
+                    (
+                        entity_id_by_address(conn, "ox@x.test"),
+                        entity_id_by_address(conn, "oz@x.test"),
+                    )
+                })
+                .unwrap();
+            k.store
+                .with_conn(|conn| {
+                    if override_first {
+                        event(
+                            conn,
+                            "override",
+                            Some(ox),
+                            None,
+                            None,
+                            None,
+                            r#"{"display_name":"Pinned"}"#,
+                        );
+                        event(conn, "merge", Some(ox), Some(oz), None, None, "{}");
+                    } else {
+                        event(conn, "merge", Some(ox), Some(oz), None, None, "{}");
+                        event(
+                            conn,
+                            "override",
+                            Some(ox),
+                            None,
+                            None,
+                            None,
+                            r#"{"display_name":"Pinned"}"#,
+                        );
+                    }
+                })
+                .unwrap();
+            rebuild(&k);
+            let display = k
+                .store
+                .with_conn(|conn| person_display(conn, "ox@x.test"))
+                .unwrap();
+            drop(k.store);
+            std::fs::remove_dir_all(k.dir).unwrap();
+            display
+        };
+        assert_eq!(
+            pin_and_merge("kb-override-then-merge", true),
+            (1, "Pinned".to_string(), "user".to_string()),
+            "the pin set before the merge still holds after it"
+        );
+        assert_eq!(
+            pin_and_merge("kb-merge-then-override", false),
+            (1, "Pinned".to_string(), "user".to_string()),
+            "the pin set after the merge holds as always"
+        );
+    }
+
+    /// A retype moves an entity between person and shared_mailbox
+    /// keeping its aliases and sightings, the shared row carrying the
+    /// canonical address; replay rebuilds the same end state and the
+    /// writer rejects unknown ids and types with fixed strings.
+    #[test]
+    fn retype_moves_between_person_and_shared_mailbox_with_history() {
+        use crate::store::kb::matters::KbSource;
+        use crate::store::kb::replay::retype_entity;
+
+        let k = kbh("kb-retype");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("info@x.test"),
+                        sender_name: Some("Info Desk"),
+                        date: 100,
+                        conversation: Some(5),
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let info = entity_id_by_address(conn, "info@x.test");
+                assert_eq!(entity_type(conn, info), "person");
+                retype_entity(conn, info, "shared_mailbox", 3_600, KbSource::User).unwrap();
+                assert_eq!(entity_type(conn, info), "shared_mailbox");
+                assert_eq!(count(conn, "persons"), 0);
+                let address: String = conn
+                    .query_row(
+                        "SELECT address FROM shared_mailboxes WHERE entity_id = ?1",
+                        [info],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(address, "info@x.test", "the canonical address moved");
+                let alias_count: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entity_aliases WHERE entity_id = ?1",
+                        [info],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(alias_count, 1, "aliases survive the retype");
+                let sightings: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM person_sightings WHERE entity_id = ?1",
+                        [info],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sightings, 1, "sightings survive the retype");
+                Ok::<_, rusqlite::Error>(info)
+            })
+            .unwrap()
+            .unwrap();
+
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let info = entity_id_by_address(conn, "info@x.test");
+                assert_eq!(
+                    entity_type(conn, info),
+                    "shared_mailbox",
+                    "replay derives the same type"
+                );
+                retype_entity(conn, info, "person", 3_700, KbSource::User).unwrap();
+                assert_eq!(entity_type(conn, info), "person");
+                let (display, source): (String, String) = conn
+                    .query_row(
+                        "SELECT display_name, display_source FROM persons WHERE entity_id = ?1",
+                        [info],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!((display.as_str(), source.as_str()), ("Info Desk", "header"));
+                let sightings: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM person_sightings WHERE entity_id = ?1",
+                        [info],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sightings, 1, "the human keeps their history");
+                Ok::<_, rusqlite::Error>(info)
+            })
+            .unwrap()
+            .unwrap();
+
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let info = entity_id_by_address(conn, "info@x.test");
+                assert_eq!(
+                    entity_type(conn, info),
+                    "person",
+                    "replay re-derives person"
+                );
+                assert_eq!(count(conn, "persons"), 1);
+                let sightings: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM person_sightings WHERE entity_id = ?1",
+                        [info],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sightings, 1);
+
+                let fixed = |result: rusqlite::Result<()>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(retype_entity(conn, info, "robot", 3_800, KbSource::User)),
+                    "entity type must be person, shared_mailbox, or organization"
+                );
+                assert_eq!(
+                    fixed(retype_entity(conn, 99, "person", 3_800, KbSource::User)),
+                    "entity not found"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
     /// Matter file/unfile replay onto matter_members with user
     /// provenance; unfile removes exactly the named member.
     #[test]
@@ -1549,5 +2028,664 @@ mod tests {
             .unwrap();
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The differing-clock ratchet: the same store rebuilt at two
+    /// wildly different NOWs produces byte-identical projection
+    /// dumps with nothing masked — rebuild wall time never reaches a
+    /// row.
+    #[test]
+    fn rebuild_is_clock_free_at_different_nows() {
+        let k = kbh("kb-clock-free");
+        rich_fixture(&k);
+        k.store
+            .with_conn(|conn| {
+                use crate::store::kb::matters::{
+                    create_matter, file_matter, set_matter_status, KbSource,
+                };
+
+                let matter =
+                    create_matter(conn, "Estate transfer", "", 3_500, KbSource::User).unwrap();
+                file_matter(conn, matter, 7, 3_600, KbSource::User).unwrap();
+                set_matter_status(conn, matter, "closed", 3_700, KbSource::User).unwrap();
+                set_matter_status(conn, matter, "active", 3_750, KbSource::Model).unwrap();
+                event(
+                    conn,
+                    "override",
+                    Some(4),
+                    None,
+                    None,
+                    None,
+                    r#"{"display_name":"Pinned"}"#,
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+
+        rebuild_at(&k, 1_000_000);
+        let first = k.store.with_conn(projection_dump);
+        rebuild_at(&k, 9_000_000);
+        let second = k.store.with_conn(projection_dump);
+        assert_eq!(first, second, "no projection row depends on the clock");
+        k.store
+            .with_conn(|conn| {
+                assert!(
+                    count(conn, "entities") >= 6,
+                    "the ratchet covers a populated projection"
+                );
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The seed's scale bound: 500 senders × 5,000 messages rebuild in
+    /// roughly 50 ms on the dev Mac Mini (M4) with the set-based
+    /// passes and the lower(sender) index; the bound keeps ample CI
+    /// headroom while tripping the per-address full-scan shape, which
+    /// extrapolates to minutes on a ten-year store.
+    #[test]
+    fn seed_at_scale_completes_within_bound() {
+        let k = kbh("kb-scale");
+        k.store
+            .with_conn(|conn| {
+                let mut insert = conn
+                    .prepare(
+                        "INSERT INTO messages
+                            (mail_rowid, mailbox_id, message_id, sender, sender_name,
+                             date_sent, date_received)
+                         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?5)",
+                    )
+                    .unwrap();
+                let mut rowid = 0_i64;
+                for sender in 0..500 {
+                    let address = format!("s{sender:03}@scale.test");
+                    for n in 0..10 {
+                        rowid += 1;
+                        insert
+                            .execute(params![
+                                rowid,
+                                rowid,
+                                address,
+                                format!("Sender {sender:03}"),
+                                100 + n
+                            ])
+                            .unwrap();
+                    }
+                }
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+
+        let start = std::time::Instant::now();
+        let counts = rebuild(&k);
+        let elapsed = start.elapsed();
+        assert_eq!(counts.persons, 500);
+        assert_eq!(counts.address_aliases, 500);
+        assert_eq!(counts.sightings, 5_000);
+        assert!(
+            elapsed < std::time::Duration::from_millis(1_000),
+            "seed took {elapsed:?}"
+        );
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A split moves name aliases whose contact fact belongs to a
+    /// moved address back with it, so the split person keeps their
+    /// own corroborated names.
+    #[test]
+    fn split_moves_name_aliases_with_their_provenance_address() {
+        let k = kbh("kb-split-names");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("alice@x.test"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("beta@x.test"),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+                land_contacts(
+                    conn,
+                    &[
+                        contact_fact("alice@x.test", "Alice Signed"),
+                        contact_fact("beta@x.test", "Beta Signed"),
+                    ],
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                event(conn, "merge", Some(1), Some(2), None, None, "{}");
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                event(
+                    conn,
+                    "split",
+                    Some(1),
+                    None,
+                    None,
+                    None,
+                    r#"{"resurrect_entity_id":2,"addresses":["beta@x.test"]}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let alias_entity = |value: &str| {
+                    conn.query_row(
+                        "SELECT entity_id FROM entity_aliases
+                           WHERE kind = 'name' AND value = ?1",
+                        params![value],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(
+                    alias_entity("Beta Signed"),
+                    2,
+                    "the moved address's name alias moved with it"
+                );
+                assert_eq!(alias_entity("Alice Signed"), 1);
+                let winner_names: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entity_aliases
+                           WHERE entity_id = 1 AND kind = 'name'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(winner_names, 1, "no name-alias residue on the winner");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A split with no payload conversation list derives the
+    /// sighting moves from the moved addresses' message footprint:
+    /// the split person's conversations go with them, the winner's
+    /// stay put.
+    #[test]
+    fn split_derives_conversation_moves_from_moved_addresses() {
+        let k = kbh("kb-split-conv");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("alpha@x.test"),
+                        conversation: Some(6),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("beta@x.test"),
+                        conversation: Some(5),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                event(conn, "merge", Some(1), Some(2), None, None, "{}");
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                event(
+                    conn,
+                    "split",
+                    Some(1),
+                    None,
+                    None,
+                    None,
+                    r#"{"resurrect_entity_id":2,"addresses":["beta@x.test"]}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let sightings = |entity: i64, conversation: i64| {
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM person_sightings
+                           WHERE entity_id = ?1 AND conversation_id = ?2",
+                        params![entity, conversation],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(sightings(2, 5), 1, "beta's conversation moved");
+                assert_eq!(sightings(1, 5), 0);
+                assert_eq!(sightings(1, 6), 1, "alpha's conversation stayed");
+                assert_eq!(sightings(2, 6), 0);
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A split drops a pre-split user_override pin on both resulting
+    /// entities — displays recompute to their tier-derived values and
+    /// the user can re-pin either side.
+    #[test]
+    fn split_drops_pre_split_override_pins_on_both_entities() {
+        let k = kbh("kb-split-override");
+        k.store
+            .with_conn(|conn| {
+                for (rowid, sender, name, date) in [
+                    (10, "ox@x.test", "Ox Header", 100),
+                    (11, "oz@x.test", "Oz Header", 200),
+                ] {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 100,
+                            sender: Some(sender),
+                            sender_name: Some(name),
+                            date,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                event(conn, "merge", Some(1), Some(2), None, None, "{}");
+                event(
+                    conn,
+                    "override",
+                    Some(1),
+                    None,
+                    None,
+                    None,
+                    r#"{"display_name":"Pinned"}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    person_display(conn, "ox@x.test"),
+                    (1, "Pinned".to_string(), "user".to_string())
+                );
+                event(
+                    conn,
+                    "split",
+                    Some(1),
+                    None,
+                    None,
+                    None,
+                    r#"{"resurrect_entity_id":2,"addresses":["oz@x.test"]}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let pins: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entity_aliases WHERE rule = 'user_override'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(pins, 0, "the pre-split pin is gone from both entities");
+                assert_eq!(
+                    person_display(conn, "ox@x.test"),
+                    (1, "Ox Header".to_string(), "header".to_string())
+                );
+                assert_eq!(
+                    person_display(conn, "oz@x.test"),
+                    (2, "Oz Header".to_string(), "header".to_string())
+                );
+                event(
+                    conn,
+                    "override",
+                    Some(1),
+                    None,
+                    None,
+                    None,
+                    r#"{"display_name":"RePinned"}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    person_display(conn, "ox@x.test"),
+                    (1, "RePinned".to_string(), "user".to_string()),
+                    "the user can re-pin after the split"
+                );
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A merge re-points open and completed action items at the
+    /// winner, so an authored to-do never dangles off the retired
+    /// loser id.
+    #[test]
+    fn merge_repoints_action_items_to_the_winner() {
+        use crate::store::kb::actions::{record_action_item, ActionItemIn};
+        use crate::store::kb::matters::KbSource;
+
+        let k = kbh("kb-merge-items");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("alice@x.test"),
+                        subject: Some("Notary letter"),
+                        conversation: Some(30),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("bob@x.test"),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                record_action_item(
+                    conn,
+                    ActionItemIn {
+                        description: "Send the notary letter",
+                        assignee_address: "bob@x.test",
+                        deadline_unix_ms: Some(9_000),
+                        source_message_id: Some(1001),
+                        source_conversation_id: Some(30),
+                        source: KbSource::Model,
+                    },
+                    4_000,
+                )
+                .unwrap();
+                event(conn, "merge", Some(1), Some(2), None, None, "{}");
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let (assignee, status): (i64, String) = conn
+                    .query_row(
+                        "SELECT assignee_entity_id, status FROM action_items ORDER BY id LIMIT 1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(assignee, 1, "the to-do follows its assignee to the winner");
+                assert_eq!(status, "open");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The retire guard: while OPEN action items name the entity as
+    /// assignee or matter, the writer refuses with the fixed string
+    /// and writes nothing; once the items are completed, the retire
+    /// lands and replay rebuilds the same deletions.
+    #[test]
+    fn retire_with_open_action_items_refuses_with_zero_writes() {
+        use crate::store::kb::actions::{record_action_item, ActionItemIn};
+        use crate::store::kb::matters::KbSource;
+        use crate::store::kb::replay::retire_entity;
+
+        let k = kbh("kb-retire-guard");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("alice@x.test"),
+                        subject: Some("Notary letter"),
+                        conversation: Some(30),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        let matter = k
+            .store
+            .with_conn(|conn| {
+                record_action_item(
+                    conn,
+                    ActionItemIn {
+                        description: "Send the notary letter",
+                        assignee_address: "alice@x.test",
+                        deadline_unix_ms: None,
+                        source_message_id: Some(1001),
+                        source_conversation_id: Some(30),
+                        source: KbSource::Model,
+                    },
+                    4_000,
+                )
+                .unwrap();
+                let matter: i64 = conn
+                    .query_row(
+                        "SELECT matter_entity_id FROM action_items ORDER BY id LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                Ok::<_, rusqlite::Error>(matter)
+            })
+            .unwrap()
+            .unwrap();
+
+        k.store
+            .with_conn(|conn| {
+                let fixed = |result: rusqlite::Result<()>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(retire_entity(conn, 1, 4_100, KbSource::User)),
+                    "open action items reference this entity"
+                );
+                assert_eq!(
+                    fixed(retire_entity(conn, matter, 4_100, KbSource::User)),
+                    "open action items reference this entity"
+                );
+                assert_eq!(
+                    fixed(retire_entity(conn, 99, 4_100, KbSource::User)),
+                    "entity not found"
+                );
+                assert_eq!(
+                    count(conn, "entity_events"),
+                    2,
+                    "the birth matter's create+file events, nothing appended"
+                );
+                assert_eq!(count(conn, "action_items"), 1, "the item is intact");
+                assert_eq!(count(conn, "entities"), 2, "person and matter remain");
+            })
+            .unwrap();
+
+        k.store
+            .with_conn(|conn| {
+                conn.execute("UPDATE action_items SET status = 'done'", [])
+                    .unwrap();
+                retire_entity(conn, 1, 4_200, KbSource::User).unwrap();
+                assert_eq!(
+                    count(conn, "entities"),
+                    1,
+                    "the person retired; the matter remains"
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(count(conn, "entities"), 1, "replay deletes the same rows");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Candidate-status contact facts never reach display: the
+    /// signature tier accepts only corroborated (auto_accepted)
+    /// model rows plus user words, and no name alias lands.
+    #[test]
+    fn candidate_contact_facts_never_reach_display_or_aliases() {
+        use crate::store::facts::FactStatus;
+
+        let k = kbh("kb-candidate");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("u@x.test"),
+                        sender_name: Some("Header Name"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                let mut candidate = contact_fact("u@x.test", "Maybe Name");
+                candidate.status = FactStatus::Candidate;
+                land_contacts(conn, &[candidate]);
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    person_display(conn, "u@x.test"),
+                    (1, "Header Name".to_string(), "header".to_string()),
+                    "the candidate never displaces the header tier"
+                );
+                let name_aliases: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entity_aliases WHERE kind = 'name'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(name_aliases, 0, "the candidate lands no alias");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Malformed to_names JSON degrades every recipient token of the
+    /// message to the cc role — never a crash, never a silent drop.
+    #[test]
+    fn malformed_to_names_degrades_all_recipients_to_cc() {
+        let k = kbh("kb-bad-to-names");
+        k.store
+            .with_conn(|conn| {
+                for (rowid, sender) in [(10, "alice@x.test"), (11, "bob@x.test")] {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: rowid * 10,
+                            sender: Some(sender),
+                            date: 100,
+                            ..Default::default()
+                        },
+                    );
+                }
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 50,
+                        message_id: 500,
+                        sender: Some("dana@x.test"),
+                        recipients: Some("alice@x.test bob@x.test"),
+                        to_names: Some("{not json"),
+                        date: 400,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let role = |address: &str, message: i64| {
+                    conn.query_row(
+                        "SELECT role FROM person_sightings
+                           WHERE entity_id = ?1 AND message_id = ?2",
+                        params![entity_id_by_address(conn, address), message],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(role("alice@x.test", 500), "cc");
+                assert_eq!(role("bob@x.test", 500), "cc");
+                let to_rows: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM person_sightings
+                           WHERE message_id = 500 AND role = 'to'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(to_rows, 0);
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
     }
 }

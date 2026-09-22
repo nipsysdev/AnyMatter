@@ -12,6 +12,13 @@
 //! The replay walks the law with an in-memory suppression set; the
 //! immediate write path derives the same state from the ledger before
 //! appending, so both produce identical rows.
+//!
+//! STATUS PIN LAW: a user-source status event pins the matter's
+//! status until the next user-source status event. Model status
+//! events still log for audit but never override a user pin — the
+//! same precedence the filing law gives user unfiles. Replay derives
+//! the pin from the log in [`finalize_matters`]; the immediate write
+//! path checks the pin before touching the column.
 
 use std::collections::HashSet;
 
@@ -87,19 +94,19 @@ fn payload_json(payload: &str) -> Option<Value> {
 /// Land the entity and matters rows for one matter id, keeping any
 /// row an earlier event in this replay already created (first
 /// creation wins its stamps); a create payload refreshes the details.
+/// Stamps come from the driving event, never wall time.
 fn materialize_matter(
     tx: &Transaction<'_>,
     matter: i64,
     name: &str,
     summary: &str,
     at_unix_ms: i64,
-    now_ms: u64,
 ) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
-         VALUES (?1, 'matter', ?2, ?3)
+         VALUES (?1, 'matter', ?2, ?2)
          ON CONFLICT(entity_id) DO NOTHING",
-        params![matter, at_unix_ms, now_ms as i64],
+        params![matter, at_unix_ms],
     )?;
     tx.execute(
         "INSERT INTO matters (entity_id, name, summary, status)
@@ -119,13 +126,12 @@ fn lazily_materialize_matter(
     tx: &Transaction<'_>,
     matter: i64,
     at_unix_ms: i64,
-    now_ms: u64,
 ) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
-         VALUES (?1, 'matter', ?2, ?3)
+         VALUES (?1, 'matter', ?2, ?2)
          ON CONFLICT(entity_id) DO NOTHING",
-        params![matter, at_unix_ms, now_ms as i64],
+        params![matter, at_unix_ms],
     )?;
     tx.execute(
         "INSERT OR IGNORE INTO matters (entity_id, name, summary, status)
@@ -229,7 +235,7 @@ pub(crate) fn create_matter_tx(
     let matter = next_matter_entity_id(tx)?;
     let payload = serde_json::json!({ "name": name, "summary": summary }).to_string();
     append_event(tx, "matter_create", matter, None, &payload, source, now_ms)?;
-    materialize_matter(tx, matter, name, summary, now_ms as i64, now_ms)?;
+    materialize_matter(tx, matter, name, summary, now_ms as i64)?;
     Ok(matter)
 }
 
@@ -264,6 +270,8 @@ pub(crate) fn rename_matter(
 /// Set the current status: a `matter_update` event for the ledger plus
 /// an authored `matter_status_events` row — the status column is the
 /// derived view of that log, so rebuilds reproduce the same value.
+/// The status pin law applies immediately: a model write after a user
+/// status event logs for audit but leaves the pinned column alone.
 pub(crate) fn set_matter_status(
     conn: &Connection,
     matter_id: i64,
@@ -283,6 +291,16 @@ pub(crate) fn set_matter_status(
         params![matter_id],
         |r| r.get(0),
     )?;
+    let user_pin: Option<String> = tx
+        .query_row(
+            "SELECT to_status FROM matter_status_events
+              WHERE matter_entity_id = ?1 AND source = 'user'
+              ORDER BY id DESC LIMIT 1",
+            params![matter_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let pinned = source == KbSource::Model && user_pin.is_some();
     let payload = serde_json::json!({ "status": status }).to_string();
     append_event(
         &tx,
@@ -299,10 +317,12 @@ pub(crate) fn set_matter_status(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![matter_id, from, status, now_ms as i64, source.as_str()],
     )?;
-    tx.execute(
-        "UPDATE matters SET status = ?2 WHERE entity_id = ?1",
-        params![matter_id, status],
-    )?;
+    if !pinned {
+        tx.execute(
+            "UPDATE matters SET status = ?2 WHERE entity_id = ?1",
+            params![matter_id, status],
+        )?;
+    }
     tx.commit()
 }
 
@@ -342,7 +362,7 @@ pub(crate) fn file_matter_tx(
         (KbSource::Model, PairState::Suppressed) => Ok(()),
         (KbSource::Model, PairState::UserFiled) => Ok(()),
         _ => {
-            lazily_materialize_matter(tx, matter_id, now_ms as i64, now_ms)?;
+            lazily_materialize_matter(tx, matter_id, now_ms as i64)?;
             upsert_member(tx, matter_id, conversation_id, source, now_ms as i64)
         }
     }
@@ -405,7 +425,6 @@ pub(super) struct MembershipEvent {
     pub(super) matter: i64,
     pub(super) conversation: i64,
     pub(super) at_unix_ms: i64,
-    pub(super) now_ms: u64,
     pub(super) source: String,
     pub(super) file: bool,
 }
@@ -422,7 +441,7 @@ pub(super) fn apply_membership(
     if ev.file {
         if user {
             suppressed.remove(&pair);
-            lazily_materialize_matter(tx, ev.matter, ev.at_unix_ms, ev.now_ms)?;
+            lazily_materialize_matter(tx, ev.matter, ev.at_unix_ms)?;
             upsert_member(
                 tx,
                 ev.matter,
@@ -433,7 +452,7 @@ pub(super) fn apply_membership(
         } else if suppressed.contains(&pair) {
             Ok(())
         } else {
-            lazily_materialize_matter(tx, ev.matter, ev.at_unix_ms, ev.now_ms)?;
+            lazily_materialize_matter(tx, ev.matter, ev.at_unix_ms)?;
             tx.execute(
                 "INSERT INTO matter_members
                     (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
@@ -471,7 +490,6 @@ pub(super) fn apply_matter_create(
     matter: Option<i64>,
     payload: &str,
     at_unix_ms: i64,
-    now_ms: u64,
 ) -> rusqlite::Result<()> {
     let Some(matter) = matter else {
         return Ok(());
@@ -481,7 +499,7 @@ pub(super) fn apply_matter_create(
     };
     let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
     let summary = payload.get("summary").and_then(Value::as_str).unwrap_or("");
-    materialize_matter(tx, matter, name, summary, at_unix_ms, now_ms)
+    materialize_matter(tx, matter, name, summary, at_unix_ms)
 }
 
 /// Replay a `matter_update`: set name/summary from the payload; a
@@ -518,17 +536,22 @@ pub(super) fn apply_matter_update(
 }
 
 /// After replay, derive each live matter's status and name from the
-/// authored ledger: status is the last status event's to_status (else
-/// 'active'); name re-reads the last create/update payload so rows a
-/// filing event lazily materialized pick theirs up. Returns the live
-/// matter count.
+/// authored ledger. Status honors the pin law: the last user-source
+/// status event wins outright; without one, the last event of any
+/// source decides (else 'active'). Name re-reads the last
+/// create/update payload so rows a filing event lazily materialized
+/// pick theirs up. Returns the live matter count.
 pub(super) fn finalize_matters(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     tx.execute(
         "UPDATE matters SET status = COALESCE((
             SELECT e.to_status FROM matter_status_events e
+             WHERE e.matter_entity_id = matters.entity_id AND e.source = 'user'
+             ORDER BY e.id DESC LIMIT 1
+         ), COALESCE((
+            SELECT e.to_status FROM matter_status_events e
              WHERE e.matter_entity_id = matters.entity_id
              ORDER BY e.id DESC LIMIT 1
-         ), 'active')",
+         ), 'active'))",
         [],
     )?;
     tx.execute(
@@ -647,8 +670,9 @@ mod tests {
 
     /// Rename and status changes are ledger writes: the derived
     /// columns replay to the same values, the status log chains
-    /// from-status to to-status, and unknown ids or statuses error
-    /// with fixed strings.
+    /// from-status to to-status, the pin law holds a user status
+    /// against a later model write on both paths, and unknown ids or
+    /// statuses error with fixed strings.
     #[test]
     fn rename_and_status_flow_replay_from_ledger() {
         let k = kbh("matters-rename-status");
@@ -662,6 +686,11 @@ mod tests {
                 rename_matter(conn, matter, "New name", 4_100, KbSource::User).unwrap();
                 set_matter_status(conn, matter, "paused", 4_200, KbSource::User).unwrap();
                 set_matter_status(conn, matter, "closed", 4_300, KbSource::Model).unwrap();
+                assert_eq!(
+                    matter_row(conn, matter).2,
+                    "paused",
+                    "the model write logs but cannot override the user pin"
+                );
             })
             .unwrap();
 
@@ -670,7 +699,8 @@ mod tests {
             .with_conn(|conn| {
                 assert_eq!(
                     matter_row(conn, matter),
-                    ("New name".to_string(), String::new(), "closed".to_string())
+                    ("New name".to_string(), String::new(), "paused".to_string()),
+                    "replay derives the pinned status, not the logged model attempt"
                 );
                 let log: Vec<(Option<String>, String, String)> = {
                     let mut stmt = conn
@@ -698,7 +728,7 @@ mod tests {
                             "model".to_string()
                         ),
                     ],
-                    "the transition log chains from prior status"
+                    "the transition log chains from prior status and keeps the model attempt"
                 );
 
                 let fresh = create_matter(conn, "Untouched", "", 4_400, KbSource::User).unwrap();
@@ -710,7 +740,7 @@ mod tests {
             .with_conn(|conn| {
                 assert_eq!(
                     matter_row(conn, matter).2,
-                    "closed",
+                    "paused",
                     "derived status survives another rebuild"
                 );
                 let fixed = |result: rusqlite::Result<()>| match result {
@@ -734,6 +764,77 @@ mod tests {
                 assert_eq!(
                     fixed(set_matter_status(conn, 1, "paused", 4_500, KbSource::User)),
                     "matter not found"
+                );
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The pin law end to end: a user close survives model reopen
+    /// attempts on the immediate write path and through rebuild, and
+    /// the next user status event re-pins freely — including a status
+    /// row appended straight to the log, which is all rebuild sees.
+    #[test]
+    fn user_status_pin_blocks_model_reopen_on_both_paths() {
+        let k = kbh("matters-user-pin");
+        let matter = k
+            .store
+            .with_conn(|conn| create_matter(conn, "Estate", "", 4_000, KbSource::User))
+            .unwrap()
+            .unwrap();
+        k.store
+            .with_conn(|conn| {
+                set_matter_status(conn, matter, "closed", 4_100, KbSource::User).unwrap();
+                set_matter_status(conn, matter, "active", 4_200, KbSource::Model).unwrap();
+                assert_eq!(
+                    matter_row(conn, matter).2,
+                    "closed",
+                    "immediate path: the model reopen does not land"
+                );
+            })
+            .unwrap();
+
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    matter_row(conn, matter).2,
+                    "closed",
+                    "replay path: the pin survives the rebuild"
+                );
+                // A log row appended behind the writer's back obeys
+                // the same law — finalize reads only the log.
+                conn.execute(
+                    "INSERT INTO matter_status_events
+                        (matter_entity_id, from_status, to_status, at_unix_ms, source)
+                      VALUES (?1, 'closed', 'active', 4_300, 'model')",
+                    params![matter],
+                )
+                .unwrap();
+            })
+            .unwrap();
+
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(matter_row(conn, matter).2, "closed");
+                set_matter_status(conn, matter, "active", 4_400, KbSource::User).unwrap();
+                assert_eq!(
+                    matter_row(conn, matter).2,
+                    "active",
+                    "the next user status event re-pins freely"
+                );
+            })
+            .unwrap();
+
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                assert_eq!(
+                    matter_row(conn, matter).2,
+                    "active",
+                    "the user reopen replays through"
                 );
             })
             .unwrap();

@@ -66,8 +66,12 @@ use rusqlite_migration::{Migrations, M};
 /// `person_sightings`; `entity_links`. Entity ids carry no
 /// AUTOINCREMENT: the rebuild engine allocates them deterministically
 /// so rebuilds stay byte-stable. AUTHORED: `entity_events` and
-/// `matter_status_events` — the correction ledger; ids inside them
-/// are data, not references, hence FK-free. MIXED-AUTHORED:
+/// `matter_status_events` — the correction ledger; and
+/// `entity_id_assignments` — the persistent address→entity-id map
+/// the seed allocates from (first assignment is final; rows survive
+/// every wipe so ledger ids keep binding the same addresses). Ids
+/// inside these tables are data, not references, hence FK-free.
+/// MIXED-AUTHORED:
 /// `action_items` — model rows land once with provenance, user
 /// flips status, nothing recomputes them. All KB tables are FK-free
 /// on purpose: the store runs with FK ON, but the projection is
@@ -546,6 +550,63 @@ ALTER TABLE organizations ADD COLUMN domain TEXT;
 CREATE UNIQUE INDEX idx_organizations_domain ON organizations(domain);
 ",
     ),
+    M::up(
+        "
+-- Widen the ledger vocabulary with retype / org_pin. A CHECK cannot
+-- be ALTERed, so entity_events is rebuilt table-wise again: every
+-- row survives and the AUTOINCREMENT cursor is carried forward so
+-- ids that were used and deleted are never re-offered (the same
+-- carry the v15 rebuild uses).
+CREATE TABLE entity_events_v17 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_unix_ms INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('merge','split','unlink','override','matter_file','matter_unfile','retire','matter_create','matter_update','retype','org_pin')),
+  winner_entity_id INTEGER,
+  loser_entity_id INTEGER,
+  matter_entity_id INTEGER,
+  conversation_id INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}',
+  source TEXT NOT NULL CHECK (source IN ('user','model'))
+);
+INSERT INTO entity_events_v17
+  SELECT id, at_unix_ms, kind, winner_entity_id, loser_entity_id,
+         matter_entity_id, conversation_id, payload, source
+    FROM entity_events ORDER BY id;
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'entity_events_v17', MAX(cursor) FROM (
+    SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+    UNION ALL
+    SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v17
+  )
+  WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'entity_events_v17');
+UPDATE sqlite_sequence SET seq = (
+    SELECT MAX(cursor) FROM (
+      SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+      UNION ALL
+      SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v17
+    )
+  )
+  WHERE name = 'entity_events_v17';
+DROP TABLE entity_events;
+ALTER TABLE entity_events_v17 RENAME TO entity_events;
+
+-- The persistent address-id map: authored state the seed fills on
+-- first observation and every wipe must spare, so entity ids stay
+-- bound to their addresses across rebuilds.
+CREATE TABLE entity_id_assignments (
+  address TEXT PRIMARY KEY,
+  entity_id INTEGER NOT NULL UNIQUE
+);
+",
+    ),
+    M::up(
+        "
+-- The KB seed's address-scoped scans (first-seen, header names,
+-- sighting lookups) all match on lower(sender); the expression
+-- index keeps the set-based rebuild passes index-driven.
+CREATE INDEX idx_messages_sender_lower ON messages(lower(sender));
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -844,7 +905,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 16);
+        assert_eq!(user_version(&conn), 18);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -892,8 +953,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 16).unwrap();
-        assert_eq!(user_version(&conn), 16);
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        assert_eq!(user_version(&conn), 17);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -1855,6 +1916,160 @@ mod tests {
             )
             .unwrap();
         assert_eq!(legacy, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v17 widens the ledger vocabulary with retype / org_pin and
+    /// adds the persistent address-id map: the ledger rebuild keeps
+    /// every row and the AUTOINCREMENT cursor, the new kinds land,
+    /// unknown kinds still reject, and the map enforces one id per
+    /// address and one address per id.
+    #[test]
+    fn v16_upgrade_widens_vocabulary_and_adds_id_map() {
+        let dir = scratch("v16-upgrade-ledger-and-id-map");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 16).unwrap();
+        for (id, kind) in [(1, "merge"), (2, "matter_create"), (3, "retire")] {
+            conn.execute(
+                "INSERT INTO entity_events (id, at_unix_ms, kind, source)
+                  VALUES (?1, ?2, ?3, 'user')",
+                params![id, id * 100, kind],
+            )
+            .unwrap();
+        }
+        // The top event is deleted after its id bumped the cursor: a
+        // faithful rebuild must keep allocating past it.
+        conn.execute("DELETE FROM entity_events WHERE id = 3", [])
+            .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        assert_eq!(user_version(&conn), 17);
+
+        let kinds: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT kind FROM entity_events ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            kinds,
+            vec!["merge".to_string(), "matter_create".to_string()]
+        );
+
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, winner_entity_id, payload, source)
+              VALUES (1, 'retype', 9, '{\"new_type\":\"person\"}', 'user')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            conn.last_insert_rowid(),
+            4,
+            "no id reuse across the rebuild"
+        );
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, payload, source)
+              VALUES (1, 'org_pin', '{\"domain\":\"halcyon.com\",\"action\":\"promote\"}', 'model')",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_events (at_unix_ms, kind, source)
+                  VALUES (1, 'rename', 'user')",
+                [],
+            )
+            .is_err());
+
+        let map_columns = columns_of(&conn, "entity_id_assignments");
+        assert_eq!(map_columns, vec!["address", "entity_id"]);
+        let map_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM entity_id_assignments", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(map_rows, 0, "the map starts empty; the seed fills it");
+        conn.execute(
+            "INSERT INTO entity_id_assignments (address, entity_id)
+              VALUES ('a@example.test', 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_id_assignments (address, entity_id)
+                  VALUES ('b@example.test', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_id_assignments (address, entity_id)
+                  VALUES ('a@example.test', 2)",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v18 adds the lower(sender) expression index: an upgraded store
+    /// keeps its rows, the index arrives, and the query planner uses
+    /// it for the seed's address-scoped lookups.
+    #[test]
+    fn v17_upgrade_adds_sender_lower_index() {
+        let dir = scratch("v17-upgrade-sender-index");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender)
+              VALUES (10, 1, 1001, 'Alice@Example.Test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 18).unwrap();
+        assert_eq!(user_version(&conn), 18);
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_messages_sender_lower'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+        let sender: String = conn
+            .query_row(
+                "SELECT sender FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender, "Alice@Example.Test");
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT lower(sender) FROM messages
+                   WHERE lower(sender) = 'alice@example.test'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_messages_sender_lower"),
+            "the address lookup rides the expression index: {plan}"
+        );
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

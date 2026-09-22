@@ -6,16 +6,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, params_from_iter, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::ask::executor::own_addresses;
 use crate::ask::identity::automated_sender;
 use crate::store::facts::{effective_facts_by_kind, FactOutcome, FactStatus};
 
-use super::KbCounts;
+use super::{KbCounts, MATTER_ID_BAND_BASE};
 
 /// Canonical addresses observed as senders of live messages, in
-/// ascending BINARY lexicographic order — the allocation order.
+/// ascending BINARY lexicographic order — the first-assignment order
+/// for addresses the map does not hold yet.
 fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     let mut stmt = tx.prepare(
         "SELECT DISTINCT lower(sender) FROM messages
@@ -26,18 +27,78 @@ fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-/// Earliest live message from one canonical address: the alias row's
-/// provenance anchor and first-seen date.
-fn first_message(tx: &Transaction<'_>, address: &str) -> rusqlite::Result<(Option<String>, i64)> {
-    tx.query_row(
-        "SELECT rfc_message_id, COALESCE(date_sent, date_received, 0)
+/// The next free person id. With an empty map (a store's first ever
+/// allocation, or the one-time upgrade from stores whose events were
+/// written against the lexicographic allocation) allocation starts
+/// at 1 and reproduces that order, so pre-map events bind exactly
+/// where their writers saw them. Once the map holds anything, the
+/// next id is one past the largest id below the matter band that the
+/// map, the live projection, or any ledger event column names — an
+/// id is never offered to a second address, and the band bound keeps
+/// person allocation out of the matter and org bands.
+fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+    let map_largest: Option<i64> = tx.query_row(
+        "SELECT MAX(entity_id) FROM entity_id_assignments",
+        [],
+        |r| r.get(0),
+    )?;
+    if map_largest.is_none() {
+        return Ok(1);
+    }
+    let largest: Option<i64> = tx.query_row(
+        "SELECT MAX(id) FROM (
+           SELECT entity_id AS id FROM entity_id_assignments
+           UNION ALL
+           SELECT entity_id AS id FROM entities WHERE entity_id >= 1 AND entity_id < ?1
+           UNION ALL
+           SELECT winner_entity_id AS id FROM entity_events
+            WHERE winner_entity_id >= 1 AND winner_entity_id < ?1
+           UNION ALL
+           SELECT loser_entity_id AS id FROM entity_events
+            WHERE loser_entity_id >= 1 AND loser_entity_id < ?1
+           UNION ALL
+           SELECT matter_entity_id AS id FROM entity_events
+            WHERE matter_entity_id >= 1 AND matter_entity_id < ?1
+         )",
+        params![MATTER_ID_BAND_BASE],
+        |r| r.get(0),
+    )?;
+    Ok(largest.map_or(1, |id| id + 1))
+}
+
+/// The persistent address→id assignments; authored state every wipe
+/// spares, so ids stay bound to their addresses across rebuilds.
+fn assigned_ids(tx: &Transaction<'_>) -> rusqlite::Result<HashMap<String, i64>> {
+    let mut stmt = tx.prepare("SELECT address, entity_id FROM entity_id_assignments")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+/// Earliest live message per canonical address (date, then rowid): the
+/// alias row's provenance anchor and first-seen date — one ordered
+/// pass over the mirror instead of a query per address.
+fn first_messages(
+    tx: &Transaction<'_>,
+) -> rusqlite::Result<HashMap<String, (Option<String>, i64)>> {
+    let mut stmt = tx.prepare(
+        "SELECT lower(sender), rfc_message_id, COALESCE(date_sent, date_received, 0)
            FROM messages
-          WHERE deleted = 0 AND lower(sender) = ?1
-          ORDER BY COALESCE(date_sent, date_received, 0), mail_rowid
-          LIMIT 1",
-        params![address],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
+          WHERE deleted = 0 AND sender IS NOT NULL AND sender != ''
+          ORDER BY lower(sender), COALESCE(date_sent, date_received, 0), mail_rowid",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut first: HashMap<String, (Option<String>, i64)> = HashMap::new();
+    for row in rows {
+        let (address, rfc, date) = row?;
+        first.entry(address).or_insert((rfc, date));
+    }
+    Ok(first)
 }
 
 /// The fact-backed display tiers per canonical address: the newest
@@ -80,6 +141,11 @@ pub(super) fn contact_fact_tiers(
         if fact.predicate != "display_name" {
             continue;
         }
+        // Signature-tier facts carry the at-least-two-sightings bar:
+        // candidate rows never reach display or name aliases.
+        if !user_word(&fact) && fact.status != FactStatus::AutoAccepted {
+            continue;
+        }
         let entry = tiers
             .entry(fact.subject.to_ascii_lowercase())
             .or_insert_with(|| NameTiers {
@@ -98,49 +164,52 @@ pub(super) fn contact_fact_tiers(
     Ok(tiers)
 }
 
-/// The most recent header display name across the addresses: the
-/// variant with the latest sighting date wins, equal dates break
-/// lexicographically to the greater name.
-fn newest_header_name(
-    tx: &Transaction<'_>,
-    addresses: &[String],
-) -> rusqlite::Result<Option<String>> {
-    if addresses.is_empty() {
-        return Ok(None);
-    }
-    let placeholders = vec!["?"; addresses.len()].join(",");
-    let sql = format!(
-        "SELECT m.sender_name, MAX(COALESCE(m.date_sent, m.date_received, 0))
-           FROM messages m
-          WHERE m.deleted = 0
-            AND m.sender_name IS NOT NULL AND m.sender_name != ''
-            AND lower(m.sender) IN ({placeholders})
-          GROUP BY m.sender_name"
-    );
-    let mut stmt = tx.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(addresses.iter()), |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+/// The header-tier name per canonical address: the variant with the
+/// latest sighting date wins, equal dates break lexicographically to
+/// the greater name. One GROUP BY pass instead of a query per entity,
+/// so the first-open heal stays linear in the mirror.
+pub(super) type HeaderNames = HashMap<String, (String, i64)>;
+
+pub(super) fn newest_header_names(tx: &Transaction<'_>) -> rusqlite::Result<HeaderNames> {
+    let mut stmt = tx.prepare(
+        "SELECT lower(sender), sender_name, MAX(COALESCE(date_sent, date_received, 0))
+           FROM messages
+          WHERE deleted = 0 AND sender_name IS NOT NULL AND sender_name != ''
+          GROUP BY lower(sender), sender_name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
     })?;
-    let mut best: Option<(String, i64)> = None;
+    let mut best: HeaderNames = HashMap::new();
     for row in rows {
-        let (name, date) = row?;
-        if best.as_ref().is_none_or(|(kept, kept_date)| {
-            date > *kept_date || (date == *kept_date && name > *kept)
-        }) {
-            best = Some((name, date));
+        let (address, name, date) = row?;
+        match best.entry(address) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let kept = entry.get_mut();
+                if date > kept.1 || (date == kept.1 && name > kept.0) {
+                    *kept = (name, date);
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert((name, date));
+            }
         }
     }
-    Ok(best.map(|(name, _)| name))
+    Ok(best)
 }
 
 /// The survivorship rule over one entity's canonical addresses:
 /// user word > corroborated fact name > most-recent header name >
 /// smallest bare address. Returns the display value and its tier.
 pub(super) fn survivorship(
-    tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
+    headers: &HeaderNames,
     addresses: &[String],
-) -> rusqlite::Result<(String, &'static str)> {
+) -> (String, &'static str) {
     let mut best_user: Option<&FactOutcome> = None;
     let mut best_signature: Option<&FactOutcome> = None;
     for address in addresses {
@@ -158,25 +227,54 @@ pub(super) fn survivorship(
         }
     }
     if let Some(fact) = best_user {
-        return Ok((fact.value.clone(), "user"));
+        return (fact.value.clone(), "user");
     }
     if let Some(fact) = best_signature {
-        return Ok((fact.value.clone(), "signature"));
+        return (fact.value.clone(), "signature");
     }
-    if let Some(name) = newest_header_name(tx, addresses)? {
-        return Ok((name, "header"));
+    let mut best_header: Option<(&String, i64)> = None;
+    for address in addresses {
+        let Some((name, date)) = headers.get(address) else {
+            continue;
+        };
+        if best_header.as_ref().is_none_or(|(kept, kept_date)| {
+            date > kept_date || (date == kept_date && name.as_str() > kept.as_str())
+        }) {
+            best_header = Some((name, *date));
+        }
+    }
+    if let Some((name, _)) = best_header {
+        return (name.clone(), "header");
     }
     let bare = addresses.iter().min().map(String::as_str).unwrap_or("");
-    Ok((bare.to_string(), "header"))
+    (bare.to_string(), "header")
+}
+
+/// The latest user-override name alias on the entity: the top
+/// survivorship tier. Recomputes resolve it before any fact or
+/// header tier, so an override pin survives later merges, splits,
+/// and unlinks regardless of replay order.
+fn pinned_user_name(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<Option<String>> {
+    tx.query_row(
+        "SELECT value FROM entity_aliases
+          WHERE entity_id = ?1 AND kind = 'name' AND rule = 'user_override'
+          ORDER BY created_at_unix_ms DESC, id DESC LIMIT 1",
+        params![entity_id],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// Recompute one entity's display columns from its current address
-/// aliases; a no-op for entities without a persons row.
+/// aliases; a no-op for entities without a persons row. `at_ms` is
+/// the ledger event driving the recompute — the projection is
+/// clock-free, so wall time never lands in the row.
 pub(super) fn recompute_person_display(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
+    headers: &HeaderNames,
     entity_id: i64,
-    now_ms: u64,
+    at_ms: i64,
 ) -> rusqlite::Result<()> {
     let is_person: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM persons WHERE entity_id = ?1)",
@@ -187,14 +285,17 @@ pub(super) fn recompute_person_display(
         return Ok(());
     }
     let addresses = entity_addresses(tx, entity_id)?;
-    let (display, source) = survivorship(tx, tiers, &addresses)?;
+    let (display, source) = match pinned_user_name(tx, entity_id)? {
+        Some(name) => (name, "user"),
+        None => survivorship(tiers, headers, &addresses),
+    };
     tx.execute(
         "UPDATE persons SET display_name = ?2, display_source = ?3 WHERE entity_id = ?1",
         params![entity_id, display, source],
     )?;
     tx.execute(
         "UPDATE entities SET updated_at_unix_ms = ?2 WHERE entity_id = ?1",
-        params![entity_id, now_ms as i64],
+        params![entity_id, at_ms],
     )?;
     Ok(())
 }
@@ -217,12 +318,23 @@ pub(super) fn entity_addresses(
 /// Seed entities, type-detail rows, aliases, and display names for
 /// every observed sender address; the caller's transaction makes the
 /// whole pass atomic with the sightings and replay that follow.
-pub(super) fn rebuild_persons(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<KbCounts> {
+/// Ids come from the persistent assignment map: an address the map
+/// holds keeps its id forever, an unseen address takes the next free
+/// id and its assignment row lands in the same transaction. All
+/// stamps derive from the mirror (first-seen dates); the pass is
+/// clock-free.
+pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
     let addresses = observed_addresses(tx)?;
     let tiers = contact_fact_tiers(tx)?;
+    let headers = newest_header_names(tx)?;
+    let firsts = first_messages(tx)?;
+    let mut assigned = assigned_ids(tx)?;
+    let mut next_id = next_person_entity_id(tx)?;
     let mut counts = KbCounts::default();
 
     {
+        let mut insert_assignment =
+            tx.prepare("INSERT INTO entity_id_assignments (address, entity_id) VALUES (?1, ?2)")?;
         let mut insert_entity = tx.prepare(
             "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
              VALUES (?1, ?2, ?3, ?4)",
@@ -246,9 +358,20 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Re
              VALUES (?1, 'name', ?2, NULL, ?3, 'contact_fact', ?4, ?5)",
         )?;
 
-        for (index, address) in addresses.iter().enumerate() {
-            let entity_id = index as i64 + 1;
-            let (rfc, first_seen) = first_message(tx, address)?;
+        for address in addresses.iter() {
+            let entity_id = match assigned.get(address) {
+                Some(id) => *id,
+                None => {
+                    let id = next_id;
+                    next_id += 1;
+                    insert_assignment.execute(params![address, id])?;
+                    assigned.insert(address.clone(), id);
+                    id
+                }
+            };
+            let Some((rfc, first_seen)) = firsts.get(address) else {
+                continue;
+            };
             let first_seen_ms = first_seen * 1000;
             let automated = automated_sender(address);
             let kind = if automated {
@@ -256,7 +379,7 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Re
             } else {
                 "person"
             };
-            insert_entity.execute(params![entity_id, kind, first_seen_ms, now_ms as i64])?;
+            insert_entity.execute(params![entity_id, kind, first_seen_ms, first_seen_ms])?;
             insert_address_alias.execute(params![entity_id, address, rfc, first_seen_ms])?;
             counts.address_aliases += 1;
             if automated {
@@ -264,7 +387,7 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Re
                 counts.shared_mailboxes += 1;
                 continue;
             }
-            let (display, source) = survivorship(tx, &tiers, std::slice::from_ref(address))?;
+            let (display, source) = survivorship(&tiers, &headers, std::slice::from_ref(address));
             insert_person.execute(params![entity_id, display, source])?;
             counts.persons += 1;
             let tier_facts = tiers
@@ -291,11 +414,6 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Re
 /// 'cc', direction follows the own-address set, conversation ids and
 /// dates pass through from the message.
 pub(super) fn record_sightings(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
-    let own: HashSet<String> = own_addresses(tx)?
-        .iter()
-        .map(|address| address.to_ascii_lowercase())
-        .collect();
-
     let mut persons_by_address: HashMap<String, Vec<i64>> = HashMap::new();
     {
         let mut stmt = tx.prepare(
@@ -315,6 +433,20 @@ pub(super) fn record_sightings(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
                 .push(entity_id);
         }
     }
+    write_sightings(tx, &persons_by_address)
+}
+
+/// Mint the sighting rows for every (address, entity) pair in the
+/// map across all live messages — the seed pass over the full person
+/// book and the retype arm over one entity share this walk.
+pub(super) fn write_sightings(
+    tx: &Transaction<'_>,
+    persons_by_address: &HashMap<String, Vec<i64>>,
+) -> rusqlite::Result<u64> {
+    let own: HashSet<String> = own_addresses(tx)?
+        .iter()
+        .map(|address| address.to_ascii_lowercase())
+        .collect();
 
     let mut written = 0u64;
     {
