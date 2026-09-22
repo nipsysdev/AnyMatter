@@ -42,6 +42,33 @@
   white-space: nowrap;
 }
 
+.answer-row-count {
+  font-size: 0.85em;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+/* A row continuing a same-name group: pulled tight under its
+   neighbor with a thin left rail — the first member stays bare. */
+.answer-row-grouped {
+  margin-top: -4px;
+  padding-left: 8px;
+  border-left: 2px solid rgba(0, 0, 0, 0.15);
+}
+
+/* One-liner note hugging its row inside the list gap. */
+.answer-row-note {
+  margin-top: -6px;
+  font-size: 0.85em;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+/* Bridge tail lines: automated-mail sentence, dropped-rows caveat. */
+.answer-tail {
+  margin-top: 8px;
+  font-size: 0.9em;
+  color: rgba(0, 0, 0, 0.5);
+}
+
 .answer-count {
   margin: 0;
 }
@@ -66,6 +93,18 @@
   }
   .answer-row-date {
     color: rgba(255, 255, 255, 0.45);
+  }
+  .answer-row-count {
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .answer-row-grouped {
+    border-left-color: rgba(255, 255, 255, 0.2);
+  }
+  .answer-row-note {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .answer-tail {
+    color: rgba(255, 255, 255, 0.5);
   }
   .answer-quiet {
     background: rgba(255, 255, 255, 0.06);

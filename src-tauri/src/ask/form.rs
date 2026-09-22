@@ -41,7 +41,10 @@ pub enum RowKind {
 
 /// One typed row of a form; row kinds fill different field subsets.
 /// `sender_address` disambiguates same-display-name senders beside
-/// the display name.
+/// the display name. `message_count` is the sender-list rollup's
+/// per-sender volume; message rows leave it unset. `group` is the
+/// sender-list adjacency ordinal: rows sharing one sit next to each
+/// other; every other path leaves it unset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormRow {
@@ -51,6 +54,10 @@ pub struct FormRow {
     #[serde(default)]
     pub sender_address: Option<String>,
     pub date_unix_s: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 /// Totals for count answers, plus the raw scope fields the count ran
@@ -93,8 +100,9 @@ pub struct AnswerForm {
     #[serde(default)]
     pub rows: Vec<FormRow>,
     pub counts: Option<CountBreakdown>,
-    /// Set only on the direct-answer path (chit-chat); row- and
-    /// count-backed forms leave it empty.
+    /// Set on the direct-answer path (chit-chat) and as the
+    /// automated-mail sentence of a plain sender-list answer; row-
+    /// and count-backed forms leave it empty.
     pub plain_text: Option<String>,
     #[serde(default)]
     pub notes: Vec<NoteLine>,
@@ -169,6 +177,8 @@ mod tests {
                     sender_display: Some("Sarah Chen".to_string()),
                     sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: Some(1_740_000_000),
+                    message_count: None,
+                    group: None,
                 },
                 FormRow {
                     kind: RowKind::Person,
@@ -176,6 +186,8 @@ mod tests {
                     sender_display: Some("Sarah Chen".to_string()),
                     sender_address: Some("sarah@x.test".to_string()),
                     date_unix_s: None,
+                    message_count: Some(3),
+                    group: Some(1),
                 },
                 FormRow {
                     kind: RowKind::Conversation,
@@ -183,6 +195,8 @@ mod tests {
                     sender_display: None,
                     sender_address: None,
                     date_unix_s: Some(1_740_008_600),
+                    message_count: None,
+                    group: None,
                 },
             ],
             counts: Some(CountBreakdown {
@@ -221,7 +235,9 @@ mod tests {
                         "subject": null,
                         "senderDisplay": "Sarah Chen",
                         "senderAddress": "sarah@x.test",
-                        "dateUnixS": null
+                        "dateUnixS": null,
+                        "messageCount": 3,
+                        "group": 1
                     },
                     {
                         "kind": "conversation",
@@ -266,6 +282,28 @@ mod tests {
                 dropped_rows: 0,
             }
         );
+    }
+
+    /// Slice-1 rows predate message_count and group: their JSON must
+    /// keep decoding, and a row without either never re-serializes
+    /// the fields.
+    #[test]
+    fn legacy_rows_decode_without_message_count_and_omit_it() {
+        let row: FormRow = serde_json::from_str(
+            r#"{"kind":"message","subject":"S","senderDisplay":"D","dateUnixS":null}"#,
+        )
+        .unwrap();
+        assert_eq!(row.message_count, None);
+        assert_eq!(row.group, None);
+        let json = serde_json::to_string(&row).unwrap();
+        assert!(!json.contains("messageCount"), "{json}");
+        assert!(!json.contains("group"), "{json}");
+        let counted: FormRow = serde_json::from_str(
+            r#"{"kind":"person","subject":null,"senderDisplay":"D","dateUnixS":null,"messageCount":7,"group":2}"#,
+        )
+        .unwrap();
+        assert_eq!(counted.message_count, Some(7));
+        assert_eq!(counted.group, Some(2));
     }
 
     /// Counts JSON carrying only the two numbers still decodes:

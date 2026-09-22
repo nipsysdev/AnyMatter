@@ -583,6 +583,372 @@ describe("ChatPanel answer forms", () => {
     });
     expect(screen.getByText("Voilà !")).toBeDefined();
   });
+
+  it("renders sender-list person rows with name, message count, and latest subject (en)", async () => {
+    const io = await beginAsk("who emailed me");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              {
+                kind: "person",
+                senderDisplay: "Noa Sender",
+                senderAddress: "noa@humans.example",
+                subject: "Loft plans",
+                dateUnixS: ROW_DATE_UNIX_S,
+                messageCount: 3,
+              },
+              {
+                kind: "person",
+                senderDisplay: "Bare Sender",
+                senderAddress: "bare@humans.example",
+                subject: null,
+                dateUnixS: null,
+                messageCount: 1,
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(screen.getByText("Noa Sender")).toBeDefined();
+    expect(screen.getByText("3 messages")).toBeDefined();
+    expect(screen.getByText("Loft plans")).toBeDefined();
+    expect(screen.getByText("noa@humans.example")).toBeDefined();
+    expect(screen.getByText("Sep 12, 2026")).toBeDefined();
+    expect(screen.getByText("1 message")).toBeDefined(); // singular count
+    expect(screen.getByText("(no subject)")).toBeDefined(); // empty latest subject
+
+    act(() => io.emit({ event: "done", data: { text: "bridge text" } }));
+    await act(async () => {
+      io.finish("bridge text");
+    });
+  });
+
+  it("renders person rows in French with the same count spelling and a fr date", async () => {
+    const io = await beginAsk("qui m'a écrit");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            lang: "fr",
+            tool: "list_senders",
+            rows: [
+              {
+                kind: "person",
+                senderDisplay: "Noa Sender",
+                senderAddress: "noa@humans.example",
+                subject: "Loft plans",
+                dateUnixS: ROW_DATE_UNIX_S,
+                messageCount: 3,
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(screen.getByText("3 messages")).toBeDefined(); // "messages" spells the same in fr
+    expect(screen.getByText(FR_DATE)).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders a note line attached under its row only", async () => {
+    const io = await beginAsk("who emailed me about the loft");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              { kind: "person", senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
+              { kind: "person", senderDisplay: "Bare Sender", senderAddress: null, subject: null, dateUnixS: null, messageCount: 1 },
+            ],
+            notes: [{ rowIndex: 1, text: "writes about the loft" }],
+          }),
+        },
+      }),
+    );
+    const rows = document.querySelectorAll(".answer-row");
+    expect(rows).toHaveLength(2);
+    const note = document.querySelector(".answer-row-note");
+    expect(note?.textContent).toBe("writes about the loft");
+    // the note hugs its own row: the second one, not the first
+    expect(note?.previousElementSibling).toBe(rows[1]);
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders the dropped-rows caveat only when rows were dropped", async () => {
+    const io = await beginAsk("who emailed me about the loft");
+    const rows = [
+      { kind: "person" as const, senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
+    ];
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows,
+            droppedRows: 2,
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("2 invalid entries in the model's reply were discarded."),
+    ).toBeDefined();
+
+    // zero drops (the plain path): no caveat anywhere
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ tool: "list_senders", rows, droppedRows: 0 }),
+        },
+      }),
+    );
+    expect(
+      screen.queryByText("2 invalid entries in the model's reply were discarded."),
+    ).toBeNull();
+
+    // the singular count spells its own sentence
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ tool: "list_senders", rows, droppedRows: 1 }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("1 invalid entry in the model's reply was discarded."),
+    ).toBeDefined();
+
+    // fr restates the fr sentences, singular and plural
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ lang: "fr", tool: "list_senders", rows, droppedRows: 1 }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText(
+        "1 entrée non valide dans la réponse du modèle a été ignorée.",
+      ),
+    ).toBeDefined();
+
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ lang: "fr", tool: "list_senders", rows, droppedRows: 2 }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText(
+        "2 entrées non valides dans la réponse du modèle ont été ignorées.",
+      ),
+    ).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders the narrowed path's window line and filtered-picks note from plainText", async () => {
+    const io = await beginAsk("who emailed me about the loft");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              { kind: "person" as const, senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
+            ],
+            plainText:
+              "People who wrote to you in the last 14 days.\n1 off-topic row was filtered from the picks.",
+          }),
+        },
+      }),
+    );
+    expect(
+      screen.getByText("People who wrote to you in the last 14 days."),
+    ).toBeDefined();
+    expect(
+      screen.getByText("1 off-topic row was filtered from the picks."),
+    ).toBeDefined();
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("marks group members with the adjacency cue, never the first member", async () => {
+    const io = await beginAsk("who emailed me");
+    const person = (display: string, group: number) => ({
+      kind: "person" as const,
+      senderDisplay: display,
+      senderAddress: null,
+      subject: null,
+      dateUnixS: null,
+      messageCount: 1,
+      group,
+    });
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              person("Alice Aster", 0),
+              person("alice  aster.", 0),
+              person("Bob Brier", 1),
+            ],
+          }),
+        },
+      }),
+    );
+    const classes = Array.from(document.querySelectorAll(".answer-row")).map(
+      (el) => el.className,
+    );
+    // first group member bare, second marked; a new group starts bare
+    expect(classes).toEqual([
+      "answer-row",
+      "answer-row answer-row-grouped",
+      "answer-row",
+    ]);
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders the plain sender list as rows plus the lead and automated tails", async () => {
+    const io = await beginAsk("who emailed me");
+    const lead = "1 person wrote to you in the last 14 days.";
+    const tail =
+      "Plus automated mail: service@brand.example ×5, noreply@machines.example ×2.";
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [
+              { kind: "person", senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
+            ],
+            plainText: `${lead}\n${tail}`,
+          }),
+        },
+      }),
+    );
+    expect(screen.getByText("Noa Sender")).toBeDefined();
+    expect(screen.getByText("3 messages")).toBeDefined();
+    expect(screen.getByText(lead)).toBeDefined(); // the lead rides plain_text
+    expect(screen.getByText(tail)).toBeDefined(); // the tail rides plain_text
+    expect(
+      screen.queryByText("1 invalid entry in the model's reply was discarded."),
+    ).toBeNull(); // plain path drops nothing
+
+    act(() => io.emit({ event: "done", data: { text: tail } }));
+    await act(async () => {
+      io.finish(tail);
+    });
+  });
+
+  it("keeps message rows byte-identical (regression pin)", async () => {
+    const io = await beginAsk("messages from sarah");
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Sarah Kinney",
+                senderAddress: "sarah.kinney@northlight.example",
+                subject: "Compte rendu",
+                dateUnixS: ROW_DATE_UNIX_S,
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    // slice-1 message-row DOM: no count, note, group cue, or tail
+    expect(document.querySelector(".answer-row")?.outerHTML).toBe(
+      '<li class="answer-row"><div class="answer-row-main"><span class="answer-row-who">Sarah Kinney</span><span class="answer-row-address">sarah.kinney@northlight.example</span><span class="answer-row-subject">Compte rendu</span></div><span class="answer-row-date">Sep 12, 2026</span></li>',
+    );
+    expect(document.querySelector(".answer-row-count")).toBeNull();
+    expect(document.querySelector(".answer-row-note")).toBeNull();
+    expect(document.querySelector(".answer-row-grouped")).toBeNull();
+    expect(document.querySelector(".answer-tail")).toBeNull();
+
+    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
+    await act(async () => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders plain text alone when the form has no rows", async () => {
+    const io = await beginAsk("who emailed me");
+    const tail = "Plus automated mail: service@brand.example ×5.";
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({ tool: "list_senders", rows: [], plainText: tail }),
+        },
+      }),
+    );
+    expect(document.querySelector(".answer-plain")?.textContent).toBe(tail);
+
+    // a multi-line plain text renders one div per line
+    act(() =>
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "list_senders",
+            rows: [],
+            plainText: "0 people wrote to you in the last 14 days.\n" + tail,
+          }),
+        },
+      }),
+    );
+    expect(
+      Array.from(document.querySelectorAll(".answer-plain")).map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["0 people wrote to you in the last 14 days.", tail]);
+
+    act(() => io.emit({ event: "done", data: { text: tail } }));
+    await act(async () => {
+      io.finish(tail);
+    });
+  });
 });
 
 describe("ChatPanel greeting", () => {
