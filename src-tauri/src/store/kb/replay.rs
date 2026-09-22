@@ -23,10 +23,13 @@
 //!   `addresses` scoped to that entity
 //! - override: winner_entity_id + payload `display_name`
 //! - retype: winner_entity_id + payload `new_type`
-//!   ('person'|'shared_mailbox'|'organization') — the type swap plus
-//!   detail-row moves; aliases and sightings survive either
-//!   direction, and a shared mailbox retyped to a person mints the
-//!   sightings its address never got at seed time
+//!   ('person'|'shared_mailbox') — the type swap plus detail-row
+//!   moves; aliases and sightings survive either direction, and a
+//!   shared mailbox retyped to a person mints the sightings its
+//!   address never got at seed time. The organization direction is
+//!   refused at write time (organizations come from the domain mint,
+//!   steered by org_pin) and replays as a no-op: events are
+//!   immutable, but the mint owns org rows
 //! - org_pin: payload `domain`, `action` ('suppress'|'promote'),
 //!   optional `name` — no row moves here; the org mint consumes the
 //!   last pin per domain after replay
@@ -46,7 +49,6 @@ use rusqlite::{params, params_from_iter, Connection, Transaction};
 use serde_json::Value;
 
 use super::matters::{self, KbSource, MembershipEvent};
-use super::orgs::{display_name_for_domain, registrable_domain};
 use super::seed::{
     contact_fact_tiers, entity_addresses, newest_header_names, recompute_person_display,
     write_sightings, HeaderNames, NameTiers,
@@ -173,7 +175,9 @@ fn payload_json(payload: &str) -> Option<Value> {
 /// through the UNIQUE/PK keys, then remove the loser entirely — its
 /// id leaves the live set and is never re-created by later rebuilds.
 /// Authored action items follow their assignee so no to-do dangles
-/// off a retired id.
+/// off a retired id; their matter links are never re-pointed —
+/// matters do not merge, and retire is guarded, so a link always
+/// names a live matter.
 fn apply_merge(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
@@ -485,7 +489,11 @@ fn apply_override(
 
 /// Retype an entity through a `retype` event and apply the same row
 /// moves replay builds, so the immediate write and the next rebuild
-/// land identical rows.
+/// land identical rows. Only person↔shared_mailbox moves exist: the
+/// organization direction is refused because organizations come from
+/// the domain mint (steered by org_pin), and an org row retyped into
+/// existence would collide with the org the mint later creates on
+/// the same domain.
 #[allow(dead_code)]
 pub(crate) fn retype_entity(
     conn: &Connection,
@@ -494,9 +502,14 @@ pub(crate) fn retype_entity(
     now_ms: u64,
     source: KbSource,
 ) -> rusqlite::Result<()> {
-    if !matches!(new_type, "person" | "shared_mailbox" | "organization") {
+    if new_type == "organization" {
         return Err(rusqlite::Error::InvalidParameterName(
-            "entity type must be person, shared_mailbox, or organization".to_string(),
+            "organizations come from the domain mint, not retype".to_string(),
+        ));
+    }
+    if !matches!(new_type, "person" | "shared_mailbox") {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "entity type must be person or shared_mailbox".to_string(),
         ));
     }
     let tx = conn.unchecked_transaction()?;
@@ -578,7 +591,8 @@ pub(crate) fn retire_entity(
 /// the canonical address (the smallest address alias), and a shared
 /// mailbox becoming a person mints the sightings its addresses never
 /// got at seed time — the human behind the address keeps their
-/// history.
+/// history. A historical payload naming 'organization' is a no-op:
+/// events are immutable, but the mint owns org rows.
 fn apply_retype(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
@@ -597,7 +611,7 @@ fn apply_retype(
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
-        .filter(|kind| matches!(kind.as_str(), "person" | "shared_mailbox" | "organization"))
+        .filter(|kind| matches!(kind.as_str(), "person" | "shared_mailbox"))
     else {
         return Ok(());
     };
@@ -642,20 +656,6 @@ fn apply_retype(
                     params![entity, canonical],
                 )?;
             }
-        }
-        "organization" => {
-            let domain = addresses
-                .first()
-                .and_then(|address| registrable_domain(address));
-            let display = domain
-                .as_deref()
-                .map(display_name_for_domain)
-                .unwrap_or_default();
-            tx.execute(
-                "INSERT INTO organizations (entity_id, display_name, domain)
-                 VALUES (?1, ?2, ?3)",
-                params![entity, display, domain],
-            )?;
         }
         _ => {}
     }

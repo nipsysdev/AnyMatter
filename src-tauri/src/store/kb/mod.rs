@@ -1763,7 +1763,9 @@ mod tests {
     /// A retype moves an entity between person and shared_mailbox
     /// keeping its aliases and sightings, the shared row carrying the
     /// canonical address; replay rebuilds the same end state and the
-    /// writer rejects unknown ids and types with fixed strings.
+    /// writer rejects unknown ids, unknown types, and the
+    /// organization direction (the domain mint owns org rows) with
+    /// fixed strings.
     #[test]
     fn retype_moves_between_person_and_shared_mailbox_with_history() {
         use crate::store::kb::matters::KbSource;
@@ -1880,11 +1882,154 @@ mod tests {
                 };
                 assert_eq!(
                     fixed(retype_entity(conn, info, "robot", 3_800, KbSource::User)),
-                    "entity type must be person, shared_mailbox, or organization"
+                    "entity type must be person or shared_mailbox"
+                );
+                assert_eq!(
+                    fixed(retype_entity(
+                        conn,
+                        info,
+                        "organization",
+                        3_800,
+                        KbSource::User
+                    )),
+                    "organizations come from the domain mint, not retype"
                 );
                 assert_eq!(
                     fixed(retype_entity(conn, 99, "person", 3_800, KbSource::User)),
                     "entity not found"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A historical retype→organization event replays as a no-op: the
+    /// entity keeps its person rows, no organizations row appears,
+    /// and the domain mint keeps owning the org book.
+    #[test]
+    fn historical_org_retype_replays_as_no_op() {
+        let k = kbh("kb-retype-org-noop");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("info@x.test"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let info = entity_id_by_address(conn, "info@x.test");
+                event(
+                    conn,
+                    "retype",
+                    Some(info),
+                    None,
+                    None,
+                    None,
+                    r#"{"new_type":"organization"}"#,
+                );
+            })
+            .unwrap();
+        rebuild(&k);
+        k.store
+            .with_conn(|conn| {
+                let info = entity_id_by_address(conn, "info@x.test");
+                assert_eq!(entity_type(conn, info), "person");
+                assert_eq!(count(conn, "persons"), 1);
+                assert_eq!(count(conn, "organizations"), 0);
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Person allocation refuses at the matter band: an id map that
+    /// has consumed every id below the band makes the next
+    /// allocation error with the fixed string instead of leaking a
+    /// person id into the matter band.
+    #[test]
+    fn person_allocation_refuses_at_the_matter_band() {
+        let k = kbh("kb-person-band-guard");
+        k.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO entity_id_assignments (address, entity_id)
+                      VALUES ('full@x.test', ?1)",
+                    params![MATTER_ID_BAND_BASE - 1],
+                )
+                .unwrap();
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 10,
+                        message_id: 1001,
+                        sender: Some("new@x.test"),
+                        date: 100,
+                        ..Default::default()
+                    },
+                );
+                let fixed = |result: rusqlite::Result<KbCounts>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(rebuild_kb(conn, 5_000_000)),
+                    "person entity id space exhausted"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The seed's allocation loop stops at the band too: with one id
+    /// left below the band and two unseen addresses, the second
+    /// assignment refuses with the same fixed string.
+    #[test]
+    fn person_allocation_loop_stops_at_the_matter_band() {
+        let k = kbh("kb-person-band-loop");
+        k.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO entity_id_assignments (address, entity_id)
+                      VALUES ('old@x.test', ?1)",
+                    params![MATTER_ID_BAND_BASE - 2],
+                )
+                .unwrap();
+                for (rowid, address) in [(10_i64, "a@x.test"), (11, "b@x.test")] {
+                    msg(
+                        conn,
+                        Msg {
+                            rowid,
+                            message_id: 1000 + rowid,
+                            sender: Some(address),
+                            date: 100,
+                            ..Default::default()
+                        },
+                    );
+                }
+                let fixed = |result: rusqlite::Result<KbCounts>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(rebuild_kb(conn, 5_000_000)),
+                    "person entity id space exhausted"
                 );
                 Ok::<_, rusqlite::Error>(())
             })

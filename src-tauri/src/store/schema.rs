@@ -601,9 +601,11 @@ CREATE TABLE entity_id_assignments (
     ),
     M::up(
         "
--- The KB seed's address-scoped scans (first-seen, header names,
--- sighting lookups) all match on lower(sender); the expression
--- index keeps the set-based rebuild passes index-driven.
+-- Expression index on the canonical sender form. It serves equality
+-- lookups by address (the resolver's shape) and the senders rollup's
+-- GROUP BY lower(sender); the seed's rebuild passes are set-based
+-- single scans over the mirror and do not ride it — their win was
+-- replacing the per-address query loop.
 CREATE INDEX idx_messages_sender_lower ON messages(lower(sender));
 ",
     ),
@@ -2017,8 +2019,11 @@ mod tests {
     }
 
     /// v18 adds the lower(sender) expression index: an upgraded store
-    /// keeps its rows, the index arrives, and the query planner uses
-    /// it for the seed's address-scoped lookups.
+    /// keeps its rows, the index arrives, and the planner serves the
+    /// shapes it exists for — equality lookups by canonical address
+    /// (the resolver's probe) and the senders rollup's GROUP BY —
+    /// from the index. The seed's set-based rebuild passes are single
+    /// scans and do not depend on it.
     #[test]
     fn v17_upgrade_adds_sender_lower_index() {
         let dir = scratch("v17-upgrade-sender-index");
@@ -2068,7 +2073,22 @@ mod tests {
             .unwrap();
         assert!(
             plan.contains("idx_messages_sender_lower"),
-            "the address lookup rides the expression index: {plan}"
+            "an equality lookup by canonical address rides the expression index: {plan}"
+        );
+        let rollup: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT lower(sender), COUNT(*)
+                   FROM messages
+                  WHERE date_received > 0 AND deleted = 0
+                    AND sender IS NOT NULL AND sender != ''
+                  GROUP BY lower(sender)",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            rollup.contains("idx_messages_sender_lower"),
+            "the senders rollup GROUP BY rides the expression index: {rollup}"
         );
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();

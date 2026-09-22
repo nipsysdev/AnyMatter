@@ -35,7 +35,8 @@ fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
 /// next id is one past the largest id below the matter band that the
 /// map, the live projection, or any ledger event column names — an
 /// id is never offered to a second address, and the band bound keeps
-/// person allocation out of the matter and org bands.
+/// person allocation out of the matter and org bands. Allocation
+/// refuses at the band boundary rather than leaking into it.
 fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let map_largest: Option<i64> = tx.query_row(
         "SELECT MAX(entity_id) FROM entity_id_assignments",
@@ -48,22 +49,33 @@ fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let largest: Option<i64> = tx.query_row(
         "SELECT MAX(id) FROM (
            SELECT entity_id AS id FROM entity_id_assignments
-           UNION ALL
-           SELECT entity_id AS id FROM entities WHERE entity_id >= 1 AND entity_id < ?1
-           UNION ALL
-           SELECT winner_entity_id AS id FROM entity_events
-            WHERE winner_entity_id >= 1 AND winner_entity_id < ?1
-           UNION ALL
-           SELECT loser_entity_id AS id FROM entity_events
-            WHERE loser_entity_id >= 1 AND loser_entity_id < ?1
-           UNION ALL
-           SELECT matter_entity_id AS id FROM entity_events
-            WHERE matter_entity_id >= 1 AND matter_entity_id < ?1
-         )",
+            UNION ALL
+            SELECT entity_id AS id FROM entities WHERE entity_id >= 1 AND entity_id < ?1
+            UNION ALL
+            SELECT winner_entity_id AS id FROM entity_events
+             WHERE winner_entity_id >= 1 AND winner_entity_id < ?1
+            UNION ALL
+            SELECT loser_entity_id AS id FROM entity_events
+             WHERE loser_entity_id >= 1 AND loser_entity_id < ?1
+            UNION ALL
+            SELECT matter_entity_id AS id FROM entity_events
+             WHERE matter_entity_id >= 1 AND matter_entity_id < ?1
+          )",
         params![MATTER_ID_BAND_BASE],
         |r| r.get(0),
     )?;
-    Ok(largest.map_or(1, |id| id + 1))
+    let next = largest.map_or(1, |id| id + 1);
+    if next >= MATTER_ID_BAND_BASE {
+        return Err(person_id_space_exhausted());
+    }
+    Ok(next)
+}
+
+/// The fixed refusal for a person id space consumed up to the matter
+/// band — unreachable with real address volumes, but the band law
+/// holds by construction, not by luck.
+fn person_id_space_exhausted() -> rusqlite::Error {
+    rusqlite::Error::InvalidParameterName("person entity id space exhausted".to_string())
 }
 
 /// The persistent address→id assignments; authored state every wipe
@@ -362,6 +374,9 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts
             let entity_id = match assigned.get(address) {
                 Some(id) => *id,
                 None => {
+                    if next_id >= MATTER_ID_BAND_BASE {
+                        return Err(person_id_space_exhausted());
+                    }
                     let id = next_id;
                     next_id += 1;
                     insert_assignment.execute(params![address, id])?;

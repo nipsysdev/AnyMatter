@@ -47,19 +47,26 @@ impl KbSource {
 /// or the live projection already names, bounded above by the org
 /// band so organization ids never push matter allocation. Retire
 /// events keep their create event in history, so the scan never
-/// re-offers a retired id.
+/// re-offers a retired id. Allocation refuses at the band boundary
+/// rather than leaking into the org band.
 fn next_matter_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let largest: Option<i64> = tx.query_row(
         "SELECT MAX(id) FROM (
            SELECT matter_entity_id AS id FROM entity_events
-            WHERE matter_entity_id >= ?1 AND matter_entity_id < ?2
-           UNION ALL
-           SELECT entity_id AS id FROM entities WHERE entity_id >= ?1 AND entity_id < ?2
-         )",
+             WHERE matter_entity_id >= ?1 AND matter_entity_id < ?2
+            UNION ALL
+            SELECT entity_id AS id FROM entities WHERE entity_id >= ?1 AND entity_id < ?2
+          )",
         params![MATTER_ID_BAND_BASE, ORG_ID_BAND_BASE],
         |r| r.get(0),
     )?;
-    Ok(largest.map_or(MATTER_ID_BAND_BASE, |id| id + 1))
+    let next = largest.map_or(MATTER_ID_BAND_BASE, |id| id + 1);
+    if next >= ORG_ID_BAND_BASE {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "matter entity id space exhausted".to_string(),
+        ));
+    }
+    Ok(next)
 }
 
 fn append_event(
@@ -579,7 +586,7 @@ mod tests {
     use crate::store::kb::testkit::{
         count, entity_type, event, event_with_source, kbh, msg, rebuild, Msg,
     };
-    use crate::store::kb::MATTER_ID_BAND_BASE;
+    use crate::store::kb::{MATTER_ID_BAND_BASE, ORG_ID_BAND_BASE};
 
     fn matter_row(conn: &rusqlite::Connection, id: i64) -> (String, String, String) {
         conn.query_row(
@@ -664,6 +671,42 @@ mod tests {
             MATTER_ID_BAND_BASE + 2,
             "allocation continues from the ledger past a wipe"
         );
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Matter allocation refuses at the org band: a live matter id
+    /// one below ORG_ID_BAND_BASE makes the next allocation error
+    /// with the fixed string instead of leaking into the org band.
+    #[test]
+    fn create_matter_refuses_at_the_org_band() {
+        let k = kbh("matters-org-band-guard");
+        k.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+                      VALUES (?1, 'matter', 1, 1)",
+                    params![ORG_ID_BAND_BASE - 1],
+                )
+                .unwrap();
+                let fixed = |result: rusqlite::Result<i64>| match result {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(
+                    fixed(create_matter(
+                        conn,
+                        "One too many",
+                        "",
+                        4_000,
+                        KbSource::User
+                    )),
+                    "matter entity id space exhausted"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
         drop(k.store);
         std::fs::remove_dir_all(k.dir).unwrap();
     }
