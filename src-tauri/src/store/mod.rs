@@ -9,6 +9,7 @@
 pub(crate) mod body_sync;
 pub(crate) mod briefing;
 pub(crate) mod facts;
+pub(crate) mod filing;
 pub(crate) mod kb;
 
 // The ledger's tables ship in the schema and its precedence guard is

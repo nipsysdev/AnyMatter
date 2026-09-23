@@ -53,6 +53,7 @@ use rusqlite_migration::{Migrations, M};
 /// same law: no FK to the mirror so they survive wipes, per-row
 /// extraction_version enables selective distrust, and re-extraction
 /// supersedes displaced model rows without ever touching user rows.
+/// `message_filings` follows the same law under `filing_version`.
 ///
 /// The KB projection follows the same law under its own
 /// `derivation.kb` stamp (a wipe records scope `kb`). DERIVED:
@@ -609,9 +610,37 @@ CREATE TABLE entity_id_assignments (
 CREATE INDEX idx_messages_sender_lower ON messages(lower(sender));
 ",
     ),
+    M::up(
+        "
+-- message_filings: per-message filing bookkeeping for the
+-- incremental pipeline, mirroring message_extractions semantics —
+-- keyed on the stable messages.message_id (never mail_rowid),
+-- deliberately NO foreign key so decisions survive mirror rebuilds,
+-- and per-row filing_version enables selective distrust on re-file.
+-- matter_id is the filed matter (NULL until filed); fail_reason is a
+-- fixed code string, never message-derived text.
+CREATE TABLE message_filings (
+  message_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','filed','terminal_failed')),
+  filing_version INTEGER NOT NULL,
+  fail_reason TEXT,
+  matter_id INTEGER,
+  updated_ms INTEGER NOT NULL
+);
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
+
+// Filing-stage contract constants live beside the v19 table that
+// stores them; the stage (store::filing) owns the reads.
+#[allow(dead_code)]
+pub(crate) const FILING_VERSION: u64 = 1;
+#[allow(dead_code)]
+pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
+#[allow(dead_code)]
+pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
 
 #[derive(Debug)]
 pub(crate) enum OpenStoreError {
@@ -747,6 +776,7 @@ mod tests {
             "meta",
             "facts",
             "message_extractions",
+            "message_filings",
             "entities",
             "persons",
             "shared_mailboxes",
@@ -907,7 +937,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 18);
+        assert_eq!(user_version(&conn), 19);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2090,6 +2120,101 @@ mod tests {
             rollup.contains("idx_messages_sender_lower"),
             "the senders rollup GROUP BY rides the expression index: {rollup}"
         );
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v19 adds the filing bookkeeping table: it mirrors
+    /// message_extractions — keyed on the stable messages.message_id,
+    /// no FK so decisions survive mirror rebuilds — arrives empty on
+    /// upgrade (no data migration), accepts all three states, and
+    /// rejects anything else through the CHECK.
+    #[test]
+    fn v18_upgrade_adds_message_filings() {
+        let dir = scratch("v18-upgrade-filings");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 18).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+              VALUES (10, 1, 1001, 'pre-filing row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 19).unwrap();
+        assert_eq!(user_version(&conn), 19);
+
+        assert_eq!(
+            columns_of(&conn, "message_filings"),
+            vec![
+                "message_id",
+                "state",
+                "filing_version",
+                "fail_reason",
+                "matter_id",
+                "updated_ms",
+            ]
+        );
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM message_filings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "the table arrives empty; no data migration");
+
+        conn.execute(
+            "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+              VALUES (1001, 'pending', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_filings (message_id, state, filing_version, matter_id, updated_ms)
+              VALUES (1002, 'filed', 1, 5, 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_filings
+                (message_id, state, filing_version, fail_reason, updated_ms)
+              VALUES (1003, 'terminal_failed', 1, 'parse', 3)",
+            [],
+        )
+        .unwrap();
+        // A second decision for the same message_id rejects through the
+        // PRIMARY KEY — one row per message, updates land in place.
+        assert!(conn
+            .execute(
+                "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                  VALUES (1001, 'filed', 1, 4)",
+                [],
+            )
+            .is_err());
+        // States outside the vocabulary reject through the CHECK.
+        for bad in ["extracted", "queued"] {
+            assert!(conn
+                .execute(
+                    "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                      VALUES (1004, ?1, 1, 4)",
+                    [bad],
+                )
+                .is_err());
+        }
+
+        // The mirror row survived the upgrade untouched.
+        let subject: String = conn
+            .query_row(
+                "SELECT subject FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(subject, "pre-filing row");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
