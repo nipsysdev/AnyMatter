@@ -300,8 +300,10 @@ pub(crate) fn wipe_kb_in_txn(tx: &Transaction) -> Result<(), SyncError> {
 /// transaction. Imported rows are not re-derivable from any source,
 /// so they survive: messages keep their origin='import' mailboxes,
 /// conversations and members keep the reserved band. The KB
-/// projection is wiped wholesale. The classification ledger, KB
-/// correction ledger, action items, and `meta` are never touched.
+/// projection is wiped wholesale. Embeddings follow their message
+/// (bodies law: per-row stamps, never a wipe of their own). The
+/// classification ledger, KB correction ledger, action items, and
+/// `meta` are never touched.
 fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     tx.execute(
         "DELETE FROM conversation_members WHERE conversation_id < ?1",
@@ -310,8 +312,21 @@ fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
     tx.execute(
         "DELETE FROM messages
-          WHERE mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')
-             OR mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes)",
+           WHERE mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')
+              OR mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes)",
+        [],
+    )?;
+    // Embedding rows outlive their message only until here: the vec0
+    // rowid space is opaque, so message_id metadata maps rows back for
+    // the delete. Imported messages survive above and keep theirs.
+    tx.execute(
+        "DELETE FROM message_embeddings
+           WHERE message_id NOT IN (SELECT message_id FROM messages)",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM message_vectors
+           WHERE message_id NOT IN (SELECT message_id FROM messages)",
         [],
     )?;
     tx.execute(
@@ -457,7 +472,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            20
+            21
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -471,7 +486,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 20);
+        assert_eq!(store.status().schema_version, 21);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -497,7 +512,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                20
+                21
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -928,6 +943,87 @@ mod tests {
         assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The embedding cascade rides the mirror wipe's origin scoping:
+    /// vectors and bookkeeping follow their messages — Apple-mirrored
+    /// rows go (vec0 rowids are opaque, message_id metadata maps them
+    /// for the delete), imported rows with negative message ids
+    /// survive — and no row orphans in either table afterwards.
+    #[test]
+    fn mirror_wipe_cascades_embeddings_by_origin() {
+        use crate::store::schema::EMBEDDING_DIMS;
+        use crate::store::vec;
+
+        let (conn, dir) = seeded_conn("wipe-embeddings");
+        for (rowid, origin) in [(1, "apple"), (2, "import")] {
+            conn.execute(
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                  VALUES (?1, 'imap://t/mbox' || ?1, 'acct', 'INBOX', 'inbox', ?2)",
+                params![rowid, origin],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, conversation_id)
+              VALUES (10, 1, 1001, 10)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, conversation_id)
+              VALUES (11, 2, -5, ?1)",
+            params![IMPORT_CONVERSATION_BAND_BASE],
+        )
+        .unwrap();
+        let one_chunk = vec![vec![0.5; EMBEDDING_DIMS]];
+        let two_chunks = vec![vec![0.25; EMBEDDING_DIMS], vec![0.5; EMBEDDING_DIMS]];
+        vec::upsert_embeddings_for_message(&conn, 1001, 10, "model-hash", 1, 1, &one_chunk)
+            .unwrap();
+        vec::upsert_embeddings_for_message(
+            &conn,
+            -5,
+            IMPORT_CONVERSATION_BAND_BASE,
+            "model-hash",
+            1,
+            1,
+            &two_chunks,
+        )
+        .unwrap();
+        assert_eq!(count(&conn, "message_vectors"), 3);
+
+        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Wiped);
+
+        assert_eq!(count(&conn, "messages"), 1);
+        assert_eq!(count(&conn, "message_embeddings"), 1);
+        assert_eq!(count(&conn, "message_vectors"), 2);
+        for table in ["message_embeddings", "message_vectors"] {
+            let orphans: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table}
+                          WHERE message_id NOT IN (SELECT message_id FROM messages)"
+                    ),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(orphans, 0, "no orphans in {table}");
+        }
+        // The vec0 table stays queryable after the metadata-keyed delete.
+        let hits = vec::knn_search(
+            &conn,
+            &[0.25; EMBEDDING_DIMS],
+            1,
+            Some(IMPORT_CONVERSATION_BAND_BASE),
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, -5);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

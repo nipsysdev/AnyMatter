@@ -16,6 +16,11 @@ crate-type = ["cdylib", "rlib", "staticlib"]
 name = "anymatter_lib"
 
 [dependencies]
+# Local text embeddings (multilingual-e5-small via user-defined model files).
+# Exact pin; minimal features: no hf-hub (offline, files staged by
+# scripts/build-e5.sh), no image models. ort binaries are fetched at build
+# time only — runtime never touches the network.
+fastembed = { version = "=7.1.0", default-features = false, features = ["ort-download-binaries"] }
 html2text = "=0.17.1"
 jsonrepair-rs = "0.2.1"
 libc = "0.2"
@@ -25,6 +30,10 @@ mail-parser = "=0.11.8"
 psl = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
 rusqlite_migration = "2.6"
+# vec0 virtual tables for message embeddings; exact pin — pre-1.0, schema
+# may change across versions. Registered via rusqlite auto_extension, never
+# load_extension (no dylib, no version skew with the bundled SQLite).
+sqlite-vec = "=0.1.9"
 scraper = { version = "0.27.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps serde_json::Map in insertion order — the extraction

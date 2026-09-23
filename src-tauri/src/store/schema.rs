@@ -651,6 +651,37 @@ CREATE TABLE message_sniff_headers (
 );
 ",
     ),
+    M::up(
+        r#"
+-- message_embeddings: per-message embedding bookkeeping, the same law
+-- as message_extractions — keyed on stable messages.message_id (never
+-- mail_rowid), deliberately NO foreign key so rows survive mirror
+-- rebuilds, and per-row embedding_version + model_hash enable
+-- selective distrust on re-embed.
+CREATE TABLE message_embeddings (
+  message_id INTEGER PRIMARY KEY,
+  embedding_version INTEGER NOT NULL,
+  source_body_version INTEGER NOT NULL,
+  model_hash TEXT NOT NULL,
+  chunk_count INTEGER NOT NULL,
+  updated_unix INTEGER NOT NULL
+);
+
+-- One row per embedded chunk. vec0 owns the rowid space (imported
+-- messages carry negative message ids, which vec0 rowids cannot be),
+-- so message_id and conversation_id ride as INTEGER metadata columns —
+-- filterable inside KNN scans — and chunk_index as auxiliary payload.
+-- Cosine distance: embeddings rank by direction, and the model's
+-- magnitudes carry no meaning. The 384 must equal EMBEDDING_DIMS; a
+-- drift rejects every insert, never an open-time check.
+CREATE VIRTUAL TABLE message_vectors USING vec0(
+  embedding float[384] distance_metric=cosine,
+  message_id integer,
+  conversation_id integer,
+  +chunk_index integer
+);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -660,6 +691,15 @@ pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY
 pub(crate) const FILING_VERSION: u64 = 1;
 pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
 pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
+
+// Embedding-stage contract constants; the seam (store::vec) owns the
+// reads. Dims must match the bundled embedding model — a mismatch is
+// an EMBEDDING_VERSION bump and re-embed sweep, never an open-time
+// check. Production consumers arrive with the embeddings module.
+#[allow(dead_code)]
+pub(crate) const EMBEDDING_VERSION: i64 = 1;
+#[allow(dead_code)]
+pub(crate) const EMBEDDING_DIMS: usize = 384;
 
 #[derive(Debug)]
 pub(crate) enum OpenStoreError {
@@ -701,6 +741,10 @@ impl fmt::Display for OpenStoreError {
 /// transactions. WAL is persistent in the file header; the rest are
 /// per-connection.
 pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
+    // The vec0 module must exist before any connection opens — the
+    // v21 migration creates a vec0 table, and registration only
+    // reaches connections opened after it.
+    crate::store::vec::ensure_vec0_registered();
     // Pre-create 0600: SQLite's own create honors the process umask,
     // and a mirror holding message-derived PII must never exist
     // group- or world-readable, even briefly.
@@ -797,6 +841,8 @@ mod tests {
             "message_extractions",
             "message_filings",
             "message_sniff_headers",
+            "message_embeddings",
+            "message_vectors",
             "entities",
             "persons",
             "shared_mailboxes",
@@ -957,7 +1003,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 20);
+        assert_eq!(user_version(&conn), 21);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2330,6 +2376,103 @@ mod tests {
             .unwrap();
         assert_eq!(subject, "pre-sniff row");
         drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v21 adds the embedding tables: both arrive, the bookkeeping
+    /// table has its columns, the vec0 table answers KNN on the same
+    /// connection the migration ran in, and pre-existing mirror rows
+    /// survive.
+    #[test]
+    fn v20_upgrade_adds_embedding_tables() {
+        crate::store::vec::ensure_vec0_registered();
+        let dir = scratch("v20-upgrade-embeddings");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 20).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+              VALUES (10, 1, 1001, 'pre-embedding row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 21).unwrap();
+        assert_eq!(user_version(&conn), 21);
+
+        assert_eq!(
+            columns_of(&conn, "message_embeddings"),
+            vec![
+                "message_id",
+                "embedding_version",
+                "source_body_version",
+                "model_hash",
+                "chunk_count",
+                "updated_unix",
+            ]
+        );
+        let vector: Vec<f32> = vec![0.5; EMBEDDING_DIMS];
+        crate::store::vec::upsert_embeddings_for_message(
+            &conn,
+            1001,
+            10,
+            "model-hash",
+            1,
+            1,
+            &[vector],
+        )
+        .unwrap();
+        let hits =
+            crate::store::vec::knn_search(&conn, &vec![0.5; EMBEDDING_DIMS], 1, Some(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, 1001);
+
+        // The mirror row survived the upgrade untouched.
+        let subject: String = conn
+            .query_row(
+                "SELECT subject FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(subject, "pre-embedding row");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A store holding vector rows reopens through the ordinary funnel
+    /// with no error and its rows intact — open never queries vec0
+    /// tables, so a same-version (or newer-build) open serves as-is.
+    #[test]
+    fn store_with_vectors_reopens_untouched() {
+        let dir = scratch("vec-reopen");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        let vector: Vec<f32> = vec![0.25; EMBEDDING_DIMS];
+        crate::store::vec::upsert_embeddings_for_message(
+            &conn,
+            1001,
+            10,
+            "model-hash",
+            1,
+            1,
+            std::slice::from_ref(&vector),
+        )
+        .unwrap();
+        drop(conn);
+
+        let reopened = open(&db).unwrap();
+        assert_eq!(user_version(&reopened), 21);
+        let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, 1001);
+        drop(reopened);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

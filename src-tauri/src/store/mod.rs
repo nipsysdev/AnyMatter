@@ -21,6 +21,11 @@ pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
+// The vec0 seam ships ahead of its production consumers: the embed
+// sweep and ask-stage routing arrive with the embeddings module.
+// Tests exercise the seam in the meantime.
+#[allow(dead_code)]
+pub(crate) mod vec;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
