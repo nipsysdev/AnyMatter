@@ -629,6 +629,28 @@ CREATE TABLE message_filings (
 );
 ",
     ),
+    M::up(
+        "
+-- message_sniff_headers: the human/automated sniff inputs captured
+-- once at ingestion (mbox import at parse, Apple mirror during the
+-- .emlx body pass), feeding the filing scheduler's lane hint. No FK —
+-- same survival law as message_filings. NULL/0 = header absent; rows
+-- are write-once, never updated. x_auto_flags is a bitmask:
+-- 1 = X-Autoreply, 2 = X-Autorespond, 4 = X-Loop. PII class: identical
+-- to what messages already stores (addresses) — store only, never logs.
+CREATE TABLE message_sniff_headers (
+  message_id INTEGER PRIMARY KEY,
+  auto_submitted TEXT,
+  list_id TEXT,
+  list_unsubscribe TEXT,
+  precedence TEXT,
+  content_type TEXT,
+  x_auto_flags INTEGER,
+  return_path_local TEXT,
+  from_local TEXT
+);
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -777,6 +799,7 @@ mod tests {
             "facts",
             "message_extractions",
             "message_filings",
+            "message_sniff_headers",
             "entities",
             "persons",
             "shared_mailboxes",
@@ -937,7 +960,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 19);
+        assert_eq!(user_version(&conn), 20);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2215,6 +2238,100 @@ mod tests {
             )
             .unwrap();
         assert_eq!(subject, "pre-filing row");
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v20 adds the sniff-header capture table: it arrives empty on
+    /// upgrade (rows are written only at ingestion), has no FK (the
+    /// survival law message_filings follows), rejects a second row per
+    /// message through the PRIMARY KEY (write-once), and accepts
+    /// every shape the capture writes.
+    #[test]
+    fn v19_upgrade_adds_message_sniff_headers() {
+        let dir = scratch("v19-upgrade-sniff");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 19).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+              VALUES (10, 1, 1001, 'pre-sniff row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 20).unwrap();
+        assert_eq!(user_version(&conn), 20);
+
+        assert_eq!(
+            columns_of(&conn, "message_sniff_headers"),
+            vec![
+                "message_id",
+                "auto_submitted",
+                "list_id",
+                "list_unsubscribe",
+                "precedence",
+                "content_type",
+                "x_auto_flags",
+                "return_path_local",
+                "from_local",
+            ]
+        );
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM message_sniff_headers", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 0, "the table arrives empty; no data migration");
+        let fk_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_list('message_sniff_headers')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fk_count, 0, "no FK — rows survive mirror rebuilds");
+
+        conn.execute(
+            "INSERT INTO message_sniff_headers
+                (message_id, auto_submitted, precedence, content_type, x_auto_flags, from_local)
+              VALUES (1001, 'auto-generated', 'bulk',
+                      'multipart/report; report-type=delivery-status', 5, 'a')",
+            [],
+        )
+        .unwrap();
+        // Write-once: a second capture for the same message rejects
+        // through the PRIMARY KEY instead of updating the row.
+        assert!(conn
+            .execute(
+                "INSERT INTO message_sniff_headers (message_id, from_local) VALUES (1001, 'b')",
+                [],
+            )
+            .is_err());
+        let from_local: String = conn
+            .query_row(
+                "SELECT from_local FROM message_sniff_headers WHERE message_id = 1001",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(from_local, "a");
+
+        // The mirror row survived the upgrade untouched.
+        let subject: String = conn
+            .query_row(
+                "SELECT subject FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(subject, "pre-sniff row");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

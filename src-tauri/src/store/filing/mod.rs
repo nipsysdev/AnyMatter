@@ -2,4 +2,6 @@
 #![allow(dead_code)]
 
 pub mod automated;
+pub mod candidates;
+pub mod llm;
 pub mod ordering;
