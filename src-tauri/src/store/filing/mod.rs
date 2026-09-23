@@ -7,10 +7,9 @@
 //! the lineage + FTS candidate list; bookkeeping rows live in
 //! `message_filings` (v19). Persistence choices and laws are
 //! documented in `tick`'s docblock.
-
-// The tree is fully built and test-reached, but nothing in the lib
-// calls filing_tick until the wave-4 loop wires it into the cadence.
-#![allow(dead_code)]
+//!
+//! Production callers: the ingest filing backfill loop (GUI cadence)
+//! and the headless `PipelineRunner` filing drain share `tick::filing_tick`.
 
 pub mod automated;
 pub mod candidates;

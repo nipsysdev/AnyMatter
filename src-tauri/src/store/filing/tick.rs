@@ -688,7 +688,9 @@ fn render_date(ms: i64) -> Option<String> {
 }
 
 /// Days from 1970-01-01 to the given civil date (proleptic
-/// Gregorian) — Howard Hinnant's algorithm.
+/// Gregorian) — Howard Hinnant's algorithm; production code needs
+/// only the inverse direction, so it lives in the test module.
+#[cfg(test)]
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
@@ -699,8 +701,8 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// The civil date of a days-from-epoch count — the inverse of
-/// [`days_from_civil`].
+/// The civil date of a days-from-epoch count (proleptic Gregorian) —
+/// the inverse of the test module's days_from_civil.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let shifted = days + 719_468;
     let era = if shifted >= 0 {
@@ -728,6 +730,49 @@ fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
         .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
         .optional()?;
     Ok(v.unwrap_or(0))
+}
+
+/// Surfacing counts for drains and future progress slots: decided rows
+/// straight from `message_filings` (GROUP BY state), pending = the
+/// live claimable set (body-ready messages no current-version filing
+/// decision covers). Cheap SQL over existing state — nothing new is
+/// accumulated.
+pub(crate) struct FilingCounts {
+    pub(crate) filed: u64,
+    pub(crate) pending: u64,
+    pub(crate) failed: u64,
+}
+
+pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
+    store
+        .with_conn(|conn| -> Result<Option<FilingCounts>, SyncError> {
+            let mut filed = 0u64;
+            let mut failed = 0u64;
+            {
+                let mut stmt =
+                    conn.prepare("SELECT state, COUNT(*) FROM message_filings GROUP BY state")?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    match row.get::<_, String>(0)?.as_str() {
+                        "filed" => filed = row.get::<_, i64>(1)?.max(0) as u64,
+                        "terminal_failed" => failed = row.get::<_, i64>(1)?.max(0) as u64,
+                        _ => {}
+                    }
+                }
+            }
+            let pending_sql = format!(
+                "SELECT COUNT(*) FROM messages m
+                  WHERE m.deleted = 0 AND m.body_state = 'ready' AND {}",
+                unfiled_sql()
+            );
+            let pending: i64 = conn.query_row(&pending_sql, [], |r| r.get(0))?;
+            Ok(Some(FilingCounts {
+                filed,
+                pending: pending.max(0) as u64,
+                failed,
+            }))
+        })
+        .and_then(|result| result.ok().flatten())
 }
 
 fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> {

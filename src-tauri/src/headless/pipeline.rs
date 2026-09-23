@@ -1,17 +1,18 @@
-//! Extraction drain for the headless CLI: a background std thread
-//! looping the layer-1 `extraction_tick` over the store until idle,
-//! stopped, or transport-dead. The LLM is injected as a boxed closure
-//! so tests drain with fakes; the CLI injects the non-streaming
-//! complete_with_messages network adapter ([`network_llm`]). The
-//! drain's first idle runs one layer-0 pass, so corpora smaller than
-//! the tick cadence still land their deterministic facts.
+//! Extraction + filing drains for the headless CLI: a background std
+//! thread looping the layer-1 `extraction_tick` over the store until
+//! idle, then looping the `filing_tick` until idle, then one layer-0
+//! pass — so a corpus smaller than the tick cadence still lands its
+//! deterministic facts. Both LLMs are injected as boxed closures so
+//! tests drain with fakes; the CLI injects the non-streaming
+//! complete_with_messages network adapters ([`network_llm`],
+//! [`network_filing_llm`]).
 //!
-//! The tick already has per-message streak logic (3 retryables on one
-//! message trip a transport terminal); the runner adds a coarser
-//! guard so a dead endpoint cannot walk the whole mirror stamping
-//! transport terminals: [`TRANSPORT_STREAK_LIMIT`] consecutive
-//! transport-failure outcomes (Retryable or TransportTerminal) stop
-//! the drain with a fixed error code.
+//! Both ticks have per-claim streak logic (3 retryables on one
+//! message/conversation trip a transport terminal); the runner adds a
+//! coarser guard per phase so a dead endpoint cannot walk the whole
+//! mirror stamping transport terminals: [`TRANSPORT_STREAK_LIMIT`]
+//! consecutive transport-failure outcomes (Retryable or
+//! TransportTerminal) stop the drain with a fixed error code.
 //!
 //! PRIVACY: state and logs carry counts and fixed codes only.
 
@@ -20,12 +21,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::store::facts::extraction::{
     call_extraction_llm, extraction_tick, layer0_pass, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError};
+use crate::store::filing::llm::{call_filing_llm, FilingRequest};
+use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
 use crate::store::{now_unix_ms, Store};
 
 const TRANSPORT_STREAK_LIMIT: u32 = 10;
@@ -35,8 +38,21 @@ const JOIN_GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) type PipelineLlm =
     dyn FnMut(&ExtractionInput, Option<&str>) -> Result<String, LlmCallError> + Send + 'static;
+pub(crate) type PipelineFilingLlm =
+    dyn FnMut(&FilingRequest) -> Result<String, LlmCallError> + Send + 'static;
 
-#[derive(Clone, Debug, Default, Serialize)]
+/// Filing drain counts, derived from `message_filings` plus the live
+/// claimable set — no separate accumulators.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineFilingState {
+    pub filed: u64,
+    pub pending: u64,
+    pub failed: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PipelineState {
     pub running: bool,
     /// Settled messages only: extracted plus terminal_failed;
@@ -47,6 +63,10 @@ pub struct PipelineState {
     pub retryable: u64,
     pub idle_done: bool,
     pub last_error: Option<String>,
+    /// Additive (filing stage): counts from the filing drain. JSON
+    /// from builds before the filing stage decodes with zeros.
+    #[serde(default)]
+    pub filing: PipelineFilingState,
 }
 
 pub struct PipelineRunner {
@@ -67,12 +87,13 @@ impl PipelineRunner {
     }
 
     /// Start a drain run. Counts reset per run; a still-live worker
-    /// from a previous run rejects the call. The LLM is injected so
+    /// from a previous run rejects the call. Both LLMs are injected so
     /// tests drain with fakes.
     pub(crate) fn start(
         &self,
         model_id: Option<String>,
         llm: Box<PipelineLlm>,
+        filing_llm: Box<PipelineFilingLlm>,
     ) -> Result<(), &'static str> {
         let mut worker = self.worker.lock().unwrap();
         if worker.as_ref().is_some_and(|handle| !handle.is_finished()) {
@@ -87,18 +108,20 @@ impl PipelineRunner {
         let state = self.state.clone();
         let stop = self.stop.clone();
         *worker = Some(thread::spawn(move || {
-            drain(store, state, stop, model_id, llm)
+            drain(store, state, stop, model_id, llm, filing_llm)
         }));
         Ok(())
     }
 
     /// Start a drain run against the real model endpoint: builds the
-    /// non-streaming complete_with_messages network LLM and defers to
-    /// [`start`]. This is the CLI-facing entry point.
+    /// non-streaming complete_with_messages network LLMs (extraction +
+    /// filing) and defers to [`start`]. This is the CLI-facing entry
+    /// point.
     pub fn start_network(&self, base_url: &str, model: &str) -> Result<(), &'static str> {
         self.start(
             Some(model.to_string()),
             network_llm(base_url.to_string(), model.to_string()),
+            network_filing_llm(base_url.to_string(), model.to_string()),
         )
     }
 
@@ -132,20 +155,23 @@ impl PipelineRunner {
     }
 }
 
-/// The drain loop. Two deliberate divergences from the GUI extraction
-/// loop: no yield guard (asks do not preempt the drain) and no
-/// inter-tick pacing (the batch drain runs back-to-back).
+/// The drain loop: extraction until idle, then filing until idle,
+/// then the layer-0 pass. Three deliberate divergences from the GUI
+/// loops: no yield guard (asks do not preempt the drain), no
+/// inter-tick pacing (the batch drain runs back-to-back), and a fresh
+/// transport-streak budget per phase.
 fn drain(
     store: Arc<Store>,
     state: Arc<Mutex<PipelineState>>,
     stop: Arc<AtomicBool>,
     model_id: Option<String>,
     mut llm: Box<PipelineLlm>,
+    mut filing_llm: Box<PipelineFilingLlm>,
 ) {
     let mut telemetry = ExtractionTelemetry::default();
     'drain: {
         let mut transport_streak = 0u32;
-        while !stop.load(Ordering::Acquire) {
+        'extraction: while !stop.load(Ordering::Acquire) {
             // SAFETY: a panic anywhere in one tick must not kill this
             // thread — nothing was committed, so the next tick re-claims
             // the same message (same containment contract as the app's
@@ -189,11 +215,8 @@ fn drain(
                     transport_streak += 1;
                 }
                 TickOutcome::Idle => {
-                    g.idle_done = true;
-                    g.running = false;
                     drop(g);
-                    run_layer0_at_drain_end(&store);
-                    break 'drain;
+                    break 'extraction;
                 }
             }
             g.processed = g.extracted + g.terminal_failed;
@@ -203,10 +226,83 @@ fn drain(
                 break 'drain;
             }
         }
+        if !stop.load(Ordering::Acquire) {
+            drain_filing(&store, &state, &stop, model_id.as_deref(), &mut filing_llm);
+        }
         finish(&state, None);
     }
     // Counts only — safe under the PII rule.
     eprintln!("[anymatter:cli] pipeline telemetry ({})", telemetry.line());
+}
+
+/// Phase two: the filing drain. Filing prefers settled bodies, so it
+/// runs after extraction reaches idle; its own idle completes the
+/// whole run (idle_done) and hands off to the layer-0 pass.
+fn drain_filing(
+    store: &Store,
+    state: &Arc<Mutex<PipelineState>>,
+    stop: &AtomicBool,
+    model_id: Option<&str>,
+    filing_llm: &mut Box<PipelineFilingLlm>,
+) {
+    refresh_filing_counts(store, state);
+    let mut transport_streak = 0u32;
+    while !stop.load(Ordering::Acquire) {
+        // SAFETY: same per-tick containment contract — a panicked tick
+        // committed nothing and the next tick re-claims the same
+        // conversation.
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            filing_tick(store, model_id, filing_llm, &|| false, now_unix_ms())
+        }));
+        let outcome = match tick {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => {
+                finish(state, Some("pipeline store error"));
+                return;
+            }
+            Err(_) => {
+                finish(state, Some("pipeline panic"));
+                return;
+            }
+        };
+        match outcome {
+            FilingOutcome::Filed { .. }
+            | FilingOutcome::TerminalLength
+            | FilingOutcome::TerminalParse => transport_streak = 0,
+            FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
+            FilingOutcome::Idle => {
+                let mut g = state.lock().unwrap();
+                g.idle_done = true;
+                g.running = false;
+                drop(g);
+                refresh_filing_counts(store, state);
+                let filing = state.lock().unwrap().filing.clone();
+                eprintln!(
+                    "[anymatter:cli] filing drained (filed={} pending={} failed={})",
+                    filing.filed, filing.pending, filing.failed
+                );
+                run_layer0_at_drain_end(store);
+                return;
+            }
+        }
+        refresh_filing_counts(store, state);
+        if transport_streak >= TRANSPORT_STREAK_LIMIT {
+            let mut g = state.lock().unwrap();
+            g.last_error = Some("pipeline endpoint unavailable".to_string());
+            g.running = false;
+            return;
+        }
+    }
+}
+
+fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
+    if let Some(counts) = filing_counts(store) {
+        state.lock().unwrap().filing = PipelineFilingState {
+            filed: counts.filed,
+            pending: counts.pending,
+            failed: counts.failed,
+        };
+    }
 }
 
 fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
@@ -217,9 +313,10 @@ fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
     g.running = false;
 }
 
-/// The drain's single idle is the deterministic layer-0 moment: a
-/// corpus smaller than the tick cadence would otherwise never see a
-/// pass. Count-only log; failures collapse to a fixed code.
+/// The drain's single combined idle is the deterministic layer-0
+/// moment: a corpus smaller than the tick cadence would otherwise
+/// never see a pass. Count-only log; failures collapse to a fixed
+/// code.
 fn run_layer0_at_drain_end(store: &Store) {
     // SAFETY: layer0 is idempotent, so a panic here only skips the
     // final pass — the same per-tick containment contract.
@@ -235,15 +332,23 @@ fn run_layer0_at_drain_end(store: &Store) {
     }
 }
 
-/// The real LLM adapter over `call_extraction_llm`, with the
-/// extraction agent's timeouts. Owned agent + endpoint so the box is
-/// Send + 'static.
+/// The real LLM adapters over `call_extraction_llm` /
+/// `call_filing_llm`, with the extraction agent's timeouts. Owned
+/// agent + endpoint so each box is Send + 'static.
 pub(crate) fn network_llm(base_url: String, model: String) -> Box<PipelineLlm> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(EXTRACTION_READ_TIMEOUT)
         .build();
     Box::new(move |input, retry| call_extraction_llm(&agent, &base_url, &model, input, retry))
+}
+
+pub(crate) fn network_filing_llm(base_url: String, model: String) -> Box<PipelineFilingLlm> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(EXTRACTION_READ_TIMEOUT)
+        .build();
+    Box::new(move |request| call_filing_llm(&agent, &base_url, &model, request))
 }
 
 #[cfg(test)]
@@ -253,10 +358,15 @@ mod tests {
     use std::time::Instant;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+    const FILING_CREATE: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
 
     fn crafted_arc(tag: &str) -> (Arc<Store>, std::path::PathBuf) {
         let (store, dir) = crafted(tag);
         (Arc::new(store), dir)
+    }
+
+    fn filing_fake() -> Box<PipelineFilingLlm> {
+        Box::new(|_| Ok(FILING_CREATE.to_string()))
     }
 
     fn wait_until_done(runner: &PipelineRunner) -> PipelineState {
@@ -283,6 +393,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -295,9 +406,103 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The filing phase drains after extraction idles: every ready
+    /// message lands a filed bookkeeping row, pending reaches zero,
+    /// and the combined drain still finishes idle.
+    #[test]
+    fn drain_files_all_conversations_after_extraction_idle() {
+        let (store, dir) = crafted_arc("pipeline-filing");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nTwo.");
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        // ready_row leaves conversation_id NULL, so each message is
+        // its own singleton conversation: two filing calls, two filed
+        // rows, nothing pending or failed.
+        assert_eq!(state.filing.filed, 2);
+        assert_eq!(state.filing.pending, 0);
+        assert_eq!(state.filing.failed, 0);
+        assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Drain ordering: no filing call happens before the extraction
+    /// drain reaches idle — both fakes append to one shared recorder
+    /// and the sequence must be all extraction labels, then all
+    /// filing labels.
+    #[test]
+    fn filing_drain_starts_only_after_extraction_idle() {
+        let (store, dir) = crafted_arc("pipeline-order");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nTwo.");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let extraction_calls = Arc::clone(&calls);
+        let filing_calls = Arc::clone(&calls);
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                None,
+                Box::new(move |_, _| {
+                    extraction_calls.lock().unwrap().push("extraction");
+                    Ok(GOOD_JSON.to_string())
+                }),
+                Box::new(move |_| {
+                    filing_calls.lock().unwrap().push("filing");
+                    Ok(FILING_CREATE.to_string())
+                }),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        let calls = calls.lock().unwrap();
+        let first_filing = calls.iter().position(|call| *call == "filing");
+        let last_extraction = calls.iter().rposition(|call| *call == "extraction");
+        let (Some(first_filing), Some(last_extraction)) = (first_filing, last_extraction) else {
+            panic!("drain never issued both call kinds: {calls:?}");
+        };
+        assert!(
+            first_filing > last_extraction,
+            "every extraction call precedes every filing call: {calls:?}"
+        );
+        assert_eq!(
+            calls.iter().filter(|call| **call == "extraction").count(),
+            2
+        );
+        assert_eq!(calls.iter().filter(|call| **call == "filing").count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Additive contract: PipelineState JSON from a pre-filing build
+    /// (no `filing` key) decodes with zeroed filing counts.
+    #[test]
+    fn old_pipeline_state_json_decodes_with_default_filing() {
+        let old = serde_json::json!({
+            "running": false,
+            "processed": 2,
+            "extracted": 2,
+            "terminal_failed": 0,
+            "retryable": 0,
+            "idle_done": true,
+            "last_error": null,
+        });
+        let state: PipelineState =
+            serde_json::from_str(&old.to_string()).expect("old state JSON must decode");
+        assert!(state.idle_done);
+        assert_eq!(state.extracted, 2);
+        assert_eq!(state.filing, PipelineFilingState::default());
+    }
+
     /// A corpus far below the 150-tick layer-0 cadence still gets its
-    /// deterministic contact facts: the drain's first idle runs one
-    /// layer-0 pass.
+    /// deterministic contact facts: the combined drain's single idle
+    /// (after filing) runs one layer-0 pass.
     #[test]
     fn drain_runs_layer0_at_first_idle() {
         let (store, dir) = crafted_arc("pipeline-layer0");
@@ -318,6 +523,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -350,6 +556,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(800));
                     Ok(GOOD_JSON.to_string())
                 }),
+                filing_fake(),
             )
             .unwrap();
         thread::sleep(Duration::from_millis(50));
@@ -384,6 +591,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(20));
                     Ok(GOOD_JSON.to_string())
                 }),
+                filing_fake(),
             )
             .unwrap();
         thread::sleep(Duration::from_millis(60));
@@ -403,7 +611,11 @@ mod tests {
         }
         let runner = PipelineRunner::new(store);
         runner
-            .start(None, Box::new(|_, _| Err(LlmCallError::Retryable)))
+            .start(
+                None,
+                Box::new(|_, _| Err(LlmCallError::Retryable)),
+                filing_fake(),
+            )
             .unwrap();
         let state = wait_until_done(&runner);
         assert_eq!(
@@ -419,6 +631,33 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The filing phase keeps the runner's coarse dead-endpoint guard:
+    /// a filing transport that never succeeds stops the drain with the
+    /// fixed code instead of walking every conversation to terminal.
+    #[test]
+    fn dead_filing_endpoint_stops_at_the_transport_streak_limit() {
+        let (store, dir) = crafted_arc("pipeline-filing-dead");
+        for rowid in 1..=4 {
+            ready_row(&store, rowid, 100 + rowid, "Body.");
+        }
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                None,
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_| Err(LlmCallError::Retryable)),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert_eq!(state.extracted, 4);
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("pipeline endpoint unavailable")
+        );
+        assert!(!state.idle_done);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn second_start_while_running_is_rejected() {
         let (store, dir) = crafted_arc("pipeline-double");
@@ -431,15 +670,24 @@ mod tests {
                     thread::sleep(Duration::from_millis(20));
                     Ok(GOOD_JSON.to_string())
                 }),
+                filing_fake(),
             )
             .unwrap();
         let err = runner
-            .start(None, Box::new(|_, _| Ok(GOOD_JSON.to_string())))
+            .start(
+                None,
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
+            )
             .unwrap_err();
         assert_eq!(err, "pipeline already running");
         runner.stop_and_join();
         assert!(runner
-            .start(None, Box::new(|_, _| Ok(GOOD_JSON.to_string())))
+            .start(
+                None,
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake()
+            )
             .is_ok());
         runner.stop_and_join();
         std::fs::remove_dir_all(&dir).unwrap();
