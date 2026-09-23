@@ -1,22 +1,22 @@
 name: eval-ci
 
-# Branch work runs once via the pull_request event; push covers direct-to-main
-# only. Without the branch filter every PR commit runs twice (push + PR).
+# push covers direct-to-main (the squash commit is a new commit); every PR
+# targeting main runs the same suite BEFORE merge — branch protection treats
+# the lint/test jobs as required checks, so no paths filter here: a filtered
+# workflow leaves required checks forever "pending" on PRs that touch only
+# unrelated files, blocking the merge.
 on:
   push:
     branches: [main]
-    paths:
-      - "anymatter_eval/**"
-      - "src-tauri/**"
   pull_request:
-    paths:
-      - "anymatter_eval/**"
-      - "src-tauri/**"
+    branches: [main]
 
 # A new push to the same ref supersedes its in-flight run instead of queueing
-# behind it — saves macOS minutes on rapid successive commits.
+# behind it — saves macOS minutes on rapid successive commits. The event name
+# in the group keeps PR runs and main runs in separate lanes so one can never
+# cancel the other.
 concurrency:
-  group: eval-ci-${{ github.ref }}
+  group: eval-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
