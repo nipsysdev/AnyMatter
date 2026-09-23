@@ -116,6 +116,7 @@ fn two_message_mbox() -> Vec<u8> {
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
 const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_SEARCH: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"sender\":\"ann@example.test\",\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_DIRECT: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"answer_directly","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
@@ -201,6 +202,8 @@ fn spawn_fake_swiftlm() -> u16 {
             } else {
                 let content = if body.contains("You extract structured facts") {
                     EXTRACTION_REPLY
+                } else if body.contains("You file one email conversation") {
+                    FILING_REPLY
                 } else if body.contains("You are AnyMatter") {
                     PLAIN_ANSWER
                 } else {
@@ -209,8 +212,8 @@ fn spawn_fake_swiftlm() -> u16 {
                     // instead of answering garbage.
                     panic!(
                         "fake swiftlm: completion request matched no discriminator (len={}): \
-                         tried 'You extract structured facts', 'You convert a question', \
-                         'You are AnyMatter'",
+                          tried 'You extract structured facts', 'You convert a question', \
+                          'You file one email conversation', 'You are AnyMatter'",
                         body.len()
                     );
                 };
@@ -640,6 +643,11 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     assert_eq!(status["extracted"], json!(2));
     assert_eq!(status["processed"], json!(2));
     assert_eq!(status["last_error"], json!(null));
+    // The filing drain ran after extraction: both messages of the one
+    // conversation carry filed bookkeeping rows, nothing pending.
+    assert_eq!(status["filing"]["filed"], json!(2));
+    assert_eq!(status["filing"]["pending"], json!(0));
+    assert_eq!(status["filing"]["failed"], json!(0));
 
     let labels = call_tool(&client, "eval_labels", json!({})).await;
     let messages = labels["messages"].as_array().unwrap();
@@ -651,6 +659,13 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     assert!(facts
         .iter()
         .all(|fact| fact["model_id"] == json!("fake-model")));
+    // The filing drain minted one matter and filed the conversation
+    // into it.
+    let matters = labels["kb_matters"].as_array().unwrap();
+    assert_eq!(matters.len(), 1, "one conversation, one created matter");
+    assert!(matters[0]["name"].as_str().is_some_and(|n| !n.is_empty()));
+    assert_eq!(matters[0]["status"], json!("active"));
+    assert_eq!(matters[0]["conversation_ids"].as_array().unwrap().len(), 1);
 
     let ask = call_tool(
         &client,

@@ -1,0 +1,1895 @@
+//! The filing tick: claim ONE conversation per invocation through the
+//! cold-start scheduler, run the single assign-or-create LLM call
+//! OUTSIDE the store lock, then land the ledger writes, the
+//! observations, and the bookkeeping in one transaction — the
+//! `extraction_tick` claim / process / write shape at a
+//! one-conversation cadence.
+//!
+//! CLAIM (one transaction, no LLM): load or initialize
+//! `filing_anchor_ms` (once, at the first tick that sees mail = max
+//! COALESCE(date_sent, date_received); never recomputed), scan the
+//! claimable set (every conversation — mirrored, import-band, and
+//! unthreaded singletons alike — with ≥1 unfiled body-ready message),
+//! sniff each claimable member's class through `automated::load`
+//! (any human member makes the conversation human), hand the cards to
+//! `ordering::next_conversation`, and persist the mutated
+//! `SchedulerState` in the same transaction.
+//!
+//! PERSISTENCE CHOICES: the scheduler's pick counter lives under
+//! `filing_cursor` (the pattern position IS the cursor); the wait
+//! counters — decision history a snapshot cannot re-derive — live
+//! under `filing_wait_<conversation_id>` rows pruned to the claimable
+//! set on every decision. All of it sits in `sync_state`, which a
+//! mail rebuild wipes: after a wipe the anchor re-inits once and
+//! aging restarts from zero, deterministically. The transport breaker
+//! mirrors extraction exactly: `filing_retry_streak_conv` /
+//! `filing_retry_streak_count`, 3 consecutive retryables on one
+//! conversation stamp `terminal_failed` with fail_reason `transport`
+//! for its claimable messages, and any decisive outcome resets the
+//! streak.
+//!
+//! SINGLETON KEY LAW: an unthreaded message (conversation_id NULL or
+//! ≤ 0 — the mirror's shape; imports always carry band ids) is its
+//! own conversation keyed `-ABS(message_id)`, negative so it can
+//! never collide with real or import-band conversation ids; the kb
+//! ledger stores that same key, so replay reproduces the membership.
+//!
+//! LEDGER: matters move only through the kb writer APIs
+//! (`create_matter_tx` / `file_matter_tx`, `KbSource::Model`) — the
+//! kb layer's suppression law (a user unfile beats a later model
+//! file) is the enforcement point and is relied upon as-is. The
+//! conversation still records a pipeline decision (message_filings
+//! filed) when the kb layer suppresses the membership: the user's
+//! word wins the ledger, the pipeline never re-asks. Observations go
+//! through the write-verified `kb::facts` seam as
+//! kind `entity_mention`, predicate = the observation kind
+//! (name/org/address), subject = the starter's sender address
+//! resolved through the alias book — a span or subject that fails
+//! re-verification is dropped and counted, never fatal, and the
+//! model's single-message mentions deliberately do NOT feed the
+//! contact-name survivorship tiers.
+//!
+//! PRIVACY: outcomes, logs, and errors are fixed codes and counts
+//! only — never subjects, names, addresses, titles, or model raw
+//! output.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::automated::{is_automated, load as load_sniff};
+use super::candidates::{self, ConversationSnapshot};
+use super::llm::{
+    assign_with_retry, CandidateMatter, ConversationSummary, FilingDecision, FilingLlm,
+    FilingResult,
+};
+use super::ordering::{next_conversation, ConversationCard, SchedulerState};
+use crate::store::facts::layer1::LlmCallError;
+use crate::store::facts::{EvidenceSpan, FactSource};
+use crate::store::kb::facts::{record_verified_fact_tx, Polarity, VerifiedFactIn};
+use crate::store::kb::matters::{create_matter_tx, file_matter_tx, KbSource};
+use crate::store::schema::{FILING_ANCHOR_MS_KEY, FILING_CURSOR_KEY, FILING_VERSION};
+use crate::store::sync::SyncError;
+use crate::store::Store;
+
+const WAIT_KEY_PREFIX: &str = "filing_wait_";
+const RETRY_STREAK_CONV_KEY: &str = "filing_retry_streak_conv";
+const RETRY_STREAK_COUNT_KEY: &str = "filing_retry_streak_count";
+/// Consecutive retryable LLM attempts on one conversation before the
+/// tick gives up on it: the streak lands a `transport` terminal
+/// failure for the conversation's claimable messages so a permanently
+/// failing call cannot starve the rest of the mirror.
+const FILING_MAX_RETRYABLE: i64 = 3;
+const MS_PER_DAY: i64 = 86_400_000;
+/// The summary's To line carries at most this many addresses (the
+/// prompt document enforces the same cap again).
+const MAX_SUMMARY_TO: usize = 5;
+
+/// What one tick did. `Retryable` wrote no decision — the
+/// conversation stayed claimable, so the next tick re-claims it and
+/// the streak counter climbs; at [`FILING_MAX_RETRYABLE`] consecutive
+/// retryables the streak lands a `transport` terminal failure instead
+/// (`TransportTerminal`), freeing the scheduler for the rest of the
+/// mirror.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FilingOutcome {
+    Filed {
+        conversation_id: i64,
+        matter_id: i64,
+        created: bool,
+    },
+    TerminalLength,
+    TerminalParse,
+    TransportTerminal,
+    Retryable,
+    Idle,
+}
+
+/// The conversation the claim picked: its scheduler key plus the
+/// claimable member message ids (deduplicated — bookkeeping is keyed
+/// on message_id).
+struct ClaimedConversation {
+    conversation_id: i64,
+    message_ids: Vec<i64>,
+}
+
+/// Everything the LLM stage and the write stage need, fetched in one
+/// lock hold with no model in flight.
+struct PromptInputs {
+    summary: ConversationSummary,
+    candidates: Vec<CandidateMatter>,
+    starter_message_id: i64,
+    starter_date_ms: i64,
+}
+
+struct StarterRow {
+    subject: Option<String>,
+    sender: Option<String>,
+    sender_name: Option<String>,
+    to: Vec<String>,
+    body_text: String,
+    date_ms: i64,
+}
+
+/// One filing step. The LLM is injected and receives the assembled
+/// request; `model_id` (the sidecar's loaded model) is stamped on the
+/// observation facts. `yield_flag` mirrors `MlxServer::extraction_yield`:
+/// background filing never competes with a user-facing ask. `Idle`
+/// covers a closed store, a paused tick, a drained mirror, and an
+/// empty claim.
+pub(crate) fn filing_tick(
+    store: &Store,
+    model_id: Option<&str>,
+    llm: &mut FilingLlm<'_>,
+    yield_flag: &dyn Fn() -> bool,
+    now_unix_ms: u64,
+) -> Result<FilingOutcome, SyncError> {
+    if store.ensure_open(now_unix_ms).is_err() {
+        return Ok(FilingOutcome::Idle);
+    }
+    if yield_flag() {
+        return Ok(FilingOutcome::Idle);
+    }
+    let claimed = match store.with_conn(claim) {
+        Some(Ok(Some(claimed))) => claimed,
+        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle),
+        Some(Err(e)) => return Err(e),
+    };
+
+    let Some(Some(inputs)) = store.with_conn(|conn| build_prompt_inputs(conn, &claimed)) else {
+        return Ok(FilingOutcome::Idle);
+    };
+
+    match assign_with_retry(&inputs.summary, &inputs.candidates, llm) {
+        FilingResult::Fatal(LlmCallError::Retryable) => {
+            handle_retryable(store, &claimed, now_unix_ms)
+        }
+        FilingResult::Fatal(LlmCallError::Terminal) => {
+            // finish_reason=length, detected by the network adapter;
+            // the truncated text never crosses the closure shape, so
+            // only the fixed code is recorded.
+            write_terminal(store, &claimed, "length", now_unix_ms)?;
+            Ok(FilingOutcome::TerminalLength)
+        }
+        FilingResult::ParseTerminal { .. } => {
+            // message_filings has no raw-output column by design (the
+            // parse ladder already consumed its retry): the fixed
+            // fail_reason is the whole audit row.
+            write_terminal(store, &claimed, "parse", now_unix_ms)?;
+            Ok(FilingOutcome::TerminalParse)
+        }
+        FilingResult::Decided(product) => write_filed(
+            store,
+            model_id,
+            &claimed,
+            &inputs,
+            product.decision,
+            product.dropped_observations,
+            now_unix_ms,
+        ),
+    }
+}
+
+/// The claim transaction: anchor init, claimable-set scan, scheduler
+/// decision, scheduler-state persist — one commit, no LLM.
+fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    let stored_anchor: Option<i64> = tx
+        .query_row(
+            "SELECT v FROM sync_state WHERE k = ?1",
+            params![FILING_ANCHOR_MS_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let anchor_ms = match stored_anchor {
+        Some(anchor) => anchor,
+        None => {
+            let Some(anchor) = max_message_date(&tx)? else {
+                return Ok(None);
+            };
+            state_set(&tx, FILING_ANCHOR_MS_KEY, anchor)?;
+            anchor
+        }
+    };
+
+    let mut scan: HashMap<i64, (i64, BTreeSet<i64>)> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT CASE WHEN m.conversation_id IS NULL OR m.conversation_id <= 0
+                         THEN -ABS(m.message_id) ELSE m.conversation_id END AS conv,
+                    m.message_id,
+                    COALESCE(m.date_sent, m.date_received, 0)
+               FROM messages m
+              WHERE m.deleted = 0 AND m.body_state = 'ready' AND {}",
+            unfiled_sql()
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let conversation: i64 = row.get(0)?;
+            let message_id: i64 = row.get(1)?;
+            let date_ms: i64 = row.get(2)?;
+            let entry = scan
+                .entry(conversation)
+                .or_insert((i64::MIN, BTreeSet::new()));
+            entry.0 = entry.0.max(date_ms);
+            entry.1.insert(message_id);
+        }
+    }
+
+    let mut cards: Vec<ConversationCard> = Vec::with_capacity(scan.len());
+    for (conversation_id, (newest_date_ms, message_ids)) in &scan {
+        // Any human member makes the conversation human; an automated
+        // verdict cannot short-circuit the scan, a human one can.
+        let mut human = false;
+        for message_id in message_ids {
+            let sniff = load_sniff(&tx, *message_id);
+            if !is_automated(&sniff.headers()) {
+                human = true;
+                break;
+            }
+        }
+        cards.push(ConversationCard {
+            conversation_id: *conversation_id,
+            newest_date_ms: *newest_date_ms,
+            human,
+            claimable: true,
+        });
+    }
+
+    let mut state = load_scheduler_state(&tx)?;
+    let picked = next_conversation(&cards, anchor_ms, &mut state);
+    persist_scheduler_state(&tx, &state)?;
+    tx.commit()?;
+
+    Ok(picked.and_then(|conversation_id| {
+        scan.into_iter().find(|(id, _)| *id == conversation_id).map(
+            |(conversation_id, (_, message_ids))| ClaimedConversation {
+                conversation_id,
+                message_ids: message_ids.into_iter().collect(),
+            },
+        )
+    }))
+}
+
+/// The one predicate: a message is claimable when its body is ready
+/// and no filing row has decided it (filed or terminal_failed) at the
+/// current version. Older decisions and absent rows claim; `pending`
+/// rows are undecided and claim too.
+fn unfiled_sql() -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM message_filings mf
+                      WHERE mf.message_id = m.message_id
+                        AND ((mf.state = 'filed' AND mf.filing_version >= {FILING_VERSION})
+                          OR (mf.state = 'terminal_failed'
+                              AND mf.filing_version >= {FILING_VERSION})))"
+    )
+}
+
+fn max_message_date(conn: &Connection) -> Result<Option<i64>, SyncError> {
+    conn.query_row(
+        "SELECT MAX(COALESCE(date_sent, date_received, 0)) FROM messages WHERE deleted = 0",
+        [],
+        |r| r.get(0),
+    )
+}
+
+fn load_scheduler_state(conn: &Connection) -> Result<SchedulerState, SyncError> {
+    let picks = state_get(conn, FILING_CURSOR_KEY)?;
+    let mut waits = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT k, v FROM sync_state WHERE k LIKE ?1")?;
+    let pattern = format!("{WAIT_KEY_PREFIX}%");
+    let mut rows = stmt.query(params![pattern])?;
+    while let Some(row) = rows.next()? {
+        let key: String = row.get(0)?;
+        let wait: i64 = row.get(1)?;
+        if let Some(id) = key
+            .strip_prefix(WAIT_KEY_PREFIX)
+            .and_then(|suffix| suffix.parse::<i64>().ok())
+        {
+            waits.insert(id, wait.max(0) as u64);
+        }
+    }
+    Ok(SchedulerState {
+        picks: picks.max(0) as u64,
+        waits,
+    })
+}
+
+fn persist_scheduler_state(conn: &Connection, state: &SchedulerState) -> Result<(), SyncError> {
+    state_set(conn, FILING_CURSOR_KEY, state.picks as i64)?;
+    conn.execute(
+        "DELETE FROM sync_state WHERE k LIKE ?1",
+        params![format!("{WAIT_KEY_PREFIX}%")],
+    )?;
+    for (id, wait) in &state.waits {
+        state_set(conn, &format!("{WAIT_KEY_PREFIX}{id}"), *wait as i64)?;
+    }
+    Ok(())
+}
+
+fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Option<PromptInputs> {
+    let conversation_id = claimed.conversation_id;
+    let snapshot = if conversation_id >= 0 {
+        candidates::conversation_snapshot(conn, conversation_id).ok()??
+    } else {
+        singleton_snapshot(conn, -conversation_id).ok()??
+    };
+    let starter_message_id = *snapshot.message_ids.first()?;
+    let starter = load_starter(conn, starter_message_id).ok()??;
+    let (count, first_date, last_date) = if conversation_id >= 0 {
+        thread_stats(conn, conversation_id).ok()?
+    } else {
+        (1, starter.date_ms, starter.date_ms)
+    };
+    let matter_candidates = candidates::candidates(conn, &snapshot).ok()?;
+    Some(PromptInputs {
+        summary: ConversationSummary {
+            subject: starter.subject,
+            from_address: starter.sender,
+            from_name: starter.sender_name,
+            to: starter.to,
+            date: render_date(starter.date_ms),
+            body_text: starter.body_text,
+            thread_message_count: count.max(0) as u32,
+            thread_first_date: render_date(first_date),
+            thread_last_date: render_date(last_date),
+        },
+        candidates: matter_candidates
+            .into_iter()
+            .map(|c| CandidateMatter {
+                matter_id: c.matter_id,
+                title: c.title,
+                lineage: c.lineage,
+                subjects: c.subjects,
+                participants: c.participants,
+            })
+            .collect(),
+        starter_message_id,
+        starter_date_ms: starter.date_ms,
+    })
+}
+
+/// The unthreaded singleton's snapshot: one message, keyed by its own
+/// id, with the same excerpt semantics as the threaded loader.
+fn singleton_snapshot(
+    conn: &Connection,
+    message_id: i64,
+) -> rusqlite::Result<Option<ConversationSnapshot>> {
+    let row = conn
+        .query_row(
+            "SELECT subject, sender, substr(body_text, 1, 1000)
+               FROM messages
+              WHERE message_id = ?1 AND deleted = 0
+              ORDER BY mail_rowid LIMIT 1",
+            params![message_id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.map(|(subject, sender, body)| ConversationSnapshot {
+        conversation_id: -message_id,
+        message_ids: vec![message_id],
+        starter_subject: subject,
+        starter_sender: sender,
+        starter_body_excerpt: body.unwrap_or_default(),
+    }))
+}
+
+fn load_starter(conn: &Connection, message_id: i64) -> rusqlite::Result<Option<StarterRow>> {
+    let row = conn
+        .query_row(
+            "SELECT subject, sender, sender_name, to_names, recipients, body_text,
+                    COALESCE(date_sent, date_received, 0)
+               FROM messages
+              WHERE message_id = ?1 AND deleted = 0
+              ORDER BY mail_rowid LIMIT 1",
+            params![message_id],
+            |r| {
+                let row = StarterRow {
+                    subject: r.get(0)?,
+                    sender: r.get(1)?,
+                    sender_name: r.get(2)?,
+                    to: Vec::new(),
+                    body_text: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    date_ms: r.get(6)?,
+                };
+                Ok(row.with_to(
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+impl StarterRow {
+    /// To-addresses from to_names (envelope order), falling back to
+    /// the recipients tokens — extraction's claimed-recipient rule at
+    /// list width.
+    fn with_to(mut self, to_names: Option<String>, recipients: Option<String>) -> Self {
+        let names = to_names
+            .and_then(|names| {
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&names).ok()
+            })
+            .map(|map| map.keys().cloned().collect::<Vec<String>>());
+        self.to = match names {
+            Some(names) if !names.is_empty() => names,
+            _ => recipients
+                .map(|r| r.split_whitespace().map(str::to_string).collect())
+                .unwrap_or_default(),
+        };
+        self.to.truncate(MAX_SUMMARY_TO);
+        self
+    }
+}
+
+fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i64, i64, i64)> {
+    conn.query_row(
+        "SELECT COUNT(*),
+                MIN(COALESCE(date_sent, date_received, 0)),
+                MAX(COALESCE(date_sent, date_received, 0))
+           FROM messages
+          WHERE conversation_id = ?1 AND deleted = 0",
+        params![conversation_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+}
+
+/// Land one decision: create the matter when the model chose create
+/// (KbSource::Model, the LLM title), file the conversation ONCE, write
+/// the surviving observations through the verified seam (failures drop
+/// and count), stamp every claimable member filed, reset the streak.
+fn write_filed(
+    store: &Store,
+    model_id: Option<&str>,
+    claimed: &ClaimedConversation,
+    inputs: &PromptInputs,
+    decision: FilingDecision,
+    dropped_prefiltered: u32,
+    now_unix_ms: u64,
+) -> Result<FilingOutcome, SyncError> {
+    let created = matches!(decision, FilingDecision::Create { .. });
+    let observations = match &decision {
+        FilingDecision::File { observations, .. } | FilingDecision::Create { observations, .. } => {
+            observations
+        }
+    };
+    let mut dropped = dropped_prefiltered;
+    let mut landed: u32 = 0;
+    let conversation_id = claimed.conversation_id;
+
+    let matter_id = match store
+        .with_conn(|conn| -> Result<i64, SyncError> {
+            let tx = conn.unchecked_transaction()?;
+            let matter_id = match &decision {
+                FilingDecision::Create { title, .. } => {
+                    create_matter_tx(&tx, title, "", now_unix_ms, KbSource::Model)?
+                }
+                FilingDecision::File { matter_id, .. } => *matter_id,
+            };
+            file_matter_tx(
+                &tx,
+                matter_id,
+                conversation_id,
+                now_unix_ms,
+                KbSource::Model,
+            )?;
+            for observation in observations {
+                let input = VerifiedFactIn {
+                    subject_entity_id: None,
+                    subject_address: inputs.summary.from_address.as_deref(),
+                    kind: "entity_mention",
+                    predicate: &observation.kind,
+                    value: &observation.value,
+                    polarity: Polarity::Positive,
+                    verbatim_date: None,
+                    evidence: EvidenceSpan {
+                        message_id: inputs.starter_message_id,
+                        span: observation.evidence_span.clone(),
+                    },
+                    source: FactSource::Model,
+                    model_id,
+                };
+                match record_verified_fact_tx(&tx, &input, inputs.starter_date_ms, now_unix_ms) {
+                    Ok(_) => landed += 1,
+                    Err(_) => dropped += 1,
+                }
+            }
+            for message_id in &claimed.message_ids {
+                upsert_filing_row(
+                    &tx,
+                    *message_id,
+                    "filed",
+                    Some(matter_id),
+                    None,
+                    now_unix_ms,
+                )?;
+            }
+            reset_retry_streak(&tx)?;
+            tx.commit()?;
+            Ok(matter_id)
+        })
+        .transpose()?
+    {
+        Some(matter_id) => matter_id,
+        // The store closed mid-tick: the closure never ran, nothing
+        // landed, and the conversation stays claimable.
+        None => return Ok(FilingOutcome::Idle),
+    };
+
+    eprintln!(
+        "[anymatter:filing] filed conversation (messages={} created={} observations={} dropped={})",
+        claimed.message_ids.len(),
+        created as u8,
+        landed,
+        dropped
+    );
+    Ok(FilingOutcome::Filed {
+        conversation_id,
+        matter_id,
+        created,
+    })
+}
+
+fn write_terminal(
+    store: &Store,
+    claimed: &ClaimedConversation,
+    fail_reason: &str,
+    now_unix_ms: u64,
+) -> Result<(), SyncError> {
+    store
+        .with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            for message_id in &claimed.message_ids {
+                upsert_filing_row(
+                    &tx,
+                    *message_id,
+                    "terminal_failed",
+                    None,
+                    Some(fail_reason),
+                    now_unix_ms,
+                )?;
+            }
+            reset_retry_streak(&tx)?;
+            tx.commit()
+        })
+        .transpose()?;
+    eprintln!(
+        "[anymatter:filing] conversation terminal (reason={} messages={})",
+        fail_reason,
+        claimed.message_ids.len()
+    );
+    Ok(())
+}
+
+/// The transport circuit breaker, extraction's shape keyed on the
+/// conversation: a retryable outcome writes no decision; the streak
+/// climbs in sync_state, and once it reaches
+/// [`FILING_MAX_RETRYABLE`] the same transaction stamps `transport`
+/// terminal failures for the conversation's claimable messages. Any
+/// decisive outcome resets the streak.
+fn handle_retryable(
+    store: &Store,
+    claimed: &ClaimedConversation,
+    now_unix_ms: u64,
+) -> Result<FilingOutcome, SyncError> {
+    let tripped = store
+        .with_conn(|conn| -> Result<bool, SyncError> {
+            let tx = conn.unchecked_transaction()?;
+            let streak_conv = state_get(&tx, RETRY_STREAK_CONV_KEY)?;
+            let count = if streak_conv == claimed.conversation_id {
+                state_get(&tx, RETRY_STREAK_COUNT_KEY)? + 1
+            } else {
+                1
+            };
+            if count >= FILING_MAX_RETRYABLE {
+                for message_id in &claimed.message_ids {
+                    upsert_filing_row(
+                        &tx,
+                        *message_id,
+                        "terminal_failed",
+                        None,
+                        Some("transport"),
+                        now_unix_ms,
+                    )?;
+                }
+                reset_retry_streak(&tx)?;
+                tx.commit()?;
+                Ok(true)
+            } else {
+                state_set(&tx, RETRY_STREAK_CONV_KEY, claimed.conversation_id)?;
+                state_set(&tx, RETRY_STREAK_COUNT_KEY, count)?;
+                tx.commit()?;
+                Ok(false)
+            }
+        })
+        .transpose()?;
+    if tripped == Some(true) {
+        eprintln!(
+            "[anymatter:filing] conversation terminal (reason=transport messages={})",
+            claimed.message_ids.len()
+        );
+        Ok(FilingOutcome::TransportTerminal)
+    } else {
+        Ok(FilingOutcome::Retryable)
+    }
+}
+
+fn upsert_filing_row(
+    conn: &Connection,
+    message_id: i64,
+    state: &str,
+    matter_id: Option<i64>,
+    fail_reason: Option<&str>,
+    now_unix_ms: u64,
+) -> Result<(), SyncError> {
+    conn.execute(
+        "INSERT INTO message_filings
+             (message_id, state, filing_version, fail_reason, matter_id, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(message_id) DO UPDATE SET
+           state = excluded.state,
+           filing_version = excluded.filing_version,
+           fail_reason = excluded.fail_reason,
+           matter_id = excluded.matter_id,
+           updated_ms = excluded.updated_ms",
+        params![
+            message_id,
+            state,
+            FILING_VERSION as i64,
+            fail_reason,
+            matter_id,
+            now_unix_ms as i64
+        ],
+    )?;
+    Ok(())
+}
+
+fn reset_retry_streak(conn: &Connection) -> Result<(), SyncError> {
+    state_set(conn, RETRY_STREAK_CONV_KEY, 0)?;
+    state_set(conn, RETRY_STREAK_COUNT_KEY, 0)
+}
+
+/// `YYYY-MM-DD` from unix milliseconds (UTC) — display-only prompt
+/// strings; the model never sees or resolves raw timestamps.
+fn render_date(ms: i64) -> Option<String> {
+    if ms <= 0 {
+        return None;
+    }
+    let (year, month, day) = civil_from_days(ms.div_euclid(MS_PER_DAY));
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// Days from 1970-01-01 to the given civil date (proleptic
+/// Gregorian) — Howard Hinnant's algorithm; production code needs
+/// only the inverse direction, so it lives in the test module.
+#[cfg(test)]
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = (month as i64 + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day as i64 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The civil date of a days-from-epoch count (proleptic Gregorian) —
+/// the inverse of the test module's days_from_civil.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let shifted = days + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let doy = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * doy + 2) / 153;
+    let day = (doy - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
+    let v: Option<i64> = conn
+        .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
+        .optional()?;
+    Ok(v.unwrap_or(0))
+}
+
+/// Surfacing counts for drains and future progress slots: decided rows
+/// straight from `message_filings` (GROUP BY state, the claim
+/// predicate's current-version window), pending = the
+/// live claimable set (body-ready messages no current-version filing
+/// decision covers). Cheap SQL over existing state — nothing new is
+/// accumulated.
+pub(crate) struct FilingCounts {
+    pub(crate) filed: u64,
+    pub(crate) pending: u64,
+    pub(crate) failed: u64,
+}
+
+pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
+    store
+        .with_conn(|conn| -> Result<Option<FilingCounts>, SyncError> {
+            let mut filed = 0u64;
+            let mut failed = 0u64;
+            {
+                let decided_sql = format!(
+                    "SELECT state, COUNT(*) FROM message_filings
+                      WHERE filing_version >= {FILING_VERSION} GROUP BY state"
+                );
+                let mut stmt = conn.prepare(&decided_sql)?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    match row.get::<_, String>(0)?.as_str() {
+                        "filed" => filed = row.get::<_, i64>(1)?.max(0) as u64,
+                        "terminal_failed" => failed = row.get::<_, i64>(1)?.max(0) as u64,
+                        _ => {}
+                    }
+                }
+            }
+            let pending_sql = format!(
+                "SELECT COUNT(*) FROM messages m
+                  WHERE m.deleted = 0 AND m.body_state = 'ready' AND {}",
+                unfiled_sql()
+            );
+            let pending: i64 = conn.query_row(&pending_sql, [], |r| r.get(0))?;
+            Ok(Some(FilingCounts {
+                filed,
+                pending: pending.max(0) as u64,
+                failed,
+            }))
+        })
+        .and_then(|result| result.ok().flatten())
+}
+
+fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "INSERT INTO sync_state (k, v) VALUES (?1, ?2)
+         ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+    use rusqlite::types::Value as SqlValue;
+
+    use crate::store::kb::matters::{create_matter, file_matter, unfile_matter, KbSource};
+    use crate::store::kb::testkit::dump;
+    use crate::store::kb::{rebuild_kb, MATTER_ID_BAND_BASE};
+    use crate::store::schema::FILING_ANCHOR_MS_KEY;
+    use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
+    use crate::store::testutil::crafted;
+
+    use super::super::llm::FilingRequest;
+    use super::*;
+
+    const ANCHOR_DATE: i64 = 4_000;
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_msg(
+        store: &Store,
+        rowid: i64,
+        message_id: i64,
+        conversation: Option<i64>,
+        subject: &str,
+        sender: &str,
+        body: &str,
+        date_sent: i64,
+    ) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                        (mail_rowid, mailbox_id, message_id, conversation_id, subject, sender,
+                         recipients, body_text, body_state, body_version, date_sent, date_received)
+                     VALUES (?1, 1, ?2, ?3, ?4, ?5, 'me@x.test', ?6, 'ready', 1, ?7, ?7)",
+                    params![
+                        rowid,
+                        message_id,
+                        conversation,
+                        subject,
+                        sender,
+                        body,
+                        date_sent
+                    ],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn mark_filed(store: &Store, message_id: i64, matter_id: i64) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_filings
+                        (message_id, state, filing_version, matter_id, updated_ms)
+                     VALUES (?1, 'filed', 1, ?2, 1)",
+                    params![message_id, matter_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn tick_with(store: &Store, llm: &mut FilingLlm<'_>) -> FilingOutcome {
+        filing_tick(store, Some("test-model"), llm, &|| false, 5_000).unwrap()
+    }
+
+    fn filing_row(store: &Store, message_id: i64) -> (String, Option<String>, Option<i64>) {
+        store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT state, fail_reason, matter_id FROM message_filings
+                      WHERE message_id = ?1",
+                    [message_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    fn member_conversations(store: &Store, matter_id: i64) -> Vec<(i64, String)> {
+        store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT conversation_id, provenance FROM matter_members
+                          WHERE matter_entity_id = ?1 ORDER BY conversation_id",
+                    )
+                    .unwrap();
+                let mapped = stmt
+                    .query_map(params![matter_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap();
+                mapped.collect::<Result<Vec<_>, _>>().unwrap()
+            })
+            .unwrap()
+    }
+
+    fn pair_events(store: &Store, matter_id: i64, conversation_id: i64) -> i64 {
+        store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM entity_events
+                      WHERE matter_entity_id = ?1 AND conversation_id = ?2
+                        AND kind = 'matter_file'",
+                    params![matter_id, conversation_id],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    fn state_value(store: &Store, key: &str) -> Option<i64> {
+        store
+            .with_conn(|conn| {
+                conn.query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
+                    .optional()
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    fn picks_counter(store: &Store) -> i64 {
+        state_value(store, FILING_CURSOR_KEY).unwrap_or(0)
+    }
+
+    fn file_payload(matter_id: i64) -> String {
+        format!(r#"{{"action":"file","matter_id":{matter_id},"observations":[]}}"#)
+    }
+
+    fn create_payload(title: &str) -> String {
+        format!(r#"{{"action":"create","title":"{title}","observations":[]}}"#)
+    }
+
+    fn conv(store: &Store, id: i64, subject: &str, sender: &str, body: &str, date: i64) {
+        insert_msg(store, date, date, Some(id), subject, sender, body, date);
+    }
+
+    /// Claim → candidates → file through a lineage candidate: the
+    /// prompt shows the lineage flag, the decision files EVERY unfiled
+    /// member of the conversation to that matter in the same tick, one
+    /// LLM call, one filing event.
+    #[test]
+    fn lineage_conversation_files_whole_thread_in_one_tick() {
+        let (store, dir) = crafted("tick-lineage");
+        conv(
+            &store,
+            7,
+            "Harborview loft lease",
+            "landlord@harborview.test",
+            "lease terms and deposit for the harborview loft",
+            1_000,
+        );
+        conv(
+            &store,
+            7,
+            "Re: Harborview loft lease",
+            "landlord@harborview.test",
+            "deposit receipt harborview",
+            1_100,
+        );
+        conv(
+            &store,
+            7,
+            "Re: Harborview loft lease",
+            "landlord@harborview.test",
+            "thanks confirmed",
+            1_200,
+        );
+        let matter = store
+            .with_conn(|conn| {
+                let m =
+                    create_matter(conn, "Harborview lease", "", 10_000, KbSource::User).unwrap();
+                file_matter(conn, m, 7, 10_050, KbSource::Model).unwrap();
+                m
+            })
+            .unwrap();
+        // The oldest member already carries a filing decision, so the
+        // tick claims the two unfiled members with lineage.
+        mark_filed(&store, 1_000, matter);
+
+        let mut calls = 0;
+        let mut document = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                calls += 1;
+                document = request.messages.last().unwrap().1.clone();
+                Ok(file_payload(matter))
+            };
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(
+            outcome,
+            FilingOutcome::Filed {
+                conversation_id: 7,
+                matter_id: matter,
+                created: false
+            }
+        );
+        assert_eq!(calls, 1, "one call per conversation");
+        assert!(
+            document.contains("lineage=yes"),
+            "candidates feed the prompt"
+        );
+        assert!(document.contains("Messages in thread: 3"));
+        assert!(
+            document.contains("Thread dates:"),
+            "thread summary is rendered"
+        );
+        for message_id in [1_100i64, 1_200] {
+            assert_eq!(
+                filing_row(&store, message_id),
+                ("filed".to_string(), None, Some(matter)),
+                "every unfiled member filed to the lineage matter"
+            );
+        }
+        assert_eq!(
+            member_conversations(&store, matter),
+            vec![(7, "model".to_string())]
+        );
+        assert_eq!(
+            pair_events(&store, matter, 7),
+            2,
+            "seed filing + one tick filing"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The create path: no candidates renders the create hint, the
+    /// model's title lands as a fresh band matter, and the
+    /// conversation is its (only) member.
+    #[test]
+    fn create_path_mints_a_band_matter_with_the_model_title() {
+        let (store, dir) = crafted("tick-create");
+        conv(
+            &store,
+            8,
+            "Chimney rebuild",
+            "ops@acmeroof.test",
+            "quote for the chimney rebuild",
+            ANCHOR_DATE,
+        );
+        let mut document = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                document = request.messages.last().unwrap().1.clone();
+                Ok(create_payload("Chimney rebuild"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed {
+            conversation_id,
+            matter_id,
+            created,
+        } = outcome
+        else {
+            panic!("expected Filed, got {outcome:?}");
+        };
+        assert_eq!(conversation_id, 8);
+        assert!(created);
+        assert!(matter_id >= MATTER_ID_BAND_BASE);
+        assert!(
+            document.contains("None — reply with"),
+            "empty candidate list hints create"
+        );
+        let (name, status): (String, String) = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT name, status FROM matters WHERE entity_id = ?1",
+                    params![matter_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (name.as_str(), status.as_str()),
+            ("Chimney rebuild", "active")
+        );
+        assert_eq!(
+            member_conversations(&store, matter_id),
+            vec![(8, "model".to_string())]
+        );
+        assert_eq!(
+            filing_row(&store, ANCHOR_DATE),
+            ("filed".to_string(), None, Some(matter_id))
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Observations ride the write-verified seam: with the alias book
+    /// seeded (a rebuild ran) the fact lands entity-stamped; without
+    /// it the write refuses, the observation drops (counted), and the
+    /// filing itself is unaffected.
+    #[test]
+    fn observations_land_verified_or_drop_never_fatal() {
+        let with_book = {
+            let (store, dir) = crafted("tick-obs-book");
+            conv(
+                &store,
+                9,
+                "Roof repair quote",
+                "ops@acmeroof.example",
+                "Hello,\n\nAcme Roofing quoted the repairs at 4,200 EUR.\nRegards",
+                2_000,
+            );
+            store
+                .with_conn(|conn| rebuild_kb(conn, 3_000))
+                .unwrap()
+                .unwrap();
+            let payload = r#"{"action":"create","title":"Roof repair","observations":[{"kind":"org","value":"Acme Roofing","evidence_span":"Acme Roofing quoted the repairs"}]}"#.to_string();
+            let outcome = tick_with(&store, &mut |_| Ok(payload.clone()));
+            assert!(matches!(outcome, FilingOutcome::Filed { .. }));
+            let (facts, entity): (i64, Option<i64>) = store
+                .with_conn(|conn| {
+                    conn.query_row(
+                        "SELECT COUNT(*), MAX(entity_id) FROM facts WHERE kind = 'entity_mention'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            drop(store);
+            std::fs::remove_dir_all(&dir).unwrap();
+            (facts, entity)
+        };
+        assert_eq!(with_book.0, 1, "one observation landed");
+        let expected_entity = with_book.1.expect("entity-stamped through the alias book");
+
+        let (store, dir) = crafted("tick-obs-nobook");
+        conv(
+            &store,
+            9,
+            "Roof repair quote",
+            "ops@acmeroof.example",
+            "Hello,\n\nAcme Roofing quoted the repairs at 4,200 EUR.\nRegards",
+            2_000,
+        );
+        let payload = r#"{"action":"create","title":"Roof repair","observations":[{"kind":"org","value":"Acme Roofing","evidence_span":"Acme Roofing quoted the repairs"}]}"#.to_string();
+        let outcome = tick_with(&store, &mut |_| Ok(payload.clone()));
+        assert!(
+            matches!(outcome, FilingOutcome::Filed { .. }),
+            "a dropped observation is never fatal"
+        );
+        let facts: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM facts WHERE kind = 'entity_mention'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(facts, 0, "no alias book, no subject: the seam refused");
+        let filed: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE state = 'filed'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(filed, 1);
+        // The booked store's entity id is real: the same fixture with
+        // the book resolves to the sender's person entity.
+        assert!(expected_entity > 0 && expected_entity < MATTER_ID_BAND_BASE);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A retryable LLM failure writes nothing; the same conversation
+    /// re-claims next tick and files normally, and the streak resets.
+    #[test]
+    fn retryable_writes_nothing_then_succeeds_on_the_next_tick() {
+        let (store, dir) = crafted("tick-retryable");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        let outcome = tick_with(&store, &mut |_| Err(LlmCallError::Retryable));
+        assert_eq!(outcome, FilingOutcome::Retryable);
+        let rows: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM message_filings", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows, 0);
+        let events: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM entity_events", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(events, 0, "no ledger writes on a retryable");
+        assert_eq!(state_value(&store, "filing_retry_streak_count"), Some(1));
+
+        let outcome = tick_with(&store, &mut |_| Ok(create_payload("Filed later")));
+        assert!(matches!(
+            outcome,
+            FilingOutcome::Filed { created: true, .. }
+        ));
+        assert_eq!(state_value(&store, "filing_retry_streak_count"), Some(0));
+        assert_eq!(state_value(&store, "filing_retry_streak_conv"), Some(0));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The transport breaker: two retryables leave the conversation
+    /// claimable, the third stamps `transport` terminal failures for
+    /// its claimable messages, and the conversation is never
+    /// re-claimed.
+    #[test]
+    fn transport_streak_goes_terminal_then_skips() {
+        let (store, dir) = crafted("tick-transport");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        conv(
+            &store,
+            7,
+            "Re: A subject",
+            "someone@example.test",
+            "Body two.",
+            1_100,
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Err(LlmCallError::Retryable)),
+            FilingOutcome::Retryable
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Err(LlmCallError::Retryable)),
+            FilingOutcome::Retryable
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Err(LlmCallError::Retryable)),
+            FilingOutcome::TransportTerminal
+        );
+        for message_id in [1_000i64, 1_100] {
+            assert_eq!(
+                filing_row(&store, message_id),
+                (
+                    "terminal_failed".to_string(),
+                    Some("transport".to_string()),
+                    None
+                )
+            );
+        }
+        let outcome = tick_with(&store, &mut |_| {
+            panic!("terminal rows are never re-claimed")
+        });
+        assert_eq!(outcome, FilingOutcome::Idle);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Parse and length failures are terminal for the conversation's
+    /// claimable messages with the fixed fail_reason codes.
+    #[test]
+    fn parse_and_length_failures_are_terminal_with_fixed_reasons() {
+        let (store, dir) = crafted("tick-parse-length");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Err(LlmCallError::Terminal)),
+            FilingOutcome::TerminalLength
+        );
+        assert_eq!(
+            filing_row(&store, 1_000),
+            (
+                "terminal_failed".to_string(),
+                Some("length".to_string()),
+                None
+            )
+        );
+
+        conv(
+            &store,
+            8,
+            "Another",
+            "someone@example.test",
+            "Body two.",
+            900,
+        );
+        // Both ladder attempts fail validation (unknown matter id).
+        let outcome = tick_with(&store, &mut |_| {
+            Ok(r#"{"action":"file","matter_id":999,"observations":[]}"#.to_string())
+        });
+        assert_eq!(outcome, FilingOutcome::TerminalParse);
+        assert_eq!(
+            filing_row(&store, 900),
+            (
+                "terminal_failed".to_string(),
+                Some("parse".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(create_payload("x"))),
+            FilingOutcome::Idle
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The yield flag pauses claiming before anything is touched: no
+    /// anchor, no scheduler rows, no LLM call.
+    #[test]
+    fn yield_flag_pauses_claiming() {
+        let (store, dir) = crafted("tick-yield");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        let outcome = filing_tick(
+            &store,
+            Some("test-model"),
+            &mut |_| panic!("the model must not be called while yielding"),
+            &|| true,
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(outcome, FilingOutcome::Idle);
+        assert_eq!(
+            state_value(&store, FILING_ANCHOR_MS_KEY),
+            None,
+            "no anchor while paused"
+        );
+        assert_eq!(picks_counter(&store), 0);
+        let outcome = tick_with(&store, &mut |_| Ok(create_payload("After pause")));
+        assert!(matches!(outcome, FilingOutcome::Filed { .. }));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The anchor initializes once at the first tick that sees mail
+    /// and never moves again — newer arrivals land in the live lane
+    /// instead.
+    #[test]
+    fn anchor_initializes_once_and_never_recomputes() {
+        let (store, dir) = crafted("tick-anchor");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            5_000,
+        );
+        tick_with(&store, &mut |_| Ok(create_payload("First")));
+        assert_eq!(state_value(&store, FILING_ANCHOR_MS_KEY), Some(5_000));
+
+        conv(
+            &store,
+            12,
+            "Newer",
+            "someone@example.test",
+            "Body two.",
+            9_000,
+        );
+        tick_with(&store, &mut |_| Ok(create_payload("Second")));
+        assert_eq!(
+            state_value(&store, FILING_ANCHOR_MS_KEY),
+            Some(5_000),
+            "the anchor is never recomputed"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Scheduler state persists across ticks: four humans file on the
+    /// H slots, the fifth tick takes the A slot and aging (persisted
+    /// wait counters) picks the longer-waiting bucket automated over
+    /// a later-arriving live one.
+    #[test]
+    fn scheduler_state_persists_and_picks_h_h_h_h_a_across_ticks() {
+        let (store, dir) = crafted("tick-hhhha");
+        for (conversation, date) in [(1i64, 4_000), (2, 3_900), (3, 3_800), (4, 3_700)] {
+            conv(
+                &store,
+                conversation,
+                "Human thread",
+                "someone@example.test",
+                "Body.",
+                date,
+            );
+        }
+        conv(
+            &store,
+            11,
+            "Newsletter",
+            "noreply@news.test",
+            "Digest.",
+            1_500,
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m1")))),
+            Some(1)
+        );
+        // A live-lane automated conversation arrives mid-drain; it
+        // will have waited fewer decisions than the bucket one.
+        conv(&store, 13, "Live bot", "noreply@alert.test", "Ping.", 4_200);
+        assert_eq!(picks_counter(&store), 1);
+
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m2")))),
+            Some(2)
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m3")))),
+            Some(3)
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m4")))),
+            Some(4)
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m5")))),
+            Some(11),
+            "the A slot takes the longest-waiting automated, not the live newcomer"
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload("m6")))),
+            Some(13)
+        );
+        assert_eq!(
+            picks_counter(&store),
+            6,
+            "one counter per decision, persisted"
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(create_payload("m7"))),
+            FilingOutcome::Idle
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Both origins plus the unthreaded singleton flow one path:
+    /// mirrored rowids/ids, import-band conversations, and a NULL
+    /// conversation filed under its negative singleton key.
+    #[test]
+    fn both_origins_and_unthreaded_singletons_file_identically() {
+        let (store, dir) = crafted("tick-origins");
+        let band = IMPORT_CONVERSATION_BAND_BASE + 5;
+        insert_msg(
+            &store,
+            1,
+            101,
+            Some(7),
+            "Mirrored thread",
+            "a@mirror.test",
+            "mirrored body",
+            1_100,
+        );
+        insert_msg(
+            &store,
+            2,
+            102,
+            Some(7),
+            "Re: Mirrored thread",
+            "a@mirror.test",
+            "mirrored reply",
+            1_000,
+        );
+        insert_msg(
+            &store,
+            -1,
+            -101,
+            Some(band),
+            "Imported thread",
+            "b@import.test",
+            "imported body",
+            1_080,
+        );
+        insert_msg(
+            &store,
+            -2,
+            -102,
+            Some(band),
+            "Re: Imported thread",
+            "b@import.test",
+            "imported reply",
+            1_050,
+        );
+        insert_msg(
+            &store,
+            3,
+            501,
+            None,
+            "Unthreaded note",
+            "c@loose.test",
+            "standalone body",
+            900,
+        );
+
+        let mut created = 0;
+        let mut llm = move |_: &FilingRequest| {
+            created += 1;
+            Ok(create_payload(&format!("Matter {created}")))
+        };
+        assert_eq!(filed_conversation(tick_with(&store, &mut llm)), Some(7));
+        assert_eq!(filed_conversation(tick_with(&store, &mut llm)), Some(band));
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut llm)),
+            Some(-501),
+            "the singleton files under its negative key"
+        );
+        assert_eq!(tick_with(&store, &mut llm), FilingOutcome::Idle);
+
+        let conversations: Vec<i64> = store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT DISTINCT conversation_id FROM matter_members ORDER BY 1")
+                    .unwrap();
+                let mapped = stmt.query_map([], |r| r.get(0)).unwrap();
+                mapped.collect::<Result<Vec<_>, _>>().unwrap()
+            })
+            .unwrap();
+        assert_eq!(conversations, vec![-501, 7, band]);
+        let decided: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE state = 'filed'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(decided, 5, "every member of every origin filed");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Counts mirror the claim predicate's version window: a stale
+    /// filing row (an older version than the claim SQL honors) leaves
+    /// its message pending, and a future-version row still counts as
+    /// decided, exactly as the claim SQL treats it.
+    #[test]
+    fn filing_counts_follow_the_claim_version_window() {
+        let (store, dir) = crafted("tick-counts");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        conv(
+            &store,
+            8,
+            "Another",
+            "someone@example.test",
+            "Body two.",
+            900,
+        );
+        conv(
+            &store,
+            9,
+            "Third",
+            "someone@example.test",
+            "Body three.",
+            800,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                     VALUES (1_000, 'filed', ?1, 1)",
+                    params![FILING_VERSION as i64 - 1],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                     VALUES (900, 'filed', ?1, 1)",
+                    params![FILING_VERSION as i64 + 99],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        mark_filed(&store, 800, 5);
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(
+            counts.filed, 2,
+            "current-version and future-version rows count"
+        );
+        assert_eq!(counts.pending, 1, "the stale row's message stays claimable");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ledger law at the tick level: a user unfile suppresses the
+    /// later model file (no member row) while the pipeline still
+    /// records its decision — the conversation is never re-asked.
+    #[test]
+    fn user_unfile_suppresses_model_membership_but_decides_the_conversation() {
+        let (store, dir) = crafted("tick-suppressed");
+        conv(
+            &store,
+            7,
+            "Harborview",
+            "landlord@harborview.test",
+            "lease terms",
+            1_000,
+        );
+        conv(
+            &store,
+            7,
+            "Re: Harborview",
+            "landlord@harborview.test",
+            "deposit",
+            1_100,
+        );
+        let matter = store
+            .with_conn(|conn| {
+                let m =
+                    create_matter(conn, "Harborview lease", "", 10_000, KbSource::User).unwrap();
+                file_matter(conn, m, 7, 10_050, KbSource::User).unwrap();
+                unfile_matter(conn, m, 7, 10_100, KbSource::User).unwrap();
+                m
+            })
+            .unwrap();
+        // Lineage still points at the matter (bookkeeping), so the
+        // model is offered it and files it.
+        mark_filed(&store, 1_000, matter);
+        let outcome = tick_with(&store, &mut |_| Ok(file_payload(matter)));
+        assert_eq!(
+            outcome,
+            FilingOutcome::Filed {
+                conversation_id: 7,
+                matter_id: matter,
+                created: false
+            }
+        );
+        assert_eq!(
+            member_conversations(&store, matter),
+            vec![],
+            "user word wins the ledger"
+        );
+        assert_eq!(
+            pair_events(&store, matter, 7),
+            2,
+            "the model attempt is logged for audit"
+        );
+        assert_eq!(
+            filing_row(&store, 1_100),
+            ("filed".to_string(), None, Some(matter)),
+            "the pipeline decision stands: no re-ask"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Byte-dump of the fact columns the filing seam writes, cell
+    /// formatting matching the kb testkit dump.
+    fn filing_facts_dump(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, subject, predicate, value, status, source, model_id,
+                        message_id, entity_id, polarity, temporal_status, evidence
+                   FROM facts ORDER BY id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                let mut cells = Vec::with_capacity(13);
+                for index in 0..13 {
+                    cells.push(format!("{:?}", row.get::<_, SqlValue>(index)?));
+                }
+                Ok(cells.join("|"))
+            })
+            .unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    /// The shared ledger-law drain: conversation 7 creates with the
+    /// given payload (starter body carries the observation spans),
+    /// conversation 8 files into the seeded matter, then the
+    /// incremental snapshot — matters, membership, entities, and the
+    /// seam-written facts — is byte-compared against a rebuild replay.
+    /// Returns the post-drain snapshot for variant assertions.
+    fn ledger_law_drain(
+        tag: &str,
+        alpha_body: &str,
+        alpha_payload: &str,
+    ) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+        let (store, dir) = crafted(tag);
+        conv(&store, 7, "Alpha thread", "a@alpha.test", alpha_body, 2_000);
+        conv(
+            &store,
+            7,
+            "Re: Alpha thread",
+            "a@alpha.test",
+            "alpha reply",
+            2_100,
+        );
+        conv(&store, 8, "Beta thread", "b@beta.test", "beta body", 1_000);
+        conv(
+            &store,
+            8,
+            "Re: Beta thread",
+            "b@beta.test",
+            "beta reply",
+            1_100,
+        );
+        let seeded = store
+            .with_conn(|conn| {
+                let m = create_matter(conn, "Beta matter", "", 3_000, KbSource::User).unwrap();
+                file_matter(conn, m, 8, 3_050, KbSource::Model).unwrap();
+                Ok::<_, rusqlite::Error>(m)
+            })
+            .unwrap()
+            .unwrap();
+        // A real store always carries the kb projection before filing
+        // runs; seed it so the entities dump covers persons too — and
+        // the alias book resolves observation subjects.
+        store
+            .with_conn(|conn| rebuild_kb(conn, 3_100))
+            .unwrap()
+            .unwrap();
+        mark_filed(&store, 1_000, seeded);
+
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(alpha_payload.to_string()))),
+            Some(7)
+        );
+        assert_eq!(
+            filed_conversation(tick_with(&store, &mut |_| Ok(file_payload(seeded)))),
+            Some(8)
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(create_payload("x"))),
+            FilingOutcome::Idle
+        );
+
+        let snapshot = |store: &Store| {
+            store
+                .with_conn(|conn| {
+                    Ok::<_, rusqlite::Error>((
+                        dump(conn, "matters", "entity_id"),
+                        dump(conn, "matter_members", "matter_entity_id, conversation_id"),
+                        dump(conn, "entities", "entity_id"),
+                        filing_facts_dump(conn),
+                    ))
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let before = snapshot(&store);
+        store
+            .with_conn(|conn| rebuild_kb(conn, 6_000))
+            .unwrap()
+            .unwrap();
+        let after = snapshot(&store);
+        assert_eq!(
+            before, after,
+            "incremental writes == rebuild replay, byte for byte"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+        before
+    }
+
+    /// THE LEDGER LAW TEST: the matters projection the incremental
+    /// tick writes is byte-identical to what a full rebuild replays
+    /// from the same events.
+    #[test]
+    fn incremental_filings_match_rebuild_replay() {
+        let before = ledger_law_drain(
+            "tick-ledger-law",
+            "alpha body",
+            &create_payload("Alpha matter"),
+        );
+        assert!(before.0.len() >= 2, "seeded matter plus the created one");
+    }
+
+    /// The same law with observations riding the create path: two
+    /// verifiable observations land through the seam, the unfindable
+    /// span drops before the write, and the rebuild still replays the
+    /// identical bytes.
+    #[test]
+    fn incremental_filings_with_observations_match_rebuild_replay() {
+        let payload = r#"{"action":"create","title":"Alpha matter","observations":[
+            {"kind":"org","value":"Alpha Works","evidence_span":"from Alpha Works"},
+            {"kind":"name","value":"Ann Archer","evidence_span":"signed Ann Archer"},
+            {"kind":"org","value":"Ghost Co","evidence_span":"appears nowhere in the body"}
+        ]}"#;
+        let before = ledger_law_drain(
+            "tick-ledger-law-obs",
+            "alpha body from Alpha Works signed Ann Archer",
+            payload,
+        );
+        assert_eq!(before.3.len(), 2, "the two verifiable observations landed");
+        assert!(
+            before.3.iter().all(|row| !row.contains("Ghost Co")),
+            "the unfindable span dropped before the write"
+        );
+        assert!(before.3.iter().any(|row| row.contains("Alpha Works")));
+        assert!(before.3.iter().any(|row| row.contains("Ann Archer")));
+    }
+
+    /// Determinism: two identical crafted stores, drained with the
+    /// same decision sequence, land identical matter ids and
+    /// membership.
+    #[test]
+    fn identical_stores_drain_to_identical_matters() {
+        fn fixture(tag: &str) -> (Vec<String>, Vec<String>) {
+            let (store, dir) = crafted(tag);
+            conv(
+                &store,
+                7,
+                "Alpha thread",
+                "a@alpha.test",
+                "alpha body",
+                2_000,
+            );
+            conv(&store, 8, "Beta thread", "b@beta.test", "beta body", 1_900);
+            conv(
+                &store,
+                9,
+                "Gamma thread",
+                "c@gamma.test",
+                "gamma body",
+                1_800,
+            );
+            let mut created = 0;
+            let mut llm = move |_: &FilingRequest| {
+                created += 1;
+                Ok(create_payload(&format!("Matter {created}")))
+            };
+            for _ in 0..3 {
+                tick_with(&store, &mut llm);
+            }
+            let matters = store
+                .with_conn(|conn| dump(conn, "matters", "entity_id"))
+                .unwrap();
+            let members = store
+                .with_conn(|conn| dump(conn, "matter_members", "matter_entity_id, conversation_id"))
+                .unwrap();
+            drop(store);
+            std::fs::remove_dir_all(&dir).unwrap();
+            (matters, members)
+        }
+        let first = fixture("tick-determinism-a");
+        let second = fixture("tick-determinism-b");
+        assert_eq!(first.0, second.0, "identical matter ids and rows");
+        assert_eq!(first.1, second.1, "identical membership");
+    }
+
+    #[test]
+    fn civil_date_helpers_render_and_round_trip() {
+        assert_eq!(render_date(0), None);
+        assert_eq!(render_date(-5), None);
+        let day = days_from_civil(2026, 9, 23) * MS_PER_DAY;
+        assert_eq!(render_date(day), Some("2026-09-23".to_string()));
+        assert_eq!(days_from_civil(2024, 1, 1), 19_723, "known epoch anchor");
+        for (year, month, day) in [(2026, 9, 23), (2028, 2, 29), (1970, 1, 1), (1969, 12, 31)] {
+            let days = days_from_civil(year, month, day);
+            assert_eq!(civil_from_days(days), (year, month, day));
+        }
+    }
+
+    fn filed_conversation(outcome: FilingOutcome) -> Option<i64> {
+        match outcome {
+            FilingOutcome::Filed {
+                conversation_id, ..
+            } => Some(conversation_id),
+            _ => None,
+        }
+    }
+}

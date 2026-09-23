@@ -301,6 +301,11 @@ fn write_import(
             insert_member
                 .execute(params![conversation_id, message_id, date])
                 .map_err(store_err)?;
+            // Sniff capture, write-once: an all-absent scan stays
+            // unwritten so the loader's sender fallback stays live.
+            if !row.sniff.is_absent() {
+                row.sniff.write_once(&tx, message_id).map_err(store_err)?;
+            }
         }
     }
 
@@ -1116,6 +1121,82 @@ mod tests {
         assert_eq!(sanitize_stem("a--b!.mbox"), "a-b-mbox");
         assert_eq!(sanitize_stem("Inbox_2026"), "Inbox_2026");
         assert_eq!(sanitize_stem("Bä old"), "B-old");
+    }
+
+    /// The sniff capture rides the import: List-Unsubscribe /
+    /// Auto-Submitted / Precedence headers land as one populated
+    /// message_sniff_headers row per imported message, keyed on the
+    /// import's negative message_id.
+    #[test]
+    fn import_captures_sniff_headers() {
+        let (store, dir) = store_with("sniff");
+        let mbox = b"From bounce.news.example.test Thu Feb 20 14:04:05 2025\n\
+             From: Newsletter <No-Reply@News.example.test>\n\
+             To: ann@example.test\n\
+             Subject: Digest\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Auto-Submitted: auto-generated\n\
+             List-Id: <news.digest.example.test>\n\
+             List-Unsubscribe: <https://news.example.test/unsub?u=1>\n\
+             Precedence: bulk\n\
+             Content-Type: text/plain; charset=utf-8\n\
+             \n\
+             Digest body words.\n";
+        import_mbox_bytes(&store, mbox, "sniff").unwrap();
+
+        store
+            .with_conn(|conn| {
+                #[derive(Debug, PartialEq)]
+                struct SniffRow {
+                    auto: Option<String>,
+                    list_id: Option<String>,
+                    list_unsub: Option<String>,
+                    precedence: Option<String>,
+                    content_type: Option<String>,
+                    from_local: Option<String>,
+                }
+                let row: SniffRow = conn
+                    .query_row(
+                        "SELECT s.auto_submitted, s.list_id, s.list_unsubscribe,
+                                s.precedence, s.content_type, s.from_local
+                           FROM message_sniff_headers s JOIN messages m
+                             ON m.message_id = s.message_id
+                          WHERE m.mail_rowid = -1",
+                        [],
+                        |r| {
+                            Ok(SniffRow {
+                                auto: r.get(0)?,
+                                list_id: r.get(1)?,
+                                list_unsub: r.get(2)?,
+                                precedence: r.get(3)?,
+                                content_type: r.get(4)?,
+                                from_local: r.get(5)?,
+                            })
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(row.auto.as_deref(), Some("auto-generated"));
+                assert_eq!(row.list_id.as_deref(), Some("<news.digest.example.test>"));
+                assert_eq!(
+                    row.list_unsub.as_deref(),
+                    Some("<https://news.example.test/unsub?u=1>")
+                );
+                assert_eq!(row.precedence.as_deref(), Some("bulk"));
+                assert_eq!(
+                    row.content_type.as_deref(),
+                    Some("text/plain; charset=utf-8")
+                );
+                assert_eq!(row.from_local.as_deref(), Some("no-reply"));
+                let rows: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM message_sniff_headers", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(rows, 1);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

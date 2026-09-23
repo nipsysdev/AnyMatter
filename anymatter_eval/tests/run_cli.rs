@@ -52,6 +52,10 @@ fn scratch_dir(tag: &str) -> PathBuf {
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+/// The filing drain answers every assign-or-create call with a
+/// fixed create decision (a file decision would need a live
+/// candidate id; create is always valid).
+const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
 const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
 const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
 /// Canned replies for the sender-list seams: the sectioned picker
@@ -128,6 +132,8 @@ fn spawn_fake_swiftlm() -> u16 {
             } else {
                 let content = if body.contains("You extract structured facts") {
                     EXTRACTION_REPLY
+                } else if body.contains("You file one email conversation") {
+                    FILING_REPLY
                 } else if body.contains("You are AnyMatter") {
                     PLAIN_ANSWER
                 } else if body.contains("You are selecting rows from a numbered list.") {
@@ -137,9 +143,10 @@ fn spawn_fake_swiftlm() -> u16 {
                 } else {
                     panic!(
                         "fake swiftlm: completion request matched no discriminator (len={}): \
-                         tried 'You extract structured facts', 'You convert a question', \
-                         'You are AnyMatter', 'You are selecting rows from a numbered list.', \
-                         'You verify one row against a criterion.'",
+                          tried 'You extract structured facts', 'You convert a question', \
+                          'You file one email conversation', 'You are AnyMatter', \
+                          'You are selecting rows from a numbered list.', \
+                          'You verify one row against a criterion.'",
                         body.len()
                     );
                 };

@@ -29,6 +29,7 @@ AGENTS.md
 # Kilo local learning apparatus (private, machine-local)
 .kilo/skills/
 .kilo/command/
+.kilo/specs/
 
 # Bundled SwiftLM sidecar + mlx.metallib — staged via `deno task build:swift`
 # (see scripts/build-swift.sh). Not committed: ~194MB, reproducibly fetched +

@@ -23,8 +23,10 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::body;
+use crate::body::framing;
 use crate::ingest::emlx_path::resolve_message_file;
 use crate::jobs::JobPhase;
+use crate::store::filing::automated::SniffHeaders;
 use crate::store::sync::SyncError;
 use crate::store::{now_unix_ms, Store};
 
@@ -94,15 +96,17 @@ pub(crate) fn body_backfill_tick(store: &Store, mail_root: &Path) -> Result<(), 
         return Ok(());
     }
     let next_cursor = claimed.iter().map(|row| row.mail_rowid).min().unwrap();
-    let processed: Vec<(ClaimedRow, BodyOutcome)> = claimed
-        .into_iter()
-        .map(|row| {
-            let outcome = process_row(&row, mail_root);
-            (row, outcome)
-        })
-        .collect();
+    let mut processed: Vec<(ClaimedRow, BodyOutcome)> = Vec::with_capacity(claimed.len());
+    let mut sniff_captures: Vec<(i64, SniffHeaders)> = Vec::new();
+    for row in claimed {
+        let (outcome, sniff) = process_row(&row, mail_root);
+        if let Some(capture) = sniff {
+            sniff_captures.push((row.message_id, capture));
+        }
+        processed.push((row, outcome));
+    }
     store
-        .with_conn(|conn| write_outcomes(conn, &processed, next_cursor))
+        .with_conn(|conn| write_outcomes(conn, &processed, &sniff_captures, next_cursor))
         .transpose()?;
     let ready = processed
         .iter()
@@ -309,15 +313,24 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-fn process_row(row: &ClaimedRow, mail_root: &Path) -> BodyOutcome {
+/// File reads happen here, outside the store lock. The sniff-header
+/// capture rides the same read: whenever the `.emlx` bytes are in
+/// hand, the header block is scanned (no second MIME parse) and the
+/// capture returned alongside the body outcome — the sibling-copy,
+/// deleted, missing-file, and oversized paths read no file and
+/// capture nothing.
+fn process_row(row: &ClaimedRow, mail_root: &Path) -> (BodyOutcome, Option<SniffHeaders>) {
     if row.deleted != 0 {
-        return BodyOutcome::SkippedDeleted;
+        return (BodyOutcome::SkippedDeleted, None);
     }
     if let Some(text) = &row.sibling_body {
-        return BodyOutcome::Ready {
-            text: text.clone(),
-            copied: true,
-        };
+        return (
+            BodyOutcome::Ready {
+                text: text.clone(),
+                copied: true,
+            },
+            None,
+        );
     }
     let Some(file) = resolve_message_file(
         mail_root,
@@ -325,20 +338,27 @@ fn process_row(row: &ClaimedRow, mail_root: &Path) -> BodyOutcome {
         &row.mailbox_path,
         row.mail_rowid,
     ) else {
-        return BodyOutcome::Unavailable;
+        return (BodyOutcome::Unavailable, None);
     };
     if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_EMLX_BYTES) {
-        return BodyOutcome::Unavailable;
+        return (BodyOutcome::Unavailable, None);
     }
     match std::fs::read(&file) {
-        Ok(bytes) => match body::extract_clean_body(&bytes) {
-            Some(text) => BodyOutcome::Ready {
-                text,
-                copied: false,
-            },
-            None => BodyOutcome::Unavailable,
-        },
-        Err(_) => BodyOutcome::Unavailable,
+        Ok(bytes) => {
+            let sniff = framing::split(&bytes)
+                .ok()
+                .map(SniffHeaders::from_raw_message)
+                .filter(|capture| !capture.is_absent());
+            let outcome = match body::extract_clean_body(&bytes) {
+                Some(text) => BodyOutcome::Ready {
+                    text,
+                    copied: false,
+                },
+                None => BodyOutcome::Unavailable,
+            };
+            (outcome, sniff)
+        }
+        Err(_) => (BodyOutcome::Unavailable, None),
     }
 }
 
@@ -347,12 +367,19 @@ fn process_row(row: &ClaimedRow, mail_root: &Path) -> BodyOutcome {
 /// racing lazy write) is a no-op on already-resolved rows, and a row
 /// stamped by a newer build is never downgraded. Every write stamps
 /// `body_version` — the row now carries this build's derivation.
+/// Sniff captures from this batch's file reads land in the same
+/// transaction, write-once — a re-derivation that re-reads a file
+/// cannot rewrite a captured row.
 fn write_outcomes(
     conn: &Connection,
     processed: &[(ClaimedRow, BodyOutcome)],
+    sniff_captures: &[(i64, SniffHeaders)],
     next_cursor: i64,
 ) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
+    for (message_id, capture) in sniff_captures {
+        capture.write_once(&tx, *message_id)?;
+    }
     {
         let mut set_ready = tx.prepare(&format!(
             "UPDATE messages SET body_text = ?1, body_state = 'ready',
@@ -487,6 +514,17 @@ mod tests {
     /// Materialize `<rowid>.emlx` under the mirrored mailbox's on-disk
     /// tree. Fixture rowids are all < 1000, so no shard dirs.
     fn write_emlx(h: &Harness, mailbox_rowid: i64, message_rowid: i64, body: &str) {
+        write_emlx_raw(
+            h,
+            mailbox_rowid,
+            message_rowid,
+            &format!("Content-Type: text/plain; charset=utf-8\n\n{body}"),
+        );
+    }
+
+    /// Same, but with the full raw message bytes (headers included) —
+    /// the sniff-capture seam.
+    fn write_emlx_raw(h: &Harness, mailbox_rowid: i64, message_rowid: i64, message: &str) {
         let (account, path): (String, String) = h
             .store
             .with_conn(|conn| {
@@ -504,7 +542,6 @@ mod tests {
         }
         let messages = mbox.join(MAILBOX_ID_DIR).join("Data").join("Messages");
         std::fs::create_dir_all(&messages).unwrap();
-        let message = format!("Content-Type: text/plain; charset=utf-8\n\n{body}");
         std::fs::write(
             messages.join(format!("{message_rowid}.emlx")),
             build_emlx(message.as_bytes(), PLIST),
@@ -928,7 +965,7 @@ mod tests {
 
         h.store.with_conn(wipe_derived).unwrap().unwrap();
         h.store
-            .with_conn(|conn| write_outcomes(conn, &processed, next_cursor))
+            .with_conn(|conn| write_outcomes(conn, &processed, &[], next_cursor))
             .unwrap()
             .unwrap();
         let stale_cursor = cursor(&h);
@@ -1002,7 +1039,7 @@ mod tests {
             })
             .collect();
         store
-            .with_conn(|conn| write_outcomes(conn, &processed, 1))
+            .with_conn(|conn| write_outcomes(conn, &processed, &[], 1))
             .unwrap()
             .unwrap();
         for (rowid, version) in [(9, None), (10, Some(0))] {
@@ -1127,7 +1164,7 @@ mod tests {
             },
         ));
         store
-            .with_conn(|conn| write_outcomes(conn, &processed, 1))
+            .with_conn(|conn| write_outcomes(conn, &processed, &[], 1))
             .unwrap()
             .unwrap();
 
@@ -1303,5 +1340,82 @@ mod tests {
         assert_eq!((c.pending, c.ready, c.claimable), (0, 4, 2));
         assert_eq!(body_progress(&c), Some((JobPhase::Running, 2, 4)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn sniff_row(h: &Harness, mail_rowid: i64) -> Option<SniffHeaders> {
+        h.store
+            .with_conn(|conn| {
+                let row: Option<i64> = conn
+                    .query_row(
+                        "SELECT s.message_id FROM message_sniff_headers s
+                          JOIN messages m ON m.message_id = s.message_id
+                          WHERE m.mail_rowid = ?1",
+                        [mail_rowid],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .unwrap();
+                Ok::<_, rusqlite::Error>(
+                    row.map(|message_id| crate::store::filing::automated::load(conn, message_id)),
+                )
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The body pass captures sniff headers from the same file read:
+    /// a machine-sender `.emlx` lands as a populated
+    /// message_sniff_headers row in the same tick as its body.
+    #[test]
+    fn body_pass_captures_sniff_headers() {
+        let h = harness("body-sniff");
+        write_emlx_raw(
+            &h,
+            1,
+            1,
+            "Return-Path: <mailer-daemon@relay.example.test>\n\
+             From: Mailer Daemon <MAILER-DAEMON@relay.example.test>\n\
+             Auto-Submitted: auto-generated\n\
+             Precedence: bulk\n\
+             Content-Type: multipart/report; report-type=delivery-status\n\
+             \n\
+             Delivery report prose.\n",
+        );
+        write_emlx(&h, 1, 2, "plain human body");
+        tick(&h);
+
+        let sniff = sniff_row(&h, 1).expect("capture landed with the body advance");
+        assert_eq!(sniff.auto_submitted.as_deref(), Some("auto-generated"));
+        assert_eq!(sniff.precedence.as_deref(), Some("bulk"));
+        assert_eq!(
+            sniff.content_type.as_deref(),
+            Some("multipart/report; report-type=delivery-status")
+        );
+        assert_eq!(sniff.return_path_local.as_deref(), Some("mailer-daemon"));
+        assert_eq!(sniff.from_local.as_deref(), Some("mailer-daemon"));
+        // multipart/report carries no cleanable text part, so the body
+        // outcome is terminal unavailable — the capture landed anyway,
+        // because the file bytes were read.
+        assert_eq!(body_state(&h, 1), "unavailable");
+
+        let human = sniff_row(&h, 2).expect("from-local captured for the human row");
+        assert_eq!(
+            human.content_type.as_deref(),
+            Some("text/plain; charset=utf-8")
+        );
+        cleanup(h);
+    }
+
+    /// No file read → no sniff row: missing-file rows keep the loader's
+    /// sender fallback live instead of locking it out.
+    #[test]
+    fn fileless_rows_capture_no_sniff_row() {
+        let h = harness("body-sniff-fileless");
+        write_emlx(&h, 1, 1, "present");
+        tick(&h);
+        assert!(sniff_row(&h, 1).is_some());
+        assert!(sniff_row(&h, 2).is_none(), "row 2 never had a file");
+        assert!(sniff_row(&h, 4).is_none(), "deleted rows read no file");
+        cleanup(h);
     }
 }

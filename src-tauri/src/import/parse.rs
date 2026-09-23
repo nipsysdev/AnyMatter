@@ -10,6 +10,7 @@ use mail_parser::{Address, MessageParser};
 use serde_json::{Map, Value};
 
 use super::threading::ThreadMessage;
+use crate::store::filing::automated::SniffHeaders;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedMessage {
@@ -20,6 +21,7 @@ pub(crate) struct ParsedMessage {
     pub to_names: String,
     pub date_sent: Option<i64>,
     pub threading: ThreadMessage,
+    pub sniff: SniffHeaders,
 }
 
 impl Default for ParsedMessage {
@@ -32,13 +34,20 @@ impl Default for ParsedMessage {
             to_names: "{}".to_string(),
             date_sent: None,
             threading: ThreadMessage::default(),
+            sniff: SniffHeaders::default(),
         }
     }
 }
 
 pub(crate) fn parse_message(raw: &[u8]) -> ParsedMessage {
+    // The header scan runs even when the MIME parse fails: headers are
+    // a separate concern from body parseability.
+    let sniff = SniffHeaders::from_raw_message(raw);
     let Some(message) = MessageParser::default().parse(raw) else {
-        return ParsedMessage::default();
+        return ParsedMessage {
+            sniff,
+            ..ParsedMessage::default()
+        };
     };
     let from = addresses(message.from())
         .into_iter()
@@ -73,6 +82,7 @@ pub(crate) fn parse_message(raw: &[u8]) -> ParsedMessage {
                 .map(|list| list.iter().map(|mid| mid.to_string()).collect())
                 .unwrap_or_default(),
         },
+        sniff,
     }
 }
 
@@ -208,5 +218,26 @@ mod tests {
     fn garbage_bytes_yield_empty_row() {
         let parsed = parse_message(b"\x00\x01\xff garbage");
         assert_eq!(parsed, ParsedMessage::default());
+    }
+
+    /// The sniff capture rides the same raw bytes the parity parse
+    /// consumes — independent of whether the MIME parse succeeds.
+    #[test]
+    fn sniff_capture_scans_raw_headers() {
+        let parsed = parse_message(MESSAGE.as_bytes());
+        assert_eq!(parsed.sniff.from_local.as_deref(), Some("ann"));
+        assert_eq!(
+            parsed.sniff.content_type, None,
+            "MESSAGE has no Content-Type"
+        );
+
+        let headers_only =
+            b"From: MAILER-DAEMON@relay.example.test\nAuto-Submitted: auto-generated\n\n";
+        let parsed = parse_message(headers_only);
+        assert_eq!(parsed.sniff.from_local.as_deref(), Some("mailer-daemon"));
+        assert_eq!(
+            parsed.sniff.auto_submitted.as_deref(),
+            Some("auto-generated")
+        );
     }
 }
