@@ -18,6 +18,17 @@
 //! bookkeeping with scope `bodies` is recorded so the main-window
 //! notice fires; mirror wipes record scope `full`.
 //!
+//! The KB projection is stamped wholesale like the mirror, under
+//! `derivation.kb` with the same stamp law: a missing stamp seeds at
+//! version 1 and wipes at later versions when data is present
+//! (unknown provenance); an older or unparseable stamp wipes the
+//! projection tables (scope `kb`) so the rebuild reprojects from the
+//! authored ledger and facts. The correction ledger
+//! (`entity_events`, `matter_status_events`), the address-id map
+//! (`entity_id_assignments`), and `action_items` are authored and
+//! survive every wipe; a mirror wipe (`full`) empties the
+//! projection too and stamps both layers in one transaction.
+//!
 //! PRIVACY: log lines carry scope, layer, and versions only; stored
 //! stamps are hand-editable text and are truncated before logging.
 
@@ -28,10 +39,16 @@ use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
 
 pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
+pub(crate) const META_KB_STAMP: &str = "derivation.kb";
 const META_WIPE_LAST_AT: &str = "wipe.last_at";
 const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
 const WIPE_SCOPE_FULL: &str = "full";
 const WIPE_SCOPE_BODIES: &str = "bodies";
+const WIPE_SCOPE_KB: &str = "kb";
+
+/// Version of the KB projection as a set; the projection engine
+/// owns the rows, this stamp owns their lifecycle.
+pub(crate) const KB_DERIVATION_VERSION: u64 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DerivationReconcile {
@@ -65,7 +82,62 @@ pub(crate) fn reconcile_derivation_versions(
         seed_stamp(conn, META_MIRROR_STAMP, MIRROR_DERIVATION_VERSION)?;
     }
     record_bodies_rederivation_bookkeeping(conn, now_ms)?;
+    reconcile_kb_stamp(conn, now_ms)?;
     Ok(DerivationReconcile::Current)
+}
+
+/// The KB projection under the mirror stamp law, its own stamp: a
+/// missing stamp seeds at version 1 (wiping at later versions, where
+/// unstamped data has unknown provenance); an older or unparseable
+/// stamp wipes (scope `kb`). The wipe, stamp rewrite, and wipe
+/// bookkeeping commit together; the rebuild engine repopulates
+/// immediately — no background tick exists.
+fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
+    let has_data = kb_has_rows(conn)?;
+    let stored = meta_get(conn, META_KB_STAMP)?;
+    match stamp_action(stored.as_deref(), KB_DERIVATION_VERSION, has_data) {
+        StampAction::Seed => {
+            seed_stamp(conn, META_KB_STAMP, KB_DERIVATION_VERSION)?;
+            heal_empty_projection(conn, now_ms)
+        }
+        StampAction::Wipe => {
+            let tx = conn.unchecked_transaction()?;
+            wipe_kb_in_txn(&tx)?;
+            meta_set(&tx, META_KB_STAMP, &KB_DERIVATION_VERSION.to_string())?;
+            meta_set(&tx, META_WIPE_LAST_AT, &now_ms.to_string())?;
+            meta_set(&tx, META_WIPE_LAST_SCOPE, WIPE_SCOPE_KB)?;
+            tx.commit()?;
+            eprintln!(
+                "[anymatter:store] derivation wipe (scope=kb layer=kb from_version={} to_version={})",
+                display_version(stored.as_deref()),
+                KB_DERIVATION_VERSION
+            );
+            crate::store::kb::rebuild_kb(conn, now_ms)?;
+            Ok(())
+        }
+        StampAction::Keep => heal_empty_projection(conn, now_ms),
+    }
+}
+
+/// An empty projection over a non-empty mirror OR correction ledger
+/// is unprojected, not authored emptiness (matters live in the
+/// ledger and need no mirror rows): rebuild it now. Open-time
+/// reconcile is the only projection trigger besides the explicit
+/// call.
+fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
+    if !kb_has_rows(conn)? && (mirror_has_rows(conn)? || ledger_has_events(conn)?) {
+        crate::store::kb::rebuild_kb(conn, now_ms)?;
+    }
+    Ok(())
+}
+
+/// Existence probe on the correction ledger: matters re-materialize
+/// from `entity_events` alone, so ledger rows gate the heal exactly
+/// like mirror rows do.
+fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM entity_events)", [], |r| {
+        r.get(0)
+    })
 }
 
 /// What the mirror stamp tells this build to do.
@@ -104,6 +176,12 @@ fn is_downgrade(stored: Option<&str>, current: u64) -> bool {
 /// a missing stamp faces data of unknown provenance.
 fn mirror_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))
+}
+
+/// Existence probe on the KB projection: every projection row hangs
+/// off an `entities` row, so one probe answers for the layer.
+fn kb_has_rows(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM entities)", [], |r| r.get(0))
 }
 
 /// Stored stamps are hand-editable text; a bloated meta row must not
@@ -149,9 +227,11 @@ fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Res
     tx.commit()
 }
 
-/// The mirror wipe destroys bodies too (the rows are gone); the wipe,
-/// stamp rewrite, and wipe bookkeeping commit or roll back together.
-/// Re-mirrored rows arrive NULL-version and the backfill sweeps them.
+/// The mirror wipe destroys bodies too (the rows are gone); the KB
+/// projection goes with it (the wipe, both stamp rewrites, and wipe
+/// bookkeeping commit or roll back together). Re-mirrored rows arrive
+/// NULL-version and the backfill sweeps them; the KB rebuild
+/// reprojects from the surviving ledger and facts.
 fn wipe_and_stamp(
     conn: &Connection,
     stored_version: Option<&str>,
@@ -164,6 +244,7 @@ fn wipe_and_stamp(
         META_MIRROR_STAMP,
         &MIRROR_DERIVATION_VERSION.to_string(),
     )?;
+    meta_set(&tx, META_KB_STAMP, &KB_DERIVATION_VERSION.to_string())?;
     meta_set(&tx, META_WIPE_LAST_AT, &now_ms.to_string())?;
     meta_set(&tx, META_WIPE_LAST_SCOPE, WIPE_SCOPE_FULL)?;
     tx.commit()?;
@@ -175,11 +256,52 @@ fn wipe_and_stamp(
     Ok(())
 }
 
+/// The KB projection tables a `kb`-scope wipe empties wholesale: the
+/// rebuild engine reallocates every row deterministically, so rows
+/// are never partially retained. The correction ledger
+/// (`entity_events`, `matter_status_events`), the address-id map
+/// (`entity_id_assignments`), and `action_items` are authored and
+/// never appear here.
+pub(crate) const KB_PROJECTION_TABLES: &[&str] = &[
+    "persons",
+    "shared_mailboxes",
+    "organizations",
+    "matters",
+    "matter_members",
+    "person_sightings",
+    "entity_links",
+    "entity_aliases",
+    "entities",
+];
+
+pub(crate) fn wipe_kb_in_txn(tx: &Transaction) -> Result<(), SyncError> {
+    for table in KB_PROJECTION_TABLES {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    // The projection's AUTOINCREMENT sequences restart with the
+    // tables so from-scratch rebuilds stay byte-identical; the
+    // authored AUTOINCREMENT tables never appear here.
+    let has_sequence: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+           WHERE type = 'table' AND name = 'sqlite_sequence')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_sequence {
+        tx.execute(
+            "DELETE FROM sqlite_sequence WHERE name IN ('entity_aliases','entity_links')",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Wipe the Apple-mirrored rows and job cursors in the caller's
 /// transaction. Imported rows are not re-derivable from any source,
 /// so they survive: messages keep their origin='import' mailboxes,
-/// conversations and members keep the reserved band. The
-/// classification ledger and `meta` are never touched.
+/// conversations and members keep the reserved band. The KB
+/// projection is wiped wholesale. The classification ledger, KB
+/// correction ledger, action items, and `meta` are never touched.
 fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     tx.execute(
         "DELETE FROM conversation_members WHERE conversation_id < ?1",
@@ -199,6 +321,7 @@ fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     tx.execute("DELETE FROM contacts", [])?;
     tx.execute("DELETE FROM mailboxes WHERE origin = 'apple'", [])?;
     tx.execute("DELETE FROM sync_state", [])?;
+    wipe_kb_in_txn(tx)?;
     Ok(())
 }
 
@@ -334,19 +457,21 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            12
+            18
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
+        assert_eq!(meta(&raw, META_KB_STAMP), None);
         drop(raw);
 
         let store = Store::new(db);
         store.ensure_open(1_000).unwrap();
         store.with_conn(|conn| {
             assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
+            assert_eq!(meta(conn, META_KB_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 12);
+        assert_eq!(store.status().schema_version, 18);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -372,12 +497,13 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                12
+                18
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
             assert_eq!(count(conn, "sync_state"), 1);
             assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
+            assert_eq!(meta(conn, META_KB_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
         std::fs::remove_dir_all(&dir).unwrap();
@@ -623,6 +749,219 @@ mod tests {
         assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("99"));
         assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One row in every KB table: the projection (entities, type
+    /// details, members, sightings, links, aliases) plus the authored
+    /// correction ledger, status events, and action items.
+    fn seed_kb_projection_and_authored(conn: &Connection) {
+        conn.execute(
+            "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+              VALUES (1, 'person', 1, 1), (5, 'matter', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO persons (entity_id, display_name, display_source)
+              VALUES (1, 'Alice Martin', 'signature')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matters (entity_id, name, summary, status)
+              VALUES (5, 'Estate transfer', '', 'active')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_status_events (matter_entity_id, from_status, to_status, at_unix_ms, source)
+              VALUES (5, NULL, 'active', 1, 'model')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_aliases
+                (entity_id, kind, value, source_rfc_message_id, rule, confidence, created_at_unix_ms)
+              VALUES (1, 'address', 'alice@example.test', '<a@example.test>', 'from_header', 'exact', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_id_assignments (address, entity_id)
+              VALUES ('alice@example.test', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, winner_entity_id, loser_entity_id, source)
+              VALUES (1, 'merge', 1, 2, 'user')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_members (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
+              VALUES (5, 42, 'model', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO action_items
+                (assignee_entity_id, matter_entity_id, description, status, source,
+                 created_at_unix_ms, updated_at_unix_ms)
+              VALUES (1, 5, 'Send notary letter', 'open', 'model', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO person_sightings (entity_id, message_id, direction, role, conversation_id, date_unix)
+              VALUES (1, 1001, 'in', 'from', 42, 1740000000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_links (from_entity_id, to_entity_id, relation, temporal_status, source, created_at_unix_ms)
+              VALUES (1, 5, 'works_on', 'unscoped', 'model', 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    fn assert_kb_authored_survives(conn: &Connection) {
+        for table in [
+            "entity_events",
+            "matter_status_events",
+            "action_items",
+            "entity_id_assignments",
+        ] {
+            assert_eq!(count(conn, table), 1, "authored table {table} survives");
+        }
+    }
+
+    /// The kb wipe law: an older `derivation.kb` stamp empties every
+    /// projection table while the correction ledger, status events,
+    /// and action items survive; the stamp rewrites and the wipe
+    /// records scope `kb`.
+    #[test]
+    fn stale_kb_stamp_wipes_projection_only() {
+        let (conn, dir) = seeded_conn("stale-kb");
+        seed_kb_projection_and_authored(&conn);
+        meta_set(&conn, META_KB_STAMP, "0").unwrap();
+
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
+
+        for table in KB_PROJECTION_TABLES {
+            assert_eq!(count(&conn, table), 0, "projection table {table} emptied");
+        }
+        assert_kb_authored_survives(&conn);
+        assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
+        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("kb"));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A missing kb stamp over projection rows at version 1 seeds
+    /// rather than wipes — the version the stamp law reserves wipes
+    /// for (missing-with-data has unknown provenance only from
+    /// version 2 on, the same rule the mirror stamp follows).
+    #[test]
+    fn missing_kb_stamp_with_projection_data_seeds_at_version_1() {
+        let (conn, dir) = seeded_conn("missing-kb-stamp");
+        seed_kb_projection_and_authored(&conn);
+        conn.execute("DELETE FROM meta WHERE k = ?1", [META_KB_STAMP])
+            .unwrap();
+
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
+
+        assert_eq!(count(&conn, "entities"), 2);
+        assert_eq!(count(&conn, "entity_links"), 1);
+        assert_kb_authored_survives(&conn);
+        assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A newer kb stamp is a downgrade: the projection is served
+    /// as-is, no wipe, no bookkeeping.
+    #[test]
+    fn newer_kb_stamp_serves_projection_as_is() {
+        let (conn, dir) = seeded_conn("newer-kb-stamp");
+        seed_kb_projection_and_authored(&conn);
+        meta_set(&conn, META_KB_STAMP, "99").unwrap();
+
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Current);
+
+        assert_eq!(count(&conn, "entities"), 2);
+        assert_eq!(count(&conn, "entity_links"), 1);
+        assert_kb_authored_survives(&conn);
+        assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("99"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The full mirror wipe swallows the KB projection with it, but
+    /// the authored KB surfaces survive; both stamps rewrite and the
+    /// wipe records scope `full`.
+    #[test]
+    fn mirror_full_wipe_empties_kb_projection_and_preserves_authored() {
+        let (conn, dir) = seeded_conn("full-wipe-kb");
+        seed_kb_projection_and_authored(&conn);
+        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
+
+        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
+        assert_eq!(outcome, DerivationReconcile::Wiped);
+
+        for table in KB_PROJECTION_TABLES {
+            assert_eq!(count(&conn, table), 0, "projection table {table} emptied");
+        }
+        assert_kb_authored_survives(&conn);
+        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
+        assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The heal gate counts the correction ledger: an empty projection
+    /// over a ledger (no mirror rows at all) still rebuilds at open,
+    /// because matters and members are ledger-derived.
+    #[test]
+    fn ledger_only_store_heals_empty_projection_on_open() {
+        let (conn, dir) = seeded_conn("heal-ledger-only");
+        conn.execute(
+            "INSERT INTO entity_events
+                (at_unix_ms, kind, matter_entity_id, conversation_id, payload, source)
+              VALUES (1, 'matter_file', 5, 42, '{}', 'user')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&conn, "entities"), 0);
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        assert_eq!(
+            count(&conn, "matters"),
+            1,
+            "the ledger alone reprojections its matter"
+        );
+        let members: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM matter_members WHERE matter_entity_id = 5",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(members, 1);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

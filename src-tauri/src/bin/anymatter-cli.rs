@@ -243,7 +243,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "The stable eval labels document: every message, conversation, and fact row with derivation versions. Current fact claim = source model AND status candidate|auto_accepted (superseded rows are audit trail only); classification is currently unwritten by the headless pipeline (no production classifier). Primary use: synthetic eval grading (schema_version pins the contract)."
+        description = "The stable eval labels document: every message, conversation, fact, KB person, and KB matter row with derivation versions. Current fact claim = source model AND status candidate|auto_accepted (superseded rows are audit trail only); classification is currently unwritten by the headless pipeline (no production classifier). Primary use: synthetic eval grading (schema_version pins the contract)."
     )]
     async fn eval_labels(&self) -> Result<CallToolResult, ErrorData> {
         let store = self.store.clone();

@@ -505,6 +505,11 @@ pub(crate) fn on_mail_rebuild(store: &Store) {
 
 pub(crate) fn reset_mirror(conn: &Connection) -> Result<(), SyncError> {
     wipe_derived(conn)?;
+    // The wipe emptied the KB projection: reproject now so matters and
+    // members read from the ledger and persons reseed from surviving
+    // (imported) rows for the whole session. A failure here leaves the
+    // projection empty, which the open-time heal gate rebuilds.
+    crate::store::kb::rebuild_kb(conn, now_unix_ms())?;
     let _ = conn.execute("DETACH DATABASE mail", []);
     Ok(())
 }
@@ -985,6 +990,62 @@ mod tests {
             .is_some());
 
         drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mirror reset reprojects the KB immediately: matters and
+    /// members read from the ledger, and persons reseed from the
+    /// imported rows the origin-scoped wipe spares — no empty-window
+    /// between the reset and the next open.
+    #[test]
+    fn reset_mirror_reprojects_kb_immediately() {
+        use crate::import::import_mbox_bytes;
+        use crate::import::testdata::three_message_mbox;
+        use crate::store::kb::matters::{
+            create_matter, file_matter, matter_member_conversations, KbSource,
+        };
+        use crate::store::Store;
+
+        let dir = scratch("reset-reproject");
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        import_mbox_bytes(&store, &three_message_mbox(), "reset-reproject").unwrap();
+        let (matter, conversation) = store
+            .with_conn(|conn| {
+                crate::store::kb::rebuild_kb(conn, 2_000).unwrap();
+                let conversation: i64 = conn
+                    .query_row("SELECT MIN(conversation_id) FROM conversations", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                let matter =
+                    create_matter(conn, "Estate transfer", "", 3_000, KbSource::User).unwrap();
+                file_matter(conn, matter, conversation, 3_100, KbSource::User).unwrap();
+                Ok::<_, rusqlite::Error>((matter, conversation))
+            })
+            .unwrap()
+            .unwrap();
+
+        store.with_conn(reset_mirror).unwrap().unwrap();
+
+        store
+            .with_conn(|conn| {
+                assert_eq!(
+                    matter_member_conversations(conn, matter).unwrap(),
+                    vec![conversation],
+                    "ledger-derived members read immediately after the reset"
+                );
+                let persons: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM entities WHERE type = 'person'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert!(persons >= 2, "persons reprojected from surviving imports");
+            })
+            .unwrap();
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
