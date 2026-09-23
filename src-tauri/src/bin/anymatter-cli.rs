@@ -216,7 +216,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success (extraction AND filing drains both reached idle); retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels). Additive filing counters (filed/pending/failed) summarize the filing drain's message_filings bookkeeping; additive embeddings counters (embedded, skipped_no_model, elapsed_ms) summarize the embeddings drain — skipped_no_model=true means the semantic layer did not run because no e5 model was staged."
+        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success (extraction AND filing drains both reached idle, and the embeddings drain reached idle or recorded its skip); retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels). Additive filing counters (filed/pending/failed) summarize the filing drain's message_filings bookkeeping; additive embeddings counters (embedded, skipped_no_model, elapsed_ms) summarize the embeddings drain — skipped_no_model=true means the semantic layer did not run because no e5 model was staged."
     )]
     async fn pipeline_status(&self) -> Result<CallToolResult, ErrorData> {
         json_result(PipelineStatusDoc {

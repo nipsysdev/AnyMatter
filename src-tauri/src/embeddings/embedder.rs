@@ -82,11 +82,10 @@ pub fn embedder_source(resource_root: Option<&Path>) -> EmbedderSource {
     };
     match FastEmbedEmbedder::open(&dir) {
         Ok(embedder) => EmbedderSource::Available(Box::new(embedder)),
-        Err(err) => {
-            eprintln!(
-                "[anymatter:embeddings] model open failed at {}: {err}",
-                dir.display()
-            );
+        // The error text can carry the model path; production logs
+        // keep the fixed code only (the MLX convention).
+        Err(_) => {
+            eprintln!("[anymatter:embeddings] model open failed (code=embed-open)");
             EmbedderSource::Unavailable
         }
     }

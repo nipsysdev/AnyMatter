@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
 use crate::store::embedding_sync::{
-    embedding_backfill_tick, embedding_state_counts, EmbeddingTick,
+    embedding_backfill_tick, embedding_state_counts, EmbeddingTick, EMBEDDING_FAILURE_STREAK_LIMIT,
 };
 use crate::store::facts::extraction::{
     call_extraction_llm, extraction_tick, layer0_pass, TickOutcome, EXTRACTION_READ_TIMEOUT,
@@ -364,9 +364,12 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
 /// Phase three: the embeddings drain. Pure CPU, no LLM endpoint —
 /// sweeps embedding ticks to quiescence after filing idles. No staged
 /// model (env contract) records skipped_no_model and still counts as
-/// success; a dims mismatch logs and ends the phase without wiping.
-/// Returns false when the drain must not report idle (stop requested
-/// or a fatal store error already recorded).
+/// success; failed embeds write nothing and stay claimable, so Idle
+/// only ends the phase once the claimable set is actually drained,
+/// and a persistently failing embedder (or a dims mismatch the
+/// embedder cannot produce) stops the drain with a fixed code instead
+/// of walking it forever. Returns false when the drain must not
+/// report idle (stop requested or a fatal error already recorded).
 fn drain_embeddings(
     store: &Store,
     state: &Arc<Mutex<PipelineState>>,
@@ -388,6 +391,7 @@ fn drain_embeddings(
         },
     };
     let model_hash = embedder.model_hash().to_string();
+    let mut failure_streak = 0u32;
     while !stop.load(Ordering::Acquire) {
         // SAFETY: same per-tick containment contract — a panicked tick
         // committed nothing and the next tick re-claims the batch.
@@ -395,12 +399,31 @@ fn drain_embeddings(
             embedding_backfill_tick(store, embedder.as_mut(), now_unix_ms())
         }));
         match tick {
-            Ok(Ok(EmbeddingTick::Idle)) => break,
+            Ok(Ok(EmbeddingTick::Idle)) => {
+                // A rotation tick idles with claimable work still
+                // waiting above the cursor (failed rows retry later);
+                // only a drained claimable set ends the phase.
+                let drained = embedding_state_counts(store, &model_hash)
+                    .map(|counts| counts.claimable == 0)
+                    .unwrap_or(true);
+                if drained {
+                    break;
+                }
+            }
             Ok(Ok(EmbeddingTick::DimsMismatch)) => {
                 eprintln!("[anymatter:cli] embeddings drain stopped (code=dims-mismatch)");
-                break;
+                finish(state, Some("pipeline embedder dims mismatch"));
+                return false;
             }
-            Ok(Ok(EmbeddingTick::Ran)) => {}
+            Ok(Ok(EmbeddingTick::Ran)) => failure_streak = 0,
+            Ok(Ok(EmbeddingTick::Failed)) => {
+                failure_streak += 1;
+                if failure_streak >= EMBEDDING_FAILURE_STREAK_LIMIT {
+                    eprintln!("[anymatter:cli] embeddings drain stopped (code=embed-failed)");
+                    finish(state, Some("pipeline embedder failed"));
+                    return false;
+                }
+            }
             Ok(Err(_)) => {
                 finish(state, Some("pipeline store error"));
                 return false;
@@ -704,6 +727,109 @@ mod tests {
         assert_eq!(state.last_error, None);
 
         std::env::remove_var(ENV_MODEL_DIR);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    struct FailingEmbedder;
+
+    impl crate::embeddings::Embedder for FailingEmbedder {
+        fn dims(&self) -> usize {
+            crate::embeddings::E5_DIMS
+        }
+        fn model_hash(&self) -> &str {
+            "failing-e5"
+        }
+        fn embed_passages(
+            &mut self,
+            _: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::embeddings::EmbedError> {
+            Err(crate::embeddings::EmbedError::new("injected failure"))
+        }
+        fn embed_query(&mut self, _: &str) -> Result<Vec<f32>, crate::embeddings::EmbedError> {
+            Err(crate::embeddings::EmbedError::new("injected failure"))
+        }
+    }
+
+    /// A persistently failing embedder stops the embeddings drain
+    /// with the fixed code and no idle_done — and because failures
+    /// write nothing, a second run with a healthy embedder re-claims
+    /// and embeds the same rows.
+    #[test]
+    fn persistent_embed_failure_stops_the_drain_then_a_rerun_recovers() {
+        let (store, dir) = crafted_arc("pipeline-embed-fail");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nTwo.");
+        let runner = PipelineRunner::new(store.clone());
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
+                EmbedderPlan::Injected(Box::new(FailingEmbedder)),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(!state.idle_done);
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("pipeline embedder failed")
+        );
+        assert_eq!(state.embeddings.embedded, 0);
+
+        let rerun = PipelineRunner::new(store.clone());
+        rerun
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
+                injected_fake(),
+            )
+            .unwrap();
+        let state = wait_until_done(&rerun);
+        assert!(state.idle_done);
+        assert_eq!(state.embeddings.embedded, 2);
+        assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stored dims stamp the embedder cannot produce stops the
+    /// embeddings drain with the fixed code, no idle_done, and no
+    /// row touched.
+    #[test]
+    fn dims_mismatch_stops_the_drain_without_idle() {
+        let (store, dir) = crafted_arc("pipeline-embed-dims");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO meta (k, v) VALUES ('derivation.embeddings', ?1)",
+                    [serde_json::json!({"model_hash": "other", "dims": 512}).to_string()],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let runner = PipelineRunner::new(store.clone());
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                filing_fake(),
+                injected_fake(),
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(!state.idle_done);
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("pipeline embedder dims mismatch")
+        );
+        let rows: i64 = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM message_embeddings", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows, 0, "the parked drain touched no row");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

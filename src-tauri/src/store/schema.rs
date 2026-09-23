@@ -692,13 +692,11 @@ pub(crate) const FILING_VERSION: u64 = 1;
 pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
 pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
 
-// Embedding-stage contract constants; the seam (store::vec) owns the
-// reads. Dims must match the bundled embedding model — a mismatch is
-// an EMBEDDING_VERSION bump and re-embed sweep, never an open-time
-// check. Production consumers arrive with the embeddings module.
-#[allow(dead_code)]
+// Embedding-stage contract constants; the seam (store::vec) and the
+// embed sweep consume them. Dims must match the bundled embedding
+// model — a mismatch is an EMBEDDING_VERSION bump and re-embed
+// sweep, never an open-time check.
 pub(crate) const EMBEDDING_VERSION: i64 = 1;
-#[allow(dead_code)]
 pub(crate) const EMBEDDING_DIMS: usize = 384;
 
 #[derive(Debug)]

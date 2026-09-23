@@ -1,10 +1,11 @@
 //! sqlite-vec vec0 support for `message_vectors`: process-global
-//! module registration plus the thin write/search seam the embed sweep
-//! and ask stages call. Registration is an SQLite auto-extension — it
-//! applies to connections opened AFTER it runs, so every entry point
-//! that constructs a store connection (schema::open, the raw read-only
-//! openers) registers first, and pre-existing connections never gain
-//! the module.
+//! module registration plus the thin write/search seam — the embed
+//! sweep writes through it; knn_search has no production caller
+//! until the ask stage consumes it. Registration is an SQLite
+//! auto-extension — it applies to connections opened AFTER it runs,
+//! so every entry point that constructs a store connection
+//! (schema::open, the raw read-only openers) registers first, and
+//! pre-existing connections never gain the module.
 
 use std::ffi::{c_char, c_int};
 use std::sync::Once;
