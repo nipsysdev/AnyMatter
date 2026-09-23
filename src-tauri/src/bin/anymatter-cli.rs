@@ -197,7 +197,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Start the extraction pipeline drain (layer-1 LLM extraction over body-ready messages) until idle, then the filing drain (one assign-or-create LLM call per conversation into matters) until idle, then one layer-0 pass. Requires a usable model endpoint; returns the fixed error 'model warming' while the sidecar is still starting. Primary use: synthetic eval fact extraction."
+        description = "Start the extraction pipeline drain (layer-1 LLM extraction over body-ready messages) until idle, then the filing drain (one assign-or-create LLM call per conversation into matters) until idle, then the embeddings drain (local e5 model over message passages, env ANYMATTER_EMBEDDINGS_MODEL; skipped and recorded when no model is staged), then one layer-0 pass. Requires a usable model endpoint; returns the fixed error 'model warming' while the sidecar is still starting. Primary use: synthetic eval fact extraction."
     )]
     async fn run_pipeline(&self) -> Result<CallToolResult, ErrorData> {
         let status = self.slot.status();
@@ -216,7 +216,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success (extraction AND filing drains both reached idle); retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels). Additive filing counters (filed/pending/failed) summarize the filing drain's message_filings bookkeeping."
+        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success (extraction AND filing drains both reached idle); retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels). Additive filing counters (filed/pending/failed) summarize the filing drain's message_filings bookkeeping; additive embeddings counters (embedded, skipped_no_model, elapsed_ms) summarize the embeddings drain — skipped_no_model=true means the semantic layer did not run because no e5 model was staged."
     )]
     async fn pipeline_status(&self) -> Result<CallToolResult, ErrorData> {
         json_result(PipelineStatusDoc {

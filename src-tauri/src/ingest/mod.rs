@@ -52,10 +52,14 @@ const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
 /// Same breather class as extraction: generation dominates each
 /// filing cycle, and filing only claims body-ready messages, so it
 /// naturally runs behind extraction's cursor rather than competing
-/// for the same rows. The per-tick claim scan (2 point queries per
+/// for the same rows. The per-tick claim scan (2s point queries per
 /// claimable message for the class sniff) is the tick's designed cost
 /// and stays.
 const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
+/// Embeddings are pure CPU in-process work (no LLM endpoint), so the
+/// loop needs no ask-yield and no model server — only the staged e5
+/// model dir. The interval matches the body sweep's cadence.
+const EMBEDDING_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Ingest phase — serialized snake_case on the wire, matching the
 /// frontend `IngestPhase` union.
@@ -205,6 +209,7 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     spawn_body_backfill(app.clone());
     spawn_extraction_backfill(app.clone());
     spawn_filing_backfill(app.clone());
+    spawn_embedding_backfill(app.clone());
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -410,6 +415,69 @@ fn spawn_filing_backfill(app: AppHandle) {
 /// carries a test even though the loop harness has none.
 fn filing_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
+}
+
+/// Embedding backfill loop: the e5 model is staged under the same
+/// bundled resource base as the SwiftLM sidecar (`<resource>/resources`),
+/// resolved once at spawn; no model means one log line and a parked
+/// thread — never a busy loop, never a failed app. The embedder is
+/// constructed inside the thread so nothing model-shaped crosses a
+/// thread boundary.
+fn spawn_embedding_backfill(app: AppHandle) {
+    let resource_root = app
+        .path()
+        .resolve("resources", tauri::path::BaseDirectory::Resource)
+        .ok();
+    thread::spawn(move || {
+        let mut embedder = match crate::embeddings::embedder_source(resource_root.as_deref()) {
+            crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+            // embedder_source logged the fixed reason already.
+            crate::embeddings::EmbedderSource::Unavailable => return,
+        };
+        loop {
+            thread::sleep(EMBEDDING_BACKFILL_INTERVAL);
+            let Some(store) = app.try_state::<Store>() else {
+                continue;
+            };
+            // SAFETY: a panic anywhere in one tick must not kill this
+            // thread — nothing was committed, so the next tick
+            // re-claims the same batch.
+            let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::store::embedding_sync::embedding_backfill_tick(
+                    &store,
+                    embedder.as_mut(),
+                    now_unix_ms(),
+                )
+            }));
+            match tick {
+                Ok(Ok(crate::store::embedding_sync::EmbeddingTick::DimsMismatch)) => {
+                    eprintln!("[anymatter:embeddings] stored dims mismatch — parking sweep");
+                    return;
+                }
+                Ok(Ok(_)) => report_embedding_progress(&app, &store, embedder.model_hash()),
+                _ => {
+                    eprintln!("[anymatter:embeddings] embedding backfill error");
+                    jobs::report_error(&app, JobId::EmbeddingBackfill);
+                }
+            }
+        }
+    });
+}
+
+/// Embedding-backfill slot feed, run after each tick: counts come
+/// from SQL (the honest cumulative source), and the store guard
+/// inside `embedding_state_counts` is released before the jobs lock
+/// is taken.
+fn report_embedding_progress(app: &AppHandle, store: &Store, model_hash: &str) {
+    let Some(counts) = crate::store::embedding_sync::embedding_state_counts(store, model_hash)
+    else {
+        return;
+    };
+    let Some((phase, processed, total)) = crate::store::embedding_sync::embedding_progress(&counts)
+    else {
+        return;
+    };
+    jobs::update(app, JobId::EmbeddingBackfill, phase, processed, total);
 }
 
 fn now_unix_ms() -> u64 {

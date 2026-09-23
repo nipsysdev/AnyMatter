@@ -102,6 +102,29 @@ pub(crate) fn upsert_embeddings_for_message(
     vectors: &[Vec<f32>],
 ) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
+    upsert_embeddings_for_message_tx(
+        &tx,
+        message_id,
+        conversation_id,
+        model_hash,
+        source_body_version,
+        now_unix,
+        vectors,
+    )?;
+    tx.commit()
+}
+
+/// The caller-owned-transaction form for sweeps that land many
+/// messages plus their cursor and layer stamp in ONE transaction.
+pub(crate) fn upsert_embeddings_for_message_tx(
+    tx: &rusqlite::Transaction<'_>,
+    message_id: i64,
+    conversation_id: i64,
+    model_hash: &str,
+    source_body_version: i64,
+    now_unix: i64,
+    vectors: &[Vec<f32>],
+) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM message_vectors WHERE message_id = ?1",
         params![message_id],
@@ -141,7 +164,7 @@ pub(crate) fn upsert_embeddings_for_message(
             ])?;
         }
     }
-    tx.commit()
+    Ok(())
 }
 
 #[derive(Debug)]

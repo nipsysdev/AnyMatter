@@ -259,8 +259,10 @@ mod tests {
 
     #[test]
     fn resolve_prefers_env_override_then_resource_root() {
-        // Only this test (and the ignored live test) touches this env var,
-        // and both halves run sequentially here so they cannot race.
+        // Only this test, the ignored live test, and the headless
+        // no-model drain test touch this env var; the shared lock
+        // serializes them so they cannot race.
+        let _guard = crate::embeddings::ENV_LOCK.lock().unwrap();
         let scratch =
             std::env::temp_dir().join(format!("anymatter-embed-resolve-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();

@@ -15,3 +15,9 @@ pub use embedder::{
     ENV_MODEL_DIR, MODEL_DIR_NAME,
 };
 pub use fastembed_model::{FastEmbedEmbedder, E5_DIMS};
+
+/// Env mutation is process-global: tests that touch ENV_MODEL_DIR
+/// serialize on this lock so parallel test threads never see each
+/// other's values.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
