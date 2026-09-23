@@ -1,7 +1,10 @@
 name: eval-ci
 
+# Branch work runs once via the pull_request event; push covers direct-to-main
+# only. Without the branch filter every PR commit runs twice (push + PR).
 on:
   push:
+    branches: [main]
     paths:
       - "anymatter_eval/**"
       - "src-tauri/**"
@@ -9,6 +12,12 @@ on:
     paths:
       - "anymatter_eval/**"
       - "src-tauri/**"
+
+# A new push to the same ref supersedes its in-flight run instead of queueing
+# behind it — saves macOS minutes on rapid successive commits.
+concurrency:
+  group: eval-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
