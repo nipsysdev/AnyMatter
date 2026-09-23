@@ -37,8 +37,10 @@ use rusqlite_migration::{Migrations, M};
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
 /// `classification_current` pointers; `facts` rows with
-/// source='user'; `meta` (the mirror stamp + wipe bookkeeping).
-/// Off-DB authored surfaces for completeness: consent flag files
+/// source='user' (the temporal/polarity columns stay
+/// nullable/defaulted — population is the KB projection's job);
+/// `meta` (the mirror stamp + wipe bookkeeping). Off-DB authored
+/// surfaces for completeness: consent flag files
 /// (ingest/detection/overlay), in-memory overlay placement.
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
@@ -51,6 +53,33 @@ use rusqlite_migration::{Migrations, M};
 /// same law: no FK to the mirror so they survive wipes, per-row
 /// extraction_version enables selective distrust, and re-extraction
 /// supersedes displaced model rows without ever touching user rows.
+///
+/// The KB projection follows the same law under its own
+/// `derivation.kb` stamp (a wipe records scope `kb`). DERIVED:
+/// `entities`; `persons`; `shared_mailboxes`; `organizations`
+/// (rows carry the org's registrable domain, UNIQUE across rows —
+/// the deterministic mint's identity key, NULL only for rows
+/// predating the domain column); `matters` — LEDGER-DERIVED: a matter exists iff its event history
+/// says so (a matter_create, or any filing event naming it), and its
+/// current-status column is the derived view of the last
+/// `matter_status_events` row; `entity_aliases`; `matter_members`;
+/// `person_sightings`; `entity_links`. Entity ids carry no
+/// AUTOINCREMENT: the rebuild engine allocates them deterministically
+/// so rebuilds stay byte-stable. AUTHORED: `entity_events` and
+/// `matter_status_events` — the correction ledger; and
+/// `entity_id_assignments` — the persistent address→entity-id map
+/// the seed allocates from (first assignment is final; rows survive
+/// every wipe so ledger ids keep binding the same addresses). Ids
+/// inside these tables are data, not references, hence FK-free.
+/// MIXED-AUTHORED:
+/// `action_items` — model rows land once with provenance, user
+/// flips status, nothing recomputes them. All KB tables are FK-free
+/// on purpose: the store runs with FK ON, but the projection is
+/// wiped wholesale by derivation wipes and cross-table FKs would add
+/// cascade complexity for no integrity win. Writers enforce two
+/// rules SQL cannot: an alias row carries at least one non-null
+/// provenance column (source_rfc_message_id or source_fact_id), and
+/// an action item's assignee is a person entity.
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
@@ -327,6 +356,259 @@ CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
 END;
 "#,
     ),
+    M::up(
+        r#"
+-- KB entity skeleton. Projection tables are recomputed by the KB
+-- rebuild; entity ids are allocated explicitly by that engine (no
+-- AUTOINCREMENT) so rebuilds stay byte-stable. Ledger tables are
+-- authored: deliberately no FKs anywhere — ids are data, not
+-- references, and the tables must survive every derivation wipe.
+CREATE TABLE entities (
+  entity_id INTEGER PRIMARY KEY,
+  type TEXT NOT NULL CHECK (type IN ('person','shared_mailbox','organization','matter')),
+  created_at_unix_ms INTEGER NOT NULL,
+  updated_at_unix_ms INTEGER NOT NULL
+);
+
+CREATE TABLE persons (
+  entity_id INTEGER PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  display_source TEXT NOT NULL CHECK (display_source IN ('user','signature','header'))
+);
+
+CREATE TABLE shared_mailboxes (
+  entity_id INTEGER PRIMARY KEY,
+  address TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE organizations (
+  entity_id INTEGER PRIMARY KEY,
+  display_name TEXT NOT NULL
+);
+
+-- status is the derived current value; the authored transition log
+-- lives in matter_status_events
+CREATE TABLE matters (
+  entity_id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('active','paused','closed'))
+);
+
+CREATE TABLE matter_status_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  matter_entity_id INTEGER NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  at_unix_ms INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('user','model'))
+);
+
+-- at least one of source_rfc_message_id / source_fact_id non-null is
+-- a writer-enforced rule, not a SQL constraint
+CREATE TABLE entity_aliases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('address','name')),
+  value TEXT NOT NULL,
+  source_rfc_message_id TEXT,
+  source_fact_id INTEGER,
+  rule TEXT NOT NULL,
+  confidence TEXT NOT NULL CHECK (confidence IN ('exact','strong','suggested','user')),
+  created_at_unix_ms INTEGER NOT NULL,
+  UNIQUE (entity_id, kind, value, rule)
+);
+CREATE INDEX idx_entity_aliases_kind_value ON entity_aliases(kind, value);
+CREATE INDEX idx_entity_aliases_entity ON entity_aliases(entity_id);
+
+CREATE TABLE entity_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_unix_ms INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('merge','split','unlink','override','matter_file','matter_unfile','retire')),
+  winner_entity_id INTEGER,
+  loser_entity_id INTEGER,
+  matter_entity_id INTEGER,
+  conversation_id INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}',
+  source TEXT NOT NULL CHECK (source IN ('user','model'))
+);
+
+CREATE TABLE matter_members (
+  matter_entity_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL,
+  provenance TEXT NOT NULL CHECK (provenance IN ('user','model')),
+  first_seen_unix_ms INTEGER NOT NULL,
+  PRIMARY KEY (matter_entity_id, conversation_id)
+);
+CREATE INDEX idx_matter_members_conversation ON matter_members(conversation_id);
+
+CREATE TABLE action_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  assignee_entity_id INTEGER NOT NULL,
+  matter_entity_id INTEGER NOT NULL,
+  description TEXT NOT NULL,
+  deadline_unix_ms INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('open','done','dismissed')),
+  source TEXT NOT NULL CHECK (source IN ('user','model')),
+  source_message_id INTEGER,
+  created_at_unix_ms INTEGER NOT NULL,
+  updated_at_unix_ms INTEGER NOT NULL
+);
+
+CREATE TABLE person_sightings (
+  entity_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('in','out')),
+  role TEXT NOT NULL CHECK (role IN ('from','to','cc','bcc')),
+  conversation_id INTEGER,
+  date_unix INTEGER NOT NULL,
+  PRIMARY KEY (entity_id, message_id, role)
+);
+CREATE INDEX idx_person_sightings_entity_date ON person_sightings(entity_id, date_unix);
+CREATE INDEX idx_person_sightings_message ON person_sightings(message_id);
+
+CREATE TABLE entity_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_entity_id INTEGER NOT NULL,
+  to_entity_id INTEGER NOT NULL,
+  relation TEXT NOT NULL,
+  role TEXT,
+  valid_from_unix_ms INTEGER,
+  valid_to_unix_ms INTEGER,
+  temporal_status TEXT NOT NULL DEFAULT 'unscoped' CHECK (temporal_status IN ('verbatim','rule_resolved','unscoped')),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL CHECK (source IN ('user','model')),
+  source_fact_id INTEGER,
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_entity_links_from_relation ON entity_links(from_entity_id, relation);
+CREATE INDEX idx_entity_links_to ON entity_links(to_entity_id);
+"#,
+    ),
+    M::up(
+        "
+-- facts temporal/polarity extension: entity keying and validity
+-- windows arrive NULL and polarity/temporal_status default for
+-- existing rows; populating them is the KB projection's job.
+ALTER TABLE facts ADD COLUMN entity_id INTEGER;
+ALTER TABLE facts ADD COLUMN polarity TEXT NOT NULL DEFAULT 'positive'
+  CHECK (polarity IN ('positive','negated'));
+ALTER TABLE facts ADD COLUMN valid_from_unix_ms INTEGER;
+ALTER TABLE facts ADD COLUMN valid_to_unix_ms INTEGER;
+ALTER TABLE facts ADD COLUMN temporal_status TEXT NOT NULL DEFAULT 'unscoped'
+  CHECK (temporal_status IN ('verbatim','rule_resolved','unscoped'));
+CREATE INDEX idx_facts_entity_kind_status ON facts(entity_id, kind, status);
+",
+    ),
+    M::up(
+        "
+-- Widen the ledger vocabulary with matter_create / matter_update. A
+-- CHECK cannot be ALTERed, so entity_events is rebuilt table-wise;
+-- every row survives and the AUTOINCREMENT cursor is carried forward
+-- so ids that were used and deleted are never re-offered.
+CREATE TABLE entity_events_v15 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_unix_ms INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('merge','split','unlink','override','matter_file','matter_unfile','retire','matter_create','matter_update')),
+  winner_entity_id INTEGER,
+  loser_entity_id INTEGER,
+  matter_entity_id INTEGER,
+  conversation_id INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}',
+  source TEXT NOT NULL CHECK (source IN ('user','model'))
+);
+INSERT INTO entity_events_v15
+  SELECT id, at_unix_ms, kind, winner_entity_id, loser_entity_id,
+         matter_entity_id, conversation_id, payload, source
+    FROM entity_events ORDER BY id;
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'entity_events_v15', MAX(cursor) FROM (
+    SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+    UNION ALL
+    SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v15
+  )
+  WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'entity_events_v15');
+UPDATE sqlite_sequence SET seq = (
+    SELECT MAX(cursor) FROM (
+      SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+      UNION ALL
+      SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v15
+    )
+  )
+  WHERE name = 'entity_events_v15';
+DROP TABLE entity_events;
+ALTER TABLE entity_events_v15 RENAME TO entity_events;
+",
+    ),
+    M::up(
+        "
+-- Organizations gain their domain identity: the registrable domain
+-- the deterministic mint resolved (eTLD+1, never freemail). Existing
+-- rows arrive NULL — the mint repopulates them on the next rebuild.
+-- UNIQUE admits many NULLs, so pre-mint rows coexist.
+ALTER TABLE organizations ADD COLUMN domain TEXT;
+CREATE UNIQUE INDEX idx_organizations_domain ON organizations(domain);
+",
+    ),
+    M::up(
+        "
+-- Widen the ledger vocabulary with retype / org_pin. A CHECK cannot
+-- be ALTERed, so entity_events is rebuilt table-wise again: every
+-- row survives and the AUTOINCREMENT cursor is carried forward so
+-- ids that were used and deleted are never re-offered (the same
+-- carry the v15 rebuild uses).
+CREATE TABLE entity_events_v17 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_unix_ms INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('merge','split','unlink','override','matter_file','matter_unfile','retire','matter_create','matter_update','retype','org_pin')),
+  winner_entity_id INTEGER,
+  loser_entity_id INTEGER,
+  matter_entity_id INTEGER,
+  conversation_id INTEGER,
+  payload TEXT NOT NULL DEFAULT '{}',
+  source TEXT NOT NULL CHECK (source IN ('user','model'))
+);
+INSERT INTO entity_events_v17
+  SELECT id, at_unix_ms, kind, winner_entity_id, loser_entity_id,
+         matter_entity_id, conversation_id, payload, source
+    FROM entity_events ORDER BY id;
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'entity_events_v17', MAX(cursor) FROM (
+    SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+    UNION ALL
+    SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v17
+  )
+  WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'entity_events_v17');
+UPDATE sqlite_sequence SET seq = (
+    SELECT MAX(cursor) FROM (
+      SELECT COALESCE(seq, 0) AS cursor FROM sqlite_sequence WHERE name = 'entity_events'
+      UNION ALL
+      SELECT COALESCE(MAX(id), 0) AS cursor FROM entity_events_v17
+    )
+  )
+  WHERE name = 'entity_events_v17';
+DROP TABLE entity_events;
+ALTER TABLE entity_events_v17 RENAME TO entity_events;
+
+-- The persistent address-id map: authored state the seed fills on
+-- first observation and every wipe must spare, so entity ids stay
+-- bound to their addresses across rebuilds.
+CREATE TABLE entity_id_assignments (
+  address TEXT PRIMARY KEY,
+  entity_id INTEGER NOT NULL UNIQUE
+);
+",
+    ),
+    M::up(
+        "
+-- Expression index on the canonical sender form. It serves equality
+-- lookups by address (the resolver's shape) and the senders rollup's
+-- GROUP BY lower(sender); the seed's rebuild passes are set-based
+-- single scans over the mirror and do not ride it — their win was
+-- replacing the per-address query loop.
+CREATE INDEX idx_messages_sender_lower ON messages(lower(sender));
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -415,6 +697,8 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 mod tests {
     use std::fs;
 
+    use rusqlite::params;
+
     use super::*;
     use crate::ingest::fixture;
     use crate::store::sync::sync_with;
@@ -463,6 +747,18 @@ mod tests {
             "meta",
             "facts",
             "message_extractions",
+            "entities",
+            "persons",
+            "shared_mailboxes",
+            "organizations",
+            "matters",
+            "matter_status_events",
+            "entity_aliases",
+            "entity_events",
+            "matter_members",
+            "action_items",
+            "person_sightings",
+            "entity_links",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -611,7 +907,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 12);
+        assert_eq!(user_version(&conn), 18);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -659,8 +955,8 @@ mod tests {
         )
         .unwrap();
 
-        MIGRATIONS.to_version(&mut conn, 12).unwrap();
-        assert_eq!(user_version(&conn), 12);
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        assert_eq!(user_version(&conn), 17);
 
         let (state, text): (String, Option<String>) = conn
             .query_row(
@@ -1038,6 +1334,762 @@ mod tests {
         conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])
             .unwrap();
         assert_eq!(match_count("\"atelier\""), 0);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn columns_of(conn: &Connection, table: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    /// Seed a v12 store the way a pre-KB build left it: mirror rows,
+    /// facts, classifications. Returns the connection at v12.
+    fn v12_store_with_rows(tag: &str) -> (Connection, std::path::PathBuf) {
+        let dir = scratch(tag);
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 12).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+             VALUES (10, 1, 1001, 'pre-kb row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts
+                (kind, subject, predicate, value, status, source,
+                 extraction_version, created_at_unix_ms)
+              VALUES ('topic', '1001', 'topic', 'legacy-topic', 'candidate', 'model', 1, 1)",
+            [],
+        )
+        .unwrap();
+        (conn, dir)
+    }
+
+    /// v13 adds the KB entity skeleton: every projection and ledger
+    /// table arrives with its columns and CHECKs, existing rows stay,
+    /// and the FTS triggers keep indexing through the upgrade.
+    #[test]
+    fn v12_upgrade_creates_kb_entity_skeleton() {
+        let (mut conn, dir) = v12_store_with_rows("v12-upgrade-kb");
+        MIGRATIONS.to_version(&mut conn, 13).unwrap();
+        assert_eq!(user_version(&conn), 13);
+
+        for table in [
+            "entities",
+            "persons",
+            "shared_mailboxes",
+            "organizations",
+            "matters",
+            "matter_status_events",
+            "entity_aliases",
+            "entity_events",
+            "matter_members",
+            "action_items",
+            "person_sightings",
+            "entity_links",
+        ] {
+            assert!(
+                !columns_of(&conn, table).is_empty(),
+                "table {table} exists with columns"
+            );
+        }
+        assert_eq!(
+            columns_of(&conn, "matters"),
+            vec!["entity_id", "name", "summary", "status",]
+        );
+        assert_eq!(
+            columns_of(&conn, "entity_events"),
+            vec![
+                "id",
+                "at_unix_ms",
+                "kind",
+                "winner_entity_id",
+                "loser_entity_id",
+                "matter_entity_id",
+                "conversation_id",
+                "payload",
+                "source",
+            ]
+        );
+
+        // Rows land and read back through every CHECK-gated column.
+        conn.execute(
+            "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+             VALUES (1, 'person', 1, 1), (5, 'matter', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO persons (entity_id, display_name, display_source)
+             VALUES (1, 'Alice Martin', 'signature')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matters (entity_id, name, summary, status)
+             VALUES (5, 'Estate transfer', '', 'active')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_status_events
+                (matter_entity_id, from_status, to_status, at_unix_ms, source)
+              VALUES (5, NULL, 'active', 1, 'model')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_aliases
+                (entity_id, kind, value, source_rfc_message_id, rule, confidence, created_at_unix_ms)
+              VALUES (1, 'address', 'alice@example.test', '<a@example.test>', 'from_header', 'exact', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, winner_entity_id, loser_entity_id, source)
+              VALUES (1, 'merge', 1, 2, 'user')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_members (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
+              VALUES (5, 42, 'model', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO action_items
+                (assignee_entity_id, matter_entity_id, description, status, source, created_at_unix_ms, updated_at_unix_ms)
+              VALUES (1, 5, 'Send notary letter', 'open', 'model', 1, 1)",
+            [],
+        )
+        .unwrap();
+        // message_id may be negative (mbox imports) — sightings key on it.
+        conn.execute(
+            "INSERT INTO person_sightings (entity_id, message_id, direction, role, conversation_id, date_unix)
+              VALUES (1, -7, 'in', 'from', 42, 1740000000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_links (from_entity_id, to_entity_id, relation, temporal_status, source, created_at_unix_ms)
+              VALUES (1, 5, 'works_on', 'unscoped', 'model', 1)",
+            [],
+        )
+        .unwrap();
+
+        // CHECK constraints reject values outside every vocabulary.
+        assert!(conn
+            .execute(
+                "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+                 VALUES (2, 'place', 1, 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO persons (entity_id, display_name, display_source)
+                 VALUES (2, 'X', 'guessed')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO matters (entity_id, name, status) VALUES (6, 'X', 'dormant')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_status_events (matter_entity_id, to_status, at_unix_ms, source)
+                 VALUES (5, 'active', 1, 'bot')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_aliases
+                    (entity_id, kind, value, source_fact_id, rule, confidence, created_at_unix_ms)
+                  VALUES (1, 'address', 'alice@example.test', 9, 'other_rule', 'weak', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_aliases
+                    (entity_id, kind, value, source_rfc_message_id, rule, confidence, created_at_unix_ms)
+                  VALUES (1, 'nickname', 'ali', '<a@example.test>', 'r', 'exact', 1)",
+                [],
+            )
+            .is_err());
+        // The UNIQUE(entity_id, kind, value, rule) dedupe key.
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_aliases
+                    (entity_id, kind, value, source_fact_id, rule, confidence, created_at_unix_ms)
+                  VALUES (1, 'address', 'alice@example.test', 9, 'from_header', 'strong', 2)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_events (at_unix_ms, kind, source) VALUES (1, 'rename', 'user')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_members (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
+                  VALUES (5, 43, 'derived', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO action_items
+                    (assignee_entity_id, matter_entity_id, description, status, source,
+                     created_at_unix_ms, updated_at_unix_ms)
+                  VALUES (1, 5, 'X', 'archived', 'model', 1, 1)",
+                [],
+            )
+            .is_err());
+        // The matter link is required by the schema itself.
+        assert!(conn
+            .execute(
+                "INSERT INTO action_items
+                    (assignee_entity_id, description, status, source,
+                     created_at_unix_ms, updated_at_unix_ms)
+                  VALUES (1, 'X', 'open', 'model', 1, 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO person_sightings (entity_id, message_id, direction, role, date_unix)
+                  VALUES (1, -8, 'sideways', 'from', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO person_sightings (entity_id, message_id, direction, role, date_unix)
+                  VALUES (1, -8, 'in', 'reply_to', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_links (from_entity_id, to_entity_id, relation, temporal_status, source, created_at_unix_ms)
+                  VALUES (1, 5, 'works_on', 'timeless', 'model', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_links (from_entity_id, to_entity_id, relation, temporal_status, source, created_at_unix_ms)
+                  VALUES (1, 5, 'works_on', 'unscoped', 'inferred', 1)",
+                [],
+            )
+            .is_err());
+
+        // Pre-KB rows and the FTS triggers survived the upgrade.
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM facts", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '\"pre-kb\"'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 1);
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject)
+              VALUES (11, 1, 1002, 'post-kb subject')",
+            [],
+        )
+        .unwrap();
+        let fresh: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'post'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fresh, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v14 extends facts with the KB temporal/polarity columns:
+    /// existing rows upgrade safely to positive/unscoped with a NULL
+    /// entity key and windows, new writes can populate them, and the
+    /// (entity_id, kind, status) index arrives.
+    #[test]
+    fn v13_upgrade_adds_facts_temporal_columns() {
+        let (mut conn, dir) = v12_store_with_rows("v13-upgrade-facts-temporal");
+        MIGRATIONS.to_version(&mut conn, 13).unwrap();
+        MIGRATIONS.to_version(&mut conn, 14).unwrap();
+        assert_eq!(user_version(&conn), 14);
+
+        let (entity_id, polarity, from, to, temporal): (
+            Option<i64>,
+            String,
+            Option<i64>,
+            Option<i64>,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status
+                    FROM facts WHERE value = 'legacy-topic'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!((entity_id, from, to), (None, None, None));
+        assert_eq!(
+            (polarity.as_str(), temporal.as_str()),
+            ("positive", "unscoped")
+        );
+
+        conn.execute(
+            "INSERT INTO facts
+                (kind, subject, predicate, value, status, source, extraction_version,
+                 created_at_unix_ms, entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status)
+              VALUES ('role', '1001', 'role', 'project-lead', 'candidate', 'model', 1, 2,
+                      1, 'negated', 100, 200, 'verbatim')",
+            [],
+        )
+        .unwrap();
+        let (entity_id, polarity, temporal): (i64, String, String) = conn
+            .query_row(
+                "SELECT entity_id, polarity, temporal_status FROM facts WHERE value = 'project-lead'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(entity_id, 1);
+        assert_eq!(
+            (polarity.as_str(), temporal.as_str()),
+            ("negated", "verbatim")
+        );
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_facts_entity_kind_status'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+
+        assert!(conn
+            .execute(
+                "INSERT INTO facts
+                    (kind, subject, predicate, value, status, source, extraction_version,
+                     created_at_unix_ms, polarity)
+                  VALUES ('k','s','p','v','candidate','model',1,1,'maybe')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO facts
+                    (kind, subject, predicate, value, status, source, extraction_version,
+                     created_at_unix_ms, temporal_status)
+                  VALUES ('k','s','p','v','candidate','model',1,1,'approximate')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE facts SET temporal_status = 'forever' WHERE value = 'legacy-topic'",
+                [],
+            )
+            .is_err());
+
+        // FTS triggers still fire through the final version.
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject)
+              VALUES (11, 1, 1002, 'temporal upgrade subject')",
+            [],
+        )
+        .unwrap();
+        let fresh: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'temporal'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fresh, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v15 widens the ledger vocabulary: entity_events is rebuilt with
+    /// matter_create/matter_update admitted, every row survives, and
+    /// the AUTOINCREMENT cursor is carried forward so an id that was
+    /// used and deleted is never re-offered.
+    #[test]
+    fn v14_upgrade_widens_entity_events_vocabulary() {
+        let dir = scratch("v14-upgrade-ledger-vocabulary");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 14).unwrap();
+        for (id, kind) in [(1, "merge"), (2, "matter_file"), (3, "retire")] {
+            conn.execute(
+                "INSERT INTO entity_events (id, at_unix_ms, kind, source)
+                  VALUES (?1, ?2, ?3, 'user')",
+                params![id, id * 100, kind],
+            )
+            .unwrap();
+        }
+        // The top event is deleted after its id bumped the cursor: a
+        // faithful rebuild must keep allocating past it.
+        conn.execute("DELETE FROM entity_events WHERE id = 3", [])
+            .unwrap();
+        let seq: i64 = conn
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'entity_events'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(seq, 3);
+
+        MIGRATIONS.to_version(&mut conn, 15).unwrap();
+        assert_eq!(user_version(&conn), 15);
+
+        let kinds: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT kind FROM entity_events ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(kinds, vec!["merge".to_string(), "matter_file".to_string()]);
+
+        // The new vocabulary lands and the id sequence continued past
+        // the pre-upgrade cursor.
+        conn.execute(
+            "INSERT INTO entity_events
+                (at_unix_ms, kind, matter_entity_id, payload, source)
+              VALUES (1, 'matter_create', 1099511627776, '{}', 'user')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            conn.last_insert_rowid(),
+            4,
+            "no id reuse across the rebuild"
+        );
+        conn.execute(
+            "INSERT INTO entity_events
+                (at_unix_ms, kind, matter_entity_id, payload, source)
+              VALUES (1, 'matter_update', 1099511627776, '{}', 'model')",
+            [],
+        )
+        .unwrap();
+        // Unknown kinds still reject through the wider CHECK.
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_events (at_unix_ms, kind, source)
+                  VALUES (1, 'rename', 'user')",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v16 gives organizations their domain identity: an upgraded
+    /// store keeps its rows, which arrive with a NULL domain, the
+    /// UNIQUE index arrives, and duplicate non-null domains reject
+    /// while any number of NULLs coexist.
+    #[test]
+    fn v15_upgrade_adds_organization_domain_identity() {
+        let dir = scratch("v15-upgrade-org-domain");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 15).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+             VALUES (10, 1, 1001, 'pre-domain row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+              VALUES (7, 'organization', 1, 1), (8, 'organization', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO organizations (entity_id, display_name)
+              VALUES (7, 'Legacy One'), (8, 'Legacy Two')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 16).unwrap();
+        assert_eq!(user_version(&conn), 16);
+
+        let domains: Vec<Option<String>> = {
+            let mut stmt = conn
+                .prepare("SELECT domain FROM organizations ORDER BY entity_id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(domains, vec![None, None], "legacy rows gain NULL domains");
+        let names: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT display_name FROM organizations ORDER BY entity_id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            names,
+            vec!["Legacy One".to_string(), "Legacy Two".to_string()]
+        );
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_organizations_domain'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+
+        conn.execute(
+            "UPDATE organizations SET domain = 'halcyon.com' WHERE entity_id = 7",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "UPDATE organizations SET domain = 'halcyon.com' WHERE entity_id = 8",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE organizations SET domain = 'atelier.co.uk' WHERE entity_id = 8",
+                [],
+            )
+            .is_ok());
+
+        // The mirror row and the FTS trigger survived the upgrade.
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '\"pre-domain\"'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 1);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v17 widens the ledger vocabulary with retype / org_pin and
+    /// adds the persistent address-id map: the ledger rebuild keeps
+    /// every row and the AUTOINCREMENT cursor, the new kinds land,
+    /// unknown kinds still reject, and the map enforces one id per
+    /// address and one address per id.
+    #[test]
+    fn v16_upgrade_widens_vocabulary_and_adds_id_map() {
+        let dir = scratch("v16-upgrade-ledger-and-id-map");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 16).unwrap();
+        for (id, kind) in [(1, "merge"), (2, "matter_create"), (3, "retire")] {
+            conn.execute(
+                "INSERT INTO entity_events (id, at_unix_ms, kind, source)
+                  VALUES (?1, ?2, ?3, 'user')",
+                params![id, id * 100, kind],
+            )
+            .unwrap();
+        }
+        // The top event is deleted after its id bumped the cursor: a
+        // faithful rebuild must keep allocating past it.
+        conn.execute("DELETE FROM entity_events WHERE id = 3", [])
+            .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        assert_eq!(user_version(&conn), 17);
+
+        let kinds: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT kind FROM entity_events ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            kinds,
+            vec!["merge".to_string(), "matter_create".to_string()]
+        );
+
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, winner_entity_id, payload, source)
+              VALUES (1, 'retype', 9, '{\"new_type\":\"person\"}', 'user')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            conn.last_insert_rowid(),
+            4,
+            "no id reuse across the rebuild"
+        );
+        conn.execute(
+            "INSERT INTO entity_events (at_unix_ms, kind, payload, source)
+              VALUES (1, 'org_pin', '{\"domain\":\"halcyon.com\",\"action\":\"promote\"}', 'model')",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_events (at_unix_ms, kind, source)
+                  VALUES (1, 'rename', 'user')",
+                [],
+            )
+            .is_err());
+
+        let map_columns = columns_of(&conn, "entity_id_assignments");
+        assert_eq!(map_columns, vec!["address", "entity_id"]);
+        let map_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM entity_id_assignments", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(map_rows, 0, "the map starts empty; the seed fills it");
+        conn.execute(
+            "INSERT INTO entity_id_assignments (address, entity_id)
+              VALUES ('a@example.test', 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_id_assignments (address, entity_id)
+                  VALUES ('b@example.test', 1)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO entity_id_assignments (address, entity_id)
+                  VALUES ('a@example.test', 2)",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v18 adds the lower(sender) expression index: an upgraded store
+    /// keeps its rows, the index arrives, and the planner serves the
+    /// shapes it exists for — equality lookups by canonical address
+    /// (the resolver's probe) and the senders rollup's GROUP BY —
+    /// from the index. The seed's set-based rebuild passes are single
+    /// scans and do not depend on it.
+    #[test]
+    fn v17_upgrade_adds_sender_lower_index() {
+        let dir = scratch("v17-upgrade-sender-index");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 17).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender)
+              VALUES (10, 1, 1001, 'Alice@Example.Test')",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 18).unwrap();
+        assert_eq!(user_version(&conn), 18);
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_messages_sender_lower'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+        let sender: String = conn
+            .query_row(
+                "SELECT sender FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sender, "Alice@Example.Test");
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT lower(sender) FROM messages
+                   WHERE lower(sender) = 'alice@example.test'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("idx_messages_sender_lower"),
+            "an equality lookup by canonical address rides the expression index: {plan}"
+        );
+        let rollup: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT lower(sender), COUNT(*)
+                   FROM messages
+                  WHERE date_received > 0 AND deleted = 0
+                    AND sender IS NOT NULL AND sender != ''
+                  GROUP BY lower(sender)",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            rollup.contains("idx_messages_sender_lower"),
+            "the senders rollup GROUP BY rides the expression index: {rollup}"
+        );
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
