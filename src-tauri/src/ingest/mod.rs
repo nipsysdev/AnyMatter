@@ -35,6 +35,8 @@ use crate::store::facts::extraction::{
     call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry};
+use crate::store::filing::llm::{call_filing_llm, FilingRequest};
+use crate::store::filing::tick::{filing_tick, FilingOutcome};
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -47,6 +49,13 @@ const BODY_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 // to throughput. Back-to-back (no sleep) would buy under 10% more.
 const EXTRACTION_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
+/// Same breather class as extraction: generation dominates each
+/// filing cycle, and filing only claims body-ready messages, so it
+/// naturally runs behind extraction's cursor rather than competing
+/// for the same rows. The per-tick claim scan (2 point queries per
+/// claimable message for the class sniff) is the tick's designed cost
+/// and stays.
+const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Ingest phase — serialized snake_case on the wire, matching the
 /// frontend `IngestPhase` union.
@@ -195,6 +204,7 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     poll::spawn(app.clone());
     spawn_body_backfill(app.clone());
     spawn_extraction_backfill(app.clone());
+    spawn_filing_backfill(app.clone());
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -326,6 +336,82 @@ fn report_extraction_progress(app: &AppHandle, store: &Store) {
     jobs::update(app, JobId::ExtractionBackfill, phase, processed, total);
 }
 
+/// Filing backfill loop: one conversation per tick through the filing
+/// scheduler, mirroring the extraction loop's shape — same endpoint
+/// guards, same agent timeouts, same ask-yield rule
+/// (`extraction_yield` is checked before the tick AND inside it via
+/// the yield closure, so an ask arriving mid-tick pauses the next
+/// claim). The tick logs its own outcome lines (counts + fixed codes
+/// only); only loop-level failures surface here. No jobs slot yet —
+/// the registry's wire shape is frontend-pinned.
+fn spawn_filing_backfill(app: AppHandle) {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(EXTRACTION_READ_TIMEOUT)
+        .build();
+    // Endpoint-flap guard, the headless drain's TRANSPORT_STREAK_LIMIT
+    // semantics: the first catch-up must not walk the whole backlog
+    // into terminal failures against a wedged endpoint. The streak is
+    // memory-only — a later spawn (endpoint healthy again) files on.
+    let mut transport_streak = 0u32;
+    thread::spawn(move || loop {
+        thread::sleep(FILING_BACKFILL_INTERVAL);
+        let Some(store) = app.try_state::<Store>() else {
+            continue;
+        };
+        let Some(server) = app.try_state::<crate::mlx::MlxServer>() else {
+            continue;
+        };
+        if !server.is_ready() || server.extraction_yield() {
+            continue;
+        }
+        let Some(base) = server.base_url() else {
+            continue;
+        };
+        let Some(model) = server.model() else {
+            continue;
+        };
+        // SAFETY: a panic anywhere in one tick must not kill this
+        // thread — the claim committed nothing, so the next tick
+        // re-claims the same conversation.
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut llm = |request: &FilingRequest| call_filing_llm(&agent, &base, &model, request);
+            let yield_flag = || server.extraction_yield();
+            filing_tick(
+                &store,
+                Some(model.as_str()),
+                &mut llm,
+                &yield_flag,
+                now_unix_ms(),
+            )
+        }));
+        match tick {
+            Ok(Ok(outcome)) => {
+                transport_streak = match outcome {
+                    FilingOutcome::Filed { .. }
+                    | FilingOutcome::TerminalLength
+                    | FilingOutcome::TerminalParse => 0,
+                    FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {
+                        transport_streak + 1
+                    }
+                    FilingOutcome::Idle => transport_streak,
+                };
+                if filing_backfill_should_halt(transport_streak) {
+                    eprintln!("[anymatter:filing] backfill halted (reason=transport-streak)");
+                    return;
+                }
+            }
+            _ => eprintln!("[anymatter:filing] filing backfill error"),
+        }
+    });
+}
+
+/// The endpoint-flap guard's trip check, extracted so the threshold
+/// carries a test even though the loop harness has none.
+fn filing_backfill_should_halt(streak: u32) -> bool {
+    streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
+}
+
 fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -397,4 +483,22 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
         .spawn()
         .map(|_| "opened".to_string())
         .map_err(|e| format!("failed to open Full Disk Access settings: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The endpoint-flap guard trips exactly at the headless drain's
+    /// transport-streak budget.
+    #[test]
+    fn filing_backfill_halts_at_the_drain_streak_limit() {
+        assert!(!filing_backfill_should_halt(0));
+        assert!(!filing_backfill_should_halt(
+            crate::headless::pipeline::TRANSPORT_STREAK_LIMIT - 1
+        ));
+        assert!(filing_backfill_should_halt(
+            crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
+        ));
+    }
 }

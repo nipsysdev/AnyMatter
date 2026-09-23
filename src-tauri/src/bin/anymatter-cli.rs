@@ -197,7 +197,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Start the extraction pipeline drain (layer-1 LLM extraction over body-ready messages, one layer-0 pass at idle) until idle. Requires a usable model endpoint; returns the fixed error 'model warming' while the sidecar is still starting. Primary use: synthetic eval fact extraction."
+        description = "Start the extraction pipeline drain (layer-1 LLM extraction over body-ready messages) until idle, then the filing drain (one assign-or-create LLM call per conversation into matters) until idle, then one layer-0 pass. Requires a usable model endpoint; returns the fixed error 'model warming' while the sidecar is still starting. Primary use: synthetic eval fact extraction."
     )]
     async fn run_pipeline(&self) -> Result<CallToolResult, ErrorData> {
         let status = self.slot.status();
@@ -216,7 +216,7 @@ impl CliServer {
     }
 
     #[tool(
-        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success; last_error=failure; retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels)."
+        description = "Snapshot of the extraction pipeline run: counters, idle flag, last fixed error code, and the four derivation versions. terminal ⟺ running=false; idle_done=success (extraction AND filing drains both reached idle); retries do not revisit transport-failed messages (grade per-message extraction_state from eval_labels). Additive filing counters (filed/pending/failed) summarize the filing drain's message_filings bookkeeping."
     )]
     async fn pipeline_status(&self) -> Result<CallToolResult, ErrorData> {
         json_result(PipelineStatusDoc {
