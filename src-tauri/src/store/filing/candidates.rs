@@ -220,6 +220,10 @@ fn build_query(subject: Option<&str>, body: &str) -> String {
 /// Matter id → prompt candidate: the ledger title plus representative
 /// subjects and participant addresses counted over the matter's
 /// newest member messages (each address counts once per message).
+/// Members resolve through the conversation-key law — an unthreaded
+/// message matches its matter under `-ABS(message_id)` — so
+/// singleton-filed matters contribute rows too; a plain
+/// `m.conversation_id` join would drop their NULL-conversation rows.
 fn matter_candidate(
     conn: &Connection,
     matter_id: i64,
@@ -233,7 +237,10 @@ fn matter_candidate(
     let mut stmt = conn.prepare(
         "SELECT m.subject, m.sender, m.recipients
          FROM messages m
-         JOIN matter_members mm ON mm.conversation_id = m.conversation_id
+         JOIN matter_members mm
+           ON mm.conversation_id = CASE WHEN m.conversation_id IS NULL OR m.conversation_id <= 0
+                                        THEN -ABS(m.message_id)
+                                        ELSE m.conversation_id END
          WHERE mm.matter_entity_id = ?1 AND m.deleted = 0
          ORDER BY COALESCE(m.date_sent, m.date_received, 0) DESC, m.mail_rowid DESC
          LIMIT ?2",
@@ -570,6 +577,63 @@ mod tests {
                 assert_eq!(got.len(), 1);
                 assert_eq!(got[0].matter_id, matter);
                 assert!(got[0].lineage);
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A NULL-conversation singleton filed under its negative key still
+    /// contributes representative rows: a later conversation's FTS
+    /// candidate for that matter carries the singleton's subject and
+    /// participants instead of empty lists.
+    #[test]
+    fn singleton_filed_matters_contribute_representative_rows() {
+        let (store, dir) = crafted("cand-singleton");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, conversation_id, subject, sender,
+                        recipients, body_text, body_state, body_version, date_sent, date_received)
+                     VALUES (1, 1, 501, NULL, 'Zephyr canyon permit', 'ranger@zephyr.test',
+                             'me@x.test', 'canyon permit application attached', 'ready', 1, 1000, 1000)",
+                    [],
+                )
+                .unwrap();
+                let matter =
+                    create_matter(conn, "Zephyr paperwork", "", 24_000, KbSource::User).unwrap();
+                file_matter(conn, matter, -501, 24_050, KbSource::Model).unwrap();
+                mark_filed(conn, 501, matter, 24_050);
+
+                insert_msg(
+                    conn,
+                    2,
+                    601,
+                    70,
+                    "Zephyr canyon permit question",
+                    "hiker@zephyr.test",
+                    "me@x.test",
+                    "asking about the canyon permit",
+                    2_000,
+                );
+                let snapshot = conversation_snapshot(conn, 70).unwrap().unwrap();
+                let got = candidates(conn, &snapshot).unwrap();
+                assert_eq!(got.len(), 1);
+                assert_eq!(got[0].matter_id, matter);
+                assert!(!got[0].lineage);
+                assert_eq!(
+                    got[0].subjects,
+                    vec!["Zephyr canyon permit".to_string()],
+                    "the singleton's subject represents the matter"
+                );
+                assert_eq!(
+                    got[0].participants,
+                    vec!["me@x.test".to_string(), "ranger@zephyr.test".to_string()],
+                    "the singleton's addresses represent the matter"
+                );
                 Ok::<_, rusqlite::Error>(())
             })
             .unwrap()

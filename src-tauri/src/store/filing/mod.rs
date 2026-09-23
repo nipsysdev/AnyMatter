@@ -11,8 +11,8 @@
 //! Production callers: the ingest filing backfill loop (GUI cadence)
 //! and the headless `PipelineRunner` filing drain share `tick::filing_tick`.
 
-pub mod automated;
-pub mod candidates;
-pub mod llm;
-pub mod ordering;
-pub mod tick;
+pub(crate) mod automated;
+pub(crate) mod candidates;
+pub(crate) mod llm;
+pub(crate) mod ordering;
+pub(crate) mod tick;

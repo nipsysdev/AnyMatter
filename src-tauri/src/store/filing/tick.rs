@@ -733,7 +733,8 @@ fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
 }
 
 /// Surfacing counts for drains and future progress slots: decided rows
-/// straight from `message_filings` (GROUP BY state), pending = the
+/// straight from `message_filings` (GROUP BY state, the claim
+/// predicate's current-version window), pending = the
 /// live claimable set (body-ready messages no current-version filing
 /// decision covers). Cheap SQL over existing state — nothing new is
 /// accumulated.
@@ -749,8 +750,11 @@ pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
             let mut filed = 0u64;
             let mut failed = 0u64;
             {
-                let mut stmt =
-                    conn.prepare("SELECT state, COUNT(*) FROM message_filings GROUP BY state")?;
+                let decided_sql = format!(
+                    "SELECT state, COUNT(*) FROM message_filings
+                      WHERE filing_version >= {FILING_VERSION} GROUP BY state"
+                );
+                let mut stmt = conn.prepare(&decided_sql)?;
                 let mut rows = stmt.query([])?;
                 while let Some(row) = rows.next()? {
                     match row.get::<_, String>(0)?.as_str() {
@@ -787,6 +791,7 @@ fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> 
 #[cfg(test)]
 mod tests {
     use rusqlite::params;
+    use rusqlite::types::Value as SqlValue;
 
     use crate::store::kb::matters::{create_matter, file_matter, unfile_matter, KbSource};
     use crate::store::kb::testkit::dump;
@@ -1545,6 +1550,69 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Counts mirror the claim predicate's version window: a stale
+    /// filing row (an older version than the claim SQL honors) leaves
+    /// its message pending, and a future-version row still counts as
+    /// decided, exactly as the claim SQL treats it.
+    #[test]
+    fn filing_counts_follow_the_claim_version_window() {
+        let (store, dir) = crafted("tick-counts");
+        conv(
+            &store,
+            7,
+            "A subject",
+            "someone@example.test",
+            "Body one.",
+            1_000,
+        );
+        conv(
+            &store,
+            8,
+            "Another",
+            "someone@example.test",
+            "Body two.",
+            900,
+        );
+        conv(
+            &store,
+            9,
+            "Third",
+            "someone@example.test",
+            "Body three.",
+            800,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                     VALUES (1_000, 'filed', ?1, 1)",
+                    params![FILING_VERSION as i64 - 1],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_filings (message_id, state, filing_version, updated_ms)
+                     VALUES (900, 'filed', ?1, 1)",
+                    params![FILING_VERSION as i64 + 99],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        mark_filed(&store, 800, 5);
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(
+            counts.filed, 2,
+            "current-version and future-version rows count"
+        );
+        assert_eq!(counts.pending, 1, "the stale row's message stays claimable");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The ledger law at the tick level: a user unfile suppresses the
     /// later model file (no member row) while the pipeline still
     /// records its decision — the conversation is never re-asked.
@@ -1607,20 +1675,41 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// THE LEDGER LAW TEST: the matters projection the incremental
-    /// tick writes is byte-identical to what a full rebuild replays
-    /// from the same events.
-    #[test]
-    fn incremental_filings_match_rebuild_replay() {
-        let (store, dir) = crafted("tick-ledger-law");
-        conv(
-            &store,
-            7,
-            "Alpha thread",
-            "a@alpha.test",
-            "alpha body",
-            2_000,
-        );
+    /// Byte-dump of the fact columns the filing seam writes, cell
+    /// formatting matching the kb testkit dump.
+    fn filing_facts_dump(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, subject, predicate, value, status, source, model_id,
+                        message_id, entity_id, polarity, temporal_status, evidence
+                   FROM facts ORDER BY id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                let mut cells = Vec::with_capacity(13);
+                for index in 0..13 {
+                    cells.push(format!("{:?}", row.get::<_, SqlValue>(index)?));
+                }
+                Ok(cells.join("|"))
+            })
+            .unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    /// The shared ledger-law drain: conversation 7 creates with the
+    /// given payload (starter body carries the observation spans),
+    /// conversation 8 files into the seeded matter, then the
+    /// incremental snapshot — matters, membership, entities, and the
+    /// seam-written facts — is byte-compared against a rebuild replay.
+    /// Returns the post-drain snapshot for variant assertions.
+    fn ledger_law_drain(
+        tag: &str,
+        alpha_body: &str,
+        alpha_payload: &str,
+    ) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+        let (store, dir) = crafted(tag);
+        conv(&store, 7, "Alpha thread", "a@alpha.test", alpha_body, 2_000);
         conv(
             &store,
             7,
@@ -1647,7 +1736,8 @@ mod tests {
             .unwrap()
             .unwrap();
         // A real store always carries the kb projection before filing
-        // runs; seed it so the entities dump covers persons too.
+        // runs; seed it so the entities dump covers persons too — and
+        // the alias book resolves observation subjects.
         store
             .with_conn(|conn| rebuild_kb(conn, 3_100))
             .unwrap()
@@ -1655,9 +1745,7 @@ mod tests {
         mark_filed(&store, 1_000, seeded);
 
         assert_eq!(
-            filed_conversation(tick_with(&store, &mut |_| Ok(create_payload(
-                "Alpha matter"
-            )))),
+            filed_conversation(tick_with(&store, &mut |_| Ok(alpha_payload.to_string()))),
             Some(7)
         );
         assert_eq!(
@@ -1676,6 +1764,7 @@ mod tests {
                         dump(conn, "matters", "entity_id"),
                         dump(conn, "matter_members", "matter_entity_id, conversation_id"),
                         dump(conn, "entities", "entity_id"),
+                        filing_facts_dump(conn),
                     ))
                 })
                 .unwrap()
@@ -1691,9 +1780,47 @@ mod tests {
             before, after,
             "incremental writes == rebuild replay, byte for byte"
         );
-        assert!(before.0.len() >= 2, "seeded matter plus the created one");
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
+        before
+    }
+
+    /// THE LEDGER LAW TEST: the matters projection the incremental
+    /// tick writes is byte-identical to what a full rebuild replays
+    /// from the same events.
+    #[test]
+    fn incremental_filings_match_rebuild_replay() {
+        let before = ledger_law_drain(
+            "tick-ledger-law",
+            "alpha body",
+            &create_payload("Alpha matter"),
+        );
+        assert!(before.0.len() >= 2, "seeded matter plus the created one");
+    }
+
+    /// The same law with observations riding the create path: two
+    /// verifiable observations land through the seam, the unfindable
+    /// span drops before the write, and the rebuild still replays the
+    /// identical bytes.
+    #[test]
+    fn incremental_filings_with_observations_match_rebuild_replay() {
+        let payload = r#"{"action":"create","title":"Alpha matter","observations":[
+            {"kind":"org","value":"Alpha Works","evidence_span":"from Alpha Works"},
+            {"kind":"name","value":"Ann Archer","evidence_span":"signed Ann Archer"},
+            {"kind":"org","value":"Ghost Co","evidence_span":"appears nowhere in the body"}
+        ]}"#;
+        let before = ledger_law_drain(
+            "tick-ledger-law-obs",
+            "alpha body from Alpha Works signed Ann Archer",
+            payload,
+        );
+        assert_eq!(before.3.len(), 2, "the two verifiable observations landed");
+        assert!(
+            before.3.iter().all(|row| !row.contains("Ghost Co")),
+            "the unfindable span dropped before the write"
+        );
+        assert!(before.3.iter().any(|row| row.contains("Alpha Works")));
+        assert!(before.3.iter().any(|row| row.contains("Ann Archer")));
     }
 
     /// Determinism: two identical crafted stores, drained with the

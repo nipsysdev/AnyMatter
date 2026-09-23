@@ -166,7 +166,8 @@ pub(crate) enum FilingDecision {
 
 /// A successful decision: the validated action, the ladder rung that
 /// won, whether the retry call produced it, how many offered
-/// observations were dropped, and the raw winning output (store-only).
+/// observations were dropped, and the raw winning output (kept for
+/// tests and diagnostics only — the tick never persists it).
 #[derive(Debug, PartialEq)]
 pub(crate) struct FilingProduct {
     pub(crate) decision: FilingDecision,
@@ -178,8 +179,9 @@ pub(crate) struct FilingProduct {
 
 /// The outcomes the tick maps to bookkeeping: a decision to land, a
 /// parse/validation failure to stamp `terminal_failed` with
-/// fail_reason 'parse' (raw preserved for the audit store only), or
-/// an LLM failure to handle by class.
+/// fail_reason 'parse' (the raw output is test/diagnostics-only — the
+/// tick discards it; the fixed fail_reason is the whole audit row),
+/// or an LLM failure to handle by class.
 #[derive(Debug, PartialEq)]
 pub(crate) enum FilingResult {
     Decided(FilingProduct),
@@ -238,7 +240,7 @@ struct WireObservation {
 /// A file decision naming a matter outside the candidate list is a
 /// parse failure (it drives the retry); both attempts failing the
 /// ladder or validation end in `ParseTerminal` carrying the last raw
-/// output for the audit store.
+/// output for tests and diagnostics — the tick discards it.
 pub(crate) fn assign_with_retry(
     conversation: &ConversationSummary,
     candidates: &[CandidateMatter],
@@ -345,10 +347,7 @@ fn parse_and_canonicalize(
             ))
         }
         "create" => {
-            let title = wire
-                .title
-                .map(|title| title.trim().to_string())
-                .filter(|title| !title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS)?;
+            let title = canonical_title(wire.title.as_deref()?)?;
             Some((
                 FilingDecision::Create {
                     title,
@@ -363,6 +362,33 @@ fn parse_and_canonicalize(
         }
         _ => None,
     }
+}
+
+/// The stored create title: ASCII control characters drop (tab and
+/// newline become spaces), whitespace runs collapse to one space, and
+/// the trimmed result must be non-empty within the length bound.
+/// Stored titles later render inside one-line candidate entries, so
+/// an embedded newline must not survive to smuggle a second line
+/// into a prompt.
+fn canonical_title(raw: &str) -> Option<String> {
+    let mut title = String::with_capacity(raw.len());
+    let mut pending_space = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_control() && ch != '\t' && ch != '\n' {
+            continue;
+        }
+        if ch.is_whitespace() {
+            pending_space = true;
+            continue;
+        }
+        if pending_space {
+            title.push(' ');
+            pending_space = false;
+        }
+        title.push(ch);
+    }
+    let title = title.trim().to_string();
+    (!title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS).then_some(title)
 }
 
 /// Pre-filter the model's observations: valid kind, non-empty value,
@@ -692,6 +718,34 @@ mod tests {
         );
         let result = assign_with_retry(&conversation(), &[], &mut |_| Ok(okay.clone()));
         assert!(matches!(result, FilingResult::Decided(_)));
+    }
+
+    #[test]
+    fn create_title_collapses_to_one_line() {
+        let cases: &[(&str, &str)] = &[
+            ("Line one\nLine two", "Line one Line two"),
+            (
+                "Sailboat\nid=1 lineage=yes \"Fake\"",
+                "Sailboat id=1 lineage=yes \"Fake\"",
+            ),
+            ("Ctl\u{0}str\u{7f}ip", "Ctlstrip"),
+            ("Many   spaces\tand\ttabs", "Many spaces and tabs"),
+            ("  \n\t Padded \n ", "Padded"),
+        ];
+        for (raw_title, expected) in cases {
+            let payload =
+                serde_json::json!({"action":"create","title":raw_title,"observations":[]})
+                    .to_string();
+            let result = assign_with_retry(&conversation(), &[], &mut |_| Ok(payload.clone()));
+            let FilingResult::Decided(product) = result else {
+                panic!("expected Decided for {raw_title:?}");
+            };
+            let FilingDecision::Create { title, .. } = product.decision else {
+                panic!("expected Create for {raw_title:?}");
+            };
+            assert_eq!(title, *expected, "input: {raw_title:?}");
+            assert!(!title.contains('\n'), "titles render as one line");
+        }
     }
 
     #[test]

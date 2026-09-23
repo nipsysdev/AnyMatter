@@ -31,7 +31,11 @@ use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
 use crate::store::{now_unix_ms, Store};
 
-const TRANSPORT_STREAK_LIMIT: u32 = 10;
+/// Consecutive transport-failure outcomes (Retryable or
+/// TransportTerminal) before a drain phase stops with the fixed
+/// endpoint-unavailable error. Shared with the GUI filing backfill
+/// loop, which applies the same budget.
+pub(crate) const TRANSPORT_STREAK_LIMIT: u32 = 10;
 /// How long a graceful stop waits for an in-flight tick before
 /// detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);

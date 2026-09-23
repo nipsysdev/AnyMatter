@@ -22,7 +22,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// whitespace-only value counts as absent. `None`/`false` means the
 /// header is not available — every rule keyed on it falls through.
 ///
-/// Per-origin availability, since the v20 capture wave:
+/// Per-origin availability (message_sniff_headers capture):
 ///
 /// * mbox-imported rows: `import/parse.rs` scans the full RFC 5322
 ///   bytes at parse and writes every field once at row construction.

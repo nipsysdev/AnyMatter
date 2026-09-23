@@ -36,7 +36,7 @@ use crate::store::facts::extraction::{
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
-use crate::store::filing::tick::filing_tick;
+use crate::store::filing::tick::{filing_tick, FilingOutcome};
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -349,6 +349,11 @@ fn spawn_filing_backfill(app: AppHandle) {
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(EXTRACTION_READ_TIMEOUT)
         .build();
+    // Endpoint-flap guard, the headless drain's TRANSPORT_STREAK_LIMIT
+    // semantics: the first catch-up must not walk the whole backlog
+    // into terminal failures against a wedged endpoint. The streak is
+    // memory-only — a later spawn (endpoint healthy again) files on.
+    let mut transport_streak = 0u32;
     thread::spawn(move || loop {
         thread::sleep(FILING_BACKFILL_INTERVAL);
         let Some(store) = app.try_state::<Store>() else {
@@ -381,10 +386,30 @@ fn spawn_filing_backfill(app: AppHandle) {
             )
         }));
         match tick {
-            Ok(Ok(_)) => {}
+            Ok(Ok(outcome)) => {
+                transport_streak = match outcome {
+                    FilingOutcome::Filed { .. }
+                    | FilingOutcome::TerminalLength
+                    | FilingOutcome::TerminalParse => 0,
+                    FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {
+                        transport_streak + 1
+                    }
+                    FilingOutcome::Idle => transport_streak,
+                };
+                if filing_backfill_should_halt(transport_streak) {
+                    eprintln!("[anymatter:filing] backfill halted (reason=transport-streak)");
+                    return;
+                }
+            }
             _ => eprintln!("[anymatter:filing] filing backfill error"),
         }
     });
+}
+
+/// The endpoint-flap guard's trip check, extracted so the threshold
+/// carries a test even though the loop harness has none.
+fn filing_backfill_should_halt(streak: u32) -> bool {
+    streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
 }
 
 fn now_unix_ms() -> u64 {
@@ -458,4 +483,22 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
         .spawn()
         .map(|_| "opened".to_string())
         .map_err(|e| format!("failed to open Full Disk Access settings: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The endpoint-flap guard trips exactly at the headless drain's
+    /// transport-streak budget.
+    #[test]
+    fn filing_backfill_halts_at_the_drain_streak_limit() {
+        assert!(!filing_backfill_should_halt(0));
+        assert!(!filing_backfill_should_halt(
+            crate::headless::pipeline::TRANSPORT_STREAK_LIMIT - 1
+        ));
+        assert!(filing_backfill_should_halt(
+            crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
+        ));
+    }
 }
