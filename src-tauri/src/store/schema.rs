@@ -657,11 +657,8 @@ pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY
 
 // Filing-stage contract constants live beside the v19 table that
 // stores them; the stage (store::filing) owns the reads.
-#[allow(dead_code)]
 pub(crate) const FILING_VERSION: u64 = 1;
-#[allow(dead_code)]
 pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
-#[allow(dead_code)]
 pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
 
 #[derive(Debug)]
