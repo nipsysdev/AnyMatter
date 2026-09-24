@@ -25,13 +25,15 @@ pub enum JobId {
     MirrorSync,
     BodyBackfill,
     ExtractionBackfill,
+    EmbeddingBackfill,
 }
 
 impl JobId {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::MirrorSync,
         Self::BodyBackfill,
         Self::ExtractionBackfill,
+        Self::EmbeddingBackfill,
     ];
 }
 
@@ -61,7 +63,7 @@ pub struct JobsStatus {
 }
 
 struct JobsInner {
-    slots: [JobProgress; 3],
+    slots: [JobProgress; 4],
 }
 
 pub struct JobsServer(Mutex<JobsInner>);
@@ -84,7 +86,7 @@ impl Default for JobsServer {
     }
 }
 
-fn initial_slots() -> [JobProgress; 3] {
+fn initial_slots() -> [JobProgress; 4] {
     JobId::ALL.map(|id| JobProgress {
         id,
         phase: JobPhase::Idle,
@@ -96,7 +98,7 @@ fn initial_slots() -> [JobProgress; 3] {
 
 /// Build the snapshot from a held lock, so emits serialize with
 /// writes (a feeding thread cannot emit out of order).
-fn status_of(slots: &[JobProgress; 3]) -> JobsStatus {
+fn status_of(slots: &[JobProgress; 4]) -> JobsStatus {
     JobsStatus {
         jobs: slots.to_vec(),
     }
@@ -106,7 +108,7 @@ fn status_of(slots: &[JobProgress; 3]) -> JobsStatus {
 /// from `now_ms`, and return the full snapshot only when
 /// (phase, processed, total) actually moved.
 fn apply_slot(
-    slots: &mut [JobProgress; 3],
+    slots: &mut [JobProgress; 4],
     id: JobId,
     phase: JobPhase,
     processed: u64,
@@ -127,7 +129,7 @@ fn apply_slot(
 /// Pure registry reset: drive every slot to its initial state. The
 /// returned snapshot (when anything moved) is taken after the last
 /// applied slot, so it already reflects all three.
-fn apply_reset(slots: &mut [JobProgress; 3], now_ms: u64) -> Option<JobsStatus> {
+fn apply_reset(slots: &mut [JobProgress; 4], now_ms: u64) -> Option<JobsStatus> {
     let mut status = None;
     for id in JobId::ALL {
         status = apply_slot(slots, id, JobPhase::Idle, 0, 0, now_ms).or(status);
@@ -198,6 +200,7 @@ impl std::fmt::Display for JobId {
             JobId::MirrorSync => "mirror_sync",
             JobId::BodyBackfill => "body_backfill",
             JobId::ExtractionBackfill => "extraction_backfill",
+            JobId::EmbeddingBackfill => "embedding_backfill",
         })
     }
 }
@@ -232,7 +235,7 @@ mod tests {
     use crate::store::Store;
 
     #[test]
-    fn fresh_snapshot_has_all_three_idle_slots_in_order() {
+    fn fresh_snapshot_has_all_four_idle_slots_in_order() {
         let status = JobsServer::new().snapshot();
         let ids: Vec<JobId> = status.jobs.iter().map(|j| j.id).collect();
         assert_eq!(
@@ -240,7 +243,8 @@ mod tests {
             vec![
                 JobId::MirrorSync,
                 JobId::BodyBackfill,
-                JobId::ExtractionBackfill
+                JobId::ExtractionBackfill,
+                JobId::EmbeddingBackfill
             ]
         );
         for job in &status.jobs {
@@ -345,6 +349,14 @@ mod tests {
             7,
             100,
         );
+        apply_slot(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::Running,
+            2,
+            9,
+            100,
+        );
         let snap = apply_reset(&mut slots, 500).unwrap();
         for job in &snap.jobs {
             assert_eq!(job.phase, JobPhase::Idle);
@@ -381,8 +393,29 @@ mod tests {
                 jobs: slots.to_vec()
             })
             .unwrap(),
-            r#"{"jobs":[{"id":"mirror_sync","phase":"running","processed":3,"total":4,"updatedAtUnixMs":1756000000000},{"id":"body_backfill","phase":"done","processed":10,"total":10,"updatedAtUnixMs":1756000001234},{"id":"extraction_backfill","phase":"idle","processed":0,"total":0,"updatedAtUnixMs":0}]}"#
+            r#"{"jobs":[{"id":"mirror_sync","phase":"running","processed":3,"total":4,"updatedAtUnixMs":1756000000000},{"id":"body_backfill","phase":"done","processed":10,"total":10,"updatedAtUnixMs":1756000001234},{"id":"extraction_backfill","phase":"idle","processed":0,"total":0,"updatedAtUnixMs":0},{"id":"embedding_backfill","phase":"idle","processed":0,"total":0,"updatedAtUnixMs":0}]}"#
         );
+    }
+
+    /// The additive fourth slot reports progress through the same
+    /// apply path as its siblings.
+    #[test]
+    fn embedding_backfill_slot_updates_and_resets() {
+        let mut slots = initial_slots();
+        let snap = apply_slot(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::Running,
+            2,
+            10,
+            100,
+        )
+        .unwrap();
+        assert_eq!(snap.jobs[3].id, JobId::EmbeddingBackfill);
+        assert_eq!((snap.jobs[3].processed, snap.jobs[3].total), (2, 10));
+        let snap = apply_reset(&mut slots, 200).unwrap();
+        assert_eq!(snap.jobs[3].phase, JobPhase::Idle);
+        assert_eq!((snap.jobs[3].processed, snap.jobs[3].total), (0, 0));
     }
 
     /// A derivation wipe runs inside `ensure_open` with no jobs

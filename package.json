@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "build:swift": "bash scripts/build-swift.sh",
+    "build:e5": "bash scripts/build-e5.sh",
     "test": "vitest run",
     "smoke": "zsh scripts/smoke/smoke.sh",
     "check-local": "zsh scripts/check-local.sh"

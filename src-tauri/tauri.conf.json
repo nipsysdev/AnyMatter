@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "deno task dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "deno task build && deno task build:swift",
+    "beforeBuildCommand": "deno task build && deno task build:swift && deno task build:e5",
     "frontendDist": "../dist"
   },
   "app": {
@@ -70,7 +70,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["resources/swiftlm", "resources/mlx.metallib"],
+    "resources": ["resources/swiftlm", "resources/mlx.metallib", "resources/e5-small/"],
     "macOS": {
       "minimumSystemVersion": "13.5",
       "infoPlist": "Info.plist"

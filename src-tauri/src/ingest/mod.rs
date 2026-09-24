@@ -52,10 +52,14 @@ const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
 /// Same breather class as extraction: generation dominates each
 /// filing cycle, and filing only claims body-ready messages, so it
 /// naturally runs behind extraction's cursor rather than competing
-/// for the same rows. The per-tick claim scan (2 point queries per
+/// for the same rows. The per-tick claim scan (2s point queries per
 /// claimable message for the class sniff) is the tick's designed cost
 /// and stays.
 const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
+/// Embeddings are pure CPU in-process work (no LLM endpoint), so the
+/// loop needs no ask-yield and no model server — only the staged e5
+/// model dir. The interval matches the body sweep's cadence.
+const EMBEDDING_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Ingest phase — serialized snake_case on the wire, matching the
 /// frontend `IngestPhase` union.
@@ -205,6 +209,7 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
     spawn_body_backfill(app.clone());
     spawn_extraction_backfill(app.clone());
     spawn_filing_backfill(app.clone());
+    spawn_embedding_backfill(app.clone());
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -412,6 +417,105 @@ fn filing_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
 }
 
+/// Embedding backfill loop: the e5 model is staged under the same
+/// bundled resource base as the SwiftLM sidecar (`<resource>/resources`),
+/// resolved once at spawn; no model means one log line, an error slot
+/// (the UI must see why the sweep will never run), and a parked
+/// thread. The embedder is constructed inside the thread so nothing
+/// model-shaped crosses a thread boundary.
+fn spawn_embedding_backfill(app: AppHandle) {
+    let resource_root = app
+        .path()
+        .resolve("resources", tauri::path::BaseDirectory::Resource)
+        .ok();
+    thread::spawn(move || {
+        let mut embedder = match crate::embeddings::embedder_source(resource_root.as_deref()) {
+            crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+            // embedder_source logged the fixed reason already.
+            crate::embeddings::EmbedderSource::Unavailable => {
+                jobs::report_error(&app, JobId::EmbeddingBackfill);
+                return;
+            }
+        };
+        // Memory-only failure budget, the filing loop's transport
+        // streak shape: a persistently failing embedder parks the
+        // sweep instead of hot-looping, and a restart resumes from
+        // the still-claimable rows.
+        let mut failure_streak = 0u32;
+        use crate::store::embedding_sync::EmbeddingTick;
+        loop {
+            thread::sleep(EMBEDDING_BACKFILL_INTERVAL);
+            let Some(store) = app.try_state::<Store>() else {
+                continue;
+            };
+            // SAFETY: a panic anywhere in one tick must not kill this
+            // thread — nothing was committed, so the next tick
+            // re-claims the same batch.
+            let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::store::embedding_sync::embedding_backfill_tick(
+                    &store,
+                    embedder.as_mut(),
+                    now_unix_ms(),
+                )
+            }));
+            match tick {
+                Ok(Ok(EmbeddingTick::DimsMismatch)) => {
+                    eprintln!("[anymatter:embeddings] stored dims mismatch — parking sweep");
+                    jobs::report_error(&app, JobId::EmbeddingBackfill);
+                    return;
+                }
+                Ok(Ok(EmbeddingTick::Failed)) => {
+                    failure_streak += 1;
+                    if embedding_backfill_should_halt(failure_streak) {
+                        eprintln!(
+                            "[anymatter:embeddings] backfill halted (reason=embed-failure-streak)"
+                        );
+                        jobs::report_error(&app, JobId::EmbeddingBackfill);
+                        return;
+                    }
+                    report_embedding_progress(&app, &store, embedder.model_hash());
+                }
+                Ok(Ok(EmbeddingTick::Ran)) => {
+                    failure_streak = 0;
+                    report_embedding_progress(&app, &store, embedder.model_hash());
+                }
+                // Rotation idles interleave with failed batches while the
+                // same rows stay claimable — resetting here would let the
+                // streak oscillate and never trip the halt.
+                Ok(Ok(EmbeddingTick::Idle)) => {
+                    report_embedding_progress(&app, &store, embedder.model_hash());
+                }
+                _ => {
+                    eprintln!("[anymatter:embeddings] embedding backfill error");
+                    jobs::report_error(&app, JobId::EmbeddingBackfill);
+                }
+            }
+        }
+    });
+}
+
+/// The failure budget's trip check, extracted so the threshold
+/// carries a test even though the loop harness has none.
+fn embedding_backfill_should_halt(streak: u32) -> bool {
+    streak >= crate::store::embedding_sync::EMBEDDING_FAILURE_STREAK_LIMIT
+}
+
+/// Embedding-backfill slot feed, run after each tick: counts come
+/// from SQL (the honest cumulative source), and the store guard
+/// inside `embedding_state_counts` is released before the jobs lock
+/// is taken.
+fn report_embedding_progress(app: &AppHandle, store: &Store, model_hash: &str) {
+    let Some(counts) = crate::store::embedding_sync::embedding_state_counts(store, model_hash)
+    else {
+        return;
+    };
+    let Some((phase, processed, total)) = crate::store::embedding_sync::embedding_progress(&counts)
+    else {
+        return;
+    };
+    jobs::update(app, JobId::EmbeddingBackfill, phase, processed, total);
+}
+
 fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -500,5 +604,15 @@ mod tests {
         assert!(filing_backfill_should_halt(
             crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
         ));
+    }
+
+    /// The failure budget trips exactly at the embedding sweep's
+    /// streak limit.
+    #[test]
+    fn embedding_backfill_halts_at_the_failure_streak_limit() {
+        let limit = crate::store::embedding_sync::EMBEDDING_FAILURE_STREAK_LIMIT;
+        assert!(!embedding_backfill_should_halt(0));
+        assert!(!embedding_backfill_should_halt(limit - 1));
+        assert!(embedding_backfill_should_halt(limit));
     }
 }
