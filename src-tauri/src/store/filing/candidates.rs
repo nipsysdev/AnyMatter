@@ -1,21 +1,36 @@
 //! Candidate matters for one claimable conversation: the lineage
-//! matter (any member message already filed) plus FTS lookalikes,
-//! bounded and ordered for the assign-or-create prompt.
+//! matter (any member message already filed), FTS lookalikes, and
+//! vector lookalikes (neighbors of the conversation's own stored
+//! chunk embeddings), bounded and ordered for the assign-or-create
+//! prompt. Lineage is ground truth and keeps slot 1; FTS and vector
+//! entries are suggestions the model verifies — the vector source in
+//! particular is suggestion-only by law: it never files anything by
+//! itself and never displaces lineage or FTS entries.
 //!
 //! PRIVACY: every field except matter ids is message-derived (titles,
 //! subject lines, addresses). Candidates feed the LLM prompt and
 //! nothing else — this module never logs them, and callers must not.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
+use crate::ask::hybrid::KNN_MAX_DISTANCE;
 use crate::store::search::{fts_safe_query, search};
+use crate::store::vec::{knn_search, message_chunk_vectors};
 
 /// Combined cap; the lineage matter, when present, takes slot 1.
 pub const MAX_CANDIDATES: usize = 5;
 /// FTS hits considered before mapping to matters.
 const FTS_HIT_LIMIT: u32 = 10;
+/// Chunk rows considered per vector query. Own-conversation rows are
+/// excluded after the scan, so k over-fetches past FTS's hit limit to
+/// leave neighbor slots once they drop out.
+const VECTOR_KNN_K: i64 = 16;
+/// Cap on the conversation's own chunk vectors used as KNN queries,
+/// consumed newest-member-first — bounds the brute-force KNN work a
+/// tick may spend on this source.
+const VECTOR_QUERY_VECTORS: usize = 8;
 /// Query terms pulled from the starter, subject before body, keeping
 /// the MATCH expression bounded on long bodies.
 const MAX_QUERY_TERMS: usize = 12;
@@ -41,12 +56,15 @@ pub struct ConversationSnapshot {
 
 /// One candidate matter for the prompt. `subjects` (≤3) and
 /// `participants` (≤5 addresses) are representative, deterministic
-/// picks — never log this struct.
+/// picks — never log this struct. `lineage` marks the ground-truth
+/// source; `vector` marks the similarity-suggested source; neither
+/// flag set means FTS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatterCandidate {
     pub matter_id: i64,
     pub title: String,
     pub lineage: bool,
+    pub vector: bool,
     pub subjects: Vec<String>,
     pub participants: Vec<String>,
 }
@@ -85,12 +103,19 @@ pub fn conversation_snapshot(
 
 /// Candidate matters for the snapshot's conversation: lineage first,
 /// then FTS-derived matters by hit frequency, newest hit date, and
-/// matter id. Capped at [`MAX_CANDIDATES`].
+/// matter id, then vector-derived matters filling whatever slots
+/// remain. Capped at [`MAX_CANDIDATES`].
 ///
 /// A matter is eligible only when its derived status is not 'closed':
 /// that column is exactly what rebuild_kb replays (user pin
 /// included), and a closed matter should not accumulate new
 /// conversations — the model may still create a fresh one.
+///
+/// The vector source degrades, never fails: a conversation with no
+/// stored embeddings (not yet backfilled) yields no vector
+/// candidates, and any storage error in that source alone is
+/// swallowed (fixed log code) — the lineage and FTS sources still
+/// answer.
 pub fn candidates(
     conn: &Connection,
     snapshot: &ConversationSnapshot,
@@ -98,13 +123,22 @@ pub fn candidates(
     let lineage = lineage_matter(conn, &snapshot.message_ids)?;
     let mut list: Vec<MatterCandidate> = Vec::with_capacity(MAX_CANDIDATES);
     if let Some(matter_id) = lineage {
-        list.push(matter_candidate(conn, matter_id, true)?);
+        list.push(matter_candidate(conn, matter_id, true, false)?);
     }
     for matter_id in fts_matters(conn, snapshot, lineage)? {
         if list.len() >= MAX_CANDIDATES {
             break;
         }
-        list.push(matter_candidate(conn, matter_id, false)?);
+        list.push(matter_candidate(conn, matter_id, false, false)?);
+    }
+    if list.len() < MAX_CANDIDATES {
+        let already: HashSet<i64> = list.iter().map(|c| c.matter_id).collect();
+        for matter_id in vector_matters(conn, snapshot, &already) {
+            if list.len() >= MAX_CANDIDATES {
+                break;
+            }
+            list.push(matter_candidate(conn, matter_id, false, true)?);
+        }
     }
     Ok(list)
 }
@@ -188,6 +222,138 @@ fn fts_matters(
         .collect())
 }
 
+/// Vector-derived matters, filling whatever candidate slots lineage
+/// and FTS left open. The conversation's own stored chunk embeddings
+/// are the KNN queries (no query-embedder runs in the filing path):
+/// each query takes the nearest chunk rows, drops the conversation's
+/// own messages — the querying message itself included — and every
+/// hit beyond the ask stage's cosine-distance admission gate, and a
+/// surviving neighbor's filed, open matter surfaces here. Suggestion
+/// only: ordered by how many queries found the matter, then nearest
+/// distance, then matter id; matters already in the list never
+/// repeat.
+///
+/// Degrade, never fail: a conversation with no stored vectors (not
+/// yet backfilled) or any storage error in this source alone yields
+/// an empty list with a fixed log code — the pipeline never errors
+/// because of it.
+fn vector_matters(
+    conn: &Connection,
+    snapshot: &ConversationSnapshot,
+    already: &HashSet<i64>,
+) -> Vec<i64> {
+    match vector_matters_try(conn, snapshot, already) {
+        Ok(matters) => matters,
+        Err(_) => {
+            eprintln!("[anymatter:filing] vector source degraded (code=filing-knn)");
+            Vec::new()
+        }
+    }
+}
+
+fn vector_matters_try(
+    conn: &Connection,
+    snapshot: &ConversationSnapshot,
+    already: &HashSet<i64>,
+) -> rusqlite::Result<Vec<i64>> {
+    let own: HashSet<i64> = snapshot.message_ids.iter().copied().collect();
+    // Members are date-ascending with mailbox multiplicity — dedup,
+    // then query newest-member-first: the newest members are the new
+    // content a claim is deciding about.
+    let mut members = snapshot.message_ids.clone();
+    members.dedup();
+    members.reverse();
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The bookkeeping row is the cheap "has embeddings" probe (indexed
+    // primary key); reading chunk vectors is a vec0 full scan, so
+    // members without rows must not pay for one.
+    let placeholders = vec!["?"; members.len()].join(",");
+    let embedded: HashSet<i64> = {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT message_id FROM message_embeddings WHERE message_id IN ({placeholders})"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(members.iter().copied()), |row| {
+            row.get::<_, i64>(0)
+        })?;
+        rows.collect::<Result<HashSet<_>, _>>()?
+    };
+
+    let mut queries: Vec<Vec<f32>> = Vec::with_capacity(VECTOR_QUERY_VECTORS);
+    for &message_id in &members {
+        if queries.len() >= VECTOR_QUERY_VECTORS {
+            break;
+        }
+        if !embedded.contains(&message_id) {
+            continue;
+        }
+        for vector in message_chunk_vectors(conn, message_id)? {
+            if queries.len() >= VECTOR_QUERY_VECTORS {
+                break;
+            }
+            queries.push(vector);
+        }
+    }
+    if queries.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut stat: HashMap<i64, (u64, f32)> = HashMap::new();
+    {
+        let mut lookup = conn.prepare(
+            "SELECT mf.matter_id
+             FROM message_filings mf JOIN matters ma ON ma.entity_id = mf.matter_id
+             WHERE mf.message_id = ?1 AND mf.state = 'filed'
+               AND mf.matter_id IS NOT NULL AND ma.status != 'closed'",
+        )?;
+        for vector in &queries {
+            // Collapse chunk hits to the best distance per neighbor
+            // message — the same per-message collapse the ask stage's
+            // fusion applies — so one message's many chunks cannot
+            // stuff the count.
+            let mut nearest: BTreeMap<i64, f32> = BTreeMap::new();
+            for hit in knn_search(conn, vector, VECTOR_KNN_K, None)? {
+                if own.contains(&hit.message_id) {
+                    continue;
+                }
+                if hit.distance > KNN_MAX_DISTANCE {
+                    continue;
+                }
+                nearest
+                    .entry(hit.message_id)
+                    .and_modify(|distance| *distance = distance.min(hit.distance))
+                    .or_insert(hit.distance);
+            }
+            for (message_id, distance) in nearest {
+                let Some(matter_id) = lookup
+                    .query_row(params![message_id], |row| row.get::<_, i64>(0))
+                    .optional()?
+                else {
+                    continue;
+                };
+                if already.contains(&matter_id) {
+                    continue;
+                }
+                let entry = stat.entry(matter_id).or_insert((0, f32::INFINITY));
+                entry.0 += 1;
+                entry.1 = entry.1.min(distance);
+            }
+        }
+    }
+    let mut ordered: Vec<(i64, (u64, f32))> = stat.into_iter().collect();
+    ordered.sort_by(|a, b| {
+        b.1 .0
+            .cmp(&a.1 .0)
+            .then_with(|| a.1 .1.total_cmp(&b.1 .1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    Ok(ordered
+        .into_iter()
+        .map(|(matter_id, _)| matter_id)
+        .collect())
+}
+
 /// Subject terms first, then body terms, deduped case-insensitively
 /// and capped. Every term becomes a quoted phrase via the
 /// [`fts_safe_query`] rule — address-like terms must never reach
@@ -224,10 +390,13 @@ fn build_query(subject: Option<&str>, body: &str) -> String {
 /// message matches its matter under `-ABS(message_id)` — so
 /// singleton-filed matters contribute rows too; a plain
 /// `m.conversation_id` join would drop their NULL-conversation rows.
+/// The provenance flags (`lineage`, `vector`) are the caller's to
+/// set per source.
 fn matter_candidate(
     conn: &Connection,
     matter_id: i64,
     lineage: bool,
+    vector: bool,
 ) -> rusqlite::Result<MatterCandidate> {
     let title: String = conn.query_row(
         "SELECT name FROM matters WHERE entity_id = ?1",
@@ -273,6 +442,7 @@ fn matter_candidate(
         matter_id,
         title,
         lineage,
+        vector,
         subjects: top_n(subject_counts, MAX_SUBJECTS),
         participants: top_n(participant_counts, MAX_PARTICIPANTS),
     })
@@ -294,9 +464,11 @@ fn top_n(counts: HashMap<String, u64>, n: usize) -> Vec<String> {
 mod tests {
     use rusqlite::{params, Connection};
 
+    use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::store::kb::matters::{create_matter, file_matter, set_matter_status, KbSource};
     use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
     use crate::store::testutil::crafted;
+    use crate::store::vec::upsert_embeddings_for_message;
 
     use super::*;
 
@@ -577,6 +749,248 @@ mod tests {
                 assert_eq!(got.len(), 1);
                 assert_eq!(got[0].matter_id, matter);
                 assert!(got[0].lineage);
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A message whose stored vector is near a filed message's vector
+    /// surfaces that message's matter as a candidate marked
+    /// vector-sourced — with disjoint vocabulary, so only the vector
+    /// arm can find it — and nothing files: this module only
+    /// suggests.
+    #[test]
+    fn vector_neighbor_surfaces_its_matter_as_a_suggestion() {
+        let (store, dir) = crafted("cand-vector");
+        store
+            .with_conn(|conn| {
+                insert_msg(
+                    conn,
+                    1,
+                    101,
+                    7,
+                    "Cove tide tables",
+                    "harbormaster@zephyr.test",
+                    "me@x.test",
+                    "spring tide tables cove",
+                    1_000,
+                );
+                insert_msg(
+                    conn,
+                    2,
+                    201,
+                    8,
+                    "Moorhead deed",
+                    "notary@moorhead.test",
+                    "me@x.test",
+                    "moorhead purchase deed completion",
+                    2_000,
+                );
+                let matter =
+                    create_matter(conn, "Quiet mooring", "", 12_000, KbSource::User).unwrap();
+                file_matter(conn, matter, 8, 12_050, KbSource::Model).unwrap();
+                mark_filed(conn, 201, matter, 12_050);
+
+                let mut fake = FakeEmbedder::new();
+                fake.make_similar(
+                    "spring tide tables cove",
+                    "moorhead purchase deed completion",
+                );
+                let near = fake
+                    .embed_passages(&["spring tide tables cove"])
+                    .unwrap()
+                    .remove(0);
+                let filed = fake
+                    .embed_passages(&["moorhead purchase deed completion"])
+                    .unwrap()
+                    .remove(0);
+                upsert_embeddings_for_message(conn, 101, 7, fake.model_hash(), 1, 5_000, &[near])
+                    .unwrap();
+                upsert_embeddings_for_message(conn, 201, 8, fake.model_hash(), 1, 5_000, &[filed])
+                    .unwrap();
+
+                let snapshot = conversation_snapshot(conn, 7).unwrap().unwrap();
+                let got = candidates(conn, &snapshot).unwrap();
+                assert_eq!(
+                    got.len(),
+                    1,
+                    "disjoint vocabulary: only the vector arm finds it"
+                );
+                assert_eq!(got[0].matter_id, matter);
+                assert!(!got[0].lineage);
+                assert!(got[0].vector);
+
+                let filings: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM message_filings WHERE message_id = 101",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(filings, 0, "a vector candidate never files by itself");
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A conversation with no stored embeddings (not yet backfilled)
+    /// yields no vector candidates and no error — even when other
+    /// messages carry vectors, only the conversation's OWN vectors
+    /// ever become queries.
+    #[test]
+    fn unbackfilled_conversation_yields_no_vector_candidates() {
+        let (store, dir) = crafted("cand-vector-none");
+        store
+            .with_conn(|conn| {
+                insert_msg(
+                    conn,
+                    1,
+                    301,
+                    9,
+                    "Ferry timetable",
+                    "crew@ferry.test",
+                    "me@x.test",
+                    "morning ferry crossing schedule",
+                    1_000,
+                );
+                insert_msg(
+                    conn,
+                    2,
+                    302,
+                    10,
+                    "Anchorage",
+                    "harbor@quiet.test",
+                    "me@x.test",
+                    "anchorage buoy rental",
+                    2_000,
+                );
+                let matter =
+                    create_matter(conn, "Anchorage berth", "", 13_000, KbSource::User).unwrap();
+                file_matter(conn, matter, 10, 13_050, KbSource::Model).unwrap();
+                mark_filed(conn, 302, matter, 13_050);
+                let mut fake = FakeEmbedder::new();
+                let vector = fake
+                    .embed_passages(&["anchorage buoy rental"])
+                    .unwrap()
+                    .remove(0);
+                upsert_embeddings_for_message(
+                    conn,
+                    302,
+                    10,
+                    fake.model_hash(),
+                    1,
+                    5_000,
+                    &[vector],
+                )
+                .unwrap();
+
+                let snapshot = conversation_snapshot(conn, 9).unwrap().unwrap();
+                let got = candidates(conn, &snapshot).unwrap();
+                assert!(
+                    got.is_empty(),
+                    "no own vectors, no shared vocabulary: no candidates, no error"
+                );
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Vector suggestions fill only the slots lineage and FTS leave
+    /// open: with a lineage matter and an FTS matter present, the
+    /// vector-derived matter comes last — never ahead of lineage —
+    /// and each source keeps its own provenance flag.
+    #[test]
+    fn vector_suggestions_fill_remaining_slots_after_lineage_and_fts() {
+        let (store, dir) = crafted("cand-vector-order");
+        store
+            .with_conn(|conn| {
+                insert_msg(
+                    conn,
+                    1,
+                    101,
+                    7,
+                    "Harborview loft lease",
+                    "landlord@harborview.test",
+                    "me@x.test",
+                    "lease deposit harborview loft",
+                    1_000,
+                );
+                let lineage_matter =
+                    create_matter(conn, "Harborview lease", "", 10_000, KbSource::User).unwrap();
+                file_matter(conn, lineage_matter, 7, 10_050, KbSource::Model).unwrap();
+                mark_filed(conn, 101, lineage_matter, 10_050);
+
+                let fts_matter =
+                    create_matter(conn, "Loft renovation", "", 11_000, KbSource::User).unwrap();
+                file_matter(conn, fts_matter, 8, 11_050, KbSource::Model).unwrap();
+                insert_msg(
+                    conn,
+                    2,
+                    201,
+                    8,
+                    "Harborview loft renovation quote",
+                    "crew@build.test",
+                    "me@x.test",
+                    "quote harborview loft renovation",
+                    2_000,
+                );
+                mark_filed(conn, 201, fts_matter, 11_050);
+
+                let vector_matter =
+                    create_matter(conn, "Quiet mooring", "", 12_000, KbSource::User).unwrap();
+                file_matter(conn, vector_matter, 9, 12_050, KbSource::Model).unwrap();
+                insert_msg(
+                    conn,
+                    3,
+                    301,
+                    9,
+                    "Quiet mooring",
+                    "harbor@quiet.test",
+                    "me@x.test",
+                    "mooring berth winter arrangement",
+                    3_000,
+                );
+                mark_filed(conn, 301, vector_matter, 12_050);
+
+                let mut fake = FakeEmbedder::new();
+                fake.make_similar(
+                    "lease deposit harborview loft",
+                    "mooring berth winter arrangement",
+                );
+                let near = fake
+                    .embed_passages(&["lease deposit harborview loft"])
+                    .unwrap()
+                    .remove(0);
+                let filed = fake
+                    .embed_passages(&["mooring berth winter arrangement"])
+                    .unwrap()
+                    .remove(0);
+                upsert_embeddings_for_message(conn, 101, 7, fake.model_hash(), 1, 5_000, &[near])
+                    .unwrap();
+                upsert_embeddings_for_message(conn, 301, 9, fake.model_hash(), 1, 5_000, &[filed])
+                    .unwrap();
+
+                let snapshot = conversation_snapshot(conn, 7).unwrap().unwrap();
+                let got = candidates(conn, &snapshot).unwrap();
+                assert_eq!(got.len(), 3);
+                assert_eq!(got[0].matter_id, lineage_matter);
+                assert!(got[0].lineage);
+                assert!(!got[0].vector);
+                assert_eq!(got[1].matter_id, fts_matter);
+                assert!(!got[1].lineage);
+                assert!(!got[1].vector, "the FTS source keeps its own shape");
+                assert_eq!(got[2].matter_id, vector_matter);
+                assert!(!got[2].lineage);
+                assert!(got[2].vector, "vector never displaces lineage or FTS");
                 Ok::<_, rusqlite::Error>(())
             })
             .unwrap()

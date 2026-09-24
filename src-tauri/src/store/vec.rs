@@ -1,11 +1,11 @@
 //! sqlite-vec vec0 support for `message_vectors`: process-global
 //! module registration plus the thin write/search seam — the embed
-//! sweep writes through it; knn_search has no production caller
-//! until the ask stage consumes it. Registration is an SQLite
-//! auto-extension — it applies to connections opened AFTER it runs,
-//! so every entry point that constructs a store connection
-//! (schema::open, the raw read-only openers) registers first, and
-//! pre-existing connections never gain the module.
+//! sweep writes through it, and the ask stage's hybrid search reads
+//! KNN through it. Registration is an SQLite auto-extension — it
+//! applies to connections opened AFTER it runs, so every entry point
+//! that constructs a store connection (schema::open, the raw read-only
+//! openers) registers first, and pre-existing connections never gain
+//! the module.
 
 use std::ffi::{c_char, c_int};
 use std::sync::Once;
@@ -92,7 +92,9 @@ pub(crate) fn embeddings_meta_set(conn: &Connection, model_hash: &str) -> rusqli
 /// Replace every embedding row for one message in a single
 /// transaction: stale chunk vectors delete first, then bookkeeping and
 /// vec0 rows land together — a crash leaves the old or the new set,
-/// never a mix.
+/// never a mix. Sweeps batch through the caller-owned-transaction
+/// form below; this standalone wrapper serves one-off writes.
+#[allow(dead_code)]
 pub(crate) fn upsert_embeddings_for_message(
     conn: &Connection,
     message_id: i64,
@@ -171,6 +173,9 @@ pub(crate) fn upsert_embeddings_for_message_tx(
 #[derive(Debug)]
 pub(crate) struct KnnHit {
     pub(crate) message_id: i64,
+    /// Tests pin chunk-level ordering; ask-stage fusion collapses
+    /// chunks and reads only the distance.
+    #[allow(dead_code)]
     pub(crate) chunk_index: i64,
     pub(crate) distance: f32,
 }
@@ -210,6 +215,24 @@ pub(crate) fn knn_search(
     Ok(rows)
 }
 
+/// One message's stored chunk vectors in chunk order. A message with
+/// no stored rows (not yet backfilled, or wiped) reads as an empty
+/// list — callers degrade, never fail.
+pub(crate) fn message_chunk_vectors(
+    conn: &Connection,
+    message_id: i64,
+) -> rusqlite::Result<Vec<Vec<f32>>> {
+    let mut stmt = conn.prepare(
+        "SELECT embedding FROM message_vectors
+           WHERE message_id = ?1 ORDER BY chunk_index",
+    )?;
+    let rows = stmt.query_map(params![message_id], |row| {
+        let blob: Vec<u8> = row.get(0)?;
+        Ok(blob_to_vector(&blob))
+    })?;
+    rows.collect()
+}
+
 /// vec0 takes float vectors as little-endian f32 bytes; a wrong-length
 /// blob (dims mismatch) rejects at insert.
 fn vector_blob(vector: &[f32]) -> Vec<u8> {
@@ -218,6 +241,15 @@ fn vector_blob(vector: &[f32]) -> Vec<u8> {
         bytes.extend_from_slice(&f.to_le_bytes());
     }
     bytes
+}
+
+/// The inverse of [`vector_blob`]: the blob vec0 hands back for a
+/// float column is the same little-endian f32 byte stream.
+fn blob_to_vector(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|word| f32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect()
 }
 
 #[cfg(test)]
@@ -302,6 +334,32 @@ mod tests {
             knn_search(&conn, &one_hot(0), 3, Some(IMPORT_CONVERSATION_BAND_BASE)).unwrap();
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].message_id, -5);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A message's own chunks read back in chunk order, byte-exact
+    /// with what the writer landed; an unbackfilled message reads as
+    /// an empty list, not an error.
+    #[test]
+    fn message_chunk_vectors_roundtrip_chunk_order() {
+        let (conn, dir) = seeded("vec-readback");
+        upsert_embeddings_for_message(
+            &conn,
+            1001,
+            10,
+            "model-hash-a",
+            1,
+            5_000,
+            &[one_hot(2), one_hot(0), one_hot(1)],
+        )
+        .unwrap();
+
+        let chunks = message_chunk_vectors(&conn, 1001).unwrap();
+        assert_eq!(chunks, vec![one_hot(2), one_hot(0), one_hot(1)]);
+
+        assert!(message_chunk_vectors(&conn, 4242).unwrap().is_empty());
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();

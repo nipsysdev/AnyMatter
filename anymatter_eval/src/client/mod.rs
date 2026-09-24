@@ -35,10 +35,11 @@ pub struct RepeatSpec {
 
 /// Model env forwarded to the CLI child, in the CLI's own resolution
 /// order (BASE_URL wins, then SIDECAR; MODEL rides along).
-pub const MODEL_ENV_KEYS: [&str; 3] = [
+pub const MODEL_ENV_KEYS: [&str; 4] = [
     "ANYMATTER_MLX_BASE_URL",
     "ANYMATTER_MLX_SIDECAR",
     "ANYMATTER_MLX_MODEL",
+    "ANYMATTER_EMBEDDINGS_MODEL",
 ];
 
 pub const PHASES: [&str; 7] = [

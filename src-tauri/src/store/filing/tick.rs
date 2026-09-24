@@ -361,6 +361,7 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
                 matter_id: c.matter_id,
                 title: c.title,
                 lineage: c.lineage,
+                vector: c.vector,
                 subjects: c.subjects,
                 participants: c.participants,
             })
@@ -793,12 +794,14 @@ mod tests {
     use rusqlite::params;
     use rusqlite::types::Value as SqlValue;
 
+    use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::store::kb::matters::{create_matter, file_matter, unfile_matter, KbSource};
     use crate::store::kb::testkit::dump;
     use crate::store::kb::{rebuild_kb, MATTER_ID_BAND_BASE};
     use crate::store::schema::FILING_ANCHOR_MS_KEY;
     use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
     use crate::store::testutil::crafted;
+    use crate::store::vec::upsert_embeddings_for_message;
 
     use super::super::llm::FilingRequest;
     use super::*;
@@ -1014,6 +1017,104 @@ mod tests {
             pair_events(&store, matter, 7),
             2,
             "seed filing + one tick filing"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The vector candidate source is suggestion-only end to end: the
+    /// similar neighbor's matter reaches the prompt marked
+    /// vector=yes, and ONLY the model's decision files anything — a
+    /// create decision files the created matter, never the
+    /// vector-suggested one.
+    #[test]
+    fn vector_candidates_are_suggestions_and_never_auto_file() {
+        let (store, dir) = crafted("tick-vector");
+        conv(
+            &store,
+            7,
+            "Cove tide tables",
+            "harbormaster@zephyr.test",
+            "spring tide tables cove",
+            1_000,
+        );
+        conv(
+            &store,
+            8,
+            "Moorhead deed",
+            "notary@moorhead.test",
+            "moorhead purchase deed completion",
+            2_000,
+        );
+        let suggested = store
+            .with_conn(|conn| {
+                let matter =
+                    create_matter(conn, "Quiet mooring", "", 12_000, KbSource::User).unwrap();
+                file_matter(conn, matter, 8, 12_050, KbSource::Model).unwrap();
+
+                let mut fake = FakeEmbedder::new();
+                fake.make_similar(
+                    "spring tide tables cove",
+                    "moorhead purchase deed completion",
+                );
+                let near = fake
+                    .embed_passages(&["spring tide tables cove"])
+                    .unwrap()
+                    .remove(0);
+                let filed = fake
+                    .embed_passages(&["moorhead purchase deed completion"])
+                    .unwrap()
+                    .remove(0);
+                upsert_embeddings_for_message(conn, 1_000, 7, fake.model_hash(), 1, 5_000, &[near])
+                    .unwrap();
+                upsert_embeddings_for_message(
+                    conn,
+                    2_000,
+                    8,
+                    fake.model_hash(),
+                    1,
+                    5_000,
+                    &[filed],
+                )
+                .unwrap();
+                Ok::<_, rusqlite::Error>(matter)
+            })
+            .unwrap()
+            .unwrap();
+        mark_filed(&store, 2_000, suggested);
+
+        let mut document = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                document = request.messages.last().unwrap().1.clone();
+                Ok(create_payload("Fresh mooring question"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed {
+            matter_id: created,
+            created: is_created,
+            ..
+        } = outcome
+        else {
+            panic!("expected Filed, got {outcome:?}");
+        };
+        assert!(is_created);
+        assert!(
+            document.contains(&format!("id={suggested} vector=yes")),
+            "the vector-sourced matter reaches the prompt with its marker"
+        );
+        assert!(!document.contains("lineage=yes"));
+        assert_eq!(
+            filing_row(&store, 1_000),
+            ("filed".to_string(), None, Some(created)),
+            "the model's create decision files, not the vector suggestion"
+        );
+        assert_ne!(created, suggested);
+        assert_eq!(
+            member_conversations(&store, suggested),
+            vec![(8, "model".to_string())],
+            "the suggested matter never gains the conversation by itself"
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();

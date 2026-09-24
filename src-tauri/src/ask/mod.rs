@@ -21,6 +21,7 @@ pub(crate) mod executor;
 pub(crate) mod fixed;
 pub(crate) mod form;
 pub(crate) mod greeting;
+pub(crate) mod hybrid;
 pub(crate) mod identity;
 #[cfg(test)]
 mod livecheck;
@@ -36,6 +37,7 @@ pub(crate) mod router;
 pub(crate) mod sender_list;
 pub(crate) mod senders;
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -47,6 +49,7 @@ use crate::ask::router::{
     apply_who_is_backstop, corrective_instruction, missing_lang_instruction, parse_tool_arguments,
     router_prompt, router_tools, tool_action, Action, Mailbox, RouterDecision,
 };
+use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
 use crate::store::search::SearchHit;
 
@@ -134,6 +137,13 @@ pub async fn ask(
         .base_url()
         .ok_or_else(|| "MLX server has no base URL".to_string())?;
     let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
+    // The ask stage's embedding model lives under the same bundled
+    // resource base as the backfill's — resolved here, constructed
+    // inside grounded_ask (nothing model-shaped crosses threads).
+    let resource_root = app
+        .path()
+        .resolve("resources", tauri::path::BaseDirectory::Resource)
+        .ok();
 
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
@@ -153,6 +163,7 @@ pub async fn ask(
             &base,
             &model,
             &question,
+            resource_root.as_deref(),
             &mut responder,
             &mut emit,
             &mut trace,
@@ -185,10 +196,63 @@ pub async fn ask(
     .map_err(|e| format!("stream task failed: {e}"))?
 }
 
+/// Ask-stage query embedder: a separate instance from the backfill
+/// thread's (nothing model-shaped crosses a thread boundary), resolved
+/// lazily on the first term search and held for the ask's lifetime.
+/// Every failure — no staged model, open failure, embed failure —
+/// answers None and the search runs keyword-only; hybrid search never
+/// fails the ask. PII law: only fixed codes reach logs, never the
+/// query text.
+struct AskEmbedder {
+    resource_root: Option<PathBuf>,
+    embedder: Option<Box<dyn Embedder>>,
+    resolved: bool,
+}
+
+impl AskEmbedder {
+    fn new(resource_root: Option<&Path>) -> Self {
+        Self {
+            resource_root: resource_root.map(Path::to_path_buf),
+            embedder: None,
+            resolved: false,
+        }
+    }
+
+    /// The query vector for a term search, or None. RouterDecision
+    /// carries no raw question text, so the topic is the router's
+    /// terms joined by spaces — the same words the keyword arm
+    /// searches, minus the FTS quoting (quote syntax would pollute the
+    /// embedding input). Scope-only decisions (no terms) have no topic
+    /// text and stay keyword-shaped.
+    fn query_vector(&mut self, decision: &RouterDecision) -> Option<Vec<f32>> {
+        if decision.action != Action::Search || decision.terms.is_empty() {
+            return None;
+        }
+        if !self.resolved {
+            self.resolved = true;
+            if let EmbedderSource::Available(embedder) =
+                embedder_source(self.resource_root.as_deref())
+            {
+                self.embedder = Some(embedder);
+            }
+        }
+        let query = decision.terms.join(" ");
+        match self.embedder.as_mut()?.embed_query(&query) {
+            Ok(vector) => Some(vector),
+            Err(_) => {
+                eprintln!("[anymatter:ask] query embed failed (code=ask-embed); keyword-only");
+                None
+            }
+        }
+    }
+}
+
 /// Every ask after readiness: the loopback gate, question truncation
 /// and empty check, store check, router and retrieval wiring, and the
 /// ask_once call — the wiring shared by the app command and the
-/// headless CLI. Fixed error strings callers may match on are
+/// headless CLI. `resource_root` locates the embedding model for
+/// hybrid search (the headless CLI passes None and falls back to the
+/// env override). Fixed error strings callers may match on are
 /// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
@@ -196,6 +260,7 @@ pub(crate) fn grounded_ask(
     base_url: &str,
     model: &str,
     question: &str,
+    resource_root: Option<&Path>,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
@@ -222,9 +287,13 @@ pub(crate) fn grounded_ask(
     let mut router = ToolsRouter { base_url, model };
     let mut selector = picker::MlxSectionSelector::new(base_url, model);
     let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
+    let mut ask_embedder = AskEmbedder::new(resource_root);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
+        // The ONNX embed runs outside the store hold; knn and
+        // hydration run inside it (short-hold contract).
+        let query_vector = ask_embedder.query_vector(decision);
         store
-            .with_conn(|conn| execute(conn, decision, now_unix))
+            .with_conn(|conn| execute(conn, decision, now_unix, query_vector.as_deref()))
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
             .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
@@ -688,13 +757,21 @@ fn search_with_term_fallback(
     decision: &RouterDecision,
     scopes: &executor::ContactScopes,
     now_unix: i64,
+    query_vector: Option<&[f32]>,
 ) -> Result<(executor::SearchOutcome, bool), rusqlite::Error> {
     // The flag reports whether the hits came from the sender-diverse
     // listing path — the card header must describe the retrieval that
     // actually ran, and the term-drop retry turns a scoped query into
     // a listing mid-ladder.
     let limit_for = |d: &RouterDecision| listing_or_default(d, scopes);
-    let outcome = executor::search_decision(conn, decision, scopes, now_unix, limit_for(decision))?;
+    let outcome = executor::search_decision(
+        conn,
+        decision,
+        scopes,
+        now_unix,
+        limit_for(decision),
+        query_vector,
+    )?;
     if !outcome.hits.is_empty() {
         return Ok((outcome, executor::is_listing_decision(decision, scopes)));
     }
@@ -706,19 +783,29 @@ fn search_with_term_fallback(
     if decision.terms.is_empty() || !meaningful_retry {
         return Ok((outcome, executor::is_listing_decision(decision, scopes)));
     }
+    // The retry rungs drop the terms, so the vector arm has no topic
+    // text — they run keyword/listing shaped exactly as before.
     let relaxed = RouterDecision {
         terms: Vec::new(),
         ..decision.clone()
     };
     let listing = executor::is_listing_decision(&relaxed, scopes);
-    let outcome = executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed))?;
+    let outcome =
+        executor::search_decision(conn, &relaxed, scopes, now_unix, limit_for(&relaxed), None)?;
     if !outcome.hits.is_empty() {
         return Ok((outcome, listing));
     }
     let loosened = defabricated_scopes(scopes);
     if loosened.senders != scopes.senders || loosened.recipients != scopes.recipients {
-        return executor::search_decision(conn, &relaxed, &loosened, now_unix, limit_for(&relaxed))
-            .map(|outcome| (outcome, listing));
+        return executor::search_decision(
+            conn,
+            &relaxed,
+            &loosened,
+            now_unix,
+            limit_for(&relaxed),
+            None,
+        )
+        .map(|outcome| (outcome, listing));
     }
     Ok((outcome, listing))
 }
@@ -758,6 +845,7 @@ fn conversation_retrieval(
     directory: &identity::Directory,
     scopes: &executor::ContactScopes,
     now_unix: i64,
+    query_vector: Option<&[f32]>,
 ) -> Result<(executor::SearchOutcome, bool), rusqlite::Error> {
     let mut conv_scopes = executor::ContactScopes {
         senders: scopes.senders.clone(),
@@ -787,13 +875,14 @@ fn conversation_retrieval(
             ));
         }
     }
-    search_with_term_fallback(conn, decision, scopes, now_unix)
+    search_with_term_fallback(conn, decision, scopes, now_unix, query_vector)
 }
 
 pub(crate) fn execute(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
     now_unix: i64,
+    query_vector: Option<&[f32]>,
 ) -> Result<Retrieval, rusqlite::Error> {
     match decision.action {
         Action::Counts => {
@@ -820,12 +909,18 @@ pub(crate) fn execute(
             swap_misfiled_sent_sender(&mut scopes, decision.mailbox, &own);
             drop_redundant_own_scopes(&mut scopes, &directory, &own);
             let (outcome, order) = if decision.conversation {
-                let (outcome, thread_shaped) =
-                    conversation_retrieval(conn, decision, &directory, &scopes, now_unix)?;
+                let (outcome, thread_shaped) = conversation_retrieval(
+                    conn,
+                    decision,
+                    &directory,
+                    &scopes,
+                    now_unix,
+                    query_vector,
+                )?;
                 (outcome, hit_order(false, thread_shaped))
             } else {
                 let (outcome, listing) =
-                    search_with_term_fallback(conn, decision, &scopes, now_unix)?;
+                    search_with_term_fallback(conn, decision, &scopes, now_unix, query_vector)?;
                 (outcome, hit_order(listing, false))
             };
             Ok(Retrieval::Hits {
@@ -2173,7 +2268,7 @@ mod tests {
             unread_only: true,
             ..Default::default()
         };
-        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
         let Retrieval::Hits { hits, .. } = retrieval else {
             panic!("expected hits");
         };
@@ -2188,7 +2283,7 @@ mod tests {
             terms: vec!["xyzzy".to_string()],
             ..Default::default()
         };
-        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
         let Retrieval::Hits { hits, .. } = retrieval else {
             panic!("expected hits");
         };
@@ -2281,7 +2376,7 @@ mod tests {
             conversation: true,
             ..Default::default()
         };
-        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
         let Retrieval::Hits { hits, .. } = retrieval else {
             panic!("expected hits");
         };
@@ -2303,7 +2398,7 @@ mod tests {
             conversation: true,
             ..Default::default()
         };
-        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
         let Retrieval::Hits { hits, .. } = retrieval else {
             panic!("expected hits");
         };
@@ -2327,7 +2422,7 @@ mod tests {
             to: Some("example@example.com".to_string()),
             ..Default::default()
         };
-        let retrieval = execute(&conn, &decision, 1_740_086_900).unwrap();
+        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
         let Retrieval::Hits { hits, .. } = retrieval else {
             panic!("expected hits");
         };
@@ -2583,7 +2678,7 @@ mod tests {
         let result = ask_once(
             "Who is Northlight Studio?",
             &mut |decision: &RouterDecision| {
-                execute(&conn, decision, 1_740_086_900).map_err(|e| e.to_string())
+                execute(&conn, decision, 1_740_086_900, None).map_err(|e| e.to_string())
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "search_mail",
@@ -3109,7 +3204,7 @@ mod tests {
         let mut form = None;
         let result = ask_once(
             "who emailed me?",
-            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
             &mut FakeRouter::new(vec![Ok(tool_reply("list_senders", r#"{"lang":"en"}"#))]),
             &mut responder,
             &mut FakeSectionSelector::new(Vec::new()),
@@ -3213,7 +3308,7 @@ mod tests {
         let mut form = None;
         let result = ask_once(
             "qui m'a \u{e9}crit ?",
-            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
             &mut FakeRouter::new(vec![Ok(tool_reply("list_senders", r#"{"lang":"fr"}"#))]),
             &mut unused_responder(),
             &mut FakeSectionSelector::new(Vec::new()),
@@ -3260,7 +3355,7 @@ mod tests {
         let mut form = None;
         let result = ask_once(
             "who emailed me today?",
-            &mut |d| execute(&conn, d, now).map_err(|e| e.to_string()),
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
             &mut FakeRouter::new(vec![Ok(tool_reply(
                 "list_senders",
                 r#"{"since_days":1,"lang":"en"}"#,

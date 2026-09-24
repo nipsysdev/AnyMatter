@@ -52,6 +52,7 @@ You file one email conversation into a matter. You receive the conversation (sub
 
 Rules:
 - \"file\": choose ONE matter_id from the candidate list. A candidate marked lineage=yes already contains other messages of this same conversation — prefer it unless it is clearly wrong. Never use a matter_id that is not in the list.
+- A candidate marked vector=yes was found by content similarity only — it is a weak suggestion, never evidence this conversation belongs there.
 - \"create\": use only when no candidate fits. \"title\" is a plain matter name of at most 80 characters (a project, a transaction, a counterpart). No dates in the title.
 - \"observations\": up to 10, each of kind \"name\", \"org\", or \"address\" — an entity the given body explicitly states. \"evidence_span\" is a verbatim quote copied exactly from the given body. Use [] when the body states no entity; never invent.
 - Never decide that two names, addresses, or people are the same person. No topic labels beyond the title, no action items, no dates in observations.
@@ -132,11 +133,12 @@ pub(crate) struct ConversationSummary {
 }
 
 /// One candidate matter for the conversation (lineage first is the
-/// caller's ordering contract; the flag is shown to the model).
+/// caller's ordering contract; the flags are shown to the model).
 pub(crate) struct CandidateMatter {
     pub(crate) matter_id: i64,
     pub(crate) title: String,
     pub(crate) lineage: bool,
+    pub(crate) vector: bool,
     pub(crate) subjects: Vec<String>,
     pub(crate) participants: Vec<String>,
 }
@@ -516,13 +518,14 @@ fn build_document(conversation: &ConversationSummary, candidates: &[CandidateMat
     } else {
         for candidate in candidates.iter().take(MAX_CANDIDATES) {
             doc.push_str(&format!(
-                "\nid={}{} \"{}\"",
+                "\nid={}{}{} \"{}\"",
                 candidate.matter_id,
                 if candidate.lineage {
                     " lineage=yes"
                 } else {
                     ""
                 },
+                if candidate.vector { " vector=yes" } else { "" },
                 candidate.title.trim()
             ));
             if !candidate.subjects.is_empty() {
@@ -578,6 +581,7 @@ mod tests {
                 matter_id: 12,
                 title: "Roof repair".to_string(),
                 lineage: true,
+                vector: false,
                 subjects: vec!["Roof repair quote".to_string()],
                 participants: vec!["ops@acmeroof.example".to_string()],
             },
@@ -585,8 +589,17 @@ mod tests {
                 matter_id: 30,
                 title: "Basement renovation".to_string(),
                 lineage: false,
+                vector: false,
                 subjects: vec!["Basement plans".to_string()],
                 participants: vec!["build@dufour.example".to_string()],
+            },
+            CandidateMatter {
+                matter_id: 31,
+                title: "Loft insulation".to_string(),
+                lineage: false,
+                vector: true,
+                subjects: vec!["Insulation quote".to_string()],
+                participants: vec!["crew@dufour.example".to_string()],
             },
         ]
     }
@@ -841,6 +854,7 @@ mod tests {
             "Thread dates: 2026-08-28 to 2026-09-01",
             "id=12 lineage=yes \"Roof repair\"",
             "id=30 \"Basement renovation\"",
+            "id=31 vector=yes \"Loft insulation\"",
             "Acme Roofing quoted the repairs",
         ] {
             assert!(document.contains(marker), "document missing a fixed marker");
@@ -907,6 +921,7 @@ mod tests {
         assert!(SYSTEM_PROMPT.contains("up to 10"));
         assert!(SYSTEM_PROMPT.contains("verbatim quote"));
         assert!(SYSTEM_PROMPT.contains("Never use a matter_id that is not in the list"));
+        assert!(SYSTEM_PROMPT.contains("content similarity only"));
         assert!(SYSTEM_PROMPT.trim_end().ends_with(
             "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
         ));
