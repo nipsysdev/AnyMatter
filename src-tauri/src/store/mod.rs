@@ -22,10 +22,10 @@ pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
-// The vec0 seam: the embed sweep writes through it; knn_search stays
-// test-only until ask-stage retrieval consumes it, so the module
-// still needs the dead-code allowance for that half.
-#[allow(dead_code)]
+// The vec0 seam: the embed sweep writes through it and the ask
+// stage's hybrid search reads KNN through it. The standalone
+// one-message upsert wrapper stays test-only (sweeps batch through
+// the caller-owned-transaction form), so it carries its own allowance.
 pub(crate) mod vec;
 
 use std::path::{Path, PathBuf};

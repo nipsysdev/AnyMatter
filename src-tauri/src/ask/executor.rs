@@ -6,9 +6,11 @@
 
 use rusqlite::{params_from_iter, types::Value, Connection};
 
+use crate::ask::hybrid::{self, FusedCandidate};
 use crate::ask::router::{Mailbox, RouterDecision};
 use crate::ask::senders::{effective_sender_classes, SenderClassifier, SenderKind};
 use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL};
+use crate::store::vec::{knn_search, KnnHit};
 
 pub(crate) struct CountsSummary {
     pub(crate) total: i64,
@@ -23,9 +25,6 @@ pub(crate) struct ContactScopes {
     pub(crate) recipients: Vec<String>,
 }
 
-/// Fetch window shared by both search paths; `limit` only truncates
-/// further after dedup.
-const FETCH: i64 = 32;
 /// FTS5 column-set spec for sender scopes: the address column or the
 /// verbatim display-name column — a sender is whoever either one
 /// names, and neither alone covers named organizations.
@@ -54,13 +53,14 @@ pub(crate) fn search_decision(
     scopes: &ContactScopes,
     now_unix: i64,
     limit: u32,
+    query_vector: Option<&[f32]>,
 ) -> Result<SearchOutcome, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
     let query = match_query(decision, scopes);
     let rows = if query.is_empty() {
         recent_rows(conn, cutoff, decision)?
     } else {
-        fts_rows(conn, &query, cutoff, decision)?
+        hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?
     };
     let unique = dedup_keep_best(rows);
     let total_matched = unique.len();
@@ -167,13 +167,25 @@ fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     if !terms.is_empty() {
         parts.push(terms);
     }
+    if let Some(scope) = scope_match_query(scopes) {
+        parts.push(scope);
+    }
+    parts.join(" AND ")
+}
+
+/// The scope-only half of the match query, no terms: sender and
+/// recipient column groups. This is the scope exactly as the keyword
+/// arm applies it — and verbatim what the vector arm must apply too,
+/// so neither channel can widen the other's bounds.
+fn scope_match_query(scopes: &ContactScopes) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
     if !scopes.senders.is_empty() {
         parts.push(column_group(SENDER_COLUMNS, &scopes.senders));
     }
     if !scopes.recipients.is_empty() {
         parts.push(column_group("recipients", &scopes.recipients));
     }
-    parts.join(" AND ")
+    (!parts.is_empty()).then(|| parts.join(" AND "))
 }
 
 fn column_group(columns: &str, values: &[String]) -> String {
@@ -289,11 +301,157 @@ fn fts_rows(
     // Search rows render newest-first, so the fetch window is
     // newest-first too — a rank-ordered window would let older
     // keyword-dense mail crowd the newest match out of the display
-    // cap. bm25 still lives in each hit's rank field.
+    // cap. bm25 still lives in each hit's rank field; the fusion
+    // re-derives bm25 order from it.
     sql.push_str(&format!(
-        " ORDER BY m.date_sent DESC, m.mail_rowid DESC LIMIT {FETCH}"
+        " ORDER BY m.date_sent DESC, m.mail_rowid DESC LIMIT {}",
+        hybrid::FTS_POOL
     ));
     query_hits(conn, &sql, values)
+}
+
+/// The term path: the keyword arm exactly as the keyword-only path ran
+/// it, fused with the vector arm when a query vector is staged. The
+/// fused catch hydrates newest-first; any vector-side failure degrades
+/// to the keyword rows — the ask never fails because of hybrid search.
+fn hybrid_rows(
+    conn: &Connection,
+    query: &str,
+    cutoff: Option<i64>,
+    decision: &RouterDecision,
+    scopes: &ContactScopes,
+    query_vector: Option<&[f32]>,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    let keyword = fts_rows(conn, query, cutoff, decision)?;
+    let Some(query_vector) = query_vector else {
+        return Ok(keyword);
+    };
+    match fused_rows(conn, &keyword, query_vector, cutoff, decision, scopes) {
+        Ok(rows) => Ok(rows),
+        Err(_) => {
+            eprintln!("[anymatter:ask] hybrid vector arm failed (code=ask-knn); keyword-only");
+            Ok(keyword)
+        }
+    }
+}
+
+/// Fuse both channels into the candidate catch and hydrate it
+/// newest-first (date_sent DESC, mail_rowid tiebreak). Keyword-matched
+/// ids keep their snippet and bm25 rank; vector-only ids carry the
+/// recent-path placeholders (empty snippet, 0.0 rank) with a real body
+/// excerpt.
+fn fused_rows(
+    conn: &Connection,
+    keyword: &[SearchHit],
+    query_vector: &[f32],
+    cutoff: Option<i64>,
+    decision: &RouterDecision,
+    scopes: &ContactScopes,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    // Keyword ids in bm25 order: mailbox multiplicity collapses to the
+    // best rank first. Ids serialize as strings for JS; the parse is
+    // exact because the column holds integers.
+    let mut best_per_id: Vec<&SearchHit> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for hit in keyword {
+        if seen.insert(hit.message_id.clone()) {
+            best_per_id.push(hit);
+        }
+    }
+    best_per_id.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+    let fts_ids = best_per_id
+        .iter()
+        .map(|hit| hit.message_id.parse::<i64>().ok())
+        .collect::<Option<Vec<i64>>>()
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+
+    let knn_hits = knn_search(conn, query_vector, hybrid::KNN_K, None)?;
+    let in_scope = scoped_knn_ids(conn, &knn_hits, cutoff, decision, scopes)?;
+    let knn_in_scope: Vec<KnnHit> = knn_hits
+        .into_iter()
+        .filter(|hit| in_scope.contains(&hit.message_id))
+        .filter(|hit| hit.distance <= hybrid::KNN_MAX_DISTANCE)
+        .collect();
+
+    let catch = hybrid::fuse(&fts_ids, &knn_in_scope, hybrid::CATCH_SIZE);
+    let mut rows = hydrate_catch(conn, &catch, cutoff, decision)?;
+    let keyword_row: std::collections::HashMap<&str, (&str, f64)> = best_per_id
+        .iter()
+        .map(|hit| (hit.message_id.as_str(), (hit.snippet.as_str(), hit.rank)))
+        .collect();
+    for row in &mut rows {
+        if let Some((snippet, rank)) = keyword_row.get(row.message_id.as_str()) {
+            row.snippet = (*snippet).to_string();
+            row.rank = *rank;
+        }
+    }
+    Ok(rows)
+}
+
+/// Knn message ids that survive the SAME predicates the keyword arm
+/// applies: deleted = 0, the sender/recipient scope phrases (the
+/// scope's own FTS column-group semantics, not a LIKE approximation),
+/// and the decision filters — scope discipline keeps the vector
+/// channel inside the question's bounds.
+fn scoped_knn_ids(
+    conn: &Connection,
+    knn_hits: &[KnnHit],
+    cutoff: Option<i64>,
+    decision: &RouterDecision,
+    scopes: &ContactScopes,
+) -> Result<std::collections::HashSet<i64>, rusqlite::Error> {
+    if knn_hits.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut sql = String::from("SELECT m.message_id FROM messages m WHERE m.deleted = 0");
+    let mut values: Vec<Value> = Vec::new();
+    let ids: Vec<i64> = knn_hits.iter().map(|hit| hit.message_id).collect();
+    push_message_id_in(&mut sql, &mut values, &ids);
+    if let Some(scope) = scope_match_query(scopes) {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM messages_fts \
+               WHERE messages_fts.rowid = m.mail_rowid AND messages_fts MATCH ?)",
+        );
+        values.push(Value::Text(scope));
+    }
+    append_filters(&mut sql, &mut values, decision, cutoff);
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), |row| row.get::<_, i64>(0))?;
+    rows.collect()
+}
+
+/// The catch as display rows, newest-first with the recent-path column
+/// shape. Ids arrive pre-filtered from their arms; the filters reapply
+/// as a guard, so hydration can never widen the catch.
+fn hydrate_catch(
+    conn: &Connection,
+    catch: &[FusedCandidate],
+    cutoff: Option<i64>,
+    decision: &RouterDecision,
+) -> Result<Vec<SearchHit>, rusqlite::Error> {
+    if catch.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = String::from(
+        "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
+                m.recipients, m.date_received,
+                COALESCE(mb.kind = 'sent', 0),
+                NULL, 0.0, substr(m.body_text, 1, 300), m.sender_name
+         FROM messages m LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+         WHERE m.deleted = 0",
+    );
+    let mut values: Vec<Value> = Vec::new();
+    let ids: Vec<i64> = catch.iter().map(|candidate| candidate.message_id).collect();
+    push_message_id_in(&mut sql, &mut values, &ids);
+    append_filters(&mut sql, &mut values, decision, cutoff);
+    sql.push_str(" ORDER BY m.date_sent DESC, m.mail_rowid DESC");
+    query_hits(conn, &sql, values)
+}
+
+fn push_message_id_in(sql: &mut String, values: &mut Vec<Value>, ids: &[i64]) {
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    sql.push_str(&format!(" AND m.message_id IN ({placeholders})"));
+    values.extend(ids.iter().copied().map(Value::Integer));
 }
 
 /// No terms, sender, or recipient: the decision is pure filters, so
@@ -501,10 +659,12 @@ fn diverse_take(
 mod tests {
     use super::*;
     use crate::ask::router::Action;
+    use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::ingest::fixture;
     use crate::store::schema;
     use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
+    use crate::store::vec::upsert_embeddings_for_message;
 
     struct Harness {
         dir: std::path::PathBuf,
@@ -571,7 +731,7 @@ mod tests {
         now_unix: i64,
         limit: u32,
     ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-        Ok(search_decision(conn, decision, &scopes(decision), now_unix, limit)?.hits)
+        Ok(search_decision(conn, decision, &scopes(decision), now_unix, limit, None)?.hits)
     }
 
     fn counts_scoped(
@@ -1149,10 +1309,10 @@ mod tests {
     fn total_matched_counts_unique_matches_before_limit() {
         let h = synced();
         let d = decision(&["quarterly"], None, None, false);
-        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 10).unwrap();
+        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 10, None).unwrap();
         assert_eq!(out.total_matched, 2);
         assert_eq!(out.hits.len(), 2);
-        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 1).unwrap();
+        let out = search_decision(&h.conn, &d, &scope(&[], &[]), NOW, 1, None).unwrap();
         assert_eq!(out.total_matched, 2);
         assert_eq!(out.hits.len(), 1);
         drop(h.conn);
@@ -1423,7 +1583,9 @@ mod tests {
         };
         // A multi-address scope rides the FTS path, so ordering is
         // bm25's — assert membership, not rank.
-        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap().hits;
+        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10, None)
+            .unwrap()
+            .hits;
         let mut found = ids(&hits).to_vec();
         found.sort_unstable();
         assert_eq!(found, vec!["1002", "1003"]);
@@ -1461,7 +1623,9 @@ mod tests {
             ],
             recipients: Vec::new(),
         };
-        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10).unwrap().hits;
+        let hits = search_decision(&h.conn, &d, &scoped, NOW, 10, None)
+            .unwrap()
+            .hits;
         let mut found = ids(&hits).to_vec();
         found.sort_unstable();
         assert_eq!(found, vec!["1002", "3001"]);
@@ -1499,5 +1663,293 @@ mod tests {
             ),
             ""
         );
+    }
+
+    // ---- hybrid fusion (story #78) ----
+
+    /// A mirror message outside the fixture, dated explicitly —
+    /// vector-arm tests control both sender scope and recency. The
+    /// follow-up UPDATE rides the au trigger so the row is fully
+    /// indexed for the scope phrases the vector arm re-applies.
+    fn insert_message(
+        h: &Harness,
+        message_id: i64,
+        sender: &str,
+        subject: &str,
+        body: &str,
+        date_sent: i64,
+        date_received: i64,
+    ) {
+        h.conn
+            .execute(
+                "INSERT INTO messages
+                   (mailbox_id, message_id, sender, subject, body_text, body_state,
+                    date_sent, date_received, read, flagged, deleted)
+                 VALUES (1, ?1, ?2, ?3, ?4, 'ready', ?5, ?6, 0, 0, 0)",
+                rusqlite::params![message_id, sender, subject, body, date_sent, date_received],
+            )
+            .unwrap();
+    }
+
+    /// Pin `passage` near `query` in the fake's vector space and land
+    /// the passage's vector for the message; the caller embeds the
+    /// query itself.
+    fn seed_embedding(
+        fake: &mut FakeEmbedder,
+        h: &Harness,
+        message_id: i64,
+        passage: &str,
+        query: &str,
+    ) {
+        fake.make_similar(passage, query);
+        let vector = fake.embed_passages(&[passage]).unwrap().remove(0);
+        upsert_embeddings_for_message(&h.conn, message_id, 0, fake.model_hash(), 1, 1, &[vector])
+            .unwrap();
+    }
+
+    /// A message whose words never match the keyword arm still enters
+    /// the catch when its vector lands near the query — with the
+    /// recent-path placeholders: no FTS snippet, rank 0.0, real body
+    /// excerpt.
+    #[test]
+    fn vector_only_match_enters_the_catch_on_a_keyword_miss() {
+        let h = synced();
+        insert_message(
+            &h,
+            2100,
+            "walker@example.test",
+            "walk notes",
+            "gentle breezes over the moor",
+            1_740_003_000,
+            1_740_003_000,
+        );
+        let mut fake = FakeEmbedder::new();
+        seed_embedding(
+            &mut fake,
+            &h,
+            2100,
+            "gentle breezes over the moor",
+            "zephyr",
+        );
+        let query_vector = fake.embed_query("zephyr").unwrap();
+
+        let d = decision(&["zephyr"], None, None, false);
+        let keyword = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, None).unwrap();
+        assert!(
+            keyword.hits.is_empty(),
+            "keyword-only is an honest no-match"
+        );
+
+        let fused = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector))
+            .unwrap()
+            .hits;
+        assert_eq!(ids(&fused), vec!["2100"]);
+        assert_eq!(fused[0].snippet, "");
+        assert_eq!(fused[0].rank, 0.0);
+        assert_eq!(
+            fused[0].body_excerpt.as_deref(),
+            Some("gentle breezes over the moor")
+        );
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The blend changes which messages are found, never the display
+    /// order: fused candidates render newest-first, and keyword-matched
+    /// rows keep their exact bm25 rank and snippet.
+    #[test]
+    fn fused_display_stays_newest_first_and_keeps_keyword_rank() {
+        let h = synced();
+        insert_message(
+            &h,
+            2050,
+            "fog@example.test",
+            "harbor notes",
+            "sea fog rolling in",
+            1_740_002_000,
+            1_740_002_000,
+        );
+        insert_message(
+            &h,
+            2100,
+            "walker@example.test",
+            "walk notes",
+            "gentle breezes over the moor",
+            1_740_003_000,
+            1_740_003_000,
+        );
+        let mut fake = FakeEmbedder::new();
+        seed_embedding(&mut fake, &h, 2050, "sea fog rolling in", "quarterly");
+        seed_embedding(
+            &mut fake,
+            &h,
+            2100,
+            "gentle breezes over the moor",
+            "quarterly",
+        );
+        let query_vector = fake.embed_query("quarterly").unwrap();
+
+        let d = decision(&["quarterly"], None, None, false);
+        let keyword = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, None)
+            .unwrap()
+            .hits;
+        assert_eq!(ids(&keyword), vec!["1003", "1001"]);
+
+        let fused = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector))
+            .unwrap()
+            .hits;
+        assert_eq!(ids(&fused), vec!["2100", "2050", "1003", "1001"]);
+
+        fn row_of<'a>(hits: &'a [SearchHit], mid: &str) -> &'a SearchHit {
+            hits.iter().find(|hit| hit.message_id == mid).unwrap()
+        }
+        for mid in ["1003", "1001"] {
+            assert_eq!(row_of(&fused, mid).rank, row_of(&keyword, mid).rank);
+            assert_eq!(row_of(&fused, mid).snippet, row_of(&keyword, mid).snippet);
+        }
+        for mid in ["2100", "2050"] {
+            assert_eq!(row_of(&fused, mid).rank, 0.0);
+            assert_eq!(row_of(&fused, mid).snippet, "");
+        }
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// Scope discipline: the vector arm applies the same sender scope
+    /// as the keyword arm — an out-of-scope vector hit is excluded, an
+    /// in-scope one surfaces, and a scope matching nothing stays the
+    /// honest empty result.
+    #[test]
+    fn scoped_search_excludes_out_of_scope_vector_hits() {
+        let h = synced();
+        insert_message(
+            &h,
+            2100,
+            "outsider@example.test",
+            "moor walk",
+            "gentle breezes over the moor",
+            1_740_003_000,
+            1_740_003_000,
+        );
+        insert_message(
+            &h,
+            2101,
+            "a@example.test",
+            "harbor walk",
+            "sea fog rolling in",
+            1_740_003_100,
+            1_740_003_100,
+        );
+        let mut fake = FakeEmbedder::new();
+        seed_embedding(
+            &mut fake,
+            &h,
+            2100,
+            "gentle breezes over the moor",
+            "zephyr",
+        );
+        seed_embedding(&mut fake, &h, 2101, "sea fog rolling in", "zephyr");
+        let query_vector = fake.embed_query("zephyr").unwrap();
+
+        let d = decision(&["zephyr"], Some("a@example.test"), None, false);
+        let hits = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector))
+            .unwrap()
+            .hits;
+        assert_eq!(ids(&hits), vec!["2101"]);
+
+        let d = decision(&["zephyr"], Some("nobody@example.test"), None, false);
+        let out = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector)).unwrap();
+        assert!(out.hits.is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// The decision filters bind the vector arm too: a date window that
+    /// excludes the only vector match yields the honest empty result.
+    #[test]
+    fn date_window_filters_the_vector_arm_too() {
+        let h = synced();
+        insert_message(
+            &h,
+            2100,
+            "walker@example.test",
+            "walk notes",
+            "gentle breezes over the moor",
+            1_740_000_400,
+            1_740_000_400,
+        );
+        let mut fake = FakeEmbedder::new();
+        seed_embedding(
+            &mut fake,
+            &h,
+            2100,
+            "gentle breezes over the moor",
+            "zephyr",
+        );
+        let query_vector = fake.embed_query("zephyr").unwrap();
+
+        // NOW - 86_400 = 1_740_000_500: 2100's 1_740_000_400 misses it.
+        let d = decision(&["zephyr"], None, Some(1), false);
+        let out = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector)).unwrap();
+        assert!(out.hits.is_empty());
+
+        let d = decision(&["zephyr"], None, None, false);
+        let hits = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&query_vector))
+            .unwrap()
+            .hits;
+        assert_eq!(ids(&hits), vec!["2100"]);
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// A query matching nothing in either channel keeps the honest
+    /// no-match path — embeddings exist, but none near this query.
+    #[test]
+    fn query_matching_nothing_in_either_channel_stays_empty() {
+        let h = synced();
+        insert_message(
+            &h,
+            2100,
+            "walker@example.test",
+            "walk notes",
+            "gentle breezes over the moor",
+            1_740_003_000,
+            1_740_003_000,
+        );
+        let mut fake = FakeEmbedder::new();
+        seed_embedding(
+            &mut fake,
+            &h,
+            2100,
+            "gentle breezes over the moor",
+            "zephyr",
+        );
+        let unrelated = fake.embed_query("unrelated").unwrap();
+
+        let d = decision(&["unrelated"], None, None, false);
+        let out = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&unrelated)).unwrap();
+        assert_eq!(out.total_matched, 0);
+        assert!(out.hits.is_empty());
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
+    }
+
+    /// An empty embeddings table (or any vector failure) degrades to
+    /// the keyword path exactly: same rows, ranks, and snippets.
+    #[test]
+    fn vector_arm_with_no_embeddings_matches_fts_only_exactly() {
+        let h = synced();
+        let d = decision(&["quarterly"], None, None, false);
+        let keyword = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, None).unwrap();
+
+        let vector = vec![0.1; crate::store::schema::EMBEDDING_DIMS];
+        let fused = search_decision(&h.conn, &d, &scopes(&d), NOW, 10, Some(&vector)).unwrap();
+        assert_eq!(ids(&fused.hits), ids(&keyword.hits));
+        for (fused_hit, keyword_hit) in fused.hits.iter().zip(keyword.hits.iter()) {
+            assert_eq!(fused_hit.rank, keyword_hit.rank);
+            assert_eq!(fused_hit.snippet, keyword_hit.snippet);
+        }
+        drop(h.conn);
+        std::fs::remove_dir_all(&h.dir).unwrap();
     }
 }

@@ -68,12 +68,15 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
     let mut trace = None;
     let mut form = None;
     // grounded_ask's documented fixed errors pass through; anything
-    // else is transport text and collapses to a single code.
+    // else is transport text and collapses to a single code. The
+    // embedding model resolves through the env override only — the
+    // same contract as the CLI's embeddings drain.
     let outcome = grounded_ask(
         store,
         base_url,
         model,
         question,
+        None,
         &mut responder,
         &mut emit,
         &mut trace,
@@ -158,6 +161,7 @@ mod tests {
 
     const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
     const ROUTER_PROSE: &str = r#"{"choices":[{"message":{"role":"assistant","content":"I would rather just answer in prose."},"finish_reason":"stop"}]}"#;
+    const ROUTER_SEARCH_MISS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"terms\":[\"zephyr\"],\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 
     fn ready_endpoint(base_url: &str, model: &str) -> EndpointStatus {
         EndpointStatus::Ready {
@@ -303,6 +307,32 @@ mod tests {
         let (store, dir) = opened_store("ask-empty");
         let envelope = ask_envelope(&store, &ready_endpoint("http://127.0.0.1:9", "m"), "   ");
         assert_eq!(envelope.status, "empty question");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// No embedding model staged (env unset under the shared lock): the
+    /// ask still answers — hybrid search degrades to keyword-only and
+    /// the honest no-match stands. The ask never fails because of
+    /// hybrid search.
+    #[test]
+    fn search_ask_without_an_embedding_model_degrades_to_keyword_only() {
+        let _guard = crate::embeddings::ENV_LOCK.lock().unwrap();
+        std::env::remove_var(crate::embeddings::ENV_MODEL_DIR);
+        let port = spawn_responder(ROUTER_SEARCH_MISS);
+        let (store, dir) = opened_store("ask-hybrid-degrade");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint(&format!("http://127.0.0.1:{port}"), "fake-model"),
+            "anything about zephyr?",
+        );
+        assert_eq!(envelope.status, "ok", "{:?}", envelope.answer);
+        assert_eq!(
+            envelope.answer.as_deref(),
+            Some(fixed::no_match(Lang::En).as_str())
+        );
+        let trace = envelope.router.as_ref().unwrap();
+        assert_eq!(trace.action, "search");
+        assert_eq!(trace.hit_count, Some(0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
