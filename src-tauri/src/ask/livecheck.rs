@@ -364,7 +364,7 @@ fn run_question(
             f.terms = decision.terms.clone();
             f.since_days = decision.since_days;
             drop(f);
-            execute(conn, decision, now_unix)
+            execute(conn, decision, now_unix, None)
                 .inspect(|retrieval| {
                     let hits = match retrieval {
                         super::Retrieval::Hits { hits, .. } => Some(hits.len()),
@@ -592,7 +592,7 @@ fn unknown_person_check(
     let answer = ask_once(
         &format!("who is {UNKNOWN_PERSON}?"),
         &mut |decision: &RouterDecision| {
-            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+            execute(conn, decision, now_unix, None).map_err(|_| "search failed".to_string())
         },
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
             "search_mail",
@@ -641,7 +641,7 @@ fn who_is_backstop_check(
         question.as_str(),
         &mut |decision: &RouterDecision| {
             seen_sender = decision.sender.clone();
-            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+            execute(conn, decision, now_unix, None).map_err(|_| "search failed".to_string())
         },
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
             "answer_directly",
@@ -712,7 +712,7 @@ fn sender_list_plain_check(
     let answer = ask_once(
         "who emailed me?",
         &mut |decision: &RouterDecision| {
-            execute(conn, decision, now_unix).map_err(|_| "search failed".to_string())
+            execute(conn, decision, now_unix, None).map_err(|_| "search failed".to_string())
         },
         &mut super::FakeRouter::new(vec![Ok(super::tool_reply(
             "list_senders",
