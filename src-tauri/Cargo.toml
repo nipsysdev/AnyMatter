@@ -24,6 +24,9 @@ fastembed = { version = "=7.1.0", default-features = false, features = ["ort-dow
 html2text = "=0.17.1"
 jsonrepair-rs = "0.2.1"
 libc = "0.2"
+# proc_pidpath + BSD info for the sidecar orphan sweep (mlx/sweep.rs);
+# macOS-focused; its bindgen build step needs Xcode CLT's libclang.
+libproc = "0.14"
 mail-parser = "=0.11.8"
 # compiled-in public suffix list: registrable-domain resolution with no
 # network fetch at build or runtime (the list ships inside the crate)

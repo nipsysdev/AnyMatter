@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
+use crate::mlx::priority::extraction_may_proceed;
+use crate::mlx::runtime::{runtime_config, FrontDoor, Runtime};
 use crate::store::embedding_sync::{
     embedding_backfill_tick, embedding_state_counts, EmbeddingTick, EMBEDDING_FAILURE_STREAK_LIMIT,
 };
@@ -40,6 +42,10 @@ use crate::store::{now_unix_ms, Store};
 /// endpoint-unavailable error. Shared with the GUI filing backfill
 /// loop, which applies the same budget.
 pub(crate) const TRANSPORT_STREAK_LIMIT: u32 = 10;
+/// How long a skipped tick waits while a cross-process ask holds the
+/// front-door ask lock; the drain otherwise runs back-to-back, so
+/// this pause is what keeps the skip from hot-looping.
+const ASK_PRIORITY_SKIP_PAUSE: Duration = Duration::from_millis(200);
 /// How long a graceful stop waits for an in-flight tick before
 /// detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);
@@ -122,13 +128,17 @@ impl PipelineRunner {
 
     /// Start a drain run. Counts reset per run; a still-live worker
     /// from a previous run rejects the call. Both LLMs and the
-    /// embedder are injected so tests drain with fakes.
+    /// embedder are injected so tests drain with fakes. `ask_door`
+    /// wires the cross-process ask lock: Some(door) makes each tick
+    /// pause while any ask holds the door's lock, None runs
+    /// lock-free (tests; external endpoints).
     pub(crate) fn start(
         &self,
         model_id: Option<String>,
         llm: Box<PipelineLlm>,
         filing_llm: Box<PipelineFilingLlm>,
         embedder: EmbedderPlan,
+        ask_door: Option<FrontDoor>,
     ) -> Result<(), &'static str> {
         let mut worker = self.worker.lock().unwrap();
         if worker.as_ref().is_some_and(|handle| !handle.is_finished()) {
@@ -143,7 +153,9 @@ impl PipelineRunner {
         let state = self.state.clone();
         let stop = self.stop.clone();
         *worker = Some(thread::spawn(move || {
-            drain(store, state, stop, model_id, llm, filing_llm, embedder)
+            drain(
+                store, state, stop, model_id, llm, filing_llm, embedder, ask_door,
+            )
         }));
         Ok(())
     }
@@ -153,11 +165,17 @@ impl PipelineRunner {
     /// filing) and resolves the embedder from the env contract, then
     /// defers to [`start`]. This is the CLI-facing entry point.
     pub fn start_network(&self, base_url: &str, model: &str) -> Result<(), &'static str> {
+        // The ask lock only coordinates consumers of a shared sidecar;
+        // an external endpoint is someone else's server and runs
+        // lock-free.
+        let ask_door =
+            (!matches!(runtime_config(), Runtime::External { .. })).then(FrontDoor::from_env);
         self.start(
             Some(model.to_string()),
             network_llm(base_url.to_string(), model.to_string()),
             network_filing_llm(base_url.to_string(), model.to_string()),
             EmbedderPlan::EnvResolved,
+            ask_door,
         )
     }
 
@@ -192,12 +210,13 @@ impl PipelineRunner {
 }
 
 /// The drain loop: extraction until idle, then filing until idle,
-/// then the embeddings drain, then the layer-0 pass. Four deliberate
-/// divergences from the GUI loops: no yield guard (asks do not
-/// preempt the drain), no inter-tick pacing (the batch drain runs
-/// back-to-back), a fresh transport-streak budget per phase, and the
-/// combined idle flag landing only after every post-filing phase
-/// completed.
+/// then the embeddings drain, then the layer-0 pass. Divergences
+/// from the GUI loops: no in-process yield guard (GUI asks cannot
+/// preempt the drain), no inter-tick pacing except the pause while a
+/// cross-process ask holds the front-door ask lock, a fresh
+/// transport-streak budget per phase, and the combined idle flag
+/// landing only after every post-filing phase completed.
+#[allow(clippy::too_many_arguments)]
 fn drain(
     store: Arc<Store>,
     state: Arc<Mutex<PipelineState>>,
@@ -206,11 +225,16 @@ fn drain(
     mut llm: Box<PipelineLlm>,
     mut filing_llm: Box<PipelineFilingLlm>,
     embedder: EmbedderPlan,
+    ask_door: Option<FrontDoor>,
 ) {
     let mut telemetry = ExtractionTelemetry::default();
     'drain: {
         let mut transport_streak = 0u32;
         'extraction: while !stop.load(Ordering::Acquire) {
+            if ask_priority_blocks(ask_door.as_ref()) {
+                thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+                continue;
+            }
             // SAFETY: a panic anywhere in one tick must not kill this
             // thread — nothing was committed, so the next tick re-claims
             // the same message (same containment contract as the app's
@@ -273,12 +297,22 @@ fn drain(
                 model_id.as_deref(),
                 &mut filing_llm,
                 embedder,
+                ask_door.as_ref(),
             );
         }
         finish(&state, None);
     }
     // Counts only — safe under the PII rule.
     eprintln!("[anymatter:cli] pipeline telemetry ({})", telemetry.line());
+}
+
+/// The cross-process skip check for one tick's model work: an ask in
+/// flight in any process means this tick pauses.
+fn ask_priority_blocks(ask_door: Option<&FrontDoor>) -> bool {
+    match ask_door {
+        Some(door) => !extraction_may_proceed(door),
+        None => false,
+    }
 }
 
 /// Phase two: the filing drain. Filing prefers settled bodies, so it
@@ -292,10 +326,15 @@ fn drain_filing(
     model_id: Option<&str>,
     filing_llm: &mut Box<PipelineFilingLlm>,
     embedder: EmbedderPlan,
+    ask_door: Option<&FrontDoor>,
 ) {
     refresh_filing_counts(store, state);
     let mut transport_streak = 0u32;
     while !stop.load(Ordering::Acquire) {
+        if ask_priority_blocks(ask_door) {
+            thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+            continue;
+        }
         // SAFETY: same per-tick containment contract — a panicked tick
         // committed nothing and the next tick re-claims the same
         // conversation.
@@ -552,6 +591,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -562,6 +602,52 @@ mod tests {
         assert_eq!(state.retryable, 0);
         assert_eq!(state.last_error, None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A cross-process ask holding the front-door ask lock pauses the
+    /// drain's model work: no LLM call runs while the guard lives,
+    /// and dropping it resumes the drain to a normal idle.
+    #[test]
+    fn drain_pauses_while_a_cross_process_ask_holds_the_lock() {
+        use crate::mlx::priority::AskPriorityGuard;
+        use crate::mlx::runtime::FrontDoor;
+
+        let (store, dir) = crafted_arc("pipeline-ask-priority");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        let door_dir = crate::store::testutil::scratch("pipeline-ask-priority-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let guard = AskPriorityGuard::acquire(&door);
+        let calls = Arc::new(Mutex::new(0u32));
+        let counting = Arc::clone(&calls);
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(move |_, _| {
+                    *counting.lock().unwrap() += 1;
+                    Ok(GOOD_JSON.to_string())
+                }),
+                filing_fake(),
+                injected_fake(),
+                Some(door.clone()),
+            )
+            .unwrap();
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 3);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            0,
+            "no tick ran while the ask held the lock"
+        );
+        drop(guard);
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.extracted, 1);
+        assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
     }
 
     /// The filing phase drains after extraction idles: every ready
@@ -579,6 +665,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -618,6 +705,7 @@ mod tests {
                     Ok(FILING_CREATE.to_string())
                 }),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -676,6 +764,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -718,6 +807,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 EmbedderPlan::EnvResolved,
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -766,6 +856,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 EmbedderPlan::Injected(Box::new(FailingEmbedder)),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -783,6 +874,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&rerun);
@@ -815,6 +907,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -858,6 +951,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -892,6 +986,7 @@ mod tests {
                 }),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         thread::sleep(Duration::from_millis(50));
@@ -928,6 +1023,7 @@ mod tests {
                 }),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         thread::sleep(Duration::from_millis(60));
@@ -952,6 +1048,7 @@ mod tests {
                 Box::new(|_, _| Err(LlmCallError::Retryable)),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -984,6 +1081,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 Box::new(|_| Err(LlmCallError::Retryable)),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let state = wait_until_done(&runner);
@@ -1010,6 +1108,7 @@ mod tests {
                 }),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap();
         let err = runner
@@ -1018,6 +1117,7 @@ mod tests {
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
                 injected_fake(),
+                None,
             )
             .unwrap_err();
         assert_eq!(err, "pipeline already running");
@@ -1027,7 +1127,8 @@ mod tests {
                 None,
                 Box::new(|_, _| Ok(GOOD_JSON.to_string())),
                 filing_fake(),
-                injected_fake()
+                injected_fake(),
+                None,
             )
             .is_ok());
         runner.stop_and_join();
