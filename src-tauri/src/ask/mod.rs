@@ -51,6 +51,8 @@ use crate::ask::router::{
 };
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
+use crate::mlx::priority::AskPriorityGuard;
+use crate::mlx::runtime::{runtime_config, FrontDoor, Runtime};
 use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — the form's row cap.
@@ -148,6 +150,10 @@ pub async fn ask(
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
         let _user_ask = server.as_ref().map(|s| s.yield_guard());
+        // External-mode asks point at someone else's server and must
+        // take no cross-process ask lock.
+        let ask_door =
+            (!matches!(runtime_config(), Runtime::External { .. })).then(FrontDoor::from_env);
         let mut emit = |ev: AskEvent| {
             let _ = on_event.send(ev);
         };
@@ -168,6 +174,7 @@ pub async fn ask(
             &mut emit,
             &mut trace,
             &mut form,
+            ask_door.as_ref(),
         );
         if let Some(trace) = &trace {
             // PII rule: shape fields only — never the question, terms,
@@ -252,7 +259,10 @@ impl AskEmbedder {
 /// ask_once call — the wiring shared by the app command and the
 /// headless CLI. `resource_root` locates the embedding model for
 /// hybrid search (the headless CLI passes None and falls back to the
-/// env override). Fixed error strings callers may match on are
+/// env override). `ask_door` is Some only for sidecar-mode asks: the
+/// cross-process ask lock is held across the ask's model calls so
+/// extraction loops elsewhere pause; external-mode callers pass None
+/// and stay lock-free. Fixed error strings callers may match on are
 /// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
@@ -265,6 +275,7 @@ pub(crate) fn grounded_ask(
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
+    ask_door: Option<&FrontDoor>,
 ) -> Result<String, String> {
     if !is_loopback_base_url(base_url) {
         // Retrieved mail may only reach a loopback model — an
@@ -297,6 +308,7 @@ pub(crate) fn grounded_ask(
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
             .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
+    let _ask_priority = ask_door.map(AskPriorityGuard::acquire);
     ask_once(
         &question,
         &mut exec,
@@ -1908,6 +1920,108 @@ mod tests {
             err,
             "no scripted replies left: call #2 wanted a missing-lang corrective retry"
         );
+    }
+
+    /// The ask-side cross-process wiring: with a door threaded in,
+    /// grounded_ask holds the front-door ask lock across its model
+    /// calls (the router call observes extraction blocked mid-ask)
+    /// and releases it when the ask returns.
+    #[test]
+    fn grounded_ask_holds_the_ask_priority_lock_across_model_calls() {
+        use crate::mlx::priority::extraction_may_proceed;
+        use crate::mlx::runtime::FrontDoor;
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+
+        const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+
+        let door_dir = crate::store::testutil::scratch("ask-priority-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let observations: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&observations);
+        let server_door = door.clone();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind router fake");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let Ok(sock) = stream.try_clone() else {
+                    continue;
+                };
+                let mut reader = BufReader::new(sock);
+                let mut content_length = 0usize;
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) if line.trim_end().is_empty() => break,
+                        Ok(_) => {
+                            if let Some((name, value)) = line.split_once(':') {
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    content_length = value.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let mut request_body = vec![0u8; content_length];
+                if content_length > 0 {
+                    let _ = reader.read_exact(&mut request_body);
+                }
+                seen.lock()
+                    .unwrap()
+                    .push(extraction_may_proceed(&server_door));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ROUTER_COUNTS}",
+                    ROUTER_COUNTS.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let store_dir = crate::store::testutil::scratch("ask-priority-store");
+        let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = grounded_ask(
+            &store,
+            &format!("http://127.0.0.1:{port}"),
+            "test-model",
+            "how many messages do I have?",
+            None,
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            Some(&door),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!responder.called);
+        assert_eq!(form.unwrap().outcome, Outcome::Answered);
+        let observations = observations.lock().unwrap();
+        assert!(
+            !observations.is_empty() && observations.iter().all(|may_proceed| !may_proceed),
+            "extraction must see the ask lock held during every model call: {observations:?}"
+        );
+        drop(observations);
+        assert!(
+            extraction_may_proceed(&door),
+            "the lock released at ask end"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&store_dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! MLX server lifecycle + localhost HTTP.
 //!
-//! The Rust backend owns the SwiftLM child process (a native Swift MLX server;
-//! start on launch, kill on quit), polls `{base}/health` to know when the model
-//! is ready, and proxies chat calls to `/v1/chat/completions`. Routing HTTP
-//! through Rust (not the webview) keeps us CORS-immune and prod-safe (no
-//! mixed-content risk from the `tauri://` origin). The spawned server is bound
-//! to loopback; SwiftLM runs with auth disabled.
+//! The Rust backend owns the SwiftLM endpoint (a native Swift MLX server;
+//! acquire on launch, tear down on quit), polls `{base}/health` to know when
+//! the model is ready, and proxies chat calls to `/v1/chat/completions`.
+//! Routing HTTP through Rust (not the webview) keeps us CORS-immune and
+//! prod-safe (no mixed-content risk from the `tauri://` origin). The spawned
+//! server is bound to loopback; SwiftLM runs with auth disabled.
 //!
 //! Runtime resolution (env-driven, so dev is fast and prod is self-contained):
 //!   ANYMATTER_MLX_BASE_URL -> reuse an already-running server (no spawn).   [dev]
@@ -16,36 +16,39 @@
 //! Submodules:
 //!   chat      — chat streaming: SSE event types + SSE line parsing.
 //!   complete  — one-shot non-streaming chat completion (router-style calls).
+//!   frontdoor — shared-instance acquisition: claim, adopt-or-spawn, watchdog.
 //!   health    — /health probing: one-shot checks + the readiness poll loop.
 //!   json      — shared strict→lenient→repair parse ladder for model output.
-//!   lifecycle — SwiftLM child process: spawn, pidfile adoption, group kill.
+//!   lifecycle — process-group kill.
 //!   runtime   — runtime resolution (external vs sidecar) + resource lookup.
+//!   sweep     — startup sweep for orphaned sidecar processes.
 
 pub mod chat;
 // One-shot completions: the ask router calls complete_outcome_with_tools
 // (function-calling menu); ingest extraction calls complete_with_messages.
 pub(crate) mod complete;
+pub(crate) mod frontdoor;
 pub mod health;
 pub(crate) mod json;
 pub mod lifecycle;
+pub(crate) mod priority;
 pub mod runtime;
+pub mod sweep;
 
-use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use self::chat::{feed_sse_line, SseStep};
+use self::frontdoor::AcquiredEndpoint;
 use self::health::wait_healthy;
-use self::lifecycle::{kill_group, spawn_server, try_adopt, KILL_GRACE};
-use self::runtime::{free_port, resolve_sidecar, runtime_config, Runtime};
+use self::lifecycle::kill_group;
+use self::runtime::{resolve_sidecar, runtime_config, FrontDoor, Runtime};
 
 const STATUS_EVENT: &str = "mlx://status";
 
@@ -71,17 +74,14 @@ pub struct MlxStatus {
 }
 
 struct MlxInner {
-    child: Option<Child>,
-    /// Pid of an ADOPTED server (recovered from a crashed prior app's
-    /// pidfile). No `Child` handle exists for it — on quit we kill its
-    /// process group by pid instead (see `kill`).
-    adopted_pid: Option<i32>,
+    /// The front-door endpoint this session holds (adopted or spawned).
+    /// `None` in external mode; teardown runs through `kill`.
+    endpoint: Option<AcquiredEndpoint>,
     base_url: Option<String>,
     model: Option<String>,
     ready: bool,
     phase: MlxPhase,
     detail: String,
-    pidfile: PathBuf,
 }
 
 /// User-facing asks in flight. The second field is deliberately
@@ -110,17 +110,15 @@ impl Drop for YieldGuard<'_> {
 }
 
 impl MlxServer {
-    pub fn new(pidfile: PathBuf) -> Self {
+    pub fn new() -> Self {
         Self(
             Mutex::new(MlxInner {
-                child: None,
-                adopted_pid: None,
+                endpoint: None,
                 base_url: None,
                 model: None,
                 ready: false,
                 phase: MlxPhase::NotStarted,
                 detail: "Initializing".into(),
-                pidfile,
             }),
             AtomicUsize::new(0),
         )
@@ -136,9 +134,6 @@ impl MlxServer {
         }
     }
 
-    fn pidfile(&self) -> PathBuf {
-        self.0.lock().unwrap().pidfile.clone()
-    }
     pub(crate) fn base_url(&self) -> Option<String> {
         self.0.lock().unwrap().base_url.clone()
     }
@@ -159,15 +154,23 @@ impl MlxServer {
     pub(crate) fn yield_guard(&self) -> YieldGuard<'_> {
         YieldGuard::acquire(&self.1)
     }
+    /// True when this session spawned the sidecar itself (a child to
+    /// watch during startup); false for external and adopted endpoints.
     fn has_child(&self) -> bool {
-        self.0.lock().unwrap().child.is_some()
+        self.0
+            .lock()
+            .unwrap()
+            .endpoint
+            .as_ref()
+            .is_some_and(|e| e.spawned)
     }
 
-    /// True if our spawned child is still running. External mode (no child)
-    /// reports true so readiness is decided purely by the health probe.
+    /// True while our spawned child is still running. External and
+    /// adopted endpoints report true so readiness is decided purely by
+    /// the health probe.
     fn child_alive(&self) -> bool {
         let mut g = self.0.lock().unwrap();
-        match g.child.as_mut() {
+        match g.endpoint.as_mut().and_then(|e| e.child.as_mut()) {
             Some(c) => c.try_wait().map(|s| s.is_none()).unwrap_or(false),
             None => true,
         }
@@ -189,64 +192,48 @@ impl MlxServer {
         g.phase = phase;
         g.detail = detail.into();
     }
-    fn set_child(&self, child: Child) {
-        self.0.lock().unwrap().child = Some(child);
-    }
-    pub(crate) fn set_adopted(&self, pid: i32) {
-        self.0.lock().unwrap().adopted_pid = Some(pid);
+    fn set_endpoint(&self, endpoint: AcquiredEndpoint) {
+        self.0.lock().unwrap().endpoint = Some(endpoint);
     }
 
-    /// Clean shutdown. The child (or adopted pid) is taken out from under the
-    /// lock first, so the blocking kill/wait never holds the mutex (status/chat
-    /// calls stay responsive during exit). We SIGTERM the whole process group,
-    /// give it a short grace window, then SIGKILL the group and reap, so no
-    /// GPU/port is leaked even if the leader dies first. An ADOPTED server
-    /// has no Child handle (waitpid is impossible for a non-child and
-    /// unneeded — launchd reaps it), so its group is killed by pid. The
-    /// pidfile is removed so the next launch starts fresh;
-    /// a *crashed* prior app leaves its pidfile behind, which the next launch
-    /// adopts instead.
+    /// Clean shutdown. The endpoint is taken out from under the lock
+    /// first, so the blocking teardown never holds the mutex (status/chat
+    /// calls stay responsive during exit). The chain: signal the
+    /// watchdog for a graceful quit ('R' + EOF on the lifeline), kill
+    /// the spawned child's process group and reap it, then drop the
+    /// claim — the shared instance itself is only reaped by the
+    /// watchdog once every claim is gone. Idempotent.
     pub fn kill(&self) {
-        let (child, adopted_pid, pidfile) = {
+        let mut endpoint = {
             let mut g = self.0.lock().unwrap();
             g.ready = false;
             g.phase = MlxPhase::NotStarted;
             g.detail = "Stopped".into();
-            (g.child.take(), g.adopted_pid.take(), g.pidfile.clone())
+            g.endpoint.take()
         };
-
-        if let Some(mut child) = child {
-            let pid = child.id() as i32;
-            #[cfg(unix)]
-            unsafe {
-                libc::killpg(pid, libc::SIGTERM);
-            }
-            // Grace window: reap if it exits on SIGTERM...
-            let deadline = Instant::now() + KILL_GRACE;
-            let mut reaped = false;
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    reaped = true;
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            // ...otherwise SIGKILL the whole group and reap the leader.
-            if !reaped {
-                #[cfg(unix)]
-                unsafe {
-                    libc::killpg(pid, libc::SIGKILL);
-                }
-                let _ = child.wait();
-            }
-        } else if let Some(pid) = adopted_pid {
-            // Adopted server: kill its process group (pgid == pid per the
-            // spawn contract). Without this leg, quitting an instance that
-            // had adopted an orphan leaks the server forever.
-            kill_group(pid);
+        if let Some(endpoint) = endpoint.as_mut() {
+            teardown_endpoint(endpoint);
         }
+        drop(endpoint);
+    }
+}
 
-        let _ = fs::remove_file(&pidfile);
+/// Front-door teardown chain for a held endpoint: signal the watchdog
+/// ('R' + EOF on the lifeline), kill and reap the spawned child's
+/// process group, and leave the shell for the claim to drop with it.
+/// Every step consumes its operand, so repeated calls are no-ops; the
+/// claim itself is released when the caller drops the endpoint.
+pub(crate) fn teardown_endpoint(endpoint: &mut AcquiredEndpoint) {
+    endpoint.release();
+    if let Some(mut child) = endpoint.child.take() {
+        kill_group(child.id() as i32);
+        let _ = child.wait();
+    }
+}
+
+impl Default for MlxServer {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -263,13 +250,29 @@ pub fn start(app: AppHandle) {
     thread::spawn(move || run_managed(app, cfg));
 }
 
+/// Startup sweep for orphaned sidecar debris: kill ppid-1 processes
+/// executing the exact sidecar binary, once, BEFORE the front door may
+/// spawn a fresh instance. The sweep's job is old-world and dynamic-port
+/// debris only — the crash window between a consumer's death and its
+/// watchdog belongs to the watchdog's idle reaper, so a candidate whose
+/// argv speaks the front-door port is spared for adoption. Best-effort
+/// (result ignored) and skipped entirely in external mode or when no
+/// binary resolves.
+pub fn startup_sweep(app: &AppHandle) {
+    if let Runtime::Sidecar { sidecar, .. } = runtime_config() {
+        if let Ok(bin) = runtime::sidecar_path(app, &sidecar) {
+            let spare = Some(FrontDoor::from_env().port);
+            let _ = sweep::sweep_orphan_sidecars(&bin, spare);
+        }
+    }
+}
+
 fn run_managed(app: AppHandle, cfg: Runtime) {
     let Some(state) = app.try_state::<MlxServer>() else {
         return;
     };
-    let pidfile = state.pidfile();
 
-    let Some((base, model)) = prepare(&app, &state, &cfg, &pidfile) else {
+    let Some((base, model)) = prepare(&app, &state, &cfg) else {
         return; // failure already emitted
     };
     state.set_base(Some(base.clone()), model);
@@ -278,48 +281,31 @@ fn run_managed(app: AppHandle, cfg: Runtime) {
     wait_healthy(&app, &base, has_child);
 }
 
-/// Resolve (base_url, model) to use (external / adopt / spawn). Returns
-/// `None` if a failure occurred (already emitted to the frontend).
-fn prepare(
-    app: &AppHandle,
-    state: &MlxServer,
-    cfg: &Runtime,
-    pidfile: &Path,
-) -> Option<(String, Option<String>)> {
+/// Resolve (base_url, model) to use (external / front-door acquire).
+/// Returns `None` if a failure occurred (already emitted to the
+/// frontend).
+fn prepare(app: &AppHandle, state: &MlxServer, cfg: &Runtime) -> Option<(String, Option<String>)> {
     match cfg {
         Runtime::External { base_url } => Some((base_url.clone(), None)),
         Runtime::Sidecar { .. } => {
-            if let Some((pid, base, model)) = try_adopt(pidfile) {
-                // Remember the adopted server's pid: quitting later must kill
-                // its process group even though we hold no Child handle.
-                state.set_adopted(pid);
-                return Some((base, Some(model)));
-            }
             let (sidecar, model) = resolve_sidecar(app, cfg)?;
-            let port = match free_port() {
-                Ok(p) => p,
-                Err(e) => {
-                    set_phase(app, false, MlxPhase::Failed, format!("No free port: {e}"));
-                    return None;
-                }
-            };
-            let base = format!("http://127.0.0.1:{port}");
-            state.set_base(Some(base.clone()), Some(model.clone()));
+            let door = FrontDoor::from_env();
+            state.set_base(Some(door.base_url()), Some(model.clone()));
             set_phase(
                 app,
                 false,
                 MlxPhase::Starting,
                 format!("Starting SwiftLM ({model})…"),
             );
-            match spawn_server(&sidecar, &model, port, pidfile, state) {
-                Ok(()) => Some((base, Some(model))),
+            match frontdoor::acquire(&door, &sidecar, &model) {
+                Ok(endpoint) => {
+                    let base = endpoint.base_url.clone();
+                    let model_id = endpoint.model_id.clone();
+                    state.set_endpoint(endpoint);
+                    Some((base, Some(model_id)))
+                }
                 Err(e) => {
-                    set_phase(
-                        app,
-                        false,
-                        MlxPhase::Failed,
-                        format!("Failed to start server: {e}"),
-                    );
+                    set_phase(app, false, MlxPhase::Failed, e.as_str());
                     None
                 }
             }
@@ -398,6 +384,7 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -407,11 +394,22 @@ mod tests {
     pub(super) const HEALTH_OK_TEST_MODEL: &str = r#"{"status":"ok","model":"test-model"}"#;
     pub(super) const HEALTH_STATUS_HEALTHY: &str = r#"{"status":"healthy","model":"test-model"}"#;
 
-    static PIDFILE_SEQ: AtomicUsize = AtomicUsize::new(0);
+    static DOOR_SEQ: AtomicUsize = AtomicUsize::new(0);
 
-    pub(super) fn temp_pidfile() -> PathBuf {
-        let n = PIDFILE_SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("anymatter-mlx-test-{}-{n}.pid", std::process::id()))
+    /// Unique temp state dir for one test's front door (lock files land
+    /// inside; parallel tests never share a door).
+    pub(super) fn temp_door_dir(tag: &str) -> PathBuf {
+        let n = DOOR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-mlx-door-{tag}-{}-{n}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers every
@@ -455,11 +453,55 @@ mod tests {
         port
     }
 
+    /// True when an exclusive, non-blocking flock on `path` can be
+    /// taken — the outside-world view of "is the claims lock free".
+    fn claims_free(path: &Path) -> bool {
+        use std::os::fd::AsRawFd;
+        let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+        else {
+            return false;
+        };
+        let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        if ok {
+            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        }
+        ok
+    }
+
+    /// A real adopted endpoint on a fake healthy door, with a live child
+    /// grafted in — the observable stand-in for a spawned endpoint that
+    /// only acquire's live path could otherwise produce.
+    fn endpoint_with_child(dir: &str) -> (MlxServer, FrontDoor, i32) {
+        use std::os::unix::process::CommandExt;
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let dir = temp_door_dir(dir);
+        let door = FrontDoor {
+            port,
+            state_dir: dir,
+        };
+        let mut endpoint = frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL)
+            .expect("adopt the fake healthy server");
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").process_group(0);
+        let child = cmd.spawn().expect("spawn /bin/sleep stand-in child");
+        let pid = child.id() as i32;
+        endpoint.child = Some(child);
+        endpoint.spawned = true;
+        let server = MlxServer::new();
+        server.set_endpoint(endpoint);
+        (server, door, pid)
+    }
+
     // ---- lifecycle kill paths (fake child processes) ----
 
     #[test]
     fn yield_flag_counts_overlapping_guards() {
-        let server = MlxServer::new(temp_pidfile());
+        let server = MlxServer::new();
         assert!(!server.extraction_yield());
         let first = server.yield_guard();
         assert!(server.extraction_yield());
@@ -473,7 +515,7 @@ mod tests {
 
     #[test]
     fn yield_flag_released_by_unwinding_drop() {
-        let server = MlxServer::new(temp_pidfile());
+        let server = MlxServer::new();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = server.yield_guard();
             assert!(server.extraction_yield());
@@ -483,44 +525,52 @@ mod tests {
     }
 
     #[test]
-    fn kill_terminates_spawned_child_group() {
-        // Must mirror spawn_server's process_group(0) — without it the
-        // child shares OUR process group and killpg(child_pid) never
-        // lands.
-        use std::os::unix::process::CommandExt;
-        let server = MlxServer::new(temp_pidfile());
-        let mut cmd = Command::new("/bin/sleep");
-        cmd.arg("30").process_group(0);
-        let child = cmd.spawn().expect("spawn /bin/sleep");
-        let pid = child.id() as i32;
-        server.set_child(child);
+    fn kill_tears_down_a_spawned_endpoint_child_group_and_claim() {
+        let (server, door, pid) = endpoint_with_child("kill-spawned");
         server.kill();
         assert!(
             unsafe { libc::killpg(pid, 0) != 0 },
             "process group must be gone after kill"
         );
+        assert!(
+            claims_free(&door.lock_path(runtime::CLAIMS_LOCK)),
+            "kill must release the session claim"
+        );
+        let snapshot = server.snapshot();
+        assert_eq!(snapshot.phase, MlxPhase::NotStarted);
+        assert_eq!(snapshot.detail, "Stopped");
+        server.kill(); // idempotent: nothing left to tear down
+        std::fs::remove_dir_all(&door.state_dir).unwrap();
     }
 
     #[test]
-    fn kill_terminates_adopted_server_group() {
-        // Covers the adopted-server kill path: quitting must kill a
-        // server we hold no Child handle for.
-        use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new("/bin/sleep");
-        cmd.arg("30").process_group(0);
-        let mut child = cmd.spawn().expect("spawn fake adopted server");
-        let pid = child.id() as i32;
-        let server = MlxServer::new(temp_pidfile());
-        server.set_adopted(pid);
-        server.kill();
-        let status = child.wait().expect("reap after kill");
-        assert!(!status.success(), "adopted group must have been signaled");
+    fn kill_on_an_adopted_endpoint_releases_the_claim_and_spares_the_server() {
+        let port = spawn_fake_server(HEALTH_OK_TEST_MODEL);
+        let dir = temp_door_dir("kill-adopted");
+        let door = FrontDoor {
+            port,
+            state_dir: dir.clone(),
+        };
+        let endpoint = frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL)
+            .expect("adopt the fake healthy server");
+        let claims = door.lock_path(runtime::CLAIMS_LOCK);
         assert!(
-            unsafe { libc::killpg(pid, 0) != 0 },
-            "adopted process group must be gone"
+            !claims_free(&claims),
+            "the adopted endpoint holds its claim while alive"
         );
-        // The fake is our own child, so it zombifies until the wait above
-        // reaps it; a real adopted server is reparented to launchd
-        // (its original parent died), which reaps it instantly.
+        let server = MlxServer::new();
+        server.set_endpoint(endpoint);
+        server.kill();
+        assert!(
+            claims_free(&claims),
+            "a quitting consumer releases its claim"
+        );
+        // The shared instance is NOT a consumer's to kill: it must keep
+        // answering after any one consumer quits.
+        assert!(
+            health::probe_healthy(&format!("http://127.0.0.1:{port}"), TEST_MODEL),
+            "the shared sidecar must survive a consumer's shutdown"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

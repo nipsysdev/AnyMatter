@@ -12,7 +12,6 @@
 use std::path::PathBuf;
 use std::process::exit;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -26,10 +25,6 @@ use anymatter_lib::headless::{
     ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store, EndpointSlot,
     PipelineRunner, PipelineState, Store, Versions,
 };
-
-/// How long a freshly spawned sidecar has to become healthy before
-/// the CLI gives up on the model and runs model-less.
-const SPAWN_HEALTH_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn main() {
     // Panic payloads can embed message-derived text; keep the
@@ -58,9 +53,11 @@ async fn run() {
             exit(1);
         }
     };
-    let pidfile = db_path.with_file_name("anymatter-cli-mlx.pid");
+    // Orphan sweep before the resolver can spawn a fresh sidecar
+    // (no-op unless ANYMATTER_MLX_SIDECAR resolves a binary).
+    anymatter_lib::cli_startup_sweep();
     let slot = Arc::new(EndpointSlot::new());
-    slot.spawn_resolver(pidfile, SPAWN_HEALTH_TIMEOUT);
+    slot.spawn_resolver();
 
     let server = CliServer {
         store: store.clone(),

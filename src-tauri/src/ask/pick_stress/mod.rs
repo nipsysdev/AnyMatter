@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use super::is_loopback_base_url;
 use crate::ask::picker::{validate_reply, PickValidation, PICK_MAX_TOKENS, SECTION_SIZE};
 use crate::mlx::complete::complete_with_messages;
+use crate::mlx::lifecycle::kill_group;
 
 /// Battery repeats per cell. The smoke uses 1.
 const REPEATS: usize = 3;
@@ -931,7 +932,7 @@ struct SidecarGuard {
 impl SidecarGuard {
     fn kill(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            kill_group(child.id() as i32);
             let _ = child.wait();
         }
     }
@@ -1012,6 +1013,12 @@ fn spawn_managed() -> Option<(String, String)> {
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // pgid == child pid: the kill path is a group kill.
+        builder.process_group(0);
+    }
     let child = builder.spawn().ok()?;
     SIDECAR.with(|slot| *slot.borrow_mut() = Some(SidecarGuard { child: Some(child) }));
     let base = format!("http://127.0.0.1:{port}");

@@ -17,10 +17,11 @@ use crate::ask::{
     RESPONDER_MAX_TOKENS,
 };
 use crate::mlx::complete::complete_with_messages;
+use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::Store;
 
-use super::model::EndpointStatus;
+use super::model::{EndpointStatus, ModelEndpoint};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AskEnvelope {
@@ -58,6 +59,11 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         Err(code) => return failure(code),
     };
     let (base_url, model) = endpoint.config();
+    // Only a SPAWNED endpoint shares the front-door sidecar; an
+    // External endpoint is someone else's server and must take no
+    // cross-process ask lock.
+    let ask_door =
+        matches!(endpoint.as_ref(), ModelEndpoint::Spawned { .. }).then(FrontDoor::from_env);
     let agent = complete_agent();
     let mut responder = CompleteResponder {
         agent: &agent,
@@ -81,6 +87,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         &mut emit,
         &mut trace,
         &mut form,
+        ask_door.as_ref(),
     );
     match outcome {
         Ok(text) => AskEnvelope {
