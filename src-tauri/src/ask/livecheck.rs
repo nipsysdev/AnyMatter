@@ -105,6 +105,31 @@ fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// Sent-scoped checks need a mailbox the mirror classifies as sent.
+/// Imported corpora carry a single archive mailbox, so those checks
+/// skip with a why-tag instead of failing on store shape.
+fn has_sent_mailbox(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mailboxes WHERE kind = 'sent')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .is_ok_and(|v| v != 0)
+}
+
+/// Conversation checks pin the one-collapsed-row rendering of Apple
+/// Mail conversations; import-band conversations render their member
+/// messages instead, so on pure-import stores the checks skip with a
+/// why-tag instead of failing on rendering shape.
+fn import_only_store(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM mailboxes WHERE origin != 'import')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .is_ok_and(|v| v != 0)
+}
+
 // ---- model endpoints ----
 
 /// Minimal SwiftLM health probe: `status == "ok"` and a model id.
@@ -842,7 +867,32 @@ fn livecheck_run_inner() {
     let contact = contact_token();
     let sent_q = sent_question(&contact);
     let conv_q = conversation_question(&contact);
-    for (id, question, invariants) in [
+    let sent_present = has_sent_mailbox(&conn);
+    if !sent_present {
+        eprintln!(
+            "livecheck: skip contact-sent checks (code=no-sent-mailbox): \
+             this store has no kind='sent' mailbox (imported corpora)"
+        );
+    }
+    let import_only = import_only_store(&conn);
+    if import_only {
+        eprintln!(
+            "livecheck: skip contact-conversation checks (code=import-conversation-rendering): \
+             import-band conversations render member messages, not one collapsed row"
+        );
+    }
+    if import_only {
+        eprintln!(
+            "livecheck: skip sender-list check (code=import-sender-profile): \
+             the sender listing pins the real account's sender profile, \
+             which imported corpora do not reproduce"
+        );
+    }
+    let mut checks: Vec<(
+        &str,
+        &str,
+        fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
+    )> = vec![
         (
             "contact-sent-system",
             sent_q.as_str(),
@@ -868,7 +918,14 @@ fn livecheck_run_inner() {
             CAPABILITIES_Q,
             capabilities_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
         ),
-    ] {
+    ];
+    if !sent_present {
+        checks.retain(|(id, _, _)| !id.starts_with("contact-sent"));
+    }
+    if import_only {
+        checks.retain(|(id, _, _)| !id.starts_with("contact-conversation"));
+    }
+    for (id, question, invariants) in checks {
         let legacy = id.ends_with("-legacy");
         let (answer, form, retrieval) = run_question(question, &conn, &base, &model, legacy)
             .unwrap_or_else(|e| {
@@ -886,7 +943,9 @@ fn livecheck_run_inner() {
 
     outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
     outcomes.push(who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check"));
-    outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
+    if !import_only {
+        outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
+    }
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
     std::fs::create_dir_all(&env.out_dir).unwrap();
