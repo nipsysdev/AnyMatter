@@ -17,6 +17,10 @@
 //! LIVECHECK_SIDECAR_CMD="./resources/swiftlm --host 127.0.0.1 \
 //!   --model mlx-community/Qwen3.5-4B-4bit" \
 //!   cargo test --lib livecheck_run -- --ignored --nocapture
+//! # front-door lifecycle over a real spawn (also needs the watchdog
+//! # binary reachable — beside the test binary or on PATH):
+//! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
+//!   cargo test --lib frontdoor_spawn_wrap_adopt_and_survive -- --ignored --nocapture
 //! ```
 //! Env: `LIVECHECK_STORE` (default the app's anymatter.db),
 //! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck),
@@ -39,6 +43,9 @@ use super::{ask_once, execute, AskEvent, Responder, ToolsRouter, RESPONDER_MAX_T
 use crate::ask::greeting::greeting;
 use crate::ask::router::RouterDecision;
 use crate::ingest::envelope::percent_encode_path;
+use crate::mlx::frontdoor::{self, ClaimGuard};
+use crate::mlx::lifecycle::kill_group;
+use crate::mlx::runtime::{FrontDoor, DEFAULT_MODEL};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
@@ -153,10 +160,12 @@ fn health_model(base: &str) -> Option<String> {
 
 /// Harness-owned sidecar with HARD lifecycle discipline: this test
 /// machine kernel-panicked once because leaked sidecar processes
-/// accumulated (std's Child drop does NOT kill). The guard kills on
-/// drop AND the run kills explicitly; Rust `process::Child` release
-/// alone leaves an orphan holding ~2.5GB of wired GPU memory on a
-/// 16GB machine.
+/// accumulated (std's Child drop does NOT kill). The sidecar runs as
+/// its own process group (pgid == child pid); the guard kills the
+/// GROUP on drop — SIGTERM, grace, SIGKILL, via mlx::lifecycle's
+/// kill_group — and the run kills explicitly; Rust `process::Child`
+/// release alone leaves an orphan holding ~2.5GB of wired GPU memory
+/// on a 16GB machine.
 struct SidecarGuard {
     child: Option<std::process::Child>,
 }
@@ -164,7 +173,7 @@ struct SidecarGuard {
 impl SidecarGuard {
     fn kill(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            kill_group(child.id() as i32);
             let _ = child.wait();
         }
     }
@@ -208,6 +217,12 @@ fn spawn_managed() -> Option<(String, String)> {
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // pgid == child pid: the kill path is a group kill.
+        builder.process_group(0);
+    }
     let child = builder.spawn().ok()?;
     SIDECAR.with(|slot| *slot.borrow_mut() = Some(SidecarGuard { child: Some(child) }));
     let base = format!("http://127.0.0.1:{port}");
@@ -888,36 +903,29 @@ fn livecheck_run_inner() {
              which imported corpora do not reproduce"
         );
     }
-    let mut checks: Vec<(
-        &str,
-        &str,
-        fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
-    )> = vec![
+    type FormCheck = fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>;
+    let mut checks: Vec<(&str, &str, FormCheck)> = vec![
         (
             "contact-sent-system",
             sent_q.as_str(),
-            zorbia_sent_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
+            zorbia_sent_invariants,
         ),
         (
             "contact-sent-legacy",
             sent_q.as_str(),
-            zorbia_sent_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
+            zorbia_sent_invariants,
         ),
         (
             "contact-conversation-system",
             conv_q.as_str(),
-            zorbia_conv_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
+            zorbia_conv_invariants,
         ),
         (
             "contact-conversation-legacy",
             conv_q.as_str(),
-            zorbia_conv_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
+            zorbia_conv_invariants,
         ),
-        (
-            "capabilities",
-            CAPABILITIES_Q,
-            capabilities_invariants as fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>,
-        ),
+        ("capabilities", CAPABILITIES_Q, capabilities_invariants),
     ];
     if !sent_present {
         checks.retain(|(id, _, _)| !id.starts_with("contact-sent"));
@@ -1095,6 +1103,266 @@ fn livecheck_backstop_inner() {
         failed.is_empty(),
         "livecheck backstop failed invariants: {failed:?}"
     );
+}
+
+// ---- front-door lifecycle (dev-machine, real sidecar) ----
+
+/// Port band for the front-door lifecycle test, disjoint from the
+/// battery (60410+), pick-stress (60910+), and the app's front door
+/// (47610): nobody sweeps it but this test.
+const FRONTDOOR_PORT_BASE: u16 = 61410;
+
+/// Explicit-cleanup state shared between the front-door lifecycle test
+/// body and its panic handler: the spawned group is killed and reaped
+/// on every exit path, mirroring the battery's orphan discipline.
+struct FrontdoorCleanup {
+    child: Option<std::process::Child>,
+    state_dir: Option<PathBuf>,
+    port: u16,
+}
+
+impl FrontdoorCleanup {
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            kill_group(child.id() as i32);
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The sidecar binary + model for the front-door test, resolved from
+/// the battery's env commands. A relative binary path is anchored at
+/// src-tauri (the working dir differs between invocation styles, and a
+/// spawn failure deep inside acquire would misreport as "required").
+fn frontdoor_sidecar_command() -> Option<(PathBuf, String)> {
+    let cmd = std::env::var_os("LIVECHECK_SIDECAR_CMD")
+        .or_else(|| std::env::var_os("GOLDEN_SIDECAR_CMD"))?;
+    let words: Vec<String> = cmd
+        .to_string_lossy()
+        .split_whitespace()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut bin = PathBuf::from(words.first()?);
+    if bin.is_relative() {
+        bin = Path::new(env!("CARGO_MANIFEST_DIR")).join(bin);
+    }
+    assert!(
+        bin.is_file(),
+        "frontdoor livecheck: sidecar binary not found at {} — LIVECHECK_SIDECAR_CMD must name \
+         the swiftlm binary (absolute, or relative to src-tauri)",
+        bin.display()
+    );
+    let model = words
+        .iter()
+        .position(|w| w == "--model")
+        .and_then(|i| words.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+    Some((bin, model))
+}
+
+/// The front door arms its watchdog from beside the running test
+/// binary or via PATH. A `cargo test` binary lives in
+/// target/debug/deps — one level below the bin target — so the
+/// watchdog is usually found only through PATH; fail fast with the
+/// fix instead of minutes into the model load.
+fn require_frontdoor_watchdog() {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("sidecar-watchdog")));
+    if matches!(&sibling, Some(p) if p.exists()) {
+        return;
+    }
+    let on_path = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("sidecar-watchdog").exists()))
+        .unwrap_or(false);
+    assert!(
+        on_path,
+        "sidecar-watchdog is neither beside the test binary nor on PATH — build it and put it in \
+         reach: cargo build --bin sidecar-watchdog, then run with \
+         PATH=\"$PWD/target/debug:$PATH\""
+    );
+}
+
+/// Live processes whose full command line matches the pgrep pattern
+/// (pgrep excludes itself).
+fn matching_processes(pattern: &str) -> usize {
+    std::process::Command::new("pgrep")
+        .arg("-f")
+        .arg(pattern)
+        .output()
+        .map(|out| {
+            if out.status.success() {
+                String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .count()
+            } else {
+                0
+            }
+        })
+        .unwrap_or(0)
+}
+
+/// Poll until no process matches, then return; panic on timeout — a
+/// surviving match is a leaked model process or watchdog.
+fn assert_no_processes(pattern: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if matching_processes(pattern) == 0 {
+            return;
+        }
+        if Instant::now() >= deadline {
+            panic!("processes still matching {pattern:?}: leaked sidecar/watchdog");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Reclaim this test's port from an aborted earlier run. The front
+/// door spawns `swiftlm --host 127.0.0.1 --port N …`, so the marker
+/// must span the args between the binary name and the port (the
+/// battery's `swiftlm --port N` marker would never match here).
+fn sweep_frontdoor_port(port: u16) {
+    let pattern = format!("swiftlm.*--port {port}");
+    let Ok(out) = std::process::Command::new("pgrep")
+        .arg("-f")
+        .arg(&pattern)
+        .output()
+    else {
+        return;
+    };
+    for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+        if let Ok(pid) = pid.parse::<i32>() {
+            // Never signal ourselves: matches in this band are OUR
+            // leaked harness instances by construction.
+            if pid != std::process::id() as i32 {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+}
+
+/// Front-door lifecycle over the REAL sidecar: (a) cold spawn under
+/// the watchdog, (b) in-process adoption by a second consumer (shared
+/// claims, same base URL, no second spawn), (c) spawner hard-death —
+/// 'R' + EOF on the lifeline and the spawner's claim gone must NOT
+/// reap the shared sidecar while another claim lives. Loads the real
+/// model (minutes on a cold cache); the watchdog's own reap after the
+/// last claim clears is NOT waited for — cleanup is explicit, and the
+/// end state is zero swiftlm + zero watchdog on this door.
+#[test]
+#[ignore = "dev-machine: real sidecar spawn via the front door (model load; minutes cold)"]
+fn frontdoor_spawn_wrap_adopt_and_survive() {
+    let cleanup = std::sync::Arc::new(std::sync::Mutex::new(FrontdoorCleanup {
+        child: None,
+        state_dir: None,
+        port: 0,
+    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
+        let cleanup = cleanup.clone();
+        move || frontdoor_spawn_wrap_adopt_and_survive_inner(&cleanup)
+    }));
+    let (state_dir, port) = {
+        let mut guard = cleanup.lock().unwrap();
+        guard.kill();
+        (guard.state_dir.take(), guard.port)
+    };
+    if let Some(dir) = &state_dir {
+        assert_no_processes(
+            &format!("sidecar-watchdog.*{}", dir.display()),
+            Duration::from_secs(20),
+        );
+    }
+    if port != 0 {
+        assert_no_processes(&format!("swiftlm.*--port {port}"), Duration::from_secs(10));
+    }
+    if let Some(dir) = state_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn frontdoor_spawn_wrap_adopt_and_survive_inner(cleanup: &std::sync::Mutex<FrontdoorCleanup>) {
+    require_frontdoor_watchdog();
+    let (bin, model) = frontdoor_sidecar_command()
+        .expect("LIVECHECK_SIDECAR_CMD (absolute) or GOLDEN_SIDECAR_CMD is required");
+    let port = FRONTDOOR_PORT_BASE + (std::process::id() % 500) as u16;
+    sweep_frontdoor_port(port);
+    let state_dir = std::env::temp_dir().join(format!(
+        "anymatter-frontdoor-livecheck-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let door = FrontDoor {
+        port,
+        state_dir: state_dir.clone(),
+    };
+    {
+        let mut guard = cleanup.lock().unwrap();
+        guard.state_dir = Some(state_dir);
+        guard.port = port;
+    }
+
+    // (a) Cold start: acquire spawns under the watchdog and returns
+    // only once /health is ok (the real model load). The child moves
+    // into the cleanup leash immediately so every later exit path —
+    // including an assertion panic — can kill the group explicitly.
+    let mut endpoint =
+        frontdoor::acquire(&door, &bin, &model).expect("front-door acquire reaches healthy");
+    cleanup.lock().unwrap().child = endpoint.child.take();
+    assert!(endpoint.spawned, "a free port must spawn, not adopt");
+    assert_eq!(endpoint.base_url, door.base_url());
+    assert_eq!(endpoint.model_id, model);
+    assert!(
+        health_model(&endpoint.base_url).is_some(),
+        "acquire returned but /health is not ok"
+    );
+
+    // (b) Second consumer in-process: claims are a shared flock and
+    // the occupied healthy port is adopted — quickly, with the same
+    // base URL, and no child or lifeline of its own.
+    let adopted_at = Instant::now();
+    let second = frontdoor::acquire(&door, &bin, &model)
+        .expect("a second acquire must adopt the healthy instance");
+    assert!(
+        adopted_at.elapsed() < Duration::from_secs(10),
+        "adoption must be a probe, not a second spawn wait"
+    );
+    assert!(!second.spawned);
+    assert!(second.child.is_none() && second.lifeline.is_none());
+    assert_eq!(second.base_url, endpoint.base_url);
+    drop(second); // releases only this consumer's claim
+
+    // (c) Spawner hard-death while another claim lives: a foreign
+    // ClaimGuard stands in for the second consumer's session; the
+    // spawner releases ('R' + EOF) and drops its claim. The watchdog
+    // must NOT reap the shared sidecar while any claim is held.
+    let base = endpoint.base_url.clone();
+    let foreign = ClaimGuard::acquire(&door);
+    endpoint.release();
+    drop(endpoint);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        assert!(
+            health_model(&base).is_some(),
+            "the shared sidecar was reaped while a claim still lived"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // Last claim gone: the watchdog would reap after its idle default
+    // (300s) — not waited for; the harness kills the group explicitly.
+    drop(foreign);
 }
 
 #[test]

@@ -23,6 +23,26 @@ fn shutdown(app: &tauri::AppHandle) {
     }
 }
 
+/// CLI counterpart of the app's startup sweep: kill orphaned sidecar
+/// debris (ppid-1 processes executing the exact sidecar binary) before
+/// the front door may spawn a fresh instance. The sweep's job is
+/// old-world and dynamic-port debris only — the crash window between a
+/// consumer's death and its watchdog belongs to the watchdog's idle
+/// reaper, and a candidate whose argv speaks the front-door port is
+/// spared for adoption. The CLI has no bundled resources, so only an
+/// explicit ANYMATTER_MLX_SIDECAR resolves a path; external and
+/// model-less modes never spawn and never sweep. Best-effort — the
+/// result is ignored.
+pub fn cli_startup_sweep() {
+    if let mlx::runtime::Runtime::Sidecar {
+        sidecar: Some(bin), ..
+    } = mlx::runtime::runtime_config()
+    {
+        let spare = Some(mlx::runtime::FrontDoor::from_env().port);
+        let _ = mlx::sweep::sweep_orphan_sidecars(&bin, spare);
+    }
+}
+
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
     shutdown(&app);
@@ -305,9 +325,12 @@ pub fn run() {
             // Managed so toggle_enabled can sync the item's check state.
             app.manage(overlay_item.clone());
 
-            // MLX server lifecycle: spawn the bundled SwiftLM sidecar; dev override
-            // ANYMATTER_MLX_BASE_URL reuses an external server instead of spawning.
-            app.manage(mlx::MlxServer::new(data_dir.join("mlx-server.pid")));
+            // MLX server lifecycle: acquire the shared SwiftLM sidecar through
+            // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
+            // external server instead of spawning. The sweep runs first so
+            // orphans from a crashed launch die before a fresh spawn.
+            app.manage(mlx::MlxServer::new());
+            mlx::startup_sweep(app.handle());
             mlx::start(app.handle().clone());
 
             Ok(())

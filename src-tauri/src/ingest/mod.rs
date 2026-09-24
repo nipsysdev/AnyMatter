@@ -31,6 +31,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::jobs::{self, JobId};
+use crate::mlx::priority::extraction_may_proceed;
+use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::extraction::{
     call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
@@ -264,7 +266,9 @@ fn report_body_progress(app: &AppHandle, store: &Store) {
 /// Extraction backfill loop: one layer-1 extraction per tick over
 /// body-ready messages. It skips whenever the model serves a
 /// user-facing ask (`extraction_yield`) so interactive latency always
-/// wins. The ureq agent is built once — complete_with_messages takes
+/// wins, and skips equally while any process holds the front-door ask
+/// lock — asks in the GUI or the headless CLI jump this queue too.
+/// The ureq agent is built once — complete_with_messages takes
 /// its timeouts from the agent. Telemetry is counts-only, every
 /// TELEMETRY_EVERY outcomes and on every error report.
 fn spawn_extraction_backfill(app: AppHandle) {
@@ -272,6 +276,7 @@ fn spawn_extraction_backfill(app: AppHandle) {
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(EXTRACTION_READ_TIMEOUT)
         .build();
+    let ask_door = FrontDoor::from_env();
     thread::spawn(move || {
         let mut telemetry = ExtractionTelemetry::default();
         let mut outcomes: u64 = 0;
@@ -283,7 +288,8 @@ fn spawn_extraction_backfill(app: AppHandle) {
             let Some(server) = app.try_state::<crate::mlx::MlxServer>() else {
                 continue;
             };
-            if !server.is_ready() || server.extraction_yield() {
+            if !server.is_ready() || server.extraction_yield() || !extraction_may_proceed(&ask_door)
+            {
                 continue;
             }
             let Some(base) = server.base_url() else {
@@ -359,6 +365,7 @@ fn spawn_filing_backfill(app: AppHandle) {
     // into terminal failures against a wedged endpoint. The streak is
     // memory-only — a later spawn (endpoint healthy again) files on.
     let mut transport_streak = 0u32;
+    let ask_door = FrontDoor::from_env();
     thread::spawn(move || loop {
         thread::sleep(FILING_BACKFILL_INTERVAL);
         let Some(store) = app.try_state::<Store>() else {
@@ -367,7 +374,7 @@ fn spawn_filing_backfill(app: AppHandle) {
         let Some(server) = app.try_state::<crate::mlx::MlxServer>() else {
             continue;
         };
-        if !server.is_ready() || server.extraction_yield() {
+        if !server.is_ready() || server.extraction_yield() || !extraction_may_proceed(&ask_door) {
             continue;
         }
         let Some(base) = server.base_url() else {
