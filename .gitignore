@@ -33,7 +33,8 @@ AGENTS.md
 
 # Bundled SwiftLM sidecar + mlx.metallib — staged via `deno task build:swift`
 # (see scripts/build-swift.sh). Not committed: ~194MB, reproducibly fetched +
-# sha256-verified at setup/build time.
+# sha256-verified at setup/build time. The e5-small embedding model
+# (scripts/build-e5.sh, ~487MB) stages under the same ignored directory.
 src-tauri/resources/
 .playwright-mcp/
 golden/

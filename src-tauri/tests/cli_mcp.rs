@@ -648,6 +648,12 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     assert_eq!(status["filing"]["filed"], json!(2));
     assert_eq!(status["filing"]["pending"], json!(0));
     assert_eq!(status["filing"]["failed"], json!(0));
+    // The embeddings drain ran as a phase: this child env (cleared at
+    // spawn) stages no e5 model, so the skip is recorded visibly and
+    // the drain still reached idle.
+    assert_eq!(status["embeddings"]["skipped_no_model"], json!(true));
+    assert_eq!(status["embeddings"]["embedded"], json!(0));
+    assert_eq!(status["last_error"], json!(null));
 
     let labels = call_tool(&client, "eval_labels", json!({})).await;
     let messages = labels["messages"].as_array().unwrap();

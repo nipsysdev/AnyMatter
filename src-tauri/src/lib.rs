@@ -6,6 +6,7 @@ use tauri::Manager;
 mod ask;
 mod body;
 mod detect;
+pub mod embeddings;
 mod geometry;
 pub mod headless;
 mod import;

@@ -8,6 +8,7 @@
 
 pub(crate) mod body_sync;
 pub(crate) mod briefing;
+pub(crate) mod embedding_sync;
 pub(crate) mod facts;
 pub(crate) mod filing;
 pub(crate) mod kb;
@@ -21,6 +22,11 @@ pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
+// The vec0 seam: the embed sweep writes through it; knn_search stays
+// test-only until ask-stage retrieval consumes it, so the module
+// still needs the dead-code allowance for that half.
+#[allow(dead_code)]
+pub(crate) mod vec;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

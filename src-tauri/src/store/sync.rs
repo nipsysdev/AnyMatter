@@ -159,10 +159,24 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
     // The sweeps clear only Apple-mirrored rows: mailboxes with a
     // non-apple origin (mbox imports) own their rows and survive.
     // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
+    // Embedding rows follow their message out — the same two-table
+    // cleanup as the full mirror wipe in rebuild, scoped to the
+    // vanished set (the vec0 rowid space is opaque, so message_id
+    // metadata maps rows back for the delete).
+    const VANISHED_MESSAGES: &str = "SELECT message_id FROM messages
+                                       WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)
+                                         AND mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes
+                                                                 WHERE origin != 'apple')";
     conn.execute(
-        "DELETE FROM messages
-          WHERE mailbox_id NOT IN (SELECT ROWID FROM mail.mailboxes)
-            AND mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes WHERE origin != 'apple')",
+        &format!("DELETE FROM message_embeddings WHERE message_id IN ({VANISHED_MESSAGES})"),
+        [],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM message_vectors WHERE message_id IN ({VANISHED_MESSAGES})"),
+        [],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM messages WHERE message_id IN ({VANISHED_MESSAGES})"),
         [],
     )?;
     conn.execute(
@@ -333,12 +347,27 @@ fn rollup_conversations(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncE
 }
 
 fn orphan_delete(conn: &Connection, start: i64, end: i64) -> Result<(), SyncError> {
+    // Embedding rows follow their message out (see refresh_mailboxes).
+    const ORPHAN_MESSAGES: &str = "SELECT message_id FROM messages
+                                     WHERE mail_rowid >= ?1 AND mail_rowid < ?2
+                                       AND mail_rowid NOT IN (
+                                         SELECT ROWID FROM mail.messages
+                                           WHERE ROWID >= ?1 AND ROWID < ?2
+                                       )";
+    conn.execute(
+        &format!("DELETE FROM message_embeddings WHERE message_id IN ({ORPHAN_MESSAGES})"),
+        params![start, end],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM message_vectors WHERE message_id IN ({ORPHAN_MESSAGES})"),
+        params![start, end],
+    )?;
     conn.execute(
         "DELETE FROM messages
-         WHERE mail_rowid >= ?1 AND mail_rowid < ?2
-           AND mail_rowid NOT IN (
-             SELECT ROWID FROM mail.messages WHERE ROWID >= ?1 AND ROWID < ?2
-           )",
+          WHERE mail_rowid >= ?1 AND mail_rowid < ?2
+            AND mail_rowid NOT IN (
+              SELECT ROWID FROM mail.messages WHERE ROWID >= ?1 AND ROWID < ?2
+            )",
         params![start, end],
     )?;
     Ok(())
@@ -517,10 +546,13 @@ pub(crate) fn reset_mirror(conn: &Connection) -> Result<(), SyncError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::ingest::fixture;
+    use crate::store::embedding_sync::embedding_backfill_tick;
     use crate::store::ledger::{self, ClassificationSource};
     use crate::store::schema;
     use crate::store::testutil::scratch;
+    use crate::store::vec::knn_search;
 
     fn count(conn: &Connection, table: &str) -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -689,6 +721,112 @@ mod tests {
         assert_eq!(present, 0);
 
         drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Mirror-sync deletes must take the embedding bookkeeping and
+    /// vec rows out with the message — both normal delete paths (a
+    /// rowid vanished inside the reconcile range, and a whole mailbox
+    /// vanished from the mail database) — or deleted mail would
+    /// resurface as semantic hits.
+    #[test]
+    fn mirror_deletes_sweep_embedding_and_vector_rows() {
+        let dir = scratch("sync-embed-delete");
+        let store = Store::new(dir.join("anymatter.db"));
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'ready', body_version = 1,
+                                            body_text = 'a body worth embedding'",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let mut fake = FakeEmbedder::new();
+        for _ in 0..10 {
+            embedding_backfill_tick(&store, &mut fake, 10_000).unwrap();
+        }
+
+        let embedding_rows = |store: &Store, message_id: i64| {
+            let bookkeeping = store
+                .with_conn(|conn| {
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM message_embeddings WHERE message_id = ?1",
+                        [message_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            let vectors = store
+                .with_conn(|conn| {
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM message_vectors WHERE message_id = ?1",
+                        [message_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            (bookkeeping, vectors)
+        };
+        let query = fake.embed_query("hello").unwrap();
+        let knn_ids = |store: &Store| -> std::collections::BTreeSet<i64> {
+            store
+                .with_conn(|conn| {
+                    knn_search(conn, &query, 20, None)
+                        .map(|hits| hits.iter().map(|h| h.message_id).collect())
+                })
+                .unwrap()
+                .unwrap()
+        };
+
+        for message_id in [1001, 1002, 1003, 1004] {
+            let (bookkeeping, vectors) = embedding_rows(&store, message_id);
+            assert_eq!(bookkeeping, 1);
+            assert!(vectors >= 1, "message {message_id} has chunk vectors");
+        }
+        assert_eq!(
+            knn_ids(&store),
+            std::collections::BTreeSet::from([1001, 1002, 1003, 1004])
+        );
+
+        // Path one: the mail row vanished inside the reconcile range.
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute("DELETE FROM messages WHERE ROWID = 2", [])
+                .unwrap();
+        }
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert_eq!(embedding_rows(&store, 1002), (0, 0));
+        assert_eq!(
+            knn_ids(&store),
+            std::collections::BTreeSet::from([1001, 1003, 1004]),
+            "the deleted message no longer surfaces as a semantic hit"
+        );
+
+        // Path two: the whole mailbox vanished from the mail database.
+        {
+            let writer = Connection::open(&fix.db).unwrap();
+            writer
+                .execute("DELETE FROM messages WHERE mailbox = 2", [])
+                .unwrap();
+            writer
+                .execute("DELETE FROM mailboxes WHERE ROWID = 2", [])
+                .unwrap();
+        }
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        assert_eq!(embedding_rows(&store, 1003), (0, 0));
+        assert_eq!(
+            knn_ids(&store),
+            std::collections::BTreeSet::from([1001, 1004])
+        );
+        assert_eq!(embedding_rows(&store, 1001).0, 1, "survivors keep theirs");
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

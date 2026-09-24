@@ -90,6 +90,9 @@ fn env_path(name: &str, default: PathBuf) -> PathBuf {
 }
 
 fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
+    // This opener bypasses schema::open, so the vec0 module needs the
+    // process-global registration before the connection is created.
+    crate::store::vec::ensure_vec0_registered();
     let uri = format!(
         "file:{}?mode=ro",
         percent_encode_path(&path.to_string_lossy())
