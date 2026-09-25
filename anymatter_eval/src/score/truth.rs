@@ -30,6 +30,10 @@ pub enum TruthError {
     UnknownMentionEntity(String),
     #[error("entity_aliases row names entity '{0}' absent from the entities table")]
     UnknownAliasEntity(String),
+    #[error("email_mentions row names email '{0}' absent from the emails table")]
+    UnknownMentionEmail(String),
+    #[error("matter_emails row names matter '{0}' absent from the matters table")]
+    UnknownMatterLink(String),
     #[error("hashing the manifest file: {0}")]
     Hash(#[from] crate::expected::ExpectedError),
 }
@@ -65,6 +69,7 @@ pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
     let matters = truth_matters(&conn)?;
     let entities = truth_entities(&conn)?;
     let queries = truth_queries(&conn)?;
+    check_mention_emails(&emails, &entities)?;
 
     Ok(model::Truth {
         scenario_id,
@@ -76,6 +81,36 @@ pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
         entities,
         queries,
     })
+}
+
+/// A mention row naming an email the manifest does not declare mints
+/// a gold pair no prediction can ever cover, permanently deflating
+/// recall — refuse it.
+fn check_mention_emails(
+    emails: &[model::TruthEmail],
+    entities: &[TruthEntity],
+) -> Result<(), TruthError> {
+    let known: HashSet<&str> = emails.iter().map(|email| email.id.as_str()).collect();
+    let mut stray: Option<&str> = None;
+    for entity in entities {
+        for surface in [
+            &entity.mentioned_in.prose,
+            &entity.mentioned_in.greeting,
+            &entity.mentioned_in.sign_off,
+            &entity.mentioned_in.header,
+        ] {
+            if let Some(id) = surface.iter().find(|id| !known.contains(id.as_str())) {
+                match stray {
+                    Some(current) if current <= id.as_str() => {}
+                    _ => stray = Some(id),
+                }
+            }
+        }
+    }
+    match stray {
+        Some(id) => Err(TruthError::UnknownMentionEmail(id.to_string())),
+        None => Ok(()),
+    }
 }
 
 struct EmailRow {
@@ -182,13 +217,20 @@ fn truth_matters(conn: &Connection) -> Result<Vec<TruthMatter>, TruthError> {
     for (matter_id, email_id) in link_rows.collect::<Result<Vec<_>, _>>()? {
         links.entry(matter_id).or_default().insert(email_id);
     }
-    Ok(matter_ids
+    let matters = matter_ids
         .into_iter()
         .map(|id| TruthMatter {
             emails: links.remove(&id).unwrap_or_default(),
             id,
         })
-        .collect())
+        .collect();
+    // Link rows naming a matter the manifest does not declare would
+    // silently shrink truth — refuse, like every other foreign-key
+    // shaped mismatch in this loader.
+    if let Some(stray) = links.keys().min() {
+        return Err(TruthError::UnknownMatterLink(stray.clone()));
+    }
+    Ok(matters)
 }
 
 fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
@@ -238,11 +280,12 @@ fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
         .collect();
     // Mention rows naming an entity the manifest does not declare
     // would silently shrink gold — refuse instead, like every other
-    // foreign-key-shaped mismatch in this loader.
-    if let Some(stray) = mentions.keys().next() {
+    // foreign-key-shaped mismatch in this loader. The smallest stray
+    // id is reported so the error is reproducible.
+    if let Some(stray) = mentions.keys().min() {
         return Err(TruthError::UnknownMentionEntity(stray.clone()));
     }
-    if let Some(stray) = aliases.keys().next() {
+    if let Some(stray) = aliases.keys().min() {
         return Err(TruthError::UnknownAliasEntity(stray.clone()));
     }
     Ok(entities)
@@ -690,6 +733,44 @@ mod tests {
         match err {
             TruthError::UnknownMentionEntity(entity) => {
                 assert_eq!(entity, "ghost");
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A mention row naming an email the manifest does not declare
+    /// must refuse the load: it would mint uncoverable gold.
+    #[test]
+    fn mention_row_for_undeclared_email_fails_loudly() {
+        let path = temp_manifest("ghost-email");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO emails (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
+                                 from_addr, to_addrs, subject, date_utc)
+             VALUES ('E1', 'personal', 0, 0, 0, 't1', 'a@example.test', 'b@example.test',
+                     's', '2025-01-01')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface)
+             VALUES ('E999', 'p1', 'prose')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::UnknownMentionEmail(email) => {
+                assert_eq!(email, "E999");
             }
             other => panic!("wrong variant: {other}"),
         }
