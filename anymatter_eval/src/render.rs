@@ -123,6 +123,12 @@ pub fn render(
         bodies_vintage: Some(GENERATOR_VINTAGE.to_string()),
         mail_parser_version: Some(MAIL_PARSER_VERSION.to_string()),
     };
+    // The manifest scans the frozen envelope text, not the realified
+    // variant: quote blocks and typo debris are render-time transforms,
+    // and a quote attribution naming the parent sender would masquerade
+    // as a greeting. Participant surfaces are typo-protected, so the
+    // regions survive realification verbatim.
+    let manifest_bodies = emit::composed_bodies(&bodies);
     let manifest_path = out_dir.join("manifest_eval.db");
     if manifest_path.exists() {
         std::fs::remove_file(&manifest_path).map_err(|err| RenderError::Write {
@@ -130,7 +136,7 @@ pub fn render(
             err,
         })?;
     }
-    let written = manifest::write(world, &manifest_path, &subjects, meta)?;
+    let written = manifest::write(world, &manifest_path, &subjects, &manifest_bodies, meta)?;
     let mbox_path = out_dir.join("corpus.mbox");
     write_bytes_atomic(&mbox_path, &corpus.mbox)?;
     Ok(RenderReport {

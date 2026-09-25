@@ -165,7 +165,11 @@ fn compile_spec_card(
     }
 }
 
-fn alias_directives(world: &World, email: &Email) -> Vec<AliasDirective> {
+/// One directive per participant (sender, to, cc, reply-to) carrying
+/// the exact surface form this email pins for them; `distinctive`
+/// marks the nickname/formal/initials forms the draft must name in its
+/// salutation or sign-off.
+pub(crate) fn alias_directives(world: &World, email: &Email) -> Vec<AliasDirective> {
     let sender = std::iter::once((ParticipantRole::Sender, &email.sender));
     let to = email.to.iter().map(|p| (ParticipantRole::To, p));
     let cc = email.cc.iter().map(|p| (ParticipantRole::Cc, p));

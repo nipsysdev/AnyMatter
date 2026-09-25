@@ -1411,7 +1411,7 @@ fn mask_pinned_displays(job: &EmailJob, text: &str) -> String {
 
 /// Count substring hits whose flanks are word boundaries, so short forms
 /// never fire inside longer words ("Scar" inside "scars").
-fn bounded_hits(haystack: &str, needle: &str, fold_case: bool) -> usize {
+pub(crate) fn bounded_hits(haystack: &str, needle: &str, fold_case: bool) -> usize {
     let hay = folded(haystack, fold_case);
     let ned = folded(needle, fold_case);
     if ned.is_empty() || hay.len() < ned.len() {

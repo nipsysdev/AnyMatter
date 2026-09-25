@@ -10,79 +10,10 @@ use std::process::{Command, Output};
 
 use rusqlite::{params, Connection};
 
+use anymatter_eval::manifest::DDL;
+
 const SCENARIO: &str = "score-cli-fixture";
 const WORLD_HASH: &str = "0123456789abcdef";
-
-// Mirrors manifest::tables DDL so the fixture is a faithful
-// manifest_eval.db shape (readers under test, not the writer).
-const DDL: &str = "
-CREATE TABLE emails (
-    id TEXT PRIMARY KEY,
-    class TEXT NOT NULL,
-    is_mailing_list INTEGER NOT NULL,
-    is_otp INTEGER NOT NULL,
-    spam_flag INTEGER NOT NULL,
-    thread_id TEXT NOT NULL,
-    from_addr TEXT NOT NULL,
-    to_addrs TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    date_utc TEXT NOT NULL
-);
-CREATE TABLE matters (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
-);
-CREATE TABLE matter_emails (
-    matter_id TEXT NOT NULL,
-    email_id TEXT NOT NULL,
-    is_primary INTEGER NOT NULL
-);
-CREATE TABLE matter_threads (
-    matter_id TEXT NOT NULL,
-    thread_id TEXT NOT NULL
-);
-CREATE TABLE entities (
-    canonical_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL,
-    role TEXT,
-    organization_id TEXT
-);
-CREATE TABLE entity_aliases (
-    id INTEGER PRIMARY KEY,
-    entity_id TEXT NOT NULL,
-    alias TEXT NOT NULL,
-    source_email_id TEXT
-);
-CREATE TABLE traps (
-    entity_id TEXT NOT NULL,
-    note TEXT NOT NULL
-);
-CREATE TABLE value_tables (
-    thread_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL
-);
-CREATE TABLE queries (
-    id TEXT PRIMARY KEY,
-    question TEXT NOT NULL,
-    lookup_rule TEXT NOT NULL,
-    tie_break TEXT,
-    expected_refusal INTEGER NOT NULL,
-    answer_shape TEXT
-);
-CREATE TABLE answers (
-    query_id TEXT PRIMARY KEY,
-    answer TEXT NOT NULL,
-    refusal INTEGER NOT NULL
-);
-CREATE TABLE meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-PRAGMA user_version = 1;
-";
 
 fn eval_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_anymatter_eval"))
@@ -176,6 +107,19 @@ fn write_manifest(path: &Path) {
         conn.execute(
             "INSERT INTO entity_aliases (entity_id, alias, source_email_id) VALUES (?1, ?2, ?3)",
             params![entity_id, alias, source],
+        )
+        .unwrap();
+    }
+    // Gold mentions come only from email_mentions: p1 in-text on two
+    // surfaces (prose E1, greeting E2), the trap p2 header-only.
+    for (email_id, entity_id, surface) in [
+        ("E1", "p1", "prose"),
+        ("E2", "p1", "greeting"),
+        ("E3", "p2", "header"),
+    ] {
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES (?1, ?2, ?3)",
+            params![email_id, entity_id, surface],
         )
         .unwrap();
     }
@@ -404,6 +348,14 @@ fn score_command_output_is_deterministic() {
         first_stdout.contains("scenario: score-cli-fixture"),
         "report names the scenario:\n{first_stdout}"
     );
+    assert!(
+        first_stdout.contains("surfaces: prose "),
+        "the extraction row carries the surface breakdown:\n{first_stdout}"
+    );
+    assert!(
+        first_stdout.contains("header unscored (1)"),
+        "header shown unscored with its count:\n{first_stdout}"
+    );
     assert_eq!(
         first_stdout, second_stdout,
         "identical inputs must print identical reports"
@@ -459,13 +411,13 @@ fn oracle_self_test_failure_fails_the_command() {
     let manifest = dir.join("manifest_eval.db");
     write_manifest(&manifest);
     {
-        // The pin now names an email the manifest never had: gold
-        // mentions include a pair the truth-in oracle cannot emit, so
-        // its extraction F1 drops below perfect.
+        // The gold key now names an email the manifest never had:
+        // no RFC id joins to it, so the truth-in oracle cannot emit
+        // that pair and its extraction F1 drops below perfect.
         let conn = Connection::open(&manifest).unwrap();
         conn.execute(
-            "UPDATE entity_aliases SET source_email_id = 'E9'
-              WHERE entity_id = 'p1' AND source_email_id = 'E1'",
+            "INSERT INTO email_mentions (email_id, entity_id, surface)
+                  VALUES ('E9', 'p1', 'prose')",
             [],
         )
         .unwrap();
@@ -480,6 +432,35 @@ fn oracle_self_test_failure_fails_the_command() {
     assert!(
         stderr.contains("oracle"),
         "stderr names the oracle failure: {stderr}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A manifest predating the email_mentions table must be refused
+/// loudly, with a pointer to re-rendering it.
+#[test]
+fn manifest_without_email_mentions_is_rejected_loudly() {
+    let dir = scratch_dir("no-mentions");
+    let manifest = dir.join("manifest_eval.db");
+    write_manifest(&manifest);
+    {
+        let conn = Connection::open(&manifest).unwrap();
+        conn.execute("DROP TABLE email_mentions", []).unwrap();
+    }
+    let record = dir.join("run.json");
+    write_json(&record, &fixture_record(&manifest, WORLD_HASH));
+
+    let output = run_score(&record, &manifest, &[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("email_mentions") && stderr.contains("re-render"),
+        "error names the missing table and the fix: {stderr}"
+    );
+    assert!(
+        !dir.join("run.report.txt").exists(),
+        "no report for a manifest that cannot yield gold"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

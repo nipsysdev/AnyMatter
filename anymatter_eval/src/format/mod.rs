@@ -23,7 +23,8 @@ pub use crate::generate::compile::mint_otp;
 pub use crate::generate::validate::otp_code_present;
 pub use dates::{domain_offset, rfc5322_date};
 pub use emit::{
-    emit, load_bodies_dir, EmissionInputs, EmitError, EmittedCorpus, EmittedMessage, FrozenBody,
+    compose_body, composed_bodies, emit, load_bodies_dir, EmissionInputs, EmitError, EmittedCorpus,
+    EmittedMessage, FrozenBody,
 };
 pub use encode::{
     base64_encode, base64_wrap, choose_transfer, encode_words, is_seven_bit_safe,

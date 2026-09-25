@@ -1,3 +1,4 @@
+use anymatter_eval::format::{composed_bodies, load_bodies_dir};
 use anymatter_eval::lookup::{self, LookupError, Value, Views};
 use anymatter_eval::manifest::{self, answer_json, ManifestError, ManifestMeta};
 use anymatter_eval::parse_world;
@@ -15,6 +16,28 @@ fn minimal() -> World {
 fn northlight() -> World {
     parse_world(include_str!("../scenarios/northlight-machine/world.yaml"))
         .expect("frozen world parses")
+}
+
+/// The frozen corpus's composed bodies: what the manifest scan reads
+/// for the northlight world.
+fn frozen_bodies() -> BTreeMap<String, String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/northlight-machine/bodies");
+    composed_bodies(&load_bodies_dir(&dir).expect("frozen bodies load"))
+}
+
+/// A body per world email that names nobody: no greeting or sign-off
+/// row can come out of this text, whatever the world's pins declare.
+fn plain_bodies(world: &World) -> BTreeMap<String, String> {
+    world
+        .emails
+        .iter()
+        .map(|email| {
+            (
+                email.id.clone(),
+                "Hello,\n\nSome ordinary text about the work.\n\nBye now.".to_owned(),
+            )
+        })
+        .collect()
 }
 
 fn temp_db(name: &str) -> PathBuf {
@@ -58,7 +81,8 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
 
 fn write_minimal(path: &Path, subjects: &BTreeMap<String, String>, meta: ManifestMeta) -> World {
     let world = minimal();
-    manifest::write(&world, path, subjects, meta).expect("minimal manifest writes");
+    manifest::write(&world, path, subjects, &plain_bodies(&world), meta)
+        .expect("minimal manifest writes");
     world
 }
 
@@ -432,8 +456,14 @@ fn answers_match_world_lookups() {
         ),
         query("QG", vec![alias_step("Jean Perron")], true),
     ];
-    let report = manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect("manifest writes");
+    let report = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect("manifest writes");
     assert_eq!(report.query_count, 7);
     assert_eq!(report.email_count, world.emails.len());
     assert_eq!(report.world_hash.len(), 16);
@@ -453,8 +483,14 @@ fn frozen_northlight_answers_match_world_lookups() {
     let db = temp_db("northlight");
     let _ = std::fs::remove_file(&db);
     let world = northlight();
-    manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect("frozen world manifest writes");
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &frozen_bodies(),
+        ManifestMeta::default(),
+    )
+    .expect("frozen world manifest writes");
     let conn = Connection::open(&db).expect("open manifest");
     assert_eq!(
         scalar(&conn, "SELECT count(*) FROM answers"),
@@ -470,8 +506,14 @@ fn writing_into_a_used_database_fails() {
     let db = temp_db("used");
     let _ = std::fs::remove_file(&db);
     write_minimal(&db, &BTreeMap::new(), ManifestMeta::default());
-    let error =
-        manifest::write(&minimal(), &db, &BTreeMap::new(), ManifestMeta::default()).unwrap_err();
+    let error = manifest::write(
+        &minimal(),
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&minimal()),
+        ManifestMeta::default(),
+    )
+    .unwrap_err();
     assert!(matches!(error, ManifestError::TargetNotEmpty(_)));
     assert!(error.to_string().contains("already has tables"));
     let _ = std::fs::remove_file(&db);
@@ -487,8 +529,14 @@ fn derivation_failures_name_the_query_and_step() {
         vec![alias_step("Nobody McUnknowable")],
         false,
     )];
-    let error = manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect_err("unresolvable alias must fail the write");
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect_err("unresolvable alias must fail the write");
     let text = error.to_string();
     assert!(
         text.contains("QBAD")
@@ -498,8 +546,14 @@ fn derivation_failures_name_the_query_and_step() {
     );
 
     world.queries = vec![query("QNOPE", vec![alias_step("S. Chen")], true)];
-    let error = manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect_err("resolving query declared expected_refusal must fail the write");
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect_err("resolving query declared expected_refusal must fail the write");
     let text = error.to_string();
     assert!(
         text.contains("QNOPE") && text.contains("expected a refusal"),
@@ -507,8 +561,14 @@ fn derivation_failures_name_the_query_and_step() {
     );
 
     world.queries = vec![query("QTRAP", vec![alias_step("Jean Perron")], false)];
-    let error = manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect_err("trap without expected_refusal must fail the write");
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect_err("trap without expected_refusal must fail the write");
     let text = error.to_string();
     assert!(
         text.contains("QTRAP") && text.contains("trap entity"),
@@ -516,8 +576,14 @@ fn derivation_failures_name_the_query_and_step() {
     );
 
     world.queries = vec![query("QEMPTY", vec![], false)];
-    let error = manifest::write(&world, &db, &BTreeMap::new(), ManifestMeta::default())
-        .expect_err("empty lookup must fail the write");
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect_err("empty lookup must fail the write");
     let text = error.to_string();
     assert!(
         text.contains("QEMPTY") && text.contains("no steps"),
@@ -570,8 +636,9 @@ fn rewriting_the_same_world_is_deterministic() {
         ],
         false,
     ));
-    manifest::write(&world, &first, &subjects, full_meta()).expect("first write");
-    manifest::write(&world, &second, &subjects, full_meta()).expect("second write");
+    let bodies = plain_bodies(&world);
+    manifest::write(&world, &first, &subjects, &bodies, full_meta()).expect("first write");
+    manifest::write(&world, &second, &subjects, &bodies, full_meta()).expect("second write");
 
     let a = Connection::open(&first).expect("open first");
     let b = Connection::open(&second).expect("open second");
@@ -583,6 +650,7 @@ fn rewriting_the_same_world_is_deterministic() {
         "entities",
         "entity_aliases",
         "traps",
+        "email_mentions",
         "value_tables",
         "queries",
         "answers",
@@ -597,6 +665,264 @@ fn rewriting_the_same_world_is_deterministic() {
     );
     let _ = std::fs::remove_file(&first);
     let _ = std::fs::remove_file(&second);
+}
+
+#[test]
+fn email_mentions_mirror_generation_truth() {
+    let db = temp_db("mentions");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    // Pin P01's nickname as E002's addressee form — a distinctive pin
+    // whose row must fall out of the body scan (E002's crafted body
+    // opens with that exact form).
+    let sarah = world
+        .cast
+        .people
+        .iter_mut()
+        .find(|p| p.id == "P01")
+        .expect("P01 in cast");
+    let nickname = sarah
+        .aliases
+        .iter_mut()
+        .find(|a| a.form == "Scar")
+        .expect("nickname alias exists");
+    nickname.emails = vec!["E002".to_owned()];
+    let e002 = world
+        .emails
+        .iter_mut()
+        .find(|e| e.id == "E002")
+        .expect("E002 in world");
+    e002.to[0].alias = "Scar".to_owned();
+
+    let mut bodies = plain_bodies(&world);
+    // E001: addressee greeted by given name, sender signs with her
+    // pinned initials.
+    bodies.insert(
+        "E001".to_owned(),
+        "Hi Marc,\n\nKickoff notes as promised.\n\nThanks,\nS. Chen".to_owned(),
+    );
+    // E002: addressee greeted by the pinned nickname, sender signs with
+    // his full canonical name.
+    bodies.insert(
+        "E002".to_owned(),
+        "Hi Scar,\n\nDeadline moved, noted.\n\nThanks,\nMarc Tremblay".to_owned(),
+    );
+    // E005: a quoted parent greeting never counts, and a to-participant
+    // named in the sign-off region yields nothing (only the sender is a
+    // sign-off candidate); the sender's given-name sign-off does count.
+    bodies.insert(
+        "E005".to_owned(),
+        "> Hi Sarah,\n> quoted parent text\n\nAll set on my side.\n\nThanks,\nBob".to_owned(),
+    );
+    // E006: the addressee is greeted by given name. "Bob" also lands in
+    // the sign-off region (short body), but names the addressee, not
+    // the sender — only the sender is a sign-off candidate.
+    bodies.insert(
+        "E006".to_owned(),
+        "Hi Bob,\n\nNotes on the staging window.\n\nTalk soon".to_owned(),
+    );
+
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &bodies,
+        ManifestMeta::default(),
+    )
+    .expect("manifest with crafted bodies writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    let rows = col(
+        &conn,
+        "SELECT email_id || '/' || entity_id || '/' || surface
+           FROM email_mentions ORDER BY rowid",
+    );
+
+    // Prose: every non-trap world mention lands once; E012's only
+    // mention is the trap editor, which must drop entirely.
+    assert!(rows.contains(&"E001/O05/prose".to_owned()));
+    assert!(rows.contains(&"E011/O02/prose".to_owned()));
+    assert!(
+        !rows.iter().any(|row| row.contains("/P06/")),
+        "trap ids appear nowhere: {rows:?}"
+    );
+
+    // Greeting/sign_off come from the body text: the pinned nickname in
+    // E002's salutation, the given-name greeting in E001's, the
+    // declared initials and canonical name in the sign-offs.
+    assert!(rows.contains(&"E002/P01/greeting".to_owned()));
+    assert!(rows.contains(&"E001/P02/greeting".to_owned()));
+    assert!(rows.contains(&"E006/P04/greeting".to_owned()));
+    assert!(rows.contains(&"E001/P01/sign_off".to_owned()));
+    assert!(rows.contains(&"E002/P02/sign_off".to_owned()));
+    assert!(rows.contains(&"E005/P04/sign_off".to_owned()));
+    // The quoted "> Hi Sarah," mints nothing, and Sarah (E005's
+    // addressee) named only as a non-sender in the sign-off region
+    // stays out of sign_off; E006's unnamed sign-off yields nothing.
+    assert!(
+        !rows.contains(&"E005/P01/greeting".to_owned()),
+        "quoted greeting lines never count: {rows:?}"
+    );
+    assert!(
+        !rows.contains(&"E006/P04/sign_off".to_owned())
+            && !rows.contains(&"E006/P01/sign_off".to_owned()),
+        "only the sender is a sign-off candidate: {rows:?}"
+    );
+    assert_eq!(
+        rows.iter().filter(|row| row.ends_with("/greeting")).count(),
+        3
+    );
+    assert_eq!(
+        rows.iter().filter(|row| row.ends_with("/sign_off")).count(),
+        3
+    );
+
+    // Machine-shaped mail (transactional, newsletter, notification,
+    // calendar, automated) carries the plain, name-free bodies here and
+    // so yields no greeting/sign_off rows.
+    for id in [
+        "E011", "E012", "E013", "E014", "E015", "E017", "E018", "E019",
+    ] {
+        assert!(
+            !rows.iter().any(|row| {
+                (row.starts_with(&format!("{id}/")))
+                    && (row.ends_with("/greeting") || row.ends_with("/sign_off"))
+            }),
+            "{id} carries no personal greeting or sign-off: {rows:?}"
+        );
+    }
+    // E003's plain body opens no personal greeting even though its
+    // participants carry alias directives — pins alone mint nothing.
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.starts_with("E003/") && row.ends_with("/greeting")),
+        "a body without a personal greeting yields no greeting row: {rows:?}"
+    );
+
+    // Headers: one row per display-named From:/To: participant; the
+    // DSN's bare daemon From: carries none, its To: display does.
+    assert!(rows.contains(&"E001/P01/header".to_owned()));
+    assert!(rows.contains(&"E001/P02/header".to_owned()));
+    assert!(rows.contains(&"E011/O02/header".to_owned()));
+    assert!(rows.contains(&"E012/O03/header".to_owned()));
+    assert!(rows.contains(&"E019/P01/header".to_owned()));
+    assert!(rows.contains(&"E020/O06/header".to_owned()));
+    assert!(
+        !rows.contains(&"E019/O02/header".to_owned()),
+        "the DSN wrapper's From: is the bare daemon address"
+    );
+
+    assert!(
+        rows.iter().all(|row| row.ends_with("/prose")
+            || row.ends_with("/greeting")
+            || row.ends_with("/sign_off")
+            || row.ends_with("/header")),
+        "surfaces are exactly the four literals: {rows:?}"
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+#[test]
+fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
+    let db = temp_db("frozen-mentions");
+    let _ = std::fs::remove_file(&db);
+    let world = northlight();
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &frozen_bodies(),
+        ManifestMeta::default(),
+    )
+    .expect("frozen manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    let rows = col(
+        &conn,
+        "SELECT email_id || '/' || entity_id || '/' || surface
+           FROM email_mentions",
+    );
+
+    // The distinctive pins survive as a subset of the region scan:
+    // E002's "Hi Sadie" greeting, and the sign-offs pinned on
+    // E002/E003/E016/E018.
+    for pinned in [
+        "E002/P01/greeting",
+        "E002/P09/sign_off",
+        "E003/P01/sign_off",
+        "E016/P10/sign_off",
+        "E018/P13/sign_off",
+    ] {
+        assert!(
+            rows.iter().any(|row| row == pinned),
+            "distinctive pin {pinned} missing from the scan: {rows:?}"
+        );
+    }
+
+    // The design's motivating examples: ordinary display/first-name
+    // greetings and sign-offs, not distinctive pins, now carry rows.
+    assert!(rows.iter().any(|row| row == "E001/P09/greeting"));
+    assert!(rows.iter().any(|row| row == "E001/P01/sign_off"));
+    // Machine mail that names its addressee in the opening lines or its
+    // sender in the footer carries rows because the text says so.
+    assert!(rows.iter().any(|row| row == "E063/P01/greeting"));
+    assert!(rows.iter().any(|row| row == "E063/O10/sign_off"));
+
+    let count = |surface: &str| {
+        rows.iter()
+            .filter(|row| row.ends_with(&format!("/{surface}")))
+            .count()
+    };
+    assert!(
+        count("greeting") > 100,
+        "greeting rows: {}",
+        count("greeting")
+    );
+    assert!(
+        count("sign_off") > 100,
+        "sign_off rows: {}",
+        count("sign_off")
+    );
+    assert_eq!(count("prose"), 76);
+    assert!(
+        !rows.iter().any(|row| row.contains("/P14/")
+            || row.contains("/P15/")
+            || row.contains("/P16/")
+            || row.contains("/P25/")),
+        "trap entities never carry mention rows: {rows:?}"
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+#[test]
+fn missing_body_text_fails_the_write_loudly() {
+    let db = temp_db("missing-body");
+    let _ = std::fs::remove_file(&db);
+    let world = minimal();
+    let mut bodies = plain_bodies(&world);
+    bodies.remove("E007");
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &bodies,
+        ManifestMeta::default(),
+    )
+    .expect_err("a world email without body text must fail the write");
+    assert!(matches!(error, ManifestError::MissingBody(ref id) if id == "E007"));
+    assert!(error.to_string().contains("no frozen body for email E007"));
+
+    let mut blank = plain_bodies(&world);
+    blank.insert("E007".to_owned(), "   ".to_owned());
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &blank,
+        ManifestMeta::default(),
+    )
+    .expect_err("a blank body is missing text, not empty truth");
+    assert!(matches!(error, ManifestError::MissingBody(_)));
+    let _ = std::fs::remove_file(&db);
 }
 
 #[test]

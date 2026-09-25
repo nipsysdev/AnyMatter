@@ -7,11 +7,17 @@
 //! subjects supplied by the render stage) or, absent an entry, from the
 //! visible `[unrendered:{email_id}]` placeholder, so a manifest written
 //! from the world alone cannot pass as a finished artifact.
+//!
+//! Bodies: the greeting/sign-off mention surfaces are scanned out of
+//! `bodies` (the frozen envelope text supplied by the render stage), so
+//! the key reflects what each mail's text actually says; a world email
+//! without body text fails the write.
 
 mod answers;
 mod tables;
 
 pub use answers::answer_json;
+pub use tables::DDL;
 
 use crate::lookup::LookupError;
 use crate::schema::World;
@@ -47,9 +53,11 @@ pub enum ManifestError {
     Json(#[from] serde_json::Error),
     #[error("{email_id}: {detail}")]
     EmailProjection { email_id: String, detail: String },
+    #[error("no frozen body for email {0}")]
+    MissingBody(String),
     #[error("address '{0}' belongs to more than one entity")]
     SharedAddress(String),
-    #[error("dangling {what} '{id}' in the world's matter, alias, or value links")]
+    #[error("dangling {what} '{id}' in the world's matter, alias, value, or mention links")]
     Dangling { what: &'static str, id: String },
     #[error("query {query_id} failed at step {step}: {cause}")]
     Derivation {
@@ -70,10 +78,18 @@ pub enum ManifestError {
 /// tables via SQL. Fails if the file already holds tables (callers
 /// delete first), and fails loudly — naming the query and step — when
 /// any lookup does not resolve.
+///
+/// `bodies` carries each email's composed body text (the frozen
+/// envelope body with its signature merged, exactly as
+/// `format::emit::compose_body` builds it); the `email_mentions`
+/// greeting/sign-off surfaces are scanned out of that text, so every
+/// world email must have an entry — a missing or blank body fails the
+/// write rather than silently yielding no rows.
 pub fn write(
     world: &World,
     out_path: &Path,
     subjects: &BTreeMap<String, String>,
+    bodies: &BTreeMap<String, String>,
     meta: ManifestMeta,
 ) -> Result<Manifest, ManifestError> {
     let world_hash = stable_world_hash(world)?;
@@ -86,7 +102,7 @@ pub fn write(
     let _: String = conn.query_row("PRAGMA journal_mode = delete", [], |row| row.get(0))?;
     let tx = conn.transaction()?;
     tables::create(&tx)?;
-    let fill = tables::fill(&tx, world, subjects, &meta, &world_hash)?;
+    let fill = tables::fill(&tx, world, subjects, bodies, &meta, &world_hash)?;
     answers::derive_answers(&tx)?;
     tx.commit()?;
     Ok(Manifest {

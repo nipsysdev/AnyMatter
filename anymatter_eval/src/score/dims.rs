@@ -64,14 +64,27 @@ pub struct MattersLine {
     pub n_matters: usize,
 }
 
+/// Gold rows on one in-text surface and how many were caught. A gold
+/// row counts caught when its (email, entity) pair was predicted —
+/// whatever surface the prediction itself reported.
+#[derive(Debug, Clone, Default)]
+pub struct SurfaceRecall {
+    pub gold: usize,
+    pub caught: usize,
+}
+
 /// Entity-mention extraction over message-bound mentions (aggregate
 /// mentions — message None — are contact-book facts and stay unscored):
-/// set F1 on (email, entity) pairs — the prediction set holds every
-/// pair each alias-resolved mention resolves to — scored against each
-/// truth entity's gold-mentioned emails. Correct and missed count gold
-/// pairs covered and uncovered; spurious counts mentions with no
-/// gold-mentioned resolution (or no resolution at all), trap_spurious
-/// the spurious ones resolving even partly to a trap entity.
+/// set F1 on (email, entity) pairs over the in-text surfaces only
+/// (prose, greeting, sign_off; header rows are tagged but never
+/// scored) — the prediction set holds every pair each alias-resolved
+/// mention resolves to — scored against each truth entity's gold
+/// in-text emails, matched surface-agnostically at the pair level.
+/// Correct and missed count gold pairs covered and uncovered; spurious
+/// counts mentions with no gold-mentioned resolution (or no resolution
+/// at all), trap_spurious the spurious ones resolving even partly to a
+/// trap entity. The per-surface fields are the recall breakdown of
+/// gold by surface plus diagnostic tallies of what the app reported.
 #[derive(Debug, Clone, Default)]
 pub struct ExtractionLine {
     pub f1: f64,
@@ -80,6 +93,13 @@ pub struct ExtractionLine {
     pub spurious: usize,
     pub trap_spurious: usize,
     pub n_gold: usize,
+    pub prose: SurfaceRecall,
+    pub greeting: SurfaceRecall,
+    pub sign_off: SurfaceRecall,
+    pub header_unscored: usize,
+    pub predicted_prose: usize,
+    pub predicted_greeting: usize,
+    pub predicted_sign_off: usize,
 }
 
 /// Alias-to-canonical resolution scored over alias occurrences (truth
@@ -435,18 +455,28 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
         .flat_map(|entity| {
             entity
                 .mentioned_in
-                .iter()
-                .map(move |email| (email.clone(), entity.canonical_id.clone()))
+                .in_text()
+                .into_iter()
+                .map(move |email| (email.to_string(), entity.canonical_id.clone()))
         })
         .collect();
 
     let mut predicted_pairs: HashSet<(String, String)> = HashSet::new();
     let mut spurious = 0usize;
     let mut trap_spurious = 0usize;
+    let mut predicted_prose = 0usize;
+    let mut predicted_greeting = 0usize;
+    let mut predicted_sign_off = 0usize;
     for mention in &predictions.mentions {
         let Some(rfc) = mention.message.as_deref() else {
             continue;
         };
+        match mention.surface {
+            Some(model::PredictedSurface::Prose) => predicted_prose += 1,
+            Some(model::PredictedSurface::Greeting) => predicted_greeting += 1,
+            Some(model::PredictedSurface::SignOff) => predicted_sign_off += 1,
+            None => {}
+        }
         let Some(entities) = alias_table.get(&model::normalize_name(&mention.name)) else {
             spurious += 1;
             continue;
@@ -458,8 +488,11 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
                 entity.canonical_id.clone(),
             ));
         }
-        let gold_mentioned =
-            email.is_some_and(|email| entities.iter().any(|e| e.mentioned_in.contains(email)));
+        let gold_mentioned = email.is_some_and(|email| {
+            entities
+                .iter()
+                .any(|e| e.mentioned_in.in_text_contains(email))
+        });
         if !gold_mentioned {
             spurious += 1;
             if entities.iter().any(|e| e.trap) {
@@ -467,6 +500,15 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
             }
         }
     }
+
+    let prose = surface_recall(truth.entities.iter(), |m| &m.prose, &predicted_pairs);
+    let greeting = surface_recall(truth.entities.iter(), |m| &m.greeting, &predicted_pairs);
+    let sign_off = surface_recall(truth.entities.iter(), |m| &m.sign_off, &predicted_pairs);
+    let header_unscored = truth
+        .entities
+        .iter()
+        .map(|e| e.mentioned_in.header.len())
+        .sum();
 
     let correct = gold.intersection(&predicted_pairs).count();
     let (_, _, f1) = set_prf1(&gold, &predicted_pairs);
@@ -477,7 +519,33 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
         spurious,
         trap_spurious,
         n_gold: gold.len(),
+        prose,
+        greeting,
+        sign_off,
+        header_unscored,
+        predicted_prose,
+        predicted_greeting,
+        predicted_sign_off,
     }
+}
+
+/// Gold rows on one surface and how many of their (email, entity)
+/// pairs the predictions covered.
+fn surface_recall<'a>(
+    entities: impl Iterator<Item = &'a model::TruthEntity>,
+    surface: impl Fn(&model::MentionSurfaces) -> &HashSet<String>,
+    predicted: &HashSet<(String, String)>,
+) -> SurfaceRecall {
+    let mut tally = SurfaceRecall::default();
+    for entity in entities {
+        for email in surface(&entity.mentioned_in) {
+            tally.gold += 1;
+            if predicted.contains(&(email.clone(), entity.canonical_id.clone())) {
+                tally.caught += 1;
+            }
+        }
+    }
+    tally
 }
 
 // --- resolution -----------------------------------------------------------------
@@ -546,9 +614,11 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
         let multi_alias = entity.aliases.len() >= 2;
         for alias in &entity.aliases {
             let alias_key = model::normalize_name(alias);
-            for email in &entity.mentioned_in {
+            // Occurrences ride the same scored scope as extraction:
+            // in-text surfaces only, header excluded.
+            for email in entity.mentioned_in.in_text() {
                 let predicted = rfc_of
-                    .get(email.as_str())
+                    .get(email)
                     .and_then(|rfc| predicted_of.get(&(Some(rfc.to_string()), alias_key.clone())))
                     .or_else(|| predicted_of.get(&(None, alias_key.clone())))
                     .copied();
@@ -1166,7 +1236,7 @@ mod tests {
         name: &str,
         aliases: &[&str],
         trap: bool,
-        mentioned_in: &[&str],
+        mentioned_in_prose: &[&str],
     ) -> model::TruthEntity {
         model::TruthEntity {
             canonical_id: id.to_string(),
@@ -1174,14 +1244,32 @@ mod tests {
             name: name.to_string(),
             aliases: aliases.iter().map(|a| a.to_string()).collect(),
             trap,
-            mentioned_in: email_set(mentioned_in),
+            mentioned_in: prose_surfaces(mentioned_in_prose),
+        }
+    }
+
+    /// Gold on the prose surface only; tests needing more surfaces
+    /// build `MentionSurfaces` directly.
+    fn prose_surfaces(emails: &[&str]) -> model::MentionSurfaces {
+        model::MentionSurfaces {
+            prose: email_set(emails),
+            ..model::MentionSurfaces::default()
         }
     }
 
     fn mention(message: Option<&str>, name: &str) -> model::PredictedMention {
+        mention_on(message, name, model::PredictedSurface::Greeting)
+    }
+
+    fn mention_on(
+        message: Option<&str>,
+        name: &str,
+        surface: model::PredictedSurface,
+    ) -> model::PredictedMention {
         model::PredictedMention {
             message: message.map(str::to_string),
             name: name.to_string(),
+            surface: Some(surface),
         }
     }
 
@@ -1352,6 +1440,133 @@ mod tests {
         assert_eq!(line.trap_spurious, 0);
         // The shared form seeds both (e1,P) and (e1,Q): precision 1/2.
         close(line.f1, 2.0 / 3.0);
+    }
+
+    /// Header rows are tagged but never scored: they mint no gold pairs,
+    /// and predicting a header-only pair is spurious — a header row
+    /// never rescues a mention.
+    #[test]
+    fn extraction_header_rows_stay_unscored() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![model::TruthEntity {
+            mentioned_in: model::MentionSurfaces {
+                header: email_set(&["e1"]),
+                ..model::MentionSurfaces::default()
+            },
+            ..truth_entity("P", "Sarah Chen", &["s.chen"], false, &[])
+        }];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![mention(Some("e1@example.test"), "Sarah Chen")];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 0, "header mints no gold pairs");
+        assert_eq!(line.correct, 0);
+        assert_eq!(line.missed, 0);
+        assert_eq!(line.header_unscored, 1, "header rows still tallied");
+        assert_eq!(line.spurious, 1, "a header-only pair is not gold");
+        assert_eq!(line.trap_spurious, 0);
+        close(line.f1, 0.0);
+    }
+
+    /// The per-surface numbers are a recall breakdown of gold by
+    /// surface: caught means the pair was predicted, whatever surface
+    /// the prediction reported.
+    #[test]
+    fn extraction_per_surface_recall_breakdown() {
+        let mut truth = truth_fixture(
+            vec![
+                truth_email("e1", "personal", "t1"),
+                truth_email("e2", "personal", "t2"),
+                truth_email("e3", "personal", "t3"),
+            ],
+            vec![
+                truth_thread("t1", "singleton", &["e1"]),
+                truth_thread("t2", "singleton", &["e2"]),
+                truth_thread("t3", "singleton", &["e3"]),
+            ],
+            vec![],
+        );
+        truth.entities = vec![model::TruthEntity {
+            mentioned_in: model::MentionSurfaces {
+                prose: email_set(&["e1"]),
+                greeting: email_set(&["e2"]),
+                sign_off: email_set(&["e3"]),
+                ..model::MentionSurfaces::default()
+            },
+            ..truth_entity("P", "Sarah Chen", &["s.chen"], false, &[])
+        }];
+        let mut preds = predictions(
+            vec![
+                predicted("e1", 1, Some("personal")),
+                predicted("e2", 2, Some("personal")),
+                predicted("e3", 3, Some("personal")),
+            ],
+            None,
+        );
+        preds.mentions = vec![
+            mention(Some("e1@example.test"), "Sarah Chen"),
+            mention_on(
+                Some("e3@example.test"),
+                "Sarah Chen",
+                model::PredictedSurface::SignOff,
+            ),
+        ];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 3);
+        assert_eq!(line.correct, 2);
+        assert_eq!(line.missed, 1);
+        assert_eq!(line.prose.gold, 1);
+        assert_eq!(line.prose.caught, 1);
+        assert_eq!(line.greeting.gold, 1);
+        assert_eq!(line.greeting.caught, 0, "the e2 pair was never predicted");
+        assert_eq!(line.sign_off.gold, 1);
+        assert_eq!(line.sign_off.caught, 1);
+        assert_eq!(line.predicted_greeting, 1);
+        assert_eq!(line.predicted_sign_off, 1);
+        assert_eq!(
+            line.predicted_prose, 0,
+            "the pipeline emits no prose mentions"
+        );
+        assert_eq!(line.spurious, 0);
+    }
+
+    /// Pair matching is surface-agnostic: a prediction reported on a
+    /// different in-text surface than the gold row still counts
+    /// correct and catches that surface's gold.
+    #[test]
+    fn extraction_pair_matching_ignores_prediction_surface() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![model::TruthEntity {
+            mentioned_in: model::MentionSurfaces {
+                greeting: email_set(&["e1"]),
+                ..model::MentionSurfaces::default()
+            },
+            ..truth_entity("P", "Sarah Chen", &["s.chen"], false, &[])
+        }];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![mention_on(
+            Some("e1@example.test"),
+            "Sarah Chen",
+            model::PredictedSurface::SignOff,
+        )];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 1);
+        assert_eq!(
+            line.correct, 1,
+            "gold-on-greeting, predicted-as-sign-off: still correct"
+        );
+        assert_eq!(line.missed, 0);
+        assert_eq!(line.greeting.gold, 1);
+        assert_eq!(line.greeting.caught, 1);
+        assert_eq!(line.spurious, 0);
+        close(line.f1, 1.0);
     }
 
     #[test]

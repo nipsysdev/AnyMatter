@@ -221,16 +221,26 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
         .iter()
         .filter(|fact| is_current_claim(&fact.source, &fact.status))
         .filter_map(|fact| match fact.kind.as_str() {
-            "salutation_name" | "signature_name" => fact
+            "salutation_name" => fact
                 .message_id
                 .and_then(|id| bare_by_message_id.get(&id))
                 .map(|bare| model::PredictedMention {
                     message: Some(bare.clone()),
                     name: fact.value.clone(),
+                    surface: Some(model::PredictedSurface::Greeting),
+                }),
+            "signature_name" => fact
+                .message_id
+                .and_then(|id| bare_by_message_id.get(&id))
+                .map(|bare| model::PredictedMention {
+                    message: Some(bare.clone()),
+                    name: fact.value.clone(),
+                    surface: Some(model::PredictedSurface::SignOff),
                 }),
             "contact_name" => Some(model::PredictedMention {
                 message: None,
                 name: fact.value.clone(),
+                surface: None,
             }),
             _ => None,
         })
@@ -359,6 +369,14 @@ mod tests {
                     None,
                 ),
                 fact(
+                    "signature_name",
+                    "mention",
+                    "Sarah Chen",
+                    "candidate",
+                    "model",
+                    Some(-2),
+                ),
+                fact(
                     "salutation_name",
                     "mention",
                     "Stale",
@@ -432,7 +450,7 @@ mod tests {
     #[test]
     fn mentions_keep_current_model_claims_only() {
         let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
-        assert_eq!(predictions.mentions.len(), 2);
+        assert_eq!(predictions.mentions.len(), 3);
 
         let salutation = &predictions.mentions[0];
         assert_eq!(
@@ -441,10 +459,31 @@ mod tests {
             "internal fact message_id resolved to the bare RFC id"
         );
         assert_eq!(salutation.name, "Ann");
+        assert_eq!(
+            salutation.surface,
+            Some(model::PredictedSurface::Greeting),
+            "salutation_name reports the greeting surface"
+        );
 
         let contact = &predictions.mentions[1];
         assert_eq!(contact.message, None, "contact_name is aggregate");
         assert_eq!(contact.name, "Bob Reyes");
+        assert_eq!(
+            contact.surface, None,
+            "aggregate facts carry no in-text surface"
+        );
+
+        let signature = &predictions.mentions[2];
+        assert_eq!(
+            signature.message.as_deref(),
+            Some("e002.northlight-machine@northlightstudio.example")
+        );
+        assert_eq!(signature.name, "Sarah Chen");
+        assert_eq!(
+            signature.surface,
+            Some(model::PredictedSurface::SignOff),
+            "signature_name reports the sign-off surface"
+        );
     }
 
     #[test]
@@ -542,7 +581,7 @@ mod tests {
         // The adapter runs unchanged over the loaded record.
         let predictions = predictions_from_repeat(repeat).unwrap();
         assert_eq!(predictions.messages.len(), 2);
-        assert_eq!(predictions.mentions.len(), 2);
+        assert_eq!(predictions.mentions.len(), 3);
         assert_eq!(predictions.asks.len(), 3);
         assert!(predictions.asks[0].form.is_some());
         std::fs::remove_dir_all(&dir).unwrap();

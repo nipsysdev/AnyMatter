@@ -23,6 +23,18 @@ pub struct PredictedMessage {
     pub flags: Option<Flags>,
 }
 
+/// The in-text surface a predicted mention was reported on, mapped
+/// from the fact kind (salutation_name → greeting, signature_name →
+/// sign_off; the pipeline emits no prose mentions yet). Aggregate
+/// facts (contact names) carry None: they are not message-bound and
+/// never join the scored key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PredictedSurface {
+    Prose,
+    Greeting,
+    SignOff,
+}
+
 /// A person/org name the pipeline surfaced. `message` is the bare RFC
 /// Message-ID it came from; None marks aggregate facts not tied to one
 /// message (e.g. contact display names).
@@ -30,6 +42,7 @@ pub struct PredictedMessage {
 pub struct PredictedMention {
     pub message: Option<String>,
     pub name: String,
+    pub surface: Option<PredictedSurface>,
 }
 
 /// The graded subset of the typed answer form the CLI attaches to ask
@@ -120,9 +133,39 @@ pub struct TruthMatter {
     pub emails: HashSet<String>,
 }
 
-/// One ground-truth entity. `mentioned_in` holds the email ids where the
-/// entity is gold-mentioned (from entity_aliases source rows and the
-/// world's mention lists).
+/// One entity's gold mention rows from `email_mentions`, grouped by
+/// surface. Only the in-text surfaces (prose, greeting, sign_off) join
+/// the scored key; header rows are tagged but never scored.
+#[derive(Debug, Clone, Default)]
+pub struct MentionSurfaces {
+    pub prose: HashSet<String>,
+    pub greeting: HashSet<String>,
+    pub sign_off: HashSet<String>,
+    pub header: HashSet<String>,
+}
+
+impl MentionSurfaces {
+    /// Email ids on the scored in-text surfaces; header stays out of
+    /// every scored set.
+    pub fn in_text(&self) -> HashSet<&str> {
+        self.prose
+            .iter()
+            .chain(&self.greeting)
+            .chain(&self.sign_off)
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Whether the entity is gold-mentioned in `email` on any in-text
+    /// surface — the pair-level gold rule for spurious accounting.
+    pub fn in_text_contains(&self, email: &str) -> bool {
+        self.prose.contains(email) || self.greeting.contains(email) || self.sign_off.contains(email)
+    }
+}
+
+/// One ground-truth entity. `mentioned_in` holds the email ids where
+/// the entity is gold-mentioned, per surface, from the manifest's
+/// `email_mentions` rows.
 #[derive(Debug, Clone)]
 pub struct TruthEntity {
     pub canonical_id: String,
@@ -130,7 +173,7 @@ pub struct TruthEntity {
     pub name: String,
     pub aliases: Vec<String>,
     pub trap: bool,
-    pub mentioned_in: HashSet<String>,
+    pub mentioned_in: MentionSurfaces,
 }
 
 /// One manifest query with the parts the strict tiers grade: the expected

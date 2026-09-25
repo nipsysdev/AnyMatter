@@ -55,21 +55,27 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
     let mut mentions = Vec::new();
     let mut resolutions = Vec::new();
     for entity in &truth.entities {
-        let mut mentioned: Vec<&str> = entity.mentioned_in.iter().map(String::as_str).collect();
+        // The oracle mints exactly the scored scope: one mention and
+        // resolution per (alias, in-text email). Header rows never
+        // mint anything — they sit outside the extraction key.
+        let mut mentioned: Vec<&str> = entity.mentioned_in.in_text().into_iter().collect();
         mentioned.sort_unstable();
         for alias in &entity.aliases {
             for email_id in mentioned.iter().copied() {
                 let Some(rfc) = rfc_of.get(email_id) else {
                     continue;
                 };
+                let surface = oracle_surface(&entity.mentioned_in, email_id);
                 mentions.push(model::PredictedMention {
                     message: Some(rfc.to_string()),
                     name: alias.clone(),
+                    surface: Some(surface),
                 });
                 resolutions.push(model::PredictedResolution {
                     mention: model::PredictedMention {
                         message: Some(rfc.to_string()),
                         name: alias.clone(),
+                        surface: Some(surface),
                     },
                     canonical_id: entity.canonical_id.clone(),
                 });
@@ -143,6 +149,19 @@ fn refusal_answer(
     };
     let display = entity.aliases.first().unwrap_or(&entity.name);
     format!("I don't have any messages with {display}.")
+}
+
+/// Any in-text surface the pair is gold on, deterministic priority
+/// prose, greeting, sign_off. Pair matching ignores the prediction's
+/// surface; this only keeps the diagnostic tallies non-arbitrary.
+fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::PredictedSurface {
+    if surfaces.prose.contains(email) {
+        model::PredictedSurface::Prose
+    } else if surfaces.greeting.contains(email) {
+        model::PredictedSurface::Greeting
+    } else {
+        model::PredictedSurface::SignOff
+    }
 }
 
 /// The form a perfect pipeline would attach: refusals end no_match,
@@ -258,7 +277,10 @@ mod tests {
                     name: "Priya Nair".to_string(),
                     aliases: vec!["Priya".to_string(), "P. Nair".to_string()],
                     trap: false,
-                    mentioned_in: HashSet::from(["e1".to_string(), "e2".to_string()]),
+                    mentioned_in: model::MentionSurfaces {
+                        prose: HashSet::from(["e1".to_string(), "e2".to_string()]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
                 model::TruthEntity {
                     canonical_id: "T".to_string(),
@@ -266,7 +288,11 @@ mod tests {
                     name: "Trix Worth".to_string(),
                     aliases: vec!["Trix".to_string()],
                     trap: true,
-                    mentioned_in: HashSet::new(),
+                    // Header-only: tagged, never minted, never scored.
+                    mentioned_in: model::MentionSurfaces {
+                        header: HashSet::from(["e1".to_string()]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
             ],
             queries: vec![
@@ -335,6 +361,19 @@ mod tests {
         assert_eq!(extraction.missed, 0);
         assert_eq!(extraction.correct, extraction.n_gold);
         assert_eq!(extraction.n_gold, 2);
+        assert_eq!(
+            extraction.header_unscored, 1,
+            "header rows tallied, not scored"
+        );
+        assert_eq!(extraction.prose.gold, 2);
+        assert_eq!(extraction.prose.caught, 2);
+        assert_eq!(extraction.greeting.gold, 0);
+        assert_eq!(extraction.sign_off.gold, 0);
+        // Two aliases × two in-text emails, all minted on the prose
+        // surface by the oracle's deterministic priority.
+        assert_eq!(extraction.predicted_prose, 4);
+        assert_eq!(extraction.predicted_greeting, 0);
+        assert_eq!(extraction.predicted_sign_off, 0);
 
         let resolution = &card.resolution;
         assert!(!resolution.dash);
@@ -379,12 +418,29 @@ mod tests {
         predictions.mentions.push(model::PredictedMention {
             message: Some(rfc("e1")),
             name: "Trix".to_string(),
+            surface: Some(model::PredictedSurface::Greeting),
         });
         let card = dims::score(&predictions, &truth);
         assert_eq!(card.extraction.missed, 1);
         assert_eq!(card.extraction.spurious, 1);
         assert_eq!(card.extraction.trap_spurious, 1);
         assert_eq!(card.trust.trap_inventions, 1);
+    }
+
+    /// The trap entity is header-mentioned in e1 only: the oracle must
+    /// not mint a mention for it, and gold must not include the pair —
+    /// a header row never widens the scored scope.
+    #[test]
+    fn header_only_entities_mint_nothing() {
+        let truth = fixture();
+        let predictions = truth_as_predictions(&truth);
+        assert!(
+            predictions.mentions.iter().all(|m| m.name != "Trix"),
+            "the trap's header row mints no oracle mention"
+        );
+        let card = dims::score(&predictions, &truth);
+        assert_eq!(card.extraction.n_gold, 2, "header pairs stay out of gold");
+        close(card.extraction.f1, 1.0);
     }
 
     #[test]
