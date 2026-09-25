@@ -55,6 +55,8 @@ pub enum ManifestError {
     EmailProjection { email_id: String, detail: String },
     #[error("no frozen body for email {0}")]
     MissingBody(String),
+    #[error("frozen body for unknown email {0} — wrong bodies directory?")]
+    ExtraBody(String),
     #[error("address '{0}' belongs to more than one entity")]
     SharedAddress(String),
     #[error("dangling {what} '{id}' in the world's matter, alias, value, or mention links")]
@@ -82,9 +84,11 @@ pub enum ManifestError {
 /// `bodies` carries each email's composed body text (the frozen
 /// envelope body with its signature merged, exactly as
 /// `format::emit::compose_body` builds it); the `email_mentions`
-/// greeting/sign-off surfaces are scanned out of that text, so every
-/// world email must have an entry — a missing or blank body fails the
-/// write rather than silently yielding no rows.
+/// greeting/sign-off surfaces are scanned out of that text, so the
+/// map's key set must equal the world's email ids exactly — a
+/// missing or blank body fails the write rather than silently
+/// yielding no rows, and an unexpected extra key means the wrong
+/// bodies directory was passed.
 pub fn write(
     world: &World,
     out_path: &Path,
@@ -92,6 +96,12 @@ pub fn write(
     bodies: &BTreeMap<String, String>,
     meta: ManifestMeta,
 ) -> Result<Manifest, ManifestError> {
+    if let Some(extra) = bodies
+        .keys()
+        .find(|id| !world.emails.iter().any(|email| &email.id == *id))
+    {
+        return Err(ManifestError::ExtraBody(extra.clone()));
+    }
     let world_hash = stable_world_hash(world)?;
     let mut conn = Connection::open(out_path)?;
     ensure_fresh(&conn, out_path)?;

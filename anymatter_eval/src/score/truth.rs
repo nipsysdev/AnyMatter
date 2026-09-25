@@ -20,11 +20,16 @@ pub enum TruthError {
     MissingMeta(&'static str),
     #[error(
         "the manifest has no email_mentions table — it predates surface-tagged gold mentions \
-         and must be re-rendered (anymatter_eval render); alias pins are not a fallback"
+         and must be re-rendered (anymatter_eval render); alias pins are not a fallback, and \
+         run records made against a pre-surface manifest must be re-run, not re-scored"
     )]
     MissingMentionsTable,
     #[error("email_mentions row carries unknown surface '{0}'")]
     UnknownSurface(String),
+    #[error("email_mentions row names entity '{0}' absent from the entities table")]
+    UnknownMentionEntity(String),
+    #[error("entity_aliases row names entity '{0}' absent from the entities table")]
+    UnknownAliasEntity(String),
     #[error("hashing the manifest file: {0}")]
     Hash(#[from] crate::expected::ExpectedError),
 }
@@ -215,7 +220,7 @@ fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
             row.get::<_, String>(2)?,
         ))
     })?;
-    Ok(entity_rows
+    let entities: Vec<TruthEntity> = entity_rows
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(|(canonical_id, name, entity_type)| {
@@ -230,7 +235,17 @@ fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
                 mentioned_in,
             }
         })
-        .collect())
+        .collect();
+    // Mention rows naming an entity the manifest does not declare
+    // would silently shrink gold — refuse instead, like every other
+    // foreign-key-shaped mismatch in this loader.
+    if let Some(stray) = mentions.keys().next() {
+        return Err(TruthError::UnknownMentionEntity(stray.clone()));
+    }
+    if let Some(stray) = aliases.keys().next() {
+        return Err(TruthError::UnknownAliasEntity(stray.clone()));
+    }
+    Ok(entities)
 }
 
 /// Gold mention rows per entity, grouped by surface. A manifest
@@ -645,6 +660,36 @@ mod tests {
         match err {
             TruthError::UnknownSurface(surface) => {
                 assert_eq!(surface, "marginalia");
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A mention row naming an entity the manifest does not declare
+    /// must refuse the load: silently dropping it would shrink gold.
+    #[test]
+    fn mention_row_for_undeclared_entity_fails_loudly() {
+        let path = temp_manifest("ghost-entity");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface)
+             VALUES ('E1', 'ghost', 'prose'), ('E1', 'p1', 'prose')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::UnknownMentionEntity(entity) => {
+                assert_eq!(entity, "ghost");
             }
             other => panic!("wrong variant: {other}"),
         }

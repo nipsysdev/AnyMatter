@@ -401,7 +401,7 @@ fn ensure_otp(composed: String, code: &str, format: crate::schema::OtpFormat) ->
 /// exactly one delimiter may ever reach the wire per message. The
 /// manifest's mention scan composes the same text; mirror any change
 /// here there or the scan reads a different mail than emission writes.
-pub fn compose_body(body: &FrozenBody) -> String {
+fn compose_body(body: &FrozenBody) -> String {
     match body.signature.as_deref() {
         Some(signature) if !signature.is_empty() => {
             format!("{}\n-- \n{}", body.body, signature)

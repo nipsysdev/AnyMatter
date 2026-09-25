@@ -6,6 +6,9 @@ use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const GENERATOR: &str = "anymatter_eval render";
+/// Readers gate on table presence, not this value: a manifest whose
+/// shape changed is re-rendered from the world, never migrated in
+/// place (see score::truth's MissingMentionsTable).
 const SCHEMA_VERSION: &str = "1";
 
 /// The manifest's full schema, single-sourced: the writer creates these
@@ -484,14 +487,18 @@ const SIGN_OFF_REGION_LINES: usize = 4;
 /// needs a TO-participant's surface inside the greeting region (the
 /// region names the addressee, so shared name forms stay unambiguous),
 /// a sign_off row needs the SENDER's surface inside the sign-off
-/// region. Surfaces are the declared forms (`compile::entity_surfaces`
-/// without addresses — an address localpart is not a name occurrence)
-/// matched case-insensitively and word-bounded like the scorer's
-/// `normalize_name` comparisons, plus a person's given-name form (the
-/// first token of their canonical name when it reads as a given name)
-/// matched word-bounded with its proper-noun capitalization, so
-/// greetings like "Hi Sarah," and signatures like "Thanks, / Sarah"
-/// resolve while common nouns ("the domain") and address fragments
+/// region. "Greeting" therefore means "named in the opening region"
+/// and "sign_off" means "named in the closing region" — on bodies
+/// shorter than both windows the regions coincide with the whole
+/// text, so a notification line naming the addressee up front still
+/// carries a greeting row. Surfaces are the declared forms
+/// (`compile::entity_surfaces` without addresses — an address
+/// localpart is not a name occurrence) matched case-insensitively and
+/// word-bounded like the scorer's `normalize_name` comparisons, plus
+/// a person's given-name form (see [`given_name_of`]) matched
+/// word-bounded with its proper-noun capitalization, so greetings
+/// like "Hi Sarah," and signatures like "Thanks, / Sarah" resolve
+/// while common nouns ("the domain") and address fragments
 /// ("sarah.chen@…") never mint rows. Machine-toned mail is not
 /// filtered out: a newsletter that opens "Hi Sarah," or signs "The
 /// Fieldnotes Weekly team" carries those rows because the text says
@@ -569,16 +576,38 @@ fn region_names_entity(world: &World, region: &str, entity_id: &str) -> bool {
 }
 
 /// The first token of a person's canonical name when it reads as a
-/// given name: purely alphabetic and at least 3 characters. Short or
-/// punctuated openers ("IT", "Dr.") belong to role accounts and titled
-/// names, whose mail never addresses them by a bare given name.
+/// given name: purely alphabetic, at least 3 characters, and neither
+/// an honorific ("Oncle Rémy", "Dr. Chen") nor the opener of a
+/// role-account name whose last token is a generic unit ("Rewards
+/// Desk", "Domain Registry Services") — those accounts are greeted
+/// and cited by full form, never by a bare first word, and a bare
+/// "Rewards" or "Domain" hit in marketing text would mint false gold.
 ///
 /// Single source for both sides of scoring: the region scan matches
 /// this form in body text, and the scorer's alias table resolves it
 /// from predicted mentions.
 pub fn given_name_of(name: &str) -> Option<&str> {
-    let token = name.split_whitespace().next()?;
-    (token.chars().count() >= 3 && token.chars().all(char::is_alphabetic)).then_some(token)
+    const HONORIFICS: [&str; 10] = [
+        "dr", "mr", "mrs", "ms", "me", "mme", "mlle", "oncle", "tante", "prof",
+    ];
+    const ACCOUNT_SUFFIXES: [&str; 8] = [
+        "desk",
+        "services",
+        "team",
+        "helpdesk",
+        "support",
+        "bot",
+        "newsletter",
+        "weekly",
+    ];
+    let tokens: Vec<&str> = name.split_whitespace().collect();
+    let token = *tokens.first()?;
+    let last = *tokens.last()?;
+    let plausible = token.chars().count() >= 3 && token.chars().all(char::is_alphabetic);
+    let honorific = HONORIFICS.contains(&token.to_lowercase().as_str());
+    let role_account =
+        tokens.len() >= 2 && ACCOUNT_SUFFIXES.contains(&last.to_lowercase().as_str());
+    (plausible && !honorific && !role_account).then_some(token)
 }
 
 fn insert_value_tables(

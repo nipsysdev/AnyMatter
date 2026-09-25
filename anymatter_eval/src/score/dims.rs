@@ -90,9 +90,17 @@ pub struct ExtractionLine {
     pub f1: f64,
     pub correct: usize,
     pub missed: usize,
+    /// Mention-level: predictions whose name hit no alias form at all,
+    /// or resolved to no gold-mentioned entity. A shared-form mention
+    /// with one gold sibling stays out of this counter — its twin pair
+    /// shows up in `n_predicted` instead.
     pub spurious: usize,
     pub trap_spurious: usize,
     pub n_gold: usize,
+    /// Pair-level denominator: distinct (email, entity) pairs the
+    /// predictions seeded, fan-out included. `correct/n_predicted` is
+    /// the honest precision the F1 actually uses.
+    pub n_predicted: usize,
     pub prose: SurfaceRecall,
     pub greeting: SurfaceRecall,
     pub sign_off: SurfaceRecall,
@@ -422,9 +430,11 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
 
 /// One shared resolution vocabulary: canonical names, declared
 /// aliases, and the given-name forms the manifest's region scan
-/// matches. The scorer and the gold key must accept the same forms —
-/// a bare "Sarah" quote is a real mention because the key's greeting
-/// rows are minted from exactly that form.
+/// matches (people only — the key never mints org rows from a bare
+/// first word, so the scorer must not resolve one either). The
+/// scorer and the gold key accept the same forms — a bare "Sarah"
+/// quote is a real mention because the key's greeting rows are
+/// minted from exactly that form.
 pub(super) fn build_alias_table(truth: &model::Truth) -> HashMap<String, Vec<&model::TruthEntity>> {
     let mut table: HashMap<String, Vec<&model::TruthEntity>> = HashMap::new();
     for entity in &truth.entities {
@@ -433,8 +443,10 @@ pub(super) fn build_alias_table(truth: &model::Truth) -> HashMap<String, Vec<&mo
         for alias in &entity.aliases {
             forms.insert(model::normalize_name(alias));
         }
-        if let Some(given) = crate::manifest::given_name_of(&entity.name) {
-            forms.insert(model::normalize_name(given));
+        if entity.entity_type == "person" {
+            if let Some(given) = crate::manifest::given_name_of(&entity.name) {
+                forms.insert(model::normalize_name(given));
+            }
         }
         for form in forms {
             table.entry(form).or_default().push(entity);
@@ -521,6 +533,7 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
         .sum();
 
     let correct = gold.intersection(&predicted_pairs).count();
+    let n_predicted = predicted_pairs.len();
     let (_, _, f1) = set_prf1(&gold, &predicted_pairs);
     ExtractionLine {
         f1,
@@ -529,6 +542,7 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
         spurious,
         trap_spurious,
         n_gold: gold.len(),
+        n_predicted,
         prose,
         greeting,
         sign_off,
@@ -540,7 +554,9 @@ fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> E
 }
 
 /// Gold rows on one surface and how many of their (email, entity)
-/// pairs the predictions covered.
+/// pairs the predictions covered. Rows are counted per surface: a
+/// pair gold on two surfaces counts in both breakdowns, so the
+/// per-surface sums can exceed the headline's pair-level totals.
 fn surface_recall<'a>(
     entities: impl Iterator<Item = &'a model::TruthEntity>,
     surface: impl Fn(&model::MentionSurfaces) -> &HashSet<String>,
@@ -1471,6 +1487,36 @@ mod tests {
         assert_eq!(line.correct, 1);
         assert_eq!(line.spurious, 0);
         close(line.f1, 1.0);
+    }
+
+    /// Org names never resolve by bare first word: the key mints org
+    /// rows only from full declared forms, so the scorer must not
+    /// resolve a lone "Fieldnotes" either.
+    #[test]
+    fn extraction_org_first_word_does_not_resolve() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![model::TruthEntity {
+            entity_type: "organization".to_string(),
+            ..truth_entity(
+                "O",
+                "Fieldnotes Weekly",
+                &["The Fieldnotes Weekly"],
+                false,
+                &["e1"],
+            )
+        }];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![mention(Some("e1@example.test"), "Fieldnotes")];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 1);
+        assert_eq!(line.correct, 0);
+        assert_eq!(line.spurious, 1);
+        assert_eq!(line.n_predicted, 0);
+        close(line.f1, 0.0);
     }
 
     /// Header rows are tagged but never scored: they mint no gold pairs,

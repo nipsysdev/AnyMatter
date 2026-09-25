@@ -252,7 +252,7 @@ fn extraction_body(line: &ExtractionLine) -> String {
     format!(
         "{} F1 · correct {}/{} · missed {} · spurious {} ({} were traps) (n={})\n\
          {:<width$}surfaces: prose {}/{} · greeting {}/{} · sign_off {}/{} · header unscored \
-         ({}) · predicted: prose {} · greeting {} · sign_off {}",
+         ({}) · mentions: prose {} · greeting {} · sign_off {} · pairs {}/{}",
         two(line.f1),
         line.correct,
         line.n_gold,
@@ -271,6 +271,8 @@ fn extraction_body(line: &ExtractionLine) -> String {
         line.predicted_prose,
         line.predicted_greeting,
         line.predicted_sign_off,
+        line.correct,
+        line.n_predicted,
         width = LABEL_WIDTH,
     )
 }
@@ -417,6 +419,7 @@ mod tests {
                 spurious: 0,
                 trap_spurious: 0,
                 n_gold: 12,
+                n_predicted: 12,
                 prose: SurfaceRecall { gold: 6, caught: 6 },
                 greeting: SurfaceRecall { gold: 4, caught: 4 },
                 sign_off: SurfaceRecall { gold: 2, caught: 2 },
@@ -474,6 +477,7 @@ mod tests {
                 spurious: 2,
                 trap_spurious: 1,
                 n_gold: 12,
+                n_predicted: 9,
                 prose: SurfaceRecall { gold: 6, caught: 3 },
                 greeting: SurfaceRecall { gold: 4, caught: 2 },
                 sign_off: SurfaceRecall { gold: 2, caught: 1 },
@@ -537,7 +541,8 @@ mod tests {
             &format!(
                 "0.50 F1 · correct 6/12 · missed 6 · spurious 2 (1 were traps) (n=12)\n\
                  {continuation}surfaces: prose 3/6 · greeting 2/4 · sign_off 1/2 \
-                 · header unscored (3) · predicted: prose 0 · greeting 3 · sign_off 1"
+                 · header unscored (3) · mentions: prose 0 · greeting 3 · sign_off 1 \
+                 · pairs 6/9"
             )
         )));
     }

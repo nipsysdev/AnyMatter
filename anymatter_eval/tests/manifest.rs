@@ -872,17 +872,24 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
             .filter(|row| row.ends_with(&format!("/{surface}")))
             .count()
     };
-    assert!(
-        count("greeting") > 100,
+    // Frozen-artifact numbers, pinned exactly like the prose count: a
+    // derivation drift that adds or drops rows must fail loudly, not
+    // pass inside a loose threshold.
+    assert_eq!(
+        count("greeting"),
+        121,
         "greeting rows: {}",
         count("greeting")
     );
-    assert!(
-        count("sign_off") > 100,
+    assert_eq!(
+        count("sign_off"),
+        130,
         "sign_off rows: {}",
         count("sign_off")
     );
+    assert_eq!(count("header"), 295, "header rows: {}", count("header"));
     assert_eq!(count("prose"), 76);
+    assert_eq!(rows.len(), 622, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")
@@ -923,6 +930,45 @@ fn missing_body_text_fails_the_write_loudly() {
     .expect_err("a blank body is missing text, not empty truth");
     assert!(matches!(error, ManifestError::MissingBody(_)));
     let _ = std::fs::remove_file(&db);
+}
+
+/// A bodies map keyed outside the world's emails means the wrong
+/// directory was passed — refuse instead of silently ignoring the
+/// extra entries.
+#[test]
+fn extra_body_key_fails_the_write_loudly() {
+    let db = temp_db("extra-body");
+    let _ = std::fs::remove_file(&db);
+    let world = minimal();
+    let mut bodies = plain_bodies(&world);
+    bodies.insert("E999".to_owned(), "stray text".to_owned());
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &bodies,
+        ManifestMeta::default(),
+    )
+    .expect_err("a body for an unknown email must fail the write");
+    assert!(matches!(error, ManifestError::ExtraBody(ref id) if id == "E999"));
+    let _ = std::fs::remove_file(&db);
+}
+
+/// The given-name form is derived only for names that read as given
+/// names: honorifics and role-account names whose last token is a
+/// generic unit never yield a bare first word — marketing text saying
+/// "your Rewards balance" or "Domain expiration" must not mint gold.
+#[test]
+fn given_name_form_skips_honorifics_and_role_accounts() {
+    use anymatter_eval::manifest::given_name_of;
+    assert_eq!(given_name_of("Sarah Chen"), Some("Sarah"));
+    assert_eq!(given_name_of("Marc Tremblay"), Some("Marc"));
+    assert_eq!(given_name_of("Oncle Rémy"), None);
+    assert_eq!(given_name_of("Rewards Desk"), None);
+    assert_eq!(given_name_of("Domain Registry Services"), None);
+    assert_eq!(given_name_of("The Fieldnotes Weekly team"), None);
+    assert_eq!(given_name_of("Me Olivier Girard"), None);
+    assert_eq!(given_name_of("IT"), None);
 }
 
 #[test]

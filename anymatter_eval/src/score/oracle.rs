@@ -153,9 +153,6 @@ fn refusal_answer(
     format!("I don't have any messages with {display}.")
 }
 
-/// Any in-text surface the pair is gold on, deterministic priority
-/// prose, greeting, sign_off. Pair matching ignores the prediction's
-/// surface; this only keeps the diagnostic tallies non-arbitrary.
 /// The extraction ceiling under shared name forms: a bare-name
 /// mention resolves to every same-form entity (the locked D3 rule),
 /// so even a perfect name-only predictor seeds spurious pairs
@@ -191,6 +188,9 @@ pub(super) fn fanout_spurious_bound(truth: &model::Truth) -> usize {
     pairs.difference(&gold).count()
 }
 
+/// Any in-text surface the pair is gold on, deterministic priority
+/// prose, greeting, sign_off. Pair matching ignores the prediction's
+/// surface; this only keeps the diagnostic tallies non-arbitrary.
 fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::PredictedSurface {
     if surfaces.prose.contains(email) {
         model::PredictedSurface::Prose
