@@ -411,16 +411,13 @@ fn oracle_self_test_failure_fails_the_command() {
     let manifest = dir.join("manifest_eval.db");
     write_manifest(&manifest);
     {
-        // The gold key now names an email the manifest never had:
-        // no RFC id joins to it, so the truth-in oracle cannot emit
-        // that pair and its extraction F1 drops below perfect.
+        // p1 keeps its gold mention rows but loses every declared
+        // alias: the manifest still loads, yet the truth-in oracle
+        // mints mentions from aliases only — it cannot reproduce
+        // p1's pairs, recall collapses, and the self-test fires.
         let conn = Connection::open(&manifest).unwrap();
-        conn.execute(
-            "INSERT INTO email_mentions (email_id, entity_id, surface)
-                  VALUES ('E9', 'p1', 'prose')",
-            [],
-        )
-        .unwrap();
+        conn.execute("DELETE FROM entity_aliases WHERE entity_id = 'p1'", [])
+            .unwrap();
     }
     let record = dir.join("run.json");
     write_json(&record, &fixture_record(&manifest, WORLD_HASH));
