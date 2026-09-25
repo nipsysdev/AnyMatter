@@ -1,5 +1,6 @@
-//! The render pipeline: world + frozen bodies -> realified `corpus.mbox`
-//! + `manifest_eval.db`, with round-trip validation gating the freeze.
+//! The render pipeline: world + frozen bodies -> realified
+//! `corpus.mbox` + `sent.mbox` + `manifest_eval.db`, with round-trip
+//! validation gating the freeze.
 
 use crate::format::emit::{self, EmissionInputs, FrozenBody};
 use crate::format::roundtrip;
@@ -50,6 +51,7 @@ pub struct RenderReport {
     pub email_count: usize,
     pub query_count: usize,
     pub mbox_path: PathBuf,
+    pub sent_mbox_path: PathBuf,
     pub manifest_path: PathBuf,
 }
 
@@ -113,6 +115,9 @@ pub fn render(
             .join("\n");
         return Err(RenderError::Roundtrip(detail));
     }
+    if let Err(detail) = roundtrip::validate_mbox_roundtrip(&corpus) {
+        return Err(RenderError::Roundtrip(detail));
+    }
     let subjects: BTreeMap<String, String> = corpus
         .messages
         .iter()
@@ -139,10 +144,13 @@ pub fn render(
     let written = manifest::write(world, &manifest_path, &subjects, &manifest_bodies, meta)?;
     let mbox_path = out_dir.join("corpus.mbox");
     write_bytes_atomic(&mbox_path, &corpus.mbox)?;
+    let sent_mbox_path = out_dir.join("sent.mbox");
+    write_bytes_atomic(&sent_mbox_path, &corpus.sent_mbox)?;
     Ok(RenderReport {
         email_count: corpus.messages.len(),
         query_count: written.query_count,
         mbox_path,
+        sent_mbox_path,
         manifest_path,
     })
 }

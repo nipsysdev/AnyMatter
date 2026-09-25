@@ -1,7 +1,7 @@
 use super::{ManifestError, ManifestMeta};
 use crate::generate::validate::bounded_hits;
 use crate::generate::ParticipantRole;
-use crate::schema::{Email, EmailClass, Participant, TieBreakRule, World};
+use crate::schema::{Email, EmailClass, Participant, Person, TieBreakRule, World};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -9,7 +9,7 @@ const GENERATOR: &str = "anymatter_eval render";
 /// Readers gate on table presence, not this value: a manifest whose
 /// shape changed is re-rendered from the world, never migrated in
 /// place (see score::truth's MissingMentionsTable).
-const SCHEMA_VERSION: &str = "1";
+const SCHEMA_VERSION: &str = "2";
 
 /// The manifest's full schema, single-sourced: the writer creates these
 /// tables and every fixture that needs a manifest-shaped database
@@ -25,7 +25,8 @@ CREATE TABLE emails (
     from_addr TEXT NOT NULL,
     to_addrs TEXT NOT NULL,
     subject TEXT NOT NULL,
-    date_utc TEXT NOT NULL
+    date_utc TEXT NOT NULL,
+    mailbox TEXT NOT NULL DEFAULT 'archive'
 );
 CREATE TABLE matters (
     id TEXT PRIMARY KEY,
@@ -60,7 +61,8 @@ CREATE TABLE traps (
 CREATE TABLE email_mentions (
     email_id TEXT NOT NULL,
     entity_id TEXT NOT NULL,
-    surface TEXT NOT NULL
+    surface TEXT NOT NULL,
+    PRIMARY KEY (email_id, entity_id, surface)
 );
 CREATE TABLE value_tables (
     thread_id TEXT NOT NULL,
@@ -85,7 +87,7 @@ CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 ";
 
 pub(super) struct Fill {
@@ -200,8 +202,8 @@ fn insert_emails(
 ) -> Result<(), ManifestError> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO emails
-            (id, class, is_mailing_list, is_otp, spam_flag, thread_id, from_addr, to_addrs, subject, date_utc)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            (id, class, is_mailing_list, is_otp, spam_flag, thread_id, from_addr, to_addrs, subject, date_utc, mailbox)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
     for email in &world.emails {
         check_sender(email, address_owners)?;
@@ -221,6 +223,7 @@ fn insert_emails(
                 .join(","),
             subject_of(email, pinned, subjects),
             email.date.to_rfc3339(),
+            crate::format::mailbox_of(world, email).label(),
         ])?;
     }
     Ok(())
@@ -445,7 +448,7 @@ fn insert_email_mentions(
             }
             push_mention_row(&mut rows, &traps, &email.id, mention, "prose");
         }
-        for (entity_id, surface) in region_scan_rows(world, email, body) {
+        for (entity_id, surface) in region_scan_rows(world, email, body)? {
             push_mention_row(&mut rows, &traps, &email.id, entity_id, surface);
         }
         for directive in crate::generate::compile::alias_directives(world, email) {
@@ -499,16 +502,18 @@ const SIGN_OFF_REGION_LINES: usize = 4;
 /// word-bounded with its proper-noun capitalization, so greetings
 /// like "Hi Sarah," and signatures like "Thanks, / Sarah" resolve
 /// while common nouns ("the domain") and address fragments
-/// ("sarah.chen@…") never mint rows. Machine-toned mail is not
-/// filtered out: a newsletter that opens "Hi Sarah," or signs "The
-/// Fieldnotes Weekly team" carries those rows because the text says
-/// so. A surface hit on someone who is not a region candidate yields
-/// nothing — no row, no error.
+/// ("sarah.chen@…") never mint rows. The given-name form of a role
+/// account would mint false gold and fails the write loudly (see
+/// [`is_role_account`]). Machine-toned mail is not filtered out: a
+/// newsletter that opens "Hi Sarah," or signs "The Fieldnotes Weekly
+/// team" carries those rows because the text says so. A surface hit
+/// on someone who is not a region candidate yields nothing — no row,
+/// no error.
 fn region_scan_rows<'e>(
     world: &World,
     email: &'e Email,
     body: &str,
-) -> Vec<(&'e str, &'static str)> {
+) -> Result<Vec<(&'e str, &'static str)>, ManifestError> {
     let lines: Vec<&str> = body
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('>'))
@@ -521,11 +526,11 @@ fn region_scan_rows<'e>(
         .collect::<Vec<_>>()
         .join("\n");
     for participant in &email.to {
-        push_region_hit(&mut rows, world, &greeting, participant, "greeting");
+        push_region_hit(&mut rows, world, &greeting, participant, "greeting")?;
     }
     let sign_off = lines[lines.len().saturating_sub(SIGN_OFF_REGION_LINES)..].join("\n");
-    push_region_hit(&mut rows, world, &sign_off, &email.sender, "sign_off");
-    rows
+    push_region_hit(&mut rows, world, &sign_off, &email.sender, "sign_off")?;
+    Ok(rows)
 }
 
 fn push_region_hit<'e>(
@@ -534,13 +539,14 @@ fn push_region_hit<'e>(
     region: &str,
     participant: &'e Participant,
     surface: &'static str,
-) {
+) -> Result<(), ManifestError> {
     let Some(entity_id) = participant_entity(participant) else {
-        return;
+        return Ok(());
     };
-    if region_names_entity(world, region, entity_id) {
+    if region_names_entity(world, region, entity_id)? {
         rows.push((entity_id, surface));
     }
+    Ok(())
 }
 
 /// The entity a participant names, mirroring `alias_directives`'
@@ -552,13 +558,17 @@ fn participant_entity(participant: &Participant) -> Option<&str> {
         .or(participant.organization.as_deref())
 }
 
-fn region_names_entity(world: &World, region: &str, entity_id: &str) -> bool {
+fn region_names_entity(
+    world: &World,
+    region: &str,
+    entity_id: &str,
+) -> Result<bool, ManifestError> {
     let surfaces = crate::generate::compile::entity_surfaces(world, entity_id, false);
     if surfaces
         .iter()
         .any(|surface| bounded_hits(region, surface, true) > 0)
     {
-        return true;
+        return Ok(true);
     }
     let Some(person) = world
         .cast
@@ -566,13 +576,48 @@ fn region_names_entity(world: &World, region: &str, entity_id: &str) -> bool {
         .iter()
         .find(|person| person.id == entity_id)
     else {
-        return false;
+        return Ok(false);
     };
     let Some(given) = given_name_of(&person.canonical.name) else {
-        return false;
+        return Ok(false);
     };
-    !surfaces.iter().any(|surface| surface.as_str() == given)
-        && bounded_hits(region, given, false) > 0
+    let from_given = !surfaces.iter().any(|surface| surface.as_str() == given)
+        && bounded_hits(region, given, false) > 0;
+    if from_given && is_role_account(world, person) {
+        return Err(ManifestError::RoleAccountGivenName {
+            entity: person.id.clone(),
+            name: person.canonical.name.clone(),
+            given: given.to_owned(),
+        });
+    }
+    Ok(from_given)
+}
+
+/// A oneoff role account: a cast person that exists purely as a
+/// machine mailbox — the spam trio's "IT Service Desk" or a spoofed
+/// "IT Helpdesk", never a human correspondent. The structural test is
+/// participation, not name shape: the account never sends human-toned
+/// mail (personal or calendar) and is never addressed on to or cc, so
+/// every appearance it makes is machine-shaped. `given_name_of`'s
+/// suffix list blocks the accounts minted today by name; this
+/// predicate is the structural gate behind it — a role account whose
+/// given-name form would mint a mention row (a bare "Rewards" or
+/// "Domain" hit in marketing text) fails the derivation loudly
+/// instead of becoming false gold. An account with no participation
+/// at all (roster traps) reads as a role account here; it is never a
+/// region candidate, so the gate never fires for it.
+fn is_role_account(world: &World, person: &Person) -> bool {
+    let id = person.id.as_str();
+    !world.emails.iter().any(|email| {
+        let sends_human_mail =
+            email.sender.person.as_deref() == Some(id) && !email.class.is_automated();
+        let addressed = email
+            .to
+            .iter()
+            .chain(&email.cc)
+            .any(|p| p.person.as_deref() == Some(id));
+        sends_human_mail || addressed
+    })
 }
 
 /// The first token of a person's canonical name when it reads as a

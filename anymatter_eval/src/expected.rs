@@ -31,6 +31,18 @@ pub struct ExpectedQuery {
 pub struct ExpectedEmail {
     pub id: String,
     pub from_addr: String,
+    /// The manifest's class label (personal, newsletter, transactional,
+    /// notification, calendar, automated) — seed-side material.
+    pub class: String,
+    /// The mailbox the emission split placed this email in
+    /// (archive | sent).
+    pub mailbox: String,
+    /// The email's UTC timestamp (RFC 3339) — the seed-side recency
+    /// window input.
+    pub date_utc: String,
+    /// True when the sender address resolves to a person entity — the
+    /// OOO-skip input for sender-class seeding.
+    pub sender_is_person: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,12 +75,22 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut email_stmt = conn.prepare("SELECT id, from_addr FROM emails ORDER BY id")?;
+    let mut email_stmt = conn.prepare(
+        "SELECT e.id, e.from_addr, e.class, e.mailbox, e.date_utc,
+                EXISTS(SELECT 1 FROM entity_aliases a
+                        JOIN entities en ON en.canonical_id = a.entity_id
+                       WHERE a.alias = e.from_addr AND en.type = 'person')
+           FROM emails e ORDER BY e.id",
+    )?;
     let emails = email_stmt
         .query_map([], |row| {
             Ok(ExpectedEmail {
                 id: row.get(0)?,
                 from_addr: row.get(1)?,
+                class: row.get(2)?,
+                mailbox: row.get(3)?,
+                date_utc: row.get(4)?,
+                sender_is_person: row.get::<_, i64>(5)? != 0,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -138,6 +160,7 @@ mod tests {
     use super::*;
     use crate::format::mbox_io::read_mboxrd;
     use mail_parser::MessageParser;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
 
     fn fixture_dir() -> PathBuf {
@@ -164,6 +187,57 @@ mod tests {
             );
         }
         assert!(manifest.queries.iter().any(|q| q.refusal));
+    }
+
+    /// The seed-side projection over the frozen manifest: mailbox split
+    /// (139 archive / 10 sent), every class label known, and the OOO
+    /// trio — automated class from person senders — flagged as the
+    /// skip case the payload builder keys on.
+    #[test]
+    fn fixture_email_projection_carries_class_mailbox_and_person_flag() {
+        let manifest = fixture_manifest();
+        let by_mailbox: BTreeMap<String, usize> =
+            manifest
+                .emails
+                .iter()
+                .fold(BTreeMap::new(), |mut counts, email| {
+                    *counts.entry(email.mailbox.clone()).or_insert(0) += 1;
+                    counts
+                });
+        assert_eq!(
+            by_mailbox.get("archive").copied(),
+            Some(139),
+            "archive holds the non-owner mail"
+        );
+        assert_eq!(by_mailbox.get("sent").copied(), Some(10), "owner-sent mail");
+        let classes: BTreeSet<&str> = manifest
+            .emails
+            .iter()
+            .map(|email| email.class.as_str())
+            .collect();
+        assert_eq!(
+            classes,
+            BTreeSet::from([
+                "automated",
+                "calendar",
+                "newsletter",
+                "notification",
+                "personal",
+                "transactional"
+            ])
+        );
+        let ooo: Vec<&ExpectedEmail> = manifest
+            .emails
+            .iter()
+            .filter(|email| email.class == "automated" && email.sender_is_person)
+            .collect();
+        assert_eq!(
+            ooo.iter()
+                .map(|email| email.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["E082", "E083", "E084"],
+            "the three person auto-replies are the OOO fixtures"
+        );
     }
 
     #[test]
@@ -203,20 +277,21 @@ mod tests {
 
     /// The derived join keys must equal the Message-IDs actually minted
     /// into the frozen corpus: every fixture email cross-checked
-    /// against the mbox wire form.
+    /// against the wire — both mbox files, since the owner's sent mail
+    /// lives in sent.mbox.
     #[test]
     fn fixture_join_keys_match_corpus_message_ids() {
         let manifest = fixture_manifest();
-        let corpus = std::fs::read(fixture_dir().join("corpus.mbox")).unwrap();
-        let mut wire_ids: Vec<String> = read_mboxrd(&corpus)
-            .unwrap()
+        let dir = fixture_dir();
+        let mut wire: Vec<String> = ["corpus.mbox", "sent.mbox"]
             .iter()
+            .flat_map(|name| read_mboxrd(&std::fs::read(dir.join(name)).unwrap()).unwrap())
             .filter_map(|message| {
                 let parsed = MessageParser::default().parse(&message.bytes)?;
                 parsed.message_id().map(str::to_string)
             })
             .collect();
-        wire_ids.sort_unstable();
+        wire.sort_unstable();
 
         let mut derived: Vec<String> = manifest
             .emails
@@ -227,7 +302,7 @@ mod tests {
             .collect();
         derived.sort_unstable();
 
-        assert_eq!(wire_ids, derived);
+        assert_eq!(wire, derived);
     }
 
     #[test]

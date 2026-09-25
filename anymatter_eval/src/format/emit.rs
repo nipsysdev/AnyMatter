@@ -1,4 +1,5 @@
-//! World + frozen bodies -> RFC 5322 messages + one mboxrd corpus.
+//! World + frozen bodies -> RFC 5322 messages + two mboxrd files: the
+//! archive `corpus.mbox` and the owner's `sent.mbox`.
 //! Byte-deterministic: world order drives message order, every choice
 //! (timezone, transfer encoding, RFC 2047 B/Q) is a stable hash.
 //! Per-type structure (List-*, Auto-Submitted, A-R, MIME trees,
@@ -102,6 +103,30 @@ pub enum EmitError {
     MissingBody(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mailbox {
+    Archive,
+    Sent,
+}
+
+impl Mailbox {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mailbox::Archive => "archive",
+            Mailbox::Sent => "sent",
+        }
+    }
+}
+
+/// The mailbox a message lands in: mail the inbox owner sent goes to
+/// `sent.mbox`, everything else to the archive `corpus.mbox`.
+pub fn mailbox_of(world: &World, email: &Email) -> Mailbox {
+    match world.owner_person_id() {
+        Some(owner) if email.sender.person.as_deref() == Some(owner) => Mailbox::Sent,
+        _ => Mailbox::Archive,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EmittedMessage {
     pub email_id: String,
@@ -115,12 +140,18 @@ pub struct EmittedMessage {
     pub zone_offset_secs: i32,
     /// Full RFC 5322 message bytes, LF endings.
     pub bytes: Vec<u8>,
+    /// Which mbox file the message is written to.
+    pub mailbox: Mailbox,
 }
 
 #[derive(Debug)]
 pub struct EmittedCorpus {
     pub messages: Vec<EmittedMessage>,
+    /// The archive mailbox (`corpus.mbox`): every message except the
+    /// owner's sent mail.
     pub mbox: Vec<u8>,
+    /// The owner's sent mail (`sent.mbox`), in world order.
+    pub sent_mbox: Vec<u8>,
 }
 
 pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
@@ -158,18 +189,25 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
             });
         built.push((envelope_sender, email.date, message));
     }
-    let entries: Vec<MboxEntry> = built
-        .iter()
-        .map(|(sender, date, message)| MboxEntry {
+    let mut entries: Vec<MboxEntry> = Vec::new();
+    let mut sent_entries: Vec<MboxEntry> = Vec::new();
+    for (sender, date, message) in &built {
+        let entry = MboxEntry {
             envelope_sender: sender.as_str(),
             date: *date,
             message: &message.bytes,
-        })
-        .collect();
+        };
+        match message.mailbox {
+            Mailbox::Archive => entries.push(entry),
+            Mailbox::Sent => sent_entries.push(entry),
+        }
+    }
     let mbox = write_mboxrd(&entries);
+    let sent_mbox = write_mboxrd(&sent_entries);
     Ok(EmittedCorpus {
         messages: built.into_iter().map(|(_, _, message)| message).collect(),
         mbox,
+        sent_mbox,
     })
 }
 
@@ -262,6 +300,7 @@ fn build_planned(
         transfer,
         zone_offset_secs: dates::domain_offset(&domain).local_minus_utc(),
         bytes: message.render(),
+        mailbox: mailbox_of(world, email),
     }
 }
 

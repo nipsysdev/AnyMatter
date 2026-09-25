@@ -159,11 +159,20 @@ fn minimal_world_emits_and_round_trips_completely() {
     assert_eq!(corpus.messages.len(), 20);
     validate(&world, &corpus.messages).expect("every message round-trips");
     validate_mbox_roundtrip(&corpus).expect("mbox layer round-trips");
+    let sent = corpus
+        .messages
+        .iter()
+        .filter(|m| m.mailbox == format::Mailbox::Sent)
+        .count();
+    assert_eq!(sent, 4, "E001/E003/E006/E008 are the owner's sends");
 }
 
 #[test]
 fn emission_is_byte_deterministic() {
-    assert_eq!(emit_fixture().mbox, emit_fixture().mbox);
+    let first = emit_fixture();
+    let second = emit_fixture();
+    assert_eq!(first.mbox, second.mbox);
+    assert_eq!(first.sent_mbox, second.sent_mbox);
 }
 
 #[test]
@@ -334,13 +343,13 @@ fn envelope_sender_override_reaches_the_from_line() {
     };
     let corpus = emit(&inputs).expect("emits");
     let read = format::read_mboxrd(&corpus.mbox).unwrap();
-    assert!(corpus.mbox.starts_with(b"From sarah@northlight.studio "));
-    assert!(
-        std::str::from_utf8(&corpus.mbox)
-            .unwrap()
-            .contains("\n\nFrom bounce@halcyon.example "),
-        "override used for E002's From_ line"
-    );
+    // E002's sender is not the owner, so the override rides the
+    // archive mbox — as the archive's first message now that the
+    // owner's own first send (E001) opens sent.mbox instead.
+    assert!(corpus.mbox.starts_with(b"From bounce@halcyon.example "));
+    assert!(corpus
+        .sent_mbox
+        .starts_with(b"From sarah@northlight.studio "));
     assert!(read
         .iter()
         .any(|m| m.envelope_sender == "bounce@halcyon.example"));
