@@ -204,16 +204,27 @@ fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
 }
 
 /// How many people wrote in the sender-list window, stated up front
-/// of the plain bridge. Follows counts_sentence's structure — count
-/// and window in one sentence — including its day pluralization
-/// ("days"/"jours" at every count, 1 included).
+/// of the plain bridge: the window leads and a colon opens the rows.
+/// Days pluralize ("1 day", "2 days"); the French singular window
+/// reads "ce dernier jour" without the numeral.
 pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
-    match (lang, people) {
-        (Lang::En, 1) => format!("1 person wrote to you in the last {days} days."),
-        (Lang::En, _) => format!("{people} people wrote to you in the last {days} days."),
-        (Lang::Fr, 1) => format!("1 personne vous a écrit ces {days} derniers jours."),
-        (Lang::Fr, _) => {
-            format!("{people} personnes vous ont écrit ces {days} derniers jours.")
+    let day_word = if days == 1 { "day" } else { "days" };
+    match lang {
+        Lang::En if people == 1 => {
+            format!("In the last {days} {day_word}, 1 person has written to you:")
+        }
+        Lang::En => format!("In the last {days} {day_word}, {people} people have written to you:"),
+        Lang::Fr => {
+            let window = if days == 1 {
+                "Ce dernier jour".to_string()
+            } else {
+                format!("Ces {days} derniers jours")
+            };
+            if people == 1 {
+                format!("{window}, 1 personne vous a écrit :")
+            } else {
+                format!("{window}, {people} personnes vous ont écrit :")
+            }
         }
     }
 }
@@ -676,26 +687,32 @@ mod tests {
         );
     }
 
-    /// The sender-list lead and window sentences, byte-pinned in both
-    /// languages including the 1-person and 1-day shapes: days stay
-    /// plural at every count, matching counts_sentence.
+    /// The sender-list lead, byte-pinned in both languages including
+    /// the 1-person and 1-day shapes: the lead opens with the window
+    /// and a colon, days pluralize in English, and the French
+    /// singular window drops the numeral. The narrowed window note
+    /// keeps the counts_sentence plural-always shape.
     #[test]
     fn sender_list_lead_and_window_sentences_render_both_languages() {
         assert_eq!(
             people_count_lead(Lang::En, 23, 14),
-            "23 people wrote to you in the last 14 days."
+            "In the last 14 days, 23 people have written to you:"
         );
         assert_eq!(
             people_count_lead(Lang::En, 1, 1),
-            "1 person wrote to you in the last 1 days."
+            "In the last 1 day, 1 person has written to you:"
         );
         assert_eq!(
             people_count_lead(Lang::Fr, 23, 14),
-            "23 personnes vous ont écrit ces 14 derniers jours."
+            "Ces 14 derniers jours, 23 personnes vous ont écrit :"
         );
         assert_eq!(
             people_count_lead(Lang::Fr, 1, 7),
-            "1 personne vous a écrit ces 7 derniers jours."
+            "Ces 7 derniers jours, 1 personne vous a écrit :"
+        );
+        assert_eq!(
+            people_count_lead(Lang::Fr, 2, 1),
+            "Ce dernier jour, 2 personnes vous ont écrit :"
         );
         assert_eq!(
             sender_window_note(Lang::En, 14),
