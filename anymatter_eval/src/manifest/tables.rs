@@ -1,12 +1,20 @@
 use super::{ManifestError, ManifestMeta};
-use crate::schema::{Email, EmailClass, TieBreakRule, World};
+use crate::generate::validate::bounded_hits;
+use crate::generate::ParticipantRole;
+use crate::schema::{Email, EmailClass, Participant, TieBreakRule, World};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const GENERATOR: &str = "anymatter_eval render";
+/// Readers gate on table presence, not this value: a manifest whose
+/// shape changed is re-rendered from the world, never migrated in
+/// place (see score::truth's MissingMentionsTable).
 const SCHEMA_VERSION: &str = "1";
 
-const DDL: &str = "
+/// The manifest's full schema, single-sourced: the writer creates these
+/// tables and every fixture that needs a manifest-shaped database
+/// executes this same DDL instead of hand-copying it.
+pub const DDL: &str = "
 CREATE TABLE emails (
     id TEXT PRIMARY KEY,
     class TEXT NOT NULL,
@@ -49,6 +57,11 @@ CREATE TABLE traps (
     entity_id TEXT NOT NULL,
     note TEXT NOT NULL
 );
+CREATE TABLE email_mentions (
+    email_id TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    surface TEXT NOT NULL
+);
 CREATE TABLE value_tables (
     thread_id TEXT NOT NULL,
     position INTEGER NOT NULL,
@@ -89,6 +102,7 @@ pub(super) fn fill(
     conn: &Connection,
     world: &World,
     subjects: &BTreeMap<String, String>,
+    bodies: &BTreeMap<String, String>,
     meta: &ManifestMeta,
     world_hash: &str,
 ) -> Result<Fill, ManifestError> {
@@ -110,6 +124,7 @@ pub(super) fn fill(
     insert_entities(conn, world)?;
     insert_aliases(conn, &surfaces.rows, &email_ids)?;
     insert_traps(conn, world)?;
+    insert_email_mentions(conn, world, bodies)?;
     insert_value_tables(conn, world, &thread_ids)?;
     let query_count = insert_queries(conn, world)?;
     insert_meta(conn, world, meta, world_hash)?;
@@ -364,6 +379,235 @@ fn insert_traps(conn: &Connection, world: &World) -> Result<(), ManifestError> {
         stmt.execute(params![person.id, note])?;
     }
     Ok(())
+}
+
+/// Append one mention row unless it names a trap entity or the exact
+/// (email, entity, surface) triple is already present.
+fn push_mention_row(
+    rows: &mut Vec<(String, String, String)>,
+    traps: &HashSet<&str>,
+    email_id: &str,
+    entity_id: &str,
+    surface: &str,
+) {
+    if traps.contains(entity_id) {
+        return;
+    }
+    let row = (
+        email_id.to_owned(),
+        entity_id.to_owned(),
+        surface.to_owned(),
+    );
+    if !rows.contains(&row) {
+        rows.push(row);
+    }
+}
+
+/// Every true name occurrence in the mail's text, one row per
+/// (email, entity, surface). 'prose' carries the world's `mentions`
+/// minus trap ids (the trap-host designation is a refusal probe, never
+/// a scored mention); 'greeting' and 'sign_off' are region scans over
+/// the frozen body text — see [`region_scan_rows`]; 'header' records
+/// From:/To: participants whose display name reaches the emitted
+/// headers (the DSN daemon's bare From: carries none).
+fn insert_email_mentions(
+    conn: &Connection,
+    world: &World,
+    bodies: &BTreeMap<String, String>,
+) -> Result<(), ManifestError> {
+    let traps: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|person| person.trap)
+        .map(|person| person.id.as_str())
+        .collect();
+    let entity_ids: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .map(|person| person.id.as_str())
+        .chain(world.cast.organizations.iter().map(|org| org.id.as_str()))
+        .collect();
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    for email in &world.emails {
+        let body = bodies
+            .get(&email.id)
+            .map(String::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| ManifestError::MissingBody(email.id.clone()))?;
+        for mention in &email.mentions {
+            if !entity_ids.contains(mention.as_str()) {
+                return Err(ManifestError::Dangling {
+                    what: "entity",
+                    id: mention.clone(),
+                });
+            }
+            push_mention_row(&mut rows, &traps, &email.id, mention, "prose");
+        }
+        for (entity_id, surface) in region_scan_rows(world, email, body) {
+            push_mention_row(&mut rows, &traps, &email.id, entity_id, surface);
+        }
+        for directive in crate::generate::compile::alias_directives(world, email) {
+            if directive.entity_id.is_empty() {
+                continue;
+            }
+            let from_bare_daemon =
+                directive.role == ParticipantRole::Sender && crate::format::is_dsn(email);
+            if matches!(
+                directive.role,
+                ParticipantRole::Sender | ParticipantRole::To
+            ) && !directive.display.is_empty()
+                && !from_bare_daemon
+            {
+                push_mention_row(&mut rows, &traps, &email.id, &directive.entity_id, "header");
+            }
+        }
+    }
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES (?1, ?2, ?3)",
+    )?;
+    for (email_id, entity_id, surface) in &rows {
+        stmt.execute(params![email_id, entity_id, surface])?;
+    }
+    Ok(())
+}
+
+/// Greeting region: the first [`GREETING_REGION_LINES`] content lines
+/// of the mail's text. Sign-off region: the last
+/// [`SIGN_OFF_REGION_LINES`]. A content line is non-blank and does not
+/// start with '>', so quoted reply material never counts.
+const GREETING_REGION_LINES: usize = 3;
+const SIGN_OFF_REGION_LINES: usize = 4;
+
+/// Region-scan greeting and sign-off rows for one email, in to-order
+/// then sender order.
+///
+/// The scan names what the text says, role-resolved: a greeting row
+/// needs a TO-participant's surface inside the greeting region (the
+/// region names the addressee, so shared name forms stay unambiguous),
+/// a sign_off row needs the SENDER's surface inside the sign-off
+/// region. "Greeting" therefore means "named in the opening region"
+/// and "sign_off" means "named in the closing region" — on bodies
+/// shorter than both windows the regions coincide with the whole
+/// text, so a notification line naming the addressee up front still
+/// carries a greeting row. Surfaces are the declared forms
+/// (`compile::entity_surfaces` without addresses — an address
+/// localpart is not a name occurrence) matched case-insensitively and
+/// word-bounded like the scorer's `normalize_name` comparisons, plus
+/// a person's given-name form (see [`given_name_of`]) matched
+/// word-bounded with its proper-noun capitalization, so greetings
+/// like "Hi Sarah," and signatures like "Thanks, / Sarah" resolve
+/// while common nouns ("the domain") and address fragments
+/// ("sarah.chen@…") never mint rows. Machine-toned mail is not
+/// filtered out: a newsletter that opens "Hi Sarah," or signs "The
+/// Fieldnotes Weekly team" carries those rows because the text says
+/// so. A surface hit on someone who is not a region candidate yields
+/// nothing — no row, no error.
+fn region_scan_rows<'e>(
+    world: &World,
+    email: &'e Email,
+    body: &str,
+) -> Vec<(&'e str, &'static str)> {
+    let lines: Vec<&str> = body
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('>'))
+        .collect();
+    let mut rows = Vec::new();
+    let greeting = lines
+        .iter()
+        .take(GREETING_REGION_LINES)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    for participant in &email.to {
+        push_region_hit(&mut rows, world, &greeting, participant, "greeting");
+    }
+    let sign_off = lines[lines.len().saturating_sub(SIGN_OFF_REGION_LINES)..].join("\n");
+    push_region_hit(&mut rows, world, &sign_off, &email.sender, "sign_off");
+    rows
+}
+
+fn push_region_hit<'e>(
+    rows: &mut Vec<(&'e str, &'static str)>,
+    world: &World,
+    region: &str,
+    participant: &'e Participant,
+    surface: &'static str,
+) {
+    let Some(entity_id) = participant_entity(participant) else {
+        return;
+    };
+    if region_names_entity(world, region, entity_id) {
+        rows.push((entity_id, surface));
+    }
+}
+
+/// The entity a participant names, mirroring `alias_directives`'
+/// person-then-organization resolution.
+fn participant_entity(participant: &Participant) -> Option<&str> {
+    participant
+        .person
+        .as_deref()
+        .or(participant.organization.as_deref())
+}
+
+fn region_names_entity(world: &World, region: &str, entity_id: &str) -> bool {
+    let surfaces = crate::generate::compile::entity_surfaces(world, entity_id, false);
+    if surfaces
+        .iter()
+        .any(|surface| bounded_hits(region, surface, true) > 0)
+    {
+        return true;
+    }
+    let Some(person) = world
+        .cast
+        .people
+        .iter()
+        .find(|person| person.id == entity_id)
+    else {
+        return false;
+    };
+    let Some(given) = given_name_of(&person.canonical.name) else {
+        return false;
+    };
+    !surfaces.iter().any(|surface| surface.as_str() == given)
+        && bounded_hits(region, given, false) > 0
+}
+
+/// The first token of a person's canonical name when it reads as a
+/// given name: purely alphabetic, at least 3 characters, and neither
+/// an honorific ("Oncle Rémy", "Dr. Chen") nor the opener of a
+/// role-account name whose last token is a generic unit ("Rewards
+/// Desk", "Domain Registry Services") — those accounts are greeted
+/// and cited by full form, never by a bare first word, and a bare
+/// "Rewards" or "Domain" hit in marketing text would mint false gold.
+///
+/// Single source for both sides of scoring: the region scan matches
+/// this form in body text, and the scorer's alias table resolves it
+/// from predicted mentions.
+pub fn given_name_of(name: &str) -> Option<&str> {
+    const HONORIFICS: [&str; 10] = [
+        "dr", "mr", "mrs", "ms", "me", "mme", "mlle", "oncle", "tante", "prof",
+    ];
+    const ACCOUNT_SUFFIXES: [&str; 8] = [
+        "desk",
+        "services",
+        "team",
+        "helpdesk",
+        "support",
+        "bot",
+        "newsletter",
+        "weekly",
+    ];
+    let tokens: Vec<&str> = name.split_whitespace().collect();
+    let token = *tokens.first()?;
+    let last = *tokens.last()?;
+    let plausible = token.chars().count() >= 3 && token.chars().all(char::is_alphabetic);
+    let honorific = HONORIFICS.contains(&token.to_lowercase().as_str());
+    let role_account =
+        tokens.len() >= 2 && ACCOUNT_SUFFIXES.contains(&last.to_lowercase().as_str());
+    (plausible && !honorific && !role_account).then_some(token)
 }
 
 fn insert_value_tables(

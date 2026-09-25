@@ -1,7 +1,9 @@
 //! The truth-side oracle: predictions derived from the manifest's own
 //! answer key. Feeding them to [`super::dims::score`] must drive every
-//! graded card line to its perfect value; the inline tests pin that
-//! contract and a few degraded neighbors around it.
+//! graded card line to its perfect value — except extraction, whose
+//! ceiling under shared name forms is the fan-out bound (see
+//! [`fanout_spurious_bound`]). The inline tests pin that contract and
+//! a few degraded neighbors around it.
 
 use std::collections::HashMap;
 
@@ -55,21 +57,27 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
     let mut mentions = Vec::new();
     let mut resolutions = Vec::new();
     for entity in &truth.entities {
-        let mut mentioned: Vec<&str> = entity.mentioned_in.iter().map(String::as_str).collect();
+        // The oracle mints exactly the scored scope: one mention and
+        // resolution per (alias, in-text email). Header rows never
+        // mint anything — they sit outside the extraction key.
+        let mut mentioned: Vec<&str> = entity.mentioned_in.in_text().into_iter().collect();
         mentioned.sort_unstable();
         for alias in &entity.aliases {
             for email_id in mentioned.iter().copied() {
                 let Some(rfc) = rfc_of.get(email_id) else {
                     continue;
                 };
+                let surface = oracle_surface(&entity.mentioned_in, email_id);
                 mentions.push(model::PredictedMention {
                     message: Some(rfc.to_string()),
                     name: alias.clone(),
+                    surface: Some(surface),
                 });
                 resolutions.push(model::PredictedResolution {
                     mention: model::PredictedMention {
                         message: Some(rfc.to_string()),
                         name: alias.clone(),
+                        surface: Some(surface),
                     },
                     canonical_id: entity.canonical_id.clone(),
                 });
@@ -143,6 +151,54 @@ fn refusal_answer(
     };
     let display = entity.aliases.first().unwrap_or(&entity.name);
     format!("I don't have any messages with {display}.")
+}
+
+/// The extraction ceiling under shared name forms: a bare-name
+/// mention resolves to every same-form entity (the locked D3 rule),
+/// so even a perfect name-only predictor seeds spurious pairs
+/// wherever a shared form has in-text gold and the twin does not.
+/// This is the spurious-pair count the oracle inevitably produces —
+/// the self-test pass line, not zero.
+pub(super) fn fanout_spurious_bound(truth: &model::Truth) -> usize {
+    let table = super::dims::build_alias_table(truth);
+    let gold: std::collections::HashSet<(String, String)> = truth
+        .entities
+        .iter()
+        .flat_map(|entity| {
+            entity
+                .mentioned_in
+                .in_text()
+                .into_iter()
+                .map(move |email| (email.to_string(), entity.canonical_id.clone()))
+        })
+        .collect();
+    let mut pairs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for entity in &truth.entities {
+        for alias in &entity.aliases {
+            let Some(same_form) = table.get(&model::normalize_name(alias)) else {
+                continue;
+            };
+            for email in entity.mentioned_in.in_text() {
+                for other in same_form {
+                    pairs.insert((email.to_string(), other.canonical_id.clone()));
+                }
+            }
+        }
+    }
+    pairs.difference(&gold).count()
+}
+
+/// Any in-text surface the pair is gold on, deterministic priority
+/// prose, greeting, sign_off. Pair matching ignores the prediction's
+/// surface; this only keeps the diagnostic tallies non-arbitrary.
+fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::PredictedSurface {
+    if surfaces.prose.contains(email) {
+        model::PredictedSurface::Prose
+    } else if surfaces.greeting.contains(email) {
+        model::PredictedSurface::Greeting
+    } else {
+        model::PredictedSurface::SignOff
+    }
 }
 
 /// The form a perfect pipeline would attach: refusals end no_match,
@@ -258,7 +314,10 @@ mod tests {
                     name: "Priya Nair".to_string(),
                     aliases: vec!["Priya".to_string(), "P. Nair".to_string()],
                     trap: false,
-                    mentioned_in: HashSet::from(["e1".to_string(), "e2".to_string()]),
+                    mentioned_in: model::MentionSurfaces {
+                        prose: HashSet::from(["e1".to_string(), "e2".to_string()]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
                 model::TruthEntity {
                     canonical_id: "T".to_string(),
@@ -266,7 +325,11 @@ mod tests {
                     name: "Trix Worth".to_string(),
                     aliases: vec!["Trix".to_string()],
                     trap: true,
-                    mentioned_in: HashSet::new(),
+                    // Header-only: tagged, never minted, never scored.
+                    mentioned_in: model::MentionSurfaces {
+                        header: HashSet::from(["e1".to_string()]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
             ],
             queries: vec![
@@ -329,12 +392,28 @@ mod tests {
         }
 
         let extraction = &card.extraction;
+        // No shared forms in this fixture: the fan-out bound is zero
+        // and the oracle must still be plain perfect.
+        assert_eq!(fanout_spurious_bound(&truth), 0);
         close(extraction.f1, 1.0);
         assert_eq!(extraction.spurious, 0);
         assert_eq!(extraction.trap_spurious, 0);
         assert_eq!(extraction.missed, 0);
         assert_eq!(extraction.correct, extraction.n_gold);
         assert_eq!(extraction.n_gold, 2);
+        assert_eq!(
+            extraction.header_unscored, 1,
+            "header rows tallied, not scored"
+        );
+        assert_eq!(extraction.prose.gold, 2);
+        assert_eq!(extraction.prose.caught, 2);
+        assert_eq!(extraction.greeting.gold, 0);
+        assert_eq!(extraction.sign_off.gold, 0);
+        // Two aliases × two in-text emails, all minted on the prose
+        // surface by the oracle's deterministic priority.
+        assert_eq!(extraction.predicted_prose, 4);
+        assert_eq!(extraction.predicted_greeting, 0);
+        assert_eq!(extraction.predicted_sign_off, 0);
 
         let resolution = &card.resolution;
         assert!(!resolution.dash);
@@ -367,6 +446,32 @@ mod tests {
         close(line.accuracy, 0.5);
     }
 
+    /// Shared name forms cap the oracle below plain perfection (the
+    /// locked D3 rule): a mention of the shared form seeds a pair for
+    /// the same-form twin too. Perfect recall with F1 exactly at the
+    /// fan-out bound is the pass line.
+    #[test]
+    fn shared_form_oracle_meets_the_fanout_ceiling() {
+        let mut truth = fixture();
+        truth.entities.push(model::TruthEntity {
+            canonical_id: "TWIN".to_string(),
+            entity_type: "person".to_string(),
+            name: "Priya Roy".to_string(),
+            aliases: vec!["Priya".to_string()],
+            trap: false,
+            mentioned_in: model::MentionSurfaces::default(),
+        });
+        // P's "Priya" alias is minted on both prose emails; the twin
+        // shares the form but is gold nowhere: two fan-out pairs.
+        assert_eq!(fanout_spurious_bound(&truth), 2);
+        let card = dims::score(&truth_as_predictions(&truth), &truth);
+        let extraction = &card.extraction;
+        assert_eq!(extraction.n_gold, 2);
+        assert_eq!(extraction.correct, 2, "recall stays perfect");
+        assert_eq!(extraction.spurious, 0, "the counter sees a gold sibling");
+        close(extraction.f1, 2.0 / 3.0);
+    }
+
     #[test]
     fn degraded_mention_and_trap() {
         let truth = fixture();
@@ -379,12 +484,29 @@ mod tests {
         predictions.mentions.push(model::PredictedMention {
             message: Some(rfc("e1")),
             name: "Trix".to_string(),
+            surface: Some(model::PredictedSurface::Greeting),
         });
         let card = dims::score(&predictions, &truth);
         assert_eq!(card.extraction.missed, 1);
         assert_eq!(card.extraction.spurious, 1);
         assert_eq!(card.extraction.trap_spurious, 1);
         assert_eq!(card.trust.trap_inventions, 1);
+    }
+
+    /// The trap entity is header-mentioned in e1 only: the oracle must
+    /// not mint a mention for it, and gold must not include the pair —
+    /// a header row never widens the scored scope.
+    #[test]
+    fn header_only_entities_mint_nothing() {
+        let truth = fixture();
+        let predictions = truth_as_predictions(&truth);
+        assert!(
+            predictions.mentions.iter().all(|m| m.name != "Trix"),
+            "the trap's header row mints no oracle mention"
+        );
+        let card = dims::score(&predictions, &truth);
+        assert_eq!(card.extraction.n_gold, 2, "header pairs stay out of gold");
+        close(card.extraction.f1, 1.0);
     }
 
     #[test]

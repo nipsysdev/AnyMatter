@@ -76,7 +76,7 @@ pub fn score_run(
     verify_fingerprints(&run, &truth)?;
 
     let oracle_card = dims::score(&oracle::truth_as_predictions(&truth), &truth);
-    let oracle_pass = oracle_passes(&oracle_card);
+    let oracle_pass = oracle_passes(&oracle_card, &truth);
 
     let mut cards = Vec::new();
     let mut skipped_repeats = 0usize;
@@ -204,12 +204,27 @@ fn verify_fingerprints(run: &RunRecord, truth: &model::Truth) -> Result<(), Scor
     Ok(())
 }
 
-fn oracle_passes(card: &dims::Card) -> bool {
+fn oracle_passes(card: &dims::Card, truth: &model::Truth) -> bool {
     let perfect = |value: f64| (value - 1.0).abs() < 1e-9;
+    // Extraction's ceiling is not perfection: shared name forms fan
+    // out to every same-form entity (the locked D3 rule), so the
+    // oracle's F1 tops out below 1 whenever a shared form carries
+    // in-text gold. Perfect recall, zero traps, and F1 exactly at
+    // the fan-out bound is the pass line.
+    let gold = card.extraction.n_gold;
+    let bound = oracle::fanout_spurious_bound(truth) as f64;
+    let expected_f1 = if gold == 0 {
+        1.0
+    } else {
+        2.0 * gold as f64 / (2.0 * gold as f64 + bound)
+    };
+    let extraction_ceiling = (card.extraction.f1 - expected_f1).abs() < 1e-9
+        && card.extraction.correct == gold
+        && card.extraction.trap_spurious == 0;
     perfect(card.classification.accuracy)
         && perfect(card.threading.ami)
         && perfect(card.threading.ari)
-        && perfect(card.extraction.f1)
+        && extraction_ceiling
         && !card.matters.dash
         && perfect(card.matters.email_view.2)
         && !card.resolution.dash
@@ -293,6 +308,7 @@ mod tests {
     use crate::client::docs::{
         AskFormDoc, ClassificationLabel, FactLabel, LabelsDoc, MessageLabel, Versions,
     };
+    use crate::manifest::DDL;
     use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RUN_RECORD_SCHEMA_VERSION};
     use crate::score::oracle;
     use rusqlite::{params, Connection};
@@ -300,77 +316,6 @@ mod tests {
 
     const SCENARIO: &str = "run-fixture";
     const WORLD_HASH: &str = "0123456789abcdef";
-
-    // Mirrors manifest::tables DDL so the fixture is a faithful
-    // manifest_eval.db shape (reader under test, not the writer).
-    const DDL: &str = "
-CREATE TABLE emails (
-    id TEXT PRIMARY KEY,
-    class TEXT NOT NULL,
-    is_mailing_list INTEGER NOT NULL,
-    is_otp INTEGER NOT NULL,
-    spam_flag INTEGER NOT NULL,
-    thread_id TEXT NOT NULL,
-    from_addr TEXT NOT NULL,
-    to_addrs TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    date_utc TEXT NOT NULL
-);
-CREATE TABLE matters (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
-);
-CREATE TABLE matter_emails (
-    matter_id TEXT NOT NULL,
-    email_id TEXT NOT NULL,
-    is_primary INTEGER NOT NULL
-);
-CREATE TABLE matter_threads (
-    matter_id TEXT NOT NULL,
-    thread_id TEXT NOT NULL
-);
-CREATE TABLE entities (
-    canonical_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL,
-    role TEXT,
-    organization_id TEXT
-);
-CREATE TABLE entity_aliases (
-    id INTEGER PRIMARY KEY,
-    entity_id TEXT NOT NULL,
-    alias TEXT NOT NULL,
-    source_email_id TEXT
-);
-CREATE TABLE traps (
-    entity_id TEXT NOT NULL,
-    note TEXT NOT NULL
-);
-CREATE TABLE value_tables (
-    thread_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL
-);
-CREATE TABLE queries (
-    id TEXT PRIMARY KEY,
-    question TEXT NOT NULL,
-    lookup_rule TEXT NOT NULL,
-    tie_break TEXT,
-    expected_refusal INTEGER NOT NULL,
-    answer_shape TEXT
-);
-CREATE TABLE answers (
-    query_id TEXT PRIMARY KEY,
-    answer TEXT NOT NULL,
-    refusal INTEGER NOT NULL
-);
-CREATE TABLE meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-PRAGMA user_version = 1;
-";
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir =
@@ -474,6 +419,19 @@ PRAGMA user_version = 1;
             conn.execute(
                 "INSERT INTO entity_aliases (entity_id, alias, source_email_id) VALUES (?1, ?2, ?3)",
                 params![entity_id, alias, source],
+            )
+            .unwrap();
+        }
+        // Gold mentions come only from email_mentions: p1 in-text on
+        // two surfaces, the trap p2 header-only.
+        for (email_id, entity_id, surface) in [
+            ("E1", "p1", "prose"),
+            ("E2", "p1", "greeting"),
+            ("E3", "p2", "header"),
+        ] {
+            conn.execute(
+                "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES (?1, ?2, ?3)",
+                params![email_id, entity_id, surface],
             )
             .unwrap();
         }
@@ -591,7 +549,11 @@ PRAGMA user_version = 1;
                     name: "Sarah Chen".to_string(),
                     aliases: vec!["Sarah Chen".to_string(), "S. Chen".to_string()],
                     trap: false,
-                    mentioned_in: id_set(["E1", "E2"]),
+                    mentioned_in: model::MentionSurfaces {
+                        prose: id_set(["E1"]),
+                        greeting: id_set(["E2"]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
                 model::TruthEntity {
                     canonical_id: "p2".to_string(),
@@ -599,7 +561,10 @@ PRAGMA user_version = 1;
                     name: "Bob Reyes".to_string(),
                     aliases: vec!["Bob Reyes".to_string()],
                     trap: true,
-                    mentioned_in: id_set(["E3"]),
+                    mentioned_in: model::MentionSurfaces {
+                        header: id_set(["E3"]),
+                        ..model::MentionSurfaces::default()
+                    },
                 },
             ],
             queries: vec![

@@ -37,6 +37,21 @@ fn meta_rows(db: &Path) -> Vec<(String, String)> {
         .unwrap()
 }
 
+fn mention_rows(db: &Path) -> Vec<(String, String, String)> {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let mut statement = conn
+        .prepare(
+            "SELECT email_id, entity_id, surface FROM email_mentions
+             ORDER BY email_id, entity_id, surface",
+        )
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
 #[test]
 fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
@@ -75,7 +90,8 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
 
     // The committed manifest is ratcheted too: an edit that changes
     // answer derivation without touching emission bytes must fail
-    // here instead of passing with a stale db.
+    // here instead of passing with a stale db. The mention rows are
+    // part of the ratchet — the gold key must not drift either.
     let committed_db = scenario.join("manifest_eval.db");
     assert_eq!(
         answers_rows(&report_a.manifest_path),
@@ -83,8 +99,16 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     );
     assert_eq!(meta_rows(&report_a.manifest_path), meta_rows(&committed_db));
     assert_eq!(
+        mention_rows(&report_a.manifest_path),
+        mention_rows(&committed_db)
+    );
+    assert_eq!(
         answers_rows(&report_a.manifest_path),
         answers_rows(&report_b.manifest_path)
+    );
+    assert_eq!(
+        mention_rows(&report_a.manifest_path),
+        mention_rows(&report_b.manifest_path)
     );
 
     // Exactly one bare RFC 3676 delimiter per message: quoted

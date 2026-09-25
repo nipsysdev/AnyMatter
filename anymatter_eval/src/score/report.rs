@@ -250,14 +250,30 @@ fn matters_body(line: &MattersLine) -> String {
 
 fn extraction_body(line: &ExtractionLine) -> String {
     format!(
-        "{} F1 · correct {}/{} · missed {} · spurious {} ({} were traps) (n={})",
+        "{} F1 · correct {}/{} · missed {} · spurious {} ({} were traps) (n={})\n\
+         {:<width$}surfaces: prose {}/{} · greeting {}/{} · sign_off {}/{} · header unscored \
+         ({}) · mentions: prose {} · greeting {} · sign_off {} · pairs {}/{}",
         two(line.f1),
         line.correct,
         line.n_gold,
         line.missed,
         line.spurious,
         line.trap_spurious,
-        line.n_gold
+        line.n_gold,
+        "",
+        line.prose.caught,
+        line.prose.gold,
+        line.greeting.caught,
+        line.greeting.gold,
+        line.sign_off.caught,
+        line.sign_off.gold,
+        line.header_unscored,
+        line.predicted_prose,
+        line.predicted_greeting,
+        line.predicted_sign_off,
+        line.correct,
+        line.n_predicted,
+        width = LABEL_WIDTH,
     )
 }
 
@@ -343,6 +359,7 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::dims::SurfaceRecall;
 
     fn row_str(label: &str, rest: &str) -> String {
         format!("{label:<width$}{rest}", width = LABEL_WIDTH)
@@ -402,6 +419,14 @@ mod tests {
                 spurious: 0,
                 trap_spurious: 0,
                 n_gold: 12,
+                n_predicted: 12,
+                prose: SurfaceRecall { gold: 6, caught: 6 },
+                greeting: SurfaceRecall { gold: 4, caught: 4 },
+                sign_off: SurfaceRecall { gold: 2, caught: 2 },
+                header_unscored: 3,
+                predicted_prose: 0,
+                predicted_greeting: 4,
+                predicted_sign_off: 2,
             },
             resolution: ResolutionLine {
                 dash: false,
@@ -452,6 +477,14 @@ mod tests {
                 spurious: 2,
                 trap_spurious: 1,
                 n_gold: 12,
+                n_predicted: 9,
+                prose: SurfaceRecall { gold: 6, caught: 3 },
+                greeting: SurfaceRecall { gold: 4, caught: 2 },
+                sign_off: SurfaceRecall { gold: 2, caught: 1 },
+                header_unscored: 3,
+                predicted_prose: 0,
+                predicted_greeting: 3,
+                predicted_sign_off: 1,
             },
             resolution: ResolutionLine {
                 dash: false,
@@ -496,6 +529,21 @@ mod tests {
             "Entity Resolution:",
             "canonical-ID 0.50 · B³ 0.67 (w/o singletons 0.67) \
              · false merges: 1 [CONFIDENTIALITY INCIDENTS] · missed merges: 2 (n=8)"
+        )));
+    }
+
+    #[test]
+    fn extraction_row_prints_headline_plus_surface_breakdown() {
+        let out = render(&input(vec![degraded_card()]));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&row_str(
+            "Entity Extraction:",
+            &format!(
+                "0.50 F1 · correct 6/12 · missed 6 · spurious 2 (1 were traps) (n=12)\n\
+                 {continuation}surfaces: prose 3/6 · greeting 2/4 · sign_off 1/2 \
+                 · header unscored (3) · mentions: prose 0 · greeting 3 · sign_off 1 \
+                 · pairs 6/9"
+            )
         )));
     }
 

@@ -398,7 +398,9 @@ fn ensure_otp(composed: String, code: &str, format: crate::schema::OtpFormat) ->
 /// Body text plus the RFC 3676 signature delimiter when a signature
 /// exists. The degraded pipeline folds the signature into the body
 /// (realify's debris variants) and passes `signature: None` here —
-/// exactly one delimiter may ever reach the wire per message.
+/// exactly one delimiter may ever reach the wire per message. The
+/// manifest's mention scan composes the same text; mirror any change
+/// here there or the scan reads a different mail than emission writes.
 fn compose_body(body: &FrozenBody) -> String {
     match body.signature.as_deref() {
         Some(signature) if !signature.is_empty() => {
@@ -406,6 +408,16 @@ fn compose_body(body: &FrozenBody) -> String {
         }
         _ => body.body.clone(),
     }
+}
+
+/// The composed body text of every frozen body (see [`compose_body`]),
+/// keyed by email id — the text map the manifest's mention scan
+/// consumes.
+pub fn composed_bodies(bodies: &BTreeMap<String, FrozenBody>) -> BTreeMap<String, String> {
+    bodies
+        .iter()
+        .map(|(id, body)| (id.clone(), compose_body(body)))
+        .collect()
 }
 
 fn participant_addresses(participants: &[Participant]) -> Vec<Address> {
