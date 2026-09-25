@@ -4,7 +4,7 @@
 
 use crate::expected::{expected_rfc_message_id_bare, manifest_sha256};
 use crate::score::model::{
-    self, Flags, TruthEmail, TruthEntity, TruthMatter, TruthQuery, TruthThread,
+    self, Flags, MentionSurfaces, TruthEmail, TruthEntity, TruthMatter, TruthQuery, TruthThread,
 };
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -18,6 +18,22 @@ pub enum TruthError {
     Io(#[from] std::io::Error),
     #[error("manifest meta is missing '{0}'")]
     MissingMeta(&'static str),
+    #[error(
+        "the manifest has no email_mentions table — it predates surface-tagged gold mentions \
+         and must be re-rendered (anymatter_eval render); alias pins are not a fallback, and \
+         run records made against a pre-surface manifest must be re-run, not re-scored"
+    )]
+    MissingMentionsTable,
+    #[error("email_mentions row carries unknown surface '{0}'")]
+    UnknownSurface(String),
+    #[error("email_mentions row names entity '{0}' absent from the entities table")]
+    UnknownMentionEntity(String),
+    #[error("entity_aliases row names entity '{0}' absent from the entities table")]
+    UnknownAliasEntity(String),
+    #[error("email_mentions row names email '{0}' absent from the emails table")]
+    UnknownMentionEmail(String),
+    #[error("matter_emails row names matter '{0}' absent from the matters table")]
+    UnknownMatterLink(String),
     #[error("hashing the manifest file: {0}")]
     Hash(#[from] crate::expected::ExpectedError),
 }
@@ -37,11 +53,12 @@ pub enum TruthError {
 /// are indistinguishable from the manifest alone and no scorer
 /// special-cases them (see `model::TruthThread`).
 ///
-/// *Mentions*: the world's per-person mention list (`appears_in`) is not
-/// persisted as a table (it survives only inside `traps.note` prose), so
-/// `mentioned_in` is the union of `entity_aliases.source_email_id` pins
-/// across the entity's alias rows — the emails where a specific alias
-/// form is designated.
+/// *Mentions*: gold mentions come from the manifest's
+/// `email_mentions` rows (one per email × entity × surface), grouped
+/// per surface. A manifest without that table predates surface-tagged
+/// gold and is refused outright — reconstructing mentions from
+/// `entity_aliases` pins would silently resurrect a different, wrong
+/// key.
 pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
     let conn = Connection::open_with_flags(manifest_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let scenario_id = meta_value(&conn, "scenario_id")?;
@@ -52,6 +69,7 @@ pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
     let matters = truth_matters(&conn)?;
     let entities = truth_entities(&conn)?;
     let queries = truth_queries(&conn)?;
+    check_mention_emails(&emails, &entities)?;
 
     Ok(model::Truth {
         scenario_id,
@@ -63,6 +81,36 @@ pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
         entities,
         queries,
     })
+}
+
+/// A mention row naming an email the manifest does not declare mints
+/// a gold pair no prediction can ever cover, permanently deflating
+/// recall — refuse it.
+fn check_mention_emails(
+    emails: &[model::TruthEmail],
+    entities: &[TruthEntity],
+) -> Result<(), TruthError> {
+    let known: HashSet<&str> = emails.iter().map(|email| email.id.as_str()).collect();
+    let mut stray: Option<&str> = None;
+    for entity in entities {
+        for surface in [
+            &entity.mentioned_in.prose,
+            &entity.mentioned_in.greeting,
+            &entity.mentioned_in.sign_off,
+            &entity.mentioned_in.header,
+        ] {
+            if let Some(id) = surface.iter().find(|id| !known.contains(id.as_str())) {
+                match stray {
+                    Some(current) if current <= id.as_str() => {}
+                    _ => stray = Some(id),
+                }
+            }
+        }
+    }
+    match stray {
+        Some(id) => Err(TruthError::UnknownMentionEmail(id.to_string())),
+        None => Ok(()),
+    }
 }
 
 struct EmailRow {
@@ -169,35 +217,36 @@ fn truth_matters(conn: &Connection) -> Result<Vec<TruthMatter>, TruthError> {
     for (matter_id, email_id) in link_rows.collect::<Result<Vec<_>, _>>()? {
         links.entry(matter_id).or_default().insert(email_id);
     }
-    Ok(matter_ids
+    let matters = matter_ids
         .into_iter()
         .map(|id| TruthMatter {
             emails: links.remove(&id).unwrap_or_default(),
             id,
         })
-        .collect())
+        .collect();
+    // Link rows naming a matter the manifest does not declare would
+    // silently shrink truth — refuse, like every other foreign-key
+    // shaped mismatch in this loader.
+    if let Some(stray) = links.keys().min() {
+        return Err(TruthError::UnknownMatterLink(stray.clone()));
+    }
+    Ok(matters)
 }
 
 fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
-    let mut alias_stmt =
-        conn.prepare("SELECT entity_id, alias, source_email_id FROM entity_aliases ORDER BY id")?;
-    let mut aliases: HashMap<String, (Vec<String>, HashSet<String>)> = HashMap::new();
+    let mut alias_stmt = conn.prepare("SELECT entity_id, alias FROM entity_aliases ORDER BY id")?;
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
     let alias_rows = alias_stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
-    for (entity_id, alias, source_email_id) in alias_rows.collect::<Result<Vec<_>, _>>()? {
-        let (alias_list, mentioned_in) = aliases.entry(entity_id).or_default();
+    for (entity_id, alias) in alias_rows.collect::<Result<Vec<_>, _>>()? {
+        let alias_list = aliases.entry(entity_id).or_default();
         if !alias_list.contains(&alias) {
             alias_list.push(alias);
         }
-        if let Some(email_id) = source_email_id {
-            mentioned_in.insert(email_id);
-        }
     }
+
+    let mut mentions = truth_mentions(conn)?;
 
     let mut trap_stmt = conn.prepare("SELECT DISTINCT entity_id FROM traps")?;
     let trap_ids: HashSet<String> = trap_stmt
@@ -213,11 +262,12 @@ fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
             row.get::<_, String>(2)?,
         ))
     })?;
-    Ok(entity_rows
+    let entities: Vec<TruthEntity> = entity_rows
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(|(canonical_id, name, entity_type)| {
-            let (aliases, mentioned_in) = aliases.remove(&canonical_id).unwrap_or_default();
+            let aliases = aliases.remove(&canonical_id).unwrap_or_default();
+            let mentioned_in = mentions.remove(&canonical_id).unwrap_or_default();
             TruthEntity {
                 trap: trap_ids.contains(&canonical_id),
                 canonical_id,
@@ -227,7 +277,55 @@ fn truth_entities(conn: &Connection) -> Result<Vec<TruthEntity>, TruthError> {
                 mentioned_in,
             }
         })
-        .collect())
+        .collect();
+    // Mention rows naming an entity the manifest does not declare
+    // would silently shrink gold — refuse instead, like every other
+    // foreign-key-shaped mismatch in this loader. The smallest stray
+    // id is reported so the error is reproducible.
+    if let Some(stray) = mentions.keys().min() {
+        return Err(TruthError::UnknownMentionEntity(stray.clone()));
+    }
+    if let Some(stray) = aliases.keys().min() {
+        return Err(TruthError::UnknownAliasEntity(stray.clone()));
+    }
+    Ok(entities)
+}
+
+/// Gold mention rows per entity, grouped by surface. A manifest
+/// without the `email_mentions` table is refused: it predates
+/// surface-tagged gold and must be re-rendered, never silently
+/// downgraded to a different key.
+fn truth_mentions(conn: &Connection) -> Result<HashMap<String, MentionSurfaces>, TruthError> {
+    let present: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master
+           WHERE type = 'table' AND name = 'email_mentions'",
+        [],
+        |row| row.get(0),
+    )?;
+    if present == 0 {
+        return Err(TruthError::MissingMentionsTable);
+    }
+    let mut stmt = conn.prepare("SELECT entity_id, email_id, surface FROM email_mentions")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut mentions: HashMap<String, MentionSurfaces> = HashMap::new();
+    for (entity_id, email_id, surface) in rows.collect::<Result<Vec<_>, _>>()? {
+        let surfaces = mentions.entry(entity_id).or_default();
+        let set = match surface.as_str() {
+            "prose" => &mut surfaces.prose,
+            "greeting" => &mut surfaces.greeting,
+            "sign_off" => &mut surfaces.sign_off,
+            "header" => &mut surfaces.header,
+            other => return Err(TruthError::UnknownSurface(other.to_string())),
+        };
+        set.insert(email_id);
+    }
+    Ok(mentions)
 }
 
 fn truth_queries(conn: &Connection) -> Result<Vec<TruthQuery>, TruthError> {
@@ -268,6 +366,7 @@ fn truth_queries(conn: &Connection) -> Result<Vec<TruthQuery>, TruthError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::DDL;
     use rusqlite::params;
     use std::path::PathBuf;
 
@@ -276,77 +375,6 @@ mod tests {
     fn id_set<const N: usize>(ids: [&str; N]) -> HashSet<String> {
         ids.into_iter().map(str::to_owned).collect()
     }
-
-    // Mirrors manifest::tables DDL so the fixture is a faithful
-    // manifest_eval.db shape (reader under test, not the writer).
-    const DDL: &str = "
-CREATE TABLE emails (
-    id TEXT PRIMARY KEY,
-    class TEXT NOT NULL,
-    is_mailing_list INTEGER NOT NULL,
-    is_otp INTEGER NOT NULL,
-    spam_flag INTEGER NOT NULL,
-    thread_id TEXT NOT NULL,
-    from_addr TEXT NOT NULL,
-    to_addrs TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    date_utc TEXT NOT NULL
-);
-CREATE TABLE matters (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
-);
-CREATE TABLE matter_emails (
-    matter_id TEXT NOT NULL,
-    email_id TEXT NOT NULL,
-    is_primary INTEGER NOT NULL
-);
-CREATE TABLE matter_threads (
-    matter_id TEXT NOT NULL,
-    thread_id TEXT NOT NULL
-);
-CREATE TABLE entities (
-    canonical_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL,
-    role TEXT,
-    organization_id TEXT
-);
-CREATE TABLE entity_aliases (
-    id INTEGER PRIMARY KEY,
-    entity_id TEXT NOT NULL,
-    alias TEXT NOT NULL,
-    source_email_id TEXT
-);
-CREATE TABLE traps (
-    entity_id TEXT NOT NULL,
-    note TEXT NOT NULL
-);
-CREATE TABLE value_tables (
-    thread_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL
-);
-CREATE TABLE queries (
-    id TEXT PRIMARY KEY,
-    question TEXT NOT NULL,
-    lookup_rule TEXT NOT NULL,
-    tie_break TEXT,
-    expected_refusal INTEGER NOT NULL,
-    answer_shape TEXT
-);
-CREATE TABLE answers (
-    query_id TEXT PRIMARY KEY,
-    answer TEXT NOT NULL,
-    refusal INTEGER NOT NULL
-);
-CREATE TABLE meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-PRAGMA user_version = 1;
-";
 
     fn temp_manifest(tag: &str) -> PathBuf {
         let dir =
@@ -443,7 +471,8 @@ PRAGMA user_version = 1;
         )
         .unwrap();
         // Same alias pinned to two emails is exactly what the writer
-        // emits for a multi-pin alias surface.
+        // emits for a multi-pin alias surface; pins shape alias rows,
+        // never gold mentions.
         let aliases = [
             ("p1", "Sarah Chen", None::<&str>),
             ("p1", "S. Chen", Some("E1")),
@@ -454,6 +483,19 @@ PRAGMA user_version = 1;
             conn.execute(
                 "INSERT INTO entity_aliases (entity_id, alias, source_email_id) VALUES (?1, ?2, ?3)",
                 params![entity_id, alias, source],
+            )
+            .unwrap();
+        }
+        // Gold mentions come only from email_mentions: p1 in-text on
+        // two surfaces, the trap p2 header-only.
+        for (email_id, entity_id, surface) in [
+            ("E1", "p1", "prose"),
+            ("E2", "p1", "greeting"),
+            ("E3", "p2", "header"),
+        ] {
+            conn.execute(
+                "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES (?1, ?2, ?3)",
+                params![email_id, entity_id, surface],
             )
             .unwrap();
         }
@@ -567,12 +609,22 @@ PRAGMA user_version = 1;
         assert_eq!(sarah.name, "Sarah Chen");
         assert_eq!(sarah.aliases, ["Sarah Chen", "S. Chen"], "pins dedupe");
         assert!(!sarah.trap);
-        assert_eq!(sarah.mentioned_in, id_set(["E1", "E2"]));
+        assert_eq!(sarah.mentioned_in.prose, id_set(["E1"]));
+        assert_eq!(sarah.mentioned_in.greeting, id_set(["E2"]));
+        assert_eq!(
+            sarah.mentioned_in.in_text(),
+            ["E1", "E2"].iter().copied().collect::<HashSet<_>>(),
+            "in-text scope unions the scored surfaces, never header"
+        );
         let bob = &truth.entities[1];
         assert_eq!(bob.canonical_id, "p2");
         assert!(bob.trap, "a traps row marks the entity");
         assert_eq!(bob.aliases, ["Bob Reyes"]);
-        assert_eq!(bob.mentioned_in, id_set(["E3"]));
+        assert_eq!(bob.mentioned_in.header, id_set(["E3"]));
+        assert!(
+            bob.mentioned_in.in_text().is_empty(),
+            "header alone is outside the scored scope"
+        );
 
         assert_eq!(truth.queries.len(), 2);
         let count_query = &truth.queries[0];
@@ -602,9 +654,152 @@ PRAGMA user_version = 1;
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// The meta rows load_truth reads before anything else.
+    fn seed_meta(conn: &Connection) {
+        for (key, value) in [
+            ("scenario_id", SCENARIO),
+            ("world_hash", "0123456789abcdef"),
+        ] {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )
+            .unwrap();
+        }
+    }
+
+    /// The loud-failure rule: a manifest predating email_mentions must
+    /// be re-rendered, never silently graded against alias-pin gold.
+    #[test]
+    fn manifest_without_email_mentions_fails_loudly() {
+        let path = temp_manifest("no-mentions");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute("DROP TABLE email_mentions", []).unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        assert!(matches!(err, TruthError::MissingMentionsTable), "{err}");
+        assert!(
+            err.to_string().contains("re-render"),
+            "error says what to do: {err}"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn unknown_mention_surface_is_rejected() {
+        let path = temp_manifest("bad-surface");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES ('E1', 'p1', 'marginalia')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::UnknownSurface(surface) => {
+                assert_eq!(surface, "marginalia");
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A mention row naming an entity the manifest does not declare
+    /// must refuse the load: silently dropping it would shrink gold.
+    #[test]
+    fn mention_row_for_undeclared_entity_fails_loudly() {
+        let path = temp_manifest("ghost-entity");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface)
+             VALUES ('E1', 'ghost', 'prose'), ('E1', 'p1', 'prose')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::UnknownMentionEntity(entity) => {
+                assert_eq!(entity, "ghost");
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A mention row naming an email the manifest does not declare
+    /// must refuse the load: it would mint uncoverable gold.
+    #[test]
+    fn mention_row_for_undeclared_email_fails_loudly() {
+        let path = temp_manifest("ghost-email");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO emails (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
+                                 from_addr, to_addrs, subject, date_utc)
+             VALUES ('E1', 'personal', 0, 0, 0, 't1', 'a@example.test', 'b@example.test',
+                     's', '2025-01-01')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface)
+             VALUES ('E999', 'p1', 'prose')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::UnknownMentionEmail(email) => {
+                assert_eq!(email, "E999");
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn missing_manifest_file_is_an_error() {
         let err = load_truth(Path::new("/nonexistent/anymatter-truth-manifest.db")).unwrap_err();
         assert!(matches!(err, TruthError::Db(_)));
+    }
+
+    #[test]
+    fn shared_ddl_builds_a_manifest_shaped_fixture() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(DDL).unwrap();
+        let tables: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                  WHERE type = 'table' AND name = 'email_mentions'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1, "the exported DDL creates email_mentions");
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 }

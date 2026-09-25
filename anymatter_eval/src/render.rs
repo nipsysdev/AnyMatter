@@ -123,6 +123,12 @@ pub fn render(
         bodies_vintage: Some(GENERATOR_VINTAGE.to_string()),
         mail_parser_version: Some(MAIL_PARSER_VERSION.to_string()),
     };
+    // The manifest scans the frozen envelope text, not the realified
+    // variant: quote blocks and typo debris are render-time transforms,
+    // and a quote attribution naming the parent sender would masquerade
+    // as a greeting. Participant surfaces are typo-protected, so the
+    // regions survive realification verbatim.
+    let manifest_bodies = emit::composed_bodies(&bodies);
     let manifest_path = out_dir.join("manifest_eval.db");
     if manifest_path.exists() {
         std::fs::remove_file(&manifest_path).map_err(|err| RenderError::Write {
@@ -130,7 +136,7 @@ pub fn render(
             err,
         })?;
     }
-    let written = manifest::write(world, &manifest_path, &subjects, meta)?;
+    let written = manifest::write(world, &manifest_path, &subjects, &manifest_bodies, meta)?;
     let mbox_path = out_dir.join("corpus.mbox");
     write_bytes_atomic(&mbox_path, &corpus.mbox)?;
     Ok(RenderReport {
@@ -222,6 +228,11 @@ fn protected_strings(world: &World, email: &Email) -> Vec<String> {
         if let Some(person_id) = &participant.person {
             if let Some(person) = world.cast.people.iter().find(|p| &p.id == person_id) {
                 protected.push(person.canonical.name.clone());
+                // The gold region scan also mints rows from a bare
+                // given-name hit, so the wire text must never typo one.
+                if let Some(given) = crate::manifest::given_name_of(&person.canonical.name) {
+                    protected.push(given.to_string());
+                }
             }
         }
     }
@@ -293,4 +304,34 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), RenderError> {
             path: path.to_owned(),
             err,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A participant's bare given name is protected from realify
+    /// typos: the gold region scan mints rows from "Hi Sarah," so the
+    /// wire text must never corrupt one.
+    #[test]
+    fn given_names_are_typo_protected() {
+        let world = crate::parse_world(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/minimal.yaml"
+        )))
+        .expect("minimal fixture parses");
+        let email = world
+            .emails
+            .iter()
+            .find(|email| {
+                email.sender.person.as_deref() == Some("P01")
+                    || email.to.iter().any(|p| p.person.as_deref() == Some("P01"))
+            })
+            .expect("an email with Sarah as participant");
+        let protected = protected_strings(&world, email);
+        assert!(
+            protected.iter().any(|s| s == "Sarah"),
+            "given name protected: {protected:?}"
+        );
+    }
 }

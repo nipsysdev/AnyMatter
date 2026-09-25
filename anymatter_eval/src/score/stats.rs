@@ -253,7 +253,10 @@ mod tests {
                 name: "Sarah Chen".to_string(),
                 aliases: vec!["s.chen".to_string()],
                 trap: false,
-                mentioned_in: ["e1", "e2"].iter().map(|e| e.to_string()).collect(),
+                mentioned_in: model::MentionSurfaces {
+                    prose: ["e1", "e2"].iter().map(|e| e.to_string()).collect(),
+                    ..model::MentionSurfaces::default()
+                },
             }],
             queries: vec![model::TruthQuery {
                 query_id: "q1".to_string(),
@@ -277,6 +280,7 @@ mod tests {
         model::PredictedMention {
             message: Some(format!("{id}@{DOMAIN}")),
             name: name.to_string(),
+            surface: Some(model::PredictedSurface::Greeting),
         }
     }
 
