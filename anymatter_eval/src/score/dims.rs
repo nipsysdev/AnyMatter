@@ -420,28 +420,38 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
 
 // --- extraction -----------------------------------------------------------------
 
-// Truth entities expose name + aliases; predicted mentions carry only a
-// display string, so matching runs through one shared normalized alias
-// table joined to the truth rfc→email-id map. A form several entities
-// share resolves to all of them (sorted by canonical id), so one
-// mention seeds one predicted pair per same-form entity.
-fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> ExtractionLine {
-    let mut alias_table: HashMap<String, Vec<&model::TruthEntity>> = HashMap::new();
+/// One shared resolution vocabulary: canonical names, declared
+/// aliases, and the given-name forms the manifest's region scan
+/// matches. The scorer and the gold key must accept the same forms —
+/// a bare "Sarah" quote is a real mention because the key's greeting
+/// rows are minted from exactly that form.
+pub(super) fn build_alias_table(truth: &model::Truth) -> HashMap<String, Vec<&model::TruthEntity>> {
+    let mut table: HashMap<String, Vec<&model::TruthEntity>> = HashMap::new();
     for entity in &truth.entities {
-        alias_table
-            .entry(model::normalize_name(&entity.name))
-            .or_default()
-            .push(entity);
+        let mut forms: HashSet<String> = HashSet::new();
+        forms.insert(model::normalize_name(&entity.name));
         for alias in &entity.aliases {
-            alias_table
-                .entry(model::normalize_name(alias))
-                .or_default()
-                .push(entity);
+            forms.insert(model::normalize_name(alias));
+        }
+        if let Some(given) = crate::manifest::given_name_of(&entity.name) {
+            forms.insert(model::normalize_name(given));
+        }
+        for form in forms {
+            table.entry(form).or_default().push(entity);
         }
     }
-    for entities in alias_table.values_mut() {
+    for entities in table.values_mut() {
         entities.sort_by(|a, b| a.canonical_id.cmp(&b.canonical_id));
     }
+    table
+}
+
+// Predicted mentions carry only a display string, so matching runs
+// through the shared alias table joined to the truth rfc→email-id map.
+// A form several entities share resolves to all of them, so one
+// mention seeds one predicted pair per same-form entity.
+fn score_extraction(predictions: &model::Predictions, truth: &model::Truth) -> ExtractionLine {
+    let alias_table = build_alias_table(truth);
 
     let email_of_rfc: HashMap<&str, &str> = truth
         .emails
@@ -1440,6 +1450,27 @@ mod tests {
         assert_eq!(line.trap_spurious, 0);
         // The shared form seeds both (e1,P) and (e1,Q): precision 1/2.
         close(line.f1, 2.0 / 3.0);
+    }
+
+    /// A bare given name resolves: the key's region scan mints rows
+    /// from "Hi Sarah,", so the scorer's vocabulary must carry the
+    /// same first-name form the text — and the app's verbatim quotes —
+    /// use.
+    #[test]
+    fn extraction_given_name_form_resolves() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.entities = vec![truth_entity("P", "Sarah Chen", &["Sadie"], false, &["e1"])];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.mentions = vec![mention(Some("e1@example.test"), "Sarah")];
+        let line = score(&preds, &truth).extraction;
+        assert_eq!(line.n_gold, 1);
+        assert_eq!(line.correct, 1);
+        assert_eq!(line.spurious, 0);
+        close(line.f1, 1.0);
     }
 
     /// Header rows are tagged but never scored: they mint no gold pairs,

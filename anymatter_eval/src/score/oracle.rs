@@ -1,7 +1,9 @@
 //! The truth-side oracle: predictions derived from the manifest's own
 //! answer key. Feeding them to [`super::dims::score`] must drive every
-//! graded card line to its perfect value; the inline tests pin that
-//! contract and a few degraded neighbors around it.
+//! graded card line to its perfect value — except extraction, whose
+//! ceiling under shared name forms is the fan-out bound (see
+//! [`fanout_spurious_bound`]). The inline tests pin that contract and
+//! a few degraded neighbors around it.
 
 use std::collections::HashMap;
 
@@ -154,6 +156,41 @@ fn refusal_answer(
 /// Any in-text surface the pair is gold on, deterministic priority
 /// prose, greeting, sign_off. Pair matching ignores the prediction's
 /// surface; this only keeps the diagnostic tallies non-arbitrary.
+/// The extraction ceiling under shared name forms: a bare-name
+/// mention resolves to every same-form entity (the locked D3 rule),
+/// so even a perfect name-only predictor seeds spurious pairs
+/// wherever a shared form has in-text gold and the twin does not.
+/// This is the spurious-pair count the oracle inevitably produces —
+/// the self-test pass line, not zero.
+pub(super) fn fanout_spurious_bound(truth: &model::Truth) -> usize {
+    let table = super::dims::build_alias_table(truth);
+    let gold: std::collections::HashSet<(String, String)> = truth
+        .entities
+        .iter()
+        .flat_map(|entity| {
+            entity
+                .mentioned_in
+                .in_text()
+                .into_iter()
+                .map(move |email| (email.to_string(), entity.canonical_id.clone()))
+        })
+        .collect();
+    let mut pairs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for entity in &truth.entities {
+        for alias in &entity.aliases {
+            let Some(same_form) = table.get(&model::normalize_name(alias)) else {
+                continue;
+            };
+            for email in entity.mentioned_in.in_text() {
+                for other in same_form {
+                    pairs.insert((email.to_string(), other.canonical_id.clone()));
+                }
+            }
+        }
+    }
+    pairs.difference(&gold).count()
+}
+
 fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::PredictedSurface {
     if surfaces.prose.contains(email) {
         model::PredictedSurface::Prose
@@ -355,6 +392,9 @@ mod tests {
         }
 
         let extraction = &card.extraction;
+        // No shared forms in this fixture: the fan-out bound is zero
+        // and the oracle must still be plain perfect.
+        assert_eq!(fanout_spurious_bound(&truth), 0);
         close(extraction.f1, 1.0);
         assert_eq!(extraction.spurious, 0);
         assert_eq!(extraction.trap_spurious, 0);
@@ -404,6 +444,32 @@ mod tests {
         let line = dims::score(&predictions, &truth).classification;
         assert!(!line.dash);
         close(line.accuracy, 0.5);
+    }
+
+    /// Shared name forms cap the oracle below plain perfection (the
+    /// locked D3 rule): a mention of the shared form seeds a pair for
+    /// the same-form twin too. Perfect recall with F1 exactly at the
+    /// fan-out bound is the pass line.
+    #[test]
+    fn shared_form_oracle_meets_the_fanout_ceiling() {
+        let mut truth = fixture();
+        truth.entities.push(model::TruthEntity {
+            canonical_id: "TWIN".to_string(),
+            entity_type: "person".to_string(),
+            name: "Priya Roy".to_string(),
+            aliases: vec!["Priya".to_string()],
+            trap: false,
+            mentioned_in: model::MentionSurfaces::default(),
+        });
+        // P's "Priya" alias is minted on both prose emails; the twin
+        // shares the form but is gold nowhere: two fan-out pairs.
+        assert_eq!(fanout_spurious_bound(&truth), 2);
+        let card = dims::score(&truth_as_predictions(&truth), &truth);
+        let extraction = &card.extraction;
+        assert_eq!(extraction.n_gold, 2);
+        assert_eq!(extraction.correct, 2, "recall stays perfect");
+        assert_eq!(extraction.spurious, 0, "the counter sees a gold sibling");
+        close(extraction.f1, 2.0 / 3.0);
     }
 
     #[test]

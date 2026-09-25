@@ -572,7 +572,11 @@ fn region_names_entity(world: &World, region: &str, entity_id: &str) -> bool {
 /// given name: purely alphabetic and at least 3 characters. Short or
 /// punctuated openers ("IT", "Dr.") belong to role accounts and titled
 /// names, whose mail never addresses them by a bare given name.
-fn given_name_of(name: &str) -> Option<&str> {
+///
+/// Single source for both sides of scoring: the region scan matches
+/// this form in body text, and the scorer's alias table resolves it
+/// from predicted mentions.
+pub fn given_name_of(name: &str) -> Option<&str> {
     let token = name.split_whitespace().next()?;
     (token.chars().count() >= 3 && token.chars().all(char::is_alphabetic)).then_some(token)
 }

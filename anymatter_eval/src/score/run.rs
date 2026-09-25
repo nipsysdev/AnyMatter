@@ -76,7 +76,7 @@ pub fn score_run(
     verify_fingerprints(&run, &truth)?;
 
     let oracle_card = dims::score(&oracle::truth_as_predictions(&truth), &truth);
-    let oracle_pass = oracle_passes(&oracle_card);
+    let oracle_pass = oracle_passes(&oracle_card, &truth);
 
     let mut cards = Vec::new();
     let mut skipped_repeats = 0usize;
@@ -204,12 +204,27 @@ fn verify_fingerprints(run: &RunRecord, truth: &model::Truth) -> Result<(), Scor
     Ok(())
 }
 
-fn oracle_passes(card: &dims::Card) -> bool {
+fn oracle_passes(card: &dims::Card, truth: &model::Truth) -> bool {
     let perfect = |value: f64| (value - 1.0).abs() < 1e-9;
+    // Extraction's ceiling is not perfection: shared name forms fan
+    // out to every same-form entity (the locked D3 rule), so the
+    // oracle's F1 tops out below 1 whenever a shared form carries
+    // in-text gold. Perfect recall, zero traps, and F1 exactly at
+    // the fan-out bound is the pass line.
+    let gold = card.extraction.n_gold;
+    let bound = oracle::fanout_spurious_bound(truth) as f64;
+    let expected_f1 = if gold == 0 {
+        1.0
+    } else {
+        2.0 * gold as f64 / (2.0 * gold as f64 + bound)
+    };
+    let extraction_ceiling = (card.extraction.f1 - expected_f1).abs() < 1e-9
+        && card.extraction.correct == gold
+        && card.extraction.trap_spurious == 0;
     perfect(card.classification.accuracy)
         && perfect(card.threading.ami)
         && perfect(card.threading.ari)
-        && perfect(card.extraction.f1)
+        && extraction_ceiling
         && !card.matters.dash
         && perfect(card.matters.email_view.2)
         && !card.resolution.dash

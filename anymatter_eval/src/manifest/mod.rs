@@ -17,7 +17,7 @@ mod answers;
 mod tables;
 
 pub use answers::answer_json;
-pub use tables::DDL;
+pub use tables::{given_name_of, DDL};
 
 use crate::lookup::LookupError;
 use crate::schema::World;
