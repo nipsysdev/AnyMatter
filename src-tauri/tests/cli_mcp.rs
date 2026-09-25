@@ -490,7 +490,7 @@ fn spawn_fake_swiftlm_router_always(router_reply: &'static str) -> u16 {
 }
 
 #[tokio::test]
-async fn lists_exactly_the_six_tools_and_reports_health() {
+async fn lists_exactly_the_seven_tools_and_reports_health() {
     let dir = scratch_dir("tools");
     let client = spawn_cli(&dir.join("m.db"), &[]).await;
 
@@ -506,6 +506,7 @@ async fn lists_exactly_the_six_tools_and_reports_health() {
             "ingest_corpus",
             "pipeline_status",
             "run_pipeline",
+            "seed_sender_facts",
         ]
     );
 
@@ -578,6 +579,149 @@ async fn ingest_failure_is_a_tool_error_not_a_protocol_error() {
     )
     .await;
     assert_eq!(error, "mbox file unreadable");
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The declared mailbox kind lands on the mailbox row, an unknown
+/// kind is a fixed tool error, and both files of the two-file corpus
+/// layout coexist as separate import mailboxes.
+#[tokio::test]
+async fn ingest_declares_the_mailbox_kind() {
+    let dir = scratch_dir("ingest-kind");
+    let db = dir.join("m.db");
+    let corpus = dir.join("corpus.mbox");
+    let sent = dir.join("sent.mbox");
+    std::fs::write(&corpus, two_message_mbox()).unwrap();
+    std::fs::write(&sent, two_message_mbox()).unwrap();
+    let client = spawn_cli(&db, &[]).await;
+
+    let archive = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": corpus.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(archive["messages"], json!(2));
+    let sent_report = call_tool(
+        &client,
+        "ingest_corpus",
+        json!({
+            "mbox_path": sent.to_string_lossy(),
+            "mailbox_kind": "sent",
+        }),
+    )
+    .await;
+    assert_eq!(sent_report["messages"], json!(2));
+
+    let labels = call_tool(&client, "eval_labels", json!({})).await;
+    let messages = labels["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert!(messages
+        .iter()
+        .all(|message| message["origin"] == json!("import")));
+
+    let error = call_tool_error(
+        &client,
+        "ingest_corpus",
+        json!({
+            "mbox_path": corpus.to_string_lossy(),
+            "mailbox_kind": "junk",
+        }),
+    )
+    .await;
+    assert_eq!(error, "unknown mailbox kind");
+
+    drop(client);
+    // Re-open the store file directly: the kind lives in the
+    // mailboxes row, which labels does not expose.
+    let conn =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let kinds: Vec<(String, String)> = conn
+        .prepare("SELECT url, kind FROM mailboxes ORDER BY mail_rowid")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        kinds,
+        vec![
+            ("mbox-import://sent".to_string(), "sent".to_string()),
+            ("mbox-import://corpus".to_string(), "archive".to_string()),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// seed_sender_facts resolves corpus Message-IDs through the store,
+/// lands one sender_class fact per resolved message, reports unknown
+/// mids without failing, and rejects bad vocabulary with a fixed
+/// error.
+#[tokio::test]
+async fn seed_sender_facts_resolves_and_writes_facts() {
+    let dir = scratch_dir("seed");
+    let corpus = dir.join("corpus.mbox");
+    std::fs::write(&corpus, two_message_mbox()).unwrap();
+    let client = spawn_cli(&dir.join("m.db"), &[]).await;
+    call_tool(
+        &client,
+        "ingest_corpus",
+        json!({ "mbox_path": corpus.to_string_lossy() }),
+    )
+    .await;
+
+    let doc = call_tool(
+        &client,
+        "seed_sender_facts",
+        json!({ "seeds": [
+            { "rfc_message_id": "root@example.test", "sender_class": "person" },
+            { "rfc_message_id": "reply@example.test", "sender_class": "newsletter" },
+            { "rfc_message_id": "ghost@example.test", "sender_class": "system" },
+        ]}),
+    )
+    .await;
+    assert_eq!(doc["schema_version"], json!(1));
+    assert_eq!(doc["resolved"], json!(2));
+    assert_eq!(doc["unknown"], json!(1));
+    assert_eq!(doc["unknown_mids"], json!(["ghost@example.test"]));
+
+    let labels = call_tool(&client, "eval_labels", json!({})).await;
+    let sender_classes: Vec<(String, String)> = labels["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fact| {
+            fact["kind"] == json!("message_meta") && fact["predicate"] == json!("sender_class")
+        })
+        .map(|fact| {
+            (
+                fact["model_id"].as_str().unwrap().to_string(),
+                fact["value"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sender_classes,
+        vec![
+            ("builtin/eval-seed-v1".to_string(), "person".to_string()),
+            ("builtin/eval-seed-v1".to_string(), "newsletter".to_string()),
+        ]
+    );
+
+    let error = call_tool_error(
+        &client,
+        "seed_sender_facts",
+        json!({ "seeds": [
+            { "rfc_message_id": "root@example.test", "sender_class": "robot" },
+        ]}),
+    )
+    .await;
+    assert_eq!(error, "unknown sender class");
+    let error = call_tool_error(&client, "seed_sender_facts", json!({ "seeds": [] })).await;
+    assert_eq!(error, "empty seed list");
+
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -22,8 +22,9 @@ use rmcp::{ErrorData, ServiceExt};
 use serde::{Deserialize, Serialize};
 
 use anymatter_lib::headless::{
-    ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store, EndpointSlot,
-    PipelineRunner, PipelineState, Store, Versions,
+    ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store,
+    seed_sender_facts, EndpointSlot, MailboxKind, PipelineRunner, PipelineState, SenderClassSeed,
+    Store, Versions,
 };
 
 fn main() {
@@ -108,11 +109,26 @@ fn shutdown(server: &CliServer) {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct IngestParams {
     mbox_path: String,
+    /// Mailbox role the import declares: "archive" (default) or
+    /// "sent". Unknown values are a tool error.
+    #[serde(default)]
+    mailbox_kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct AskParams {
     question: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SeedSenderFactsParams {
+    seeds: Vec<SeedSenderClassParam>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SeedSenderClassParam {
+    rfc_message_id: String,
+    sender_class: String,
 }
 
 #[derive(Serialize)]
@@ -171,15 +187,27 @@ struct CliServer {
 #[tool_router(server_handler)]
 impl CliServer {
     #[tool(
-        description = "Import an mboxrd corpus file into the store (path, not bytes; absolute path recommended). Primary use: synthetic eval corpus ingestion; re-importing the same file stem is an error."
+        description = "Import an mboxrd corpus file into the store (path, not bytes; absolute path recommended). Optional mailbox_kind declares the mailbox role: 'archive' (default) or 'sent' — sent activates own-address derivation and the other sent-mail consumers. Primary use: synthetic eval corpus ingestion (corpus.mbox as archive, sent.mbox as sent); re-importing the same file stem is an error."
     )]
     async fn ingest_corpus(
         &self,
-        Parameters(IngestParams { mbox_path }): Parameters<IngestParams>,
+        Parameters(IngestParams {
+            mbox_path,
+            mailbox_kind,
+        }): Parameters<IngestParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let kind = match mailbox_kind.as_deref() {
+            None | Some("archive") => MailboxKind::Archive,
+            Some("sent") => MailboxKind::Sent,
+            Some(_) => return fixed_error("unknown mailbox kind"),
+        };
         let store = self.store.clone();
         let path = PathBuf::from(mbox_path);
-        match blocking_tool("ingest task failed", move || import_mbox(&store, &path)).await {
+        match blocking_tool("ingest task failed", move || {
+            import_mbox(&store, &path, kind)
+        })
+        .await
+        {
             Ok(Ok(report)) => json_result(IngestDoc {
                 schema_version: 1,
                 messages: report.messages,
@@ -189,6 +217,32 @@ impl CliServer {
             }),
             // Import errors are fixed strings by contract.
             Ok(Err(e)) => fixed_error(&e.to_string()),
+            Err(e) => Err(e),
+        }
+    }
+
+    #[tool(
+        description = "Seed ground-truth sender-class facts: one message_meta/sender_class fact per message, keyed by the app's message id resolved from each rfc Message-ID (angle-bracket-stripped, the LabelsDoc form; import ids are negative). sender_class vocabulary: person | business | system | newsletter. Lands through the same store path as model facts, so canonical precedence applies — call AFTER run_pipeline to make the seeds the newest facts per key and override model opinions. Unknown Message-IDs are counted and listed in the result, not fatal; the tool errors only on total failure (empty list, unknown class vocabulary, nothing resolved, inactive store). Primary use: deterministic corpus grading and sender-classification fixtures."
+    )]
+    async fn seed_sender_facts(
+        &self,
+        Parameters(SeedSenderFactsParams { seeds }): Parameters<SeedSenderFactsParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let store = self.store.clone();
+        let payload: Vec<SenderClassSeed> = seeds
+            .into_iter()
+            .map(|seed| SenderClassSeed {
+                rfc_message_id: seed.rfc_message_id,
+                sender_class: seed.sender_class,
+            })
+            .collect();
+        match blocking_tool("seed task failed", move || {
+            seed_sender_facts(&store, &payload)
+        })
+        .await
+        {
+            Ok(Ok(doc)) => json_result(doc),
+            Ok(Err(code)) => fixed_error(code),
             Err(e) => Err(e),
         }
     }

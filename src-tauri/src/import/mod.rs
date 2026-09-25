@@ -64,6 +64,28 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// Which mailbox role an import declares for its mailboxes row:
+/// archive mail (the default, the historical behavior) or mail the
+/// account owner sent. The kind is declared by the caller — never
+/// sniffed from the file name — and `sent` activates the store's
+/// sent-mail consumers (own-address derivation, greeting partners,
+/// reply evidence, rollup exclusion).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MailboxKind {
+    #[default]
+    Archive,
+    Sent,
+}
+
+impl MailboxKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::Sent => "sent",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImportReport {
     pub messages: u64,
@@ -73,7 +95,11 @@ pub struct ImportReport {
     pub mailbox_mail_rowid: i64,
 }
 
-pub fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, ImportError> {
+pub fn import_mbox(
+    store: &Store,
+    mbox_path: &Path,
+    kind: MailboxKind,
+) -> Result<ImportReport, ImportError> {
     match std::fs::metadata(mbox_path) {
         Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
             eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -96,13 +122,14 @@ pub fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, Impo
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    import_mbox_bytes(store, &bytes, &stem)
+    import_mbox_bytes(store, &bytes, &stem, kind)
 }
 
 pub(crate) fn import_mbox_bytes(
     store: &Store,
     bytes: &[u8],
     name: &str,
+    kind: MailboxKind,
 ) -> Result<ImportReport, ImportError> {
     if mbox_too_large(bytes.len()) {
         eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -131,7 +158,8 @@ pub(crate) fn import_mbox_bytes(
         return Err(ImportError::StoreInactive);
     }
     let stem = sanitize_stem(name);
-    let outcome = store.with_conn(|conn| write_import(conn, &stem, &parsed, &bodies, &threads));
+    let outcome =
+        store.with_conn(|conn| write_import(conn, &stem, kind, &parsed, &bodies, &threads));
     let report = match outcome {
         Some(Ok(report)) => report,
         Some(Err(e)) => {
@@ -218,6 +246,7 @@ impl ImportIds {
 fn write_import(
     conn: &Connection,
     stem: &str,
+    kind: MailboxKind,
     parsed: &[ParsedMessage],
     bodies: &[Option<String>],
     threads: &Threads,
@@ -227,8 +256,13 @@ fn write_import(
 
     tx.execute(
         "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier, origin)
-         VALUES (?1, ?2, 'mbox-import', ?3, 'archive', NULL, 'import')",
-        params![ids.mailbox_rowid, format!("mbox-import://{stem}"), stem],
+         VALUES (?1, ?2, 'mbox-import', ?3, ?4, NULL, 'import')",
+        params![
+            ids.mailbox_rowid,
+            format!("mbox-import://{stem}"),
+            stem,
+            kind.as_str()
+        ],
     )
     .map_err(store_err)?;
 
@@ -463,7 +497,7 @@ pub(crate) mod testdata {
 
 #[cfg(test)]
 mod tests {
-    use super::testdata::parity_mbox;
+    use super::testdata::{parity_mbox, two_message_mbox};
     use super::*;
     use crate::ingest::fixture;
     use crate::store::sync::{sync_tick, SyncTick};
@@ -511,7 +545,8 @@ mod tests {
     #[test]
     fn import_writes_parity_rows() {
         let (store, dir) = store_with("parity");
-        let report = import_mbox_bytes(&store, &parity_mbox(), "Parity Mail").unwrap();
+        let report =
+            import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
 
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
@@ -675,7 +710,7 @@ mod tests {
     #[test]
     fn conversations_and_members_roll_up() {
         let (store, dir) = store_with("rollup");
-        import_mbox_bytes(&store, &parity_mbox(), "rollup").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "rollup", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -730,7 +765,7 @@ mod tests {
     #[test]
     fn contacts_roll_up_scoped_to_import() {
         let (store, dir) = store_with("contacts");
-        import_mbox_bytes(&store, &parity_mbox(), "contacts").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "contacts", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -760,7 +795,13 @@ mod tests {
     #[test]
     fn imported_conversations_are_visible_to_thread_consumers() {
         let (store, dir) = store_with("consumer-visibility");
-        import_mbox_bytes(&store, &parity_mbox(), "consumer-visibility").unwrap();
+        import_mbox_bytes(
+            &store,
+            &parity_mbox(),
+            "consumer-visibility",
+            MailboxKind::Archive,
+        )
+        .unwrap();
 
         store
             .with_conn(|conn| {
@@ -793,10 +834,11 @@ mod tests {
     #[test]
     fn second_import_allocates_further_negative_ids() {
         let (store, dir) = store_with("twice");
-        let first = import_mbox_bytes(&store, &parity_mbox(), "one").unwrap();
+        let first = import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
         assert_eq!(first.mailbox_mail_rowid, -1);
 
-        let second = import_mbox_bytes(&store, &parity_mbox(), "two").unwrap();
+        let second =
+            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
         assert_eq!(second.mailbox_mail_rowid, -2);
 
         store
@@ -831,11 +873,66 @@ mod tests {
     #[test]
     fn same_stem_twice_is_a_store_error() {
         let (store, dir) = store_with("collision");
-        import_mbox_bytes(&store, &parity_mbox(), "dupe").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "dupe", MailboxKind::Archive).unwrap();
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "dupe"),
+            import_mbox_bytes(&store, &parity_mbox(), "dupe", MailboxKind::Archive),
             Err(ImportError::Store)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sent-kind import declares `kind='sent'` on its mailbox row and
+    /// nothing else changes: same url contract, same origin, same id
+    /// allocation — the two-file corpus layout (corpus.mbox +
+    /// sent.mbox) imports both as distinct stems.
+    #[test]
+    fn sent_kind_lands_in_a_sent_mailbox() {
+        let (store, dir) = store_with("sent-kind");
+        let archive =
+            import_mbox_bytes(&store, &two_message_mbox(), "corpus", MailboxKind::Archive).unwrap();
+        let sent = import_mbox_bytes(&store, &parity_mbox(), "sent", MailboxKind::Sent).unwrap();
+        assert_eq!(archive.mailbox_mail_rowid, -1);
+        assert_eq!(sent.mailbox_mail_rowid, -2);
+
+        store
+            .with_conn(|conn| {
+                let mailboxes: Vec<(i64, String, String)> = conn
+                    .prepare("SELECT mail_rowid, url, kind FROM mailboxes ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    mailboxes,
+                    vec![
+                        (-2, "mbox-import://sent".to_string(), "sent".to_string()),
+                        (
+                            -1,
+                            "mbox-import://corpus".to_string(),
+                            "archive".to_string()
+                        ),
+                    ]
+                );
+                let origins: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM mailboxes WHERE origin = 'import'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(origins, 2);
+                let sent_message_rows: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE mailbox_id = -2",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sent_message_rows, 3);
+            })
+            .unwrap();
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -863,10 +960,10 @@ mod tests {
     #[test]
     fn failed_import_leaves_store_unchanged() {
         let (store, dir) = store_with("atomic");
-        import_mbox_bytes(&store, &parity_mbox(), "atomic").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "atomic", MailboxKind::Archive).unwrap();
         let before = store.with_conn(table_counts).unwrap();
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "atomic"),
+            import_mbox_bytes(&store, &parity_mbox(), "atomic", MailboxKind::Archive),
             Err(ImportError::Store)
         );
         assert_eq!(store.with_conn(table_counts).unwrap(), before);
@@ -879,8 +976,9 @@ mod tests {
         let fix = fixture::build();
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
 
-        import_mbox_bytes(&store, &parity_mbox(), "one").unwrap();
-        let second = import_mbox_bytes(&store, &parity_mbox(), "two").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
+        let second =
+            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
         assert_eq!(second.mailbox_mail_rowid, -2);
 
         store
@@ -933,7 +1031,7 @@ mod tests {
                      Message-ID: <later@example.test>\n\
                      \n\
                      Later body words.\n";
-        import_mbox_bytes(&store, mbox, "merge").unwrap();
+        import_mbox_bytes(&store, mbox, "merge", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -964,7 +1062,7 @@ mod tests {
                 }
             })
             .collect();
-        let report = import_mbox_bytes(&store, &crlf, "crlf").unwrap();
+        let report = import_mbox_bytes(&store, &crlf, "crlf", MailboxKind::Archive).unwrap();
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
         assert_eq!(report.bodies_ready, 3);
@@ -984,7 +1082,10 @@ mod tests {
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_MBOX_BYTES as u64 + 1).unwrap();
         drop(file);
-        assert_eq!(import_mbox(&store, &path), Err(ImportError::TooLarge));
+        assert_eq!(
+            import_mbox(&store, &path, MailboxKind::Archive),
+            Err(ImportError::TooLarge)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -995,7 +1096,7 @@ mod tests {
                      From: a@example.test\n\
                      Subject: headers only prose\n\
                      \n";
-        let report = import_mbox_bytes(&store, mbox, "headers").unwrap();
+        let report = import_mbox_bytes(&store, mbox, "headers", MailboxKind::Archive).unwrap();
         assert_eq!(report.messages, 1);
         assert_eq!(report.bodies_ready, 0);
         assert_eq!(report.bodies_unavailable, 1);
@@ -1028,7 +1129,7 @@ mod tests {
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
-        import_mbox_bytes(&store, &parity_mbox(), "coexist").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "coexist", MailboxKind::Archive).unwrap();
 
         for _ in 0..3 {
             assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
@@ -1088,15 +1189,20 @@ mod tests {
     fn leading_garbage_empty_and_missing_file_are_errors() {
         let (store, dir) = store_with("errors");
         assert_eq!(
-            import_mbox_bytes(&store, b"junk before any From_ line\n", "x"),
+            import_mbox_bytes(
+                &store,
+                b"junk before any From_ line\n",
+                "x",
+                MailboxKind::Archive
+            ),
             Err(ImportError::LeadingGarbage)
         );
         assert_eq!(
-            import_mbox_bytes(&store, b"\n\n", "x"),
+            import_mbox_bytes(&store, b"\n\n", "x", MailboxKind::Archive),
             Err(ImportError::NoMessages)
         );
         assert_eq!(
-            import_mbox(&store, &dir.join("missing.mbox")),
+            import_mbox(&store, &dir.join("missing.mbox"), MailboxKind::Archive),
             Err(ImportError::Read)
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1107,7 +1213,7 @@ mod tests {
         let dir = scratch("inactive");
         let store = Store::new(dir.join("no-such-dir").join("anymatter.db"));
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "x"),
+            import_mbox_bytes(&store, &parity_mbox(), "x", MailboxKind::Archive),
             Err(ImportError::StoreInactive)
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1142,7 +1248,7 @@ mod tests {
              Content-Type: text/plain; charset=utf-8\n\
              \n\
              Digest body words.\n";
-        import_mbox_bytes(&store, mbox, "sniff").unwrap();
+        import_mbox_bytes(&store, mbox, "sniff", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {

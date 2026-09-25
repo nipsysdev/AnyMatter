@@ -321,16 +321,36 @@ fn happy_path_single_repeat() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    // The client wires corpus.mbox only (sent.mbox ingest lands with
-    // the app-side mailbox import), so every count below sees the
-    // archive's 139 messages, not the full 149-email manifest.
+    // Both corpus files ingest: corpus.mbox as archive (139) and the
+    // owner's sent.mbox as sent (10) — every count below sees the
+    // full 149-email manifest.
     assert_eq!(repeat["ingest"]["messages"], json!(139));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(10));
+    // notes is skip-serialized when empty — a present, empty, or
+    // absent array both mean "nothing to report".
+    assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
+    // The manifest maps 138 of 149 emails (OOO trio + calendar stay
+    // unseeded) and every mid resolves against the imported rows.
+    assert_eq!(repeat["seed"]["resolved"], json!(138));
+    assert_eq!(repeat["seed"]["unknown"], json!(0));
+    assert_eq!(repeat["seed"]["unknown_mids"], json!([]));
     assert_eq!(
         repeat["labels"]["messages"].as_array().map(Vec::len),
-        Some(139),
+        Some(149),
         "labels cover every ingested message"
     );
+    let seeded_sender_classes = repeat["labels"]["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fact| {
+            fact["kind"] == json!("message_meta")
+                && fact["predicate"] == json!("sender_class")
+                && fact["model_id"] == json!("builtin/eval-seed-v1")
+        })
+        .count();
+    assert_eq!(seeded_sender_classes, 138);
     let asks = repeat["asks"].as_array().unwrap();
     assert_eq!(asks.len(), expected.queries.len());
     for ask in asks {
@@ -344,19 +364,13 @@ fn happy_path_single_repeat() {
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
-            assert_eq!(ask["form"]["counts"]["total"], json!(139));
+            assert_eq!(ask["form"]["counts"]["total"], json!(149));
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // Q01 asks who the inbox owner is — and her naming mail (her sends)
-    // now lives in sent.mbox, which the client does not ingest yet. The
-    // who-is search ungrounds to no_match until the sent-mail wiring
-    // wave; the french who-is target (a non-owner) stays grounded.
-    assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
-    assert!(
-        by_id("Q01")["form"]["rows"].as_array().unwrap().is_empty(),
-        "owner who-is ungrounds without her sent mail"
-    );
+    // Q01 asks who the inbox owner is; her sent.mbox mail now ingests,
+    // so the who-is search grounds where it used to no_match.
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
     assert_eq!(
         by_id("Q09")["form"]["rows"].as_array().map(Vec::len),
         Some(3),
@@ -374,6 +388,64 @@ fn happy_path_single_repeat() {
         );
     }
 
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A scenario directory without sent.mbox is legacy-shaped, not
+/// broken: the run stays green, the corpus ingest covers the archive,
+/// and the repeat records the skip as a note.
+#[test]
+fn missing_sent_mbox_skips_with_a_recorded_note() {
+    let dir = scratch_dir("no-sent");
+    let runs = dir.join("runs");
+    let scenario = dir.join("scenario");
+    std::fs::create_dir_all(&scenario).unwrap();
+    std::fs::copy(
+        scenario_dir().join("manifest_eval.db"),
+        scenario.join("manifest_eval.db"),
+    )
+    .unwrap();
+    std::fs::copy(
+        scenario_dir().join("corpus.mbox"),
+        scenario.join("corpus.mbox"),
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg(&scenario)
+        .arg("--cli")
+        .arg(cli_bin())
+        .arg("--repeats")
+        .arg("1")
+        .arg("--timeout-readiness-secs")
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    let port = spawn_fake_swiftlm();
+    cmd.env("ANYMATTER_MLX_BASE_URL", format!("http://127.0.0.1:{port}"));
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+    let outcome = finish_eval(&mut cmd);
+    assert_success(&outcome);
+
+    let (_, record) = single_record(&runs);
+    let repeat = &record["repeats"][0];
+    assert_eq!(repeat["status"], json!("ok"));
+    assert_eq!(repeat["ingest"]["messages"], json!(139));
+    assert!(repeat.get("sent_ingest").is_none());
+    assert_eq!(
+        repeat["notes"].as_array().map(|notes| notes[0].clone()),
+        Some(json!("sent.mbox absent; sent-mail ingest skipped"))
+    );
+    // Seeds still run: sent mail is not the seed source, the manifest
+    // is — the ten sent-mail mids simply resolve to nothing and land
+    // in the unknown list (they were never ingested).
+    assert_eq!(repeat["seed"]["resolved"], json!(128));
+    assert_eq!(repeat["seed"]["unknown"], json!(10));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

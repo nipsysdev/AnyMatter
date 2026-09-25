@@ -8,12 +8,15 @@ use std::time::Duration;
 
 use crate::record::{AskRecord, RepeatRecord};
 
-use super::docs::{IngestDoc, LabelsDoc, PipelineStatusDoc, StartedDoc};
+use super::docs::{IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc};
 use super::session::{CliSession, SessionError, SharedTail, StderrTail, POLL_INTERVAL};
 use super::RepeatSpec;
 
 const PIPELINE_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_WARMING: &str = "model warming";
+/// The sibling file the emission stage writes the owner's sent mail
+/// into, beside corpus.mbox.
+const SENT_MBOX_NAME: &str = "sent.mbox";
 
 /// Run `repeats` independent repeats sequentially, returning one
 /// record per repeat (ok or failed). A panicking repeat becomes a
@@ -113,12 +116,33 @@ async fn phases(
         .call_doc(
             "ingest",
             "ingest_corpus",
-            Some(single_path_arg("mbox_path", &spec.corpus_path)),
+            Some(path_arg("mbox_path", &spec.corpus_path, "archive")),
             spec.timeouts.ingest,
         )
         .await
         .map_err(|err| err.to_string())?;
     record.ingest = Some(ingest);
+
+    // The owner's sent mail lives in a fixed sibling file; a scenario
+    // without one is legacy-shaped, not broken — record the skip and
+    // keep going.
+    let sent_path = spec.corpus_path.with_file_name(SENT_MBOX_NAME);
+    if sent_path.is_file() {
+        let sent_ingest: IngestDoc = session
+            .call_doc(
+                "ingest",
+                "ingest_corpus",
+                Some(path_arg("mbox_path", &sent_path, "sent")),
+                spec.timeouts.ingest,
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        record.sent_ingest = Some(sent_ingest);
+    } else {
+        record
+            .notes
+            .push(format!("{SENT_MBOX_NAME} absent; sent-mail ingest skipped"));
+    }
     record
         .phases_ms
         .insert("ingest".into(), elapsed_ms(started));
@@ -128,6 +152,27 @@ async fn phases(
     record
         .phases_ms
         .insert("pipeline".into(), elapsed_ms(started));
+
+    // Ground-truth sender classes land AFTER the pipeline drain: the
+    // canonical newest-fact-wins precedence then makes the seeds
+    // override the model's classifications, deterministically. Labels
+    // and asks run after the seeds so both observe the seeded view.
+    if !spec.seeds.is_empty() {
+        let seed_started = tokio::time::Instant::now();
+        let seed: SeedDoc = session
+            .call_doc(
+                "seed",
+                "seed_sender_facts",
+                Some(seed_args(&spec.seeds)),
+                PIPELINE_CALL_TIMEOUT,
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        record.seed = Some(seed);
+        record
+            .phases_ms
+            .insert("seed".into(), elapsed_ms(seed_started));
+    }
 
     let started = tokio::time::Instant::now();
     let labels: LabelsDoc = session
@@ -223,11 +268,30 @@ fn elapsed_ms(started: tokio::time::Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
-fn single_path_arg(key: &str, value: &Path) -> serde_json::Map<String, serde_json::Value> {
+fn path_arg(
+    key: &str,
+    value: &Path,
+    mailbox_kind: &str,
+) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     map.insert(
         key.to_string(),
         serde_json::Value::String(value.to_string_lossy().into_owned()),
+    );
+    map.insert(
+        "mailbox_kind".to_string(),
+        serde_json::Value::String(mailbox_kind.to_string()),
+    );
+    map
+}
+
+fn seed_args(
+    seeds: &[super::seeds::SenderClassSeed],
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "seeds".to_string(),
+        serde_json::to_value(seeds).expect("seed payload serializes"),
     );
     map
 }

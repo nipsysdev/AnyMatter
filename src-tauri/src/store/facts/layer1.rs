@@ -26,14 +26,15 @@ const EXTRACTION_BODY_CAP: usize = 8_000;
 const MAX_QUOTED_NAME_WORDS: usize = 10;
 const MAX_TOPICS: usize = 3;
 
-const KIND_MESSAGE_META: &str = "message_meta";
+pub(crate) const KIND_MESSAGE_META: &str = "message_meta";
 const KIND_TOPIC: &str = "topic";
 const KIND_TRANSACTION: &str = "transaction";
 const KIND_SALUTATION_NAME: &str = "salutation_name";
 const KIND_SIGNATURE_NAME: &str = "signature_name";
 const PREDICATE_MENTION: &str = "mention";
+pub(crate) const PREDICATE_SENDER_CLASS: &str = "sender_class";
 
-const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "newsletter"];
+pub(crate) const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "newsletter"];
 
 const SYSTEM_PROMPT: &str = "\
 You extract structured facts from one email message. Reply with a single JSON object of exactly this shape:
@@ -486,7 +487,7 @@ pub(crate) fn facts_for(
         candidate_fact(
             KIND_MESSAGE_META,
             &message_subject,
-            "sender_class",
+            PREDICATE_SENDER_CLASS,
             &out.sender_class,
             Vec::new(),
         ),

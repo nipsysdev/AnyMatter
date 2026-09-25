@@ -1137,8 +1137,8 @@ mod tests {
     /// between the reset and the next open.
     #[test]
     fn reset_mirror_reprojects_kb_immediately() {
-        use crate::import::import_mbox_bytes;
         use crate::import::testdata::three_message_mbox;
+        use crate::import::{import_mbox_bytes, MailboxKind};
         use crate::store::kb::matters::{
             create_matter, file_matter, matter_member_conversations, KbSource,
         };
@@ -1147,7 +1147,13 @@ mod tests {
         let dir = scratch("reset-reproject");
         let store = Store::new(dir.join("anymatter.db"));
         store.ensure_open(1_000).unwrap();
-        import_mbox_bytes(&store, &three_message_mbox(), "reset-reproject").unwrap();
+        import_mbox_bytes(
+            &store,
+            &three_message_mbox(),
+            "reset-reproject",
+            MailboxKind::Archive,
+        )
+        .unwrap();
         let (matter, conversation) = store
             .with_conn(|conn| {
                 crate::store::kb::rebuild_kb(conn, 2_000).unwrap();
