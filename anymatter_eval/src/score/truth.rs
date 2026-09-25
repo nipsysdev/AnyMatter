@@ -596,6 +596,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// The meta rows load_truth reads before anything else.
+    fn seed_meta(conn: &Connection) {
+        for (key, value) in [
+            ("scenario_id", SCENARIO),
+            ("world_hash", "0123456789abcdef"),
+        ] {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )
+            .unwrap();
+        }
+    }
+
     /// The loud-failure rule: a manifest predating email_mentions must
     /// be re-rendered, never silently graded against alias-pin gold.
     #[test]
@@ -603,6 +617,7 @@ mod tests {
         let path = temp_manifest("no-mentions");
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
         conn.execute("DROP TABLE email_mentions", []).unwrap();
         drop(conn);
         let err = load_truth(&path).unwrap_err();
@@ -619,6 +634,7 @@ mod tests {
         let path = temp_manifest("bad-surface");
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
         conn.execute(
             "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES ('E1', 'p1', 'marginalia')",
             [],
