@@ -41,10 +41,13 @@ pub struct SeedDoc {
 }
 
 /// Validate the vocabulary, resolve every mid to the app's internal
-/// (negative, import-allocated) message id, and land one fact per
-/// resolved message in a single transaction. Unknown mids are counted
-/// and reported; only a total failure (nothing resolved, an invalid
-/// class, an inactive store, or a write error) is an error.
+/// (negative, import-allocated) message ids — every import-origin row
+/// carrying the mid, duplicates included; apple-origin rows never
+/// resolve, so a colliding real-mail row cannot pin eval ground
+/// truth — and land one fact per resolved message in a single
+/// transaction. Unknown mids are counted and reported; only a total
+/// failure (nothing resolved, an invalid class, an inactive store, or
+/// a write error) is an error.
 pub fn seed_sender_facts(
     store: &Store,
     seeds: &[SenderClassSeed],
@@ -67,23 +70,29 @@ pub fn seed_sender_facts(
             let mut resolve = conn
                 .prepare(
                     "SELECT message_id FROM messages
-                      WHERE rfc_message_id = ?1 ORDER BY message_id LIMIT 1",
+                      WHERE rfc_message_id = ?1
+                        AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')",
                 )
                 .map_err(|_| ())?;
             for seed in seeds {
-                match resolve.query_row([&seed.rfc_message_id], |row| row.get::<_, i64>(0)) {
-                    Ok(message_id) => facts.push(Fact {
+                let matched: Vec<i64> = resolve
+                    .query_map([&seed.rfc_message_id], |row| row.get::<_, i64>(0))
+                    .map_err(|_| ())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| ())?;
+                if matched.is_empty() {
+                    unknown_mids.push(seed.rfc_message_id.clone());
+                    continue;
+                }
+                for message_id in matched {
+                    facts.push(Fact {
                         kind: KIND_MESSAGE_META.to_string(),
                         subject: message_id.to_string(),
                         predicate: PREDICATE_SENDER_CLASS.to_string(),
                         value: seed.sender_class.clone(),
                         status: FactStatus::AutoAccepted,
                         evidence: Vec::new(),
-                    }),
-                    Err(rusqlite::Error::QueryReturnedNoRows) => {
-                        unknown_mids.push(seed.rfc_message_id.clone());
-                    }
-                    Err(_) => return Err(()),
+                    });
                 }
             }
         }
@@ -321,6 +330,87 @@ mod tests {
             seed_sender_facts(&unopened, &[seed("root@example.test", "person")]),
             Err("store inactive")
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mixed store must never pin eval ground truth onto real mail:
+    /// an apple-origin row sharing the mid does not resolve, and the
+    /// fact lands on the import row only.
+    #[test]
+    fn seeds_resolve_only_import_origin_rows() {
+        let (store, dir) = seeded_store("seed-origin-guard");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO mailboxes
+                       (mail_rowid, url, account_uuid, path, kind)
+                     VALUES (700, 'seed-test://inbox', 'acct', 'INBOX', 'inbox')",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, sender, rfc_message_id)
+                     VALUES (10_000, 700, 10_000, 'x@example.test', 'root@example.test')",
+                    [],
+                )?;
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        let doc = seed_sender_facts(&store, &[seed("root@example.test", "person")]).unwrap();
+        assert_eq!(doc.resolved, 1);
+        assert_eq!(doc.unknown, 0);
+        let import_root_id: String = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT m.message_id FROM messages m
+                      WHERE m.rfc_message_id = 'root@example.test'
+                        AND m.mailbox_id IN
+                            (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|id| id.to_string())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            effective_sender_classes(&store),
+            vec![(import_root_id, "person".to_string())],
+            "the seed lands on the import row, never the apple row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Duplicate mids seed EVERY matching row: a silent LIMIT-1 would
+    /// leave the second copy ungraded.
+    #[test]
+    fn duplicate_mids_seed_every_matching_row() {
+        let (store, dir) = seeded_store("seed-duplicate-mids");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, sender, rfc_message_id)
+                     VALUES (
+                       -900,
+                       (SELECT mail_rowid FROM mailboxes WHERE origin = 'import' LIMIT 1),
+                       -900,
+                       'x@example.test',
+                       'root@example.test'
+                     )",
+                    [],
+                )?;
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+        let doc = seed_sender_facts(&store, &[seed("root@example.test", "person")]).unwrap();
+        assert_eq!(doc.resolved, 2);
+        assert_eq!(doc.unknown, 0);
+        let effective = effective_sender_classes(&store);
+        assert_eq!(effective.len(), 2);
+        assert!(effective.iter().all(|(_, class)| class == "person"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

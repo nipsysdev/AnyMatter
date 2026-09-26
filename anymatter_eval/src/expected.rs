@@ -15,6 +15,8 @@ pub enum ExpectedError {
     Io(#[from] std::io::Error),
     #[error("manifest meta is missing '{0}'")]
     MissingMeta(&'static str),
+    #[error("manifest predates schema 2 — re-render the scenario")]
+    LegacySchema,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +77,7 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    reject_legacy_emails_table(&conn)?;
     let mut email_stmt = conn.prepare(
         "SELECT e.id, e.from_addr, e.class, e.mailbox, e.date_utc,
                 EXISTS(SELECT 1 FROM entity_aliases a
@@ -109,6 +112,24 @@ fn meta_value(conn: &Connection, key: &'static str) -> Result<String, ExpectedEr
         row.get(0)
     })
     .map_err(|_| ExpectedError::MissingMeta(key))
+}
+
+/// The email query selects the schema-2 `mailbox` column; a v1
+/// manifest (a legacy scenario dir) lacks it and would die inside
+/// rusqlite with a cryptic prepare error. Gate on column presence
+/// instead, and when the emails table exists without the column say
+/// plainly that the manifest predates schema 2 and needs a re-render.
+/// A manifest with no emails table at all keeps the raw sqlite error
+/// from the query itself.
+fn reject_legacy_emails_table(conn: &Connection) -> Result<(), ExpectedError> {
+    let mut stmt = conn.prepare("PRAGMA table_info(emails)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.is_empty() && !columns.iter().any(|name| name == "mailbox") {
+        return Err(ExpectedError::LegacySchema);
+    }
+    Ok(())
 }
 
 pub fn manifest_sha256(path: &Path) -> Result<String, ExpectedError> {
@@ -309,5 +330,38 @@ mod tests {
     fn missing_manifest_file_is_an_error() {
         let err = read(Path::new("/nonexistent/anymatter-eval-manifest.db")).unwrap_err();
         assert!(matches!(err, ExpectedError::Db(_)));
+    }
+
+    /// A v1 manifest (emails without the schema-2 mailbox column) is
+    /// refused with the re-render instruction, not a raw rusqlite
+    /// prepare error.
+    #[test]
+    fn manifest_without_the_mailbox_column_is_rejected_clearly() {
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-eval-legacy-manifest-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("manifest_eval.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                 INSERT INTO meta VALUES ('scenario_id', 'legacy'), ('world_hash', 'h');
+                 CREATE TABLE queries (id TEXT PRIMARY KEY, question TEXT);
+                 CREATE TABLE answers (query_id TEXT, answer TEXT, refusal INTEGER);
+                 CREATE TABLE emails (id TEXT PRIMARY KEY, class TEXT);",
+            )
+            .unwrap();
+        }
+        let err = read(&path).unwrap_err();
+        assert!(matches!(err, ExpectedError::LegacySchema));
+        let text = err.to_string();
+        assert!(
+            text.contains("predates schema 2") && text.contains("re-render"),
+            "error names the condition and the fix: {text}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

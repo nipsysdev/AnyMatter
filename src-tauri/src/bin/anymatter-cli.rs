@@ -187,7 +187,7 @@ struct CliServer {
 #[tool_router(server_handler)]
 impl CliServer {
     #[tool(
-        description = "Import an mboxrd corpus file into the store (path, not bytes; absolute path recommended). Optional mailbox_kind declares the mailbox role: 'archive' (default) or 'sent' — sent activates own-address derivation and the other sent-mail consumers. Primary use: synthetic eval corpus ingestion (corpus.mbox as archive, sent.mbox as sent); re-importing the same file stem is an error."
+        description = "Import an mboxrd corpus file into the store (path, not bytes; absolute path recommended). Optional mailbox_kind declares the mailbox role: 'archive' (default) or 'sent' — sent activates own-address derivation and the other sent-mail consumers. Primary use: synthetic eval corpus ingestion (corpus.mbox as archive, sent.mbox as sent); re-importing the same file stem is an error. The report's conversations counts conversations this import created; a batch that only joins existing ones reports 0."
     )]
     async fn ingest_corpus(
         &self,

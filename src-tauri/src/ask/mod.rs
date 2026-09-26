@@ -257,20 +257,33 @@ impl AskEmbedder {
 
 /// The ask path's observation clock: wall time, or the instant pinned
 /// by ANYMATTER_FIXED_NOW (RFC 3339, e.g. `2026-03-13T00:00:00Z`)
-/// for deterministic corpus runs. An unparseable value warns with the
-/// raw text only and falls back to wall time — a broken pin must
-/// never break asking.
+/// for deterministic corpus runs. The value is trimmed before
+/// parsing, an honoured pin prints one notice per process (the GUI
+/// shares this seam, so a stale inherited pin must be visible), and
+/// an unparseable value warns with the raw text only and falls back
+/// to wall time — a broken pin must never break asking.
+const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
+
 fn ask_now_unix() -> i64 {
-    const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
     if let Ok(raw) = std::env::var(FIXED_NOW_ENV) {
-        match parse_rfc3339_unix(&raw) {
-            Some(unix) => return unix,
+        match parse_rfc3339_unix(raw.trim()) {
+            Some(unix) => {
+                notice_fixed_now(raw.trim());
+                return unix;
+            }
             None => eprintln!(
                 "[anymatter:ask] {FIXED_NOW_ENV} is not an RFC 3339 timestamp (\"{raw}\"); using wall clock"
             ),
         }
     }
     wall_now_unix()
+}
+
+fn notice_fixed_now(pinned: &str) {
+    static NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !NOTICED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("[anymatter:ask] {FIXED_NOW_ENV} pin honored (\"{pinned}\"); ask clock pinned");
+    }
 }
 
 fn wall_now_unix() -> i64 {
@@ -1282,11 +1295,29 @@ fn sender_list_outcome(
     if terms.is_empty() {
         let rows = sender_list::person_rows(&rollup);
         let automated = fixed::automated_counts_line(lang, &rollup.automated);
-        if rows.is_empty() && automated.is_none() {
-            let mut empty = bare_form(Outcome::NoMatch, lang);
-            empty.tool = Some("list_senders".to_string());
-            deliver_form(empty, emit, form);
-            return fixed::sender_no_match(lang);
+        if rows.is_empty() {
+            // Zero people is the no-match sentence shape: a
+            // people-count lead would promise rows that never come.
+            // Automated mail, when present, still ships under it.
+            let mut answer = fixed::sender_no_match(lang);
+            let mut plain = None;
+            if let Some(automated) = automated.as_deref() {
+                answer.push('\n');
+                answer.push_str(automated);
+                plain = Some(answer.clone());
+            }
+            let mut no_people = bare_form(
+                if automated.is_some() {
+                    Outcome::Answered
+                } else {
+                    Outcome::NoMatch
+                },
+                lang,
+            );
+            no_people.tool = Some("list_senders".to_string());
+            no_people.plain_text = plain;
+            deliver_form(no_people, emit, form);
+            return answer;
         }
         let lead = fixed::people_count_lead(lang, rows.len() as u64, window_days);
         let bridge = fixed::sender_list_bridge(lang, &rows, &[], automated.as_deref());
@@ -3425,6 +3456,18 @@ mod tests {
             parse_rfc3339_unix("2024-02-29T00:00:00Z"),
             Some(1_709_164_800)
         );
+        // The calendar ceiling: no i64-day overflow on the last
+        // representable four-digit year.
+        assert_eq!(
+            parse_rfc3339_unix("9999-12-31T23:59:59Z"),
+            Some(253_402_300_799)
+        );
+        // The largest zone offset denotes the same instant as its UTC
+        // spelling.
+        assert_eq!(
+            parse_rfc3339_unix("2026-03-13T14:00:00+14:00"),
+            parse_rfc3339_unix("2026-03-13T00:00:00Z")
+        );
         for raw in [
             "2025-02-29T00:00:00Z",
             "2026-13-01T00:00:00Z",
@@ -3466,6 +3509,11 @@ mod tests {
         );
 
         std::env::set_var(FIXED_NOW_ENV, "2026-03-13T00:00:00Z");
+        assert_eq!(ask_now_unix(), 1_773_360_000);
+
+        // Trailing shell whitespace must not silently degrade a pin
+        // to wall clock.
+        std::env::set_var(FIXED_NOW_ENV, "  2026-03-13T00:00:00Z \n");
         assert_eq!(ask_now_unix(), 1_773_360_000);
 
         std::env::set_var(FIXED_NOW_ENV, "not a timestamp");
@@ -3734,6 +3782,60 @@ mod tests {
         assert_eq!(form.tool.as_deref(), Some("list_senders"));
         assert!(form.rows.is_empty());
         assert_eq!(form.plain_text, None);
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Automated mail only: the no-people answer is the no-match
+    /// sentence, never a "0 people have written to you:" lead that
+    /// promises rows that never come. The automated line still ships.
+    #[test]
+    fn plain_sender_list_automated_only_answers_the_no_match_sentence() {
+        let (conn, dir, fix) = synced_store("ask-senders-automated-only");
+        let now = 1_740_086_900i64;
+        conn.execute(
+            "INSERT INTO messages
+               (mailbox_id, message_id, sender, subject, date_sent, date_received,
+                read, flagged, deleted)
+             VALUES (1, 21_100, 'noreply@machines.example', 'digest', ?1, ?1, 0, 0, 0)",
+            [now - 60],
+        )
+        .unwrap();
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "who emailed me today?",
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"since_days":1,"lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+        )
+        .unwrap();
+        assert!(!responder.called);
+        assert_eq!(
+            result,
+            "No one has written to you in this window.\n\
+             Plus automated mail: noreply@machines.example \u{d7}1."
+        );
+        assert!(!result.contains("0 people"), "no zero-count lead");
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert!(form.rows.is_empty());
+        assert_eq!(
+            form.plain_text.as_deref(),
+            Some(
+                "No one has written to you in this window.\n\
+                 Plus automated mail: noreply@machines.example \u{d7}1."
+            )
+        );
         drop(conn);
         drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();

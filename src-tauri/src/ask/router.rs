@@ -700,22 +700,27 @@ pub(crate) fn apply_who_is_backstop(
 /// the model sometimes keeps the contact scope and omits the boolean.
 /// When the question names a conversation and the decision is already
 /// a contact-scoped search, the flag is the documented route for that
-/// question shape, not model discretion. Only the word "conversation"
-/// forces the flag: "thread" also appears in value-table and count
-/// phrasings ("the final value of X in its thread") where a forced
-/// flag would re-route the question away from its answer.
+/// question shape, not model discretion. Only the singular word
+/// "conversation" forces the flag: "conversations"/"conversational"
+/// ask for breadth, and "thread" also appears in value-table and
+/// count phrasings ("the final value of X in its thread") where a
+/// forced flag would re-route the question away from its answer. A
+/// decision carrying topic terms without a recency order wants that
+/// breadth too, so it stays model-decided.
 pub(crate) fn apply_conversation_backstop(
     question: &str,
     decision: RouterDecision,
 ) -> (RouterDecision, bool) {
-    let conversation_shaped = question
+    let names_conversation = question
         .to_lowercase()
         .split_whitespace()
-        .any(|token| token.starts_with("conversation"));
+        .any(|token| token.trim_matches(|c: char| !c.is_alphanumeric()) == "conversation");
+    let breadth_shaped = !decision.terms.is_empty() && decision.order != Some(Order::Recent);
     if decision.conversation
         || decision.action != Action::Search
         || (decision.sender.is_none() && decision.to.is_none())
-        || !conversation_shaped
+        || !names_conversation
+        || breadth_shaped
     {
         return (decision, false);
     }
@@ -1632,6 +1637,97 @@ mod tests {
         );
         assert!(!backstop);
         assert!(!decision.conversation);
+    }
+
+    /// Plural and derived forms ask for breadth: forcing the singular
+    /// newest-conversation retrieval would discard the breadth and the
+    /// topic terms.
+    #[test]
+    fn conversation_backstop_skips_plural_forms() {
+        for question in [
+            "show me all conversations with bob@example.com about the invoice",
+            "the conversational tone with bob@example.com, what was it like?",
+        ] {
+            let (decision, backstop) = apply_conversation_backstop(
+                question,
+                RouterDecision {
+                    sender: Some("bob@example.com".to_string()),
+                    terms: vec!["invoice".to_string()],
+                    ..Default::default()
+                },
+            );
+            assert!(!backstop, "{question} must stay model-decided");
+            assert!(!decision.conversation, "{question} must not force the flag");
+        }
+        // Punctuation around the singular token still names one.
+        let (decision, backstop) = apply_conversation_backstop(
+            "most recent conversation, with bob@example.com:",
+            RouterDecision {
+                sender: Some("bob@example.com".to_string()),
+                order: Some(Order::Recent),
+                ..Default::default()
+            },
+        );
+        assert!(backstop);
+        assert!(decision.conversation);
+    }
+
+    /// Topic terms without a recency order ask for every match on the
+    /// topic, not the newest conversation — the backstop must not
+    /// collapse that breadth. With a recency order the singular shape
+    /// stays forced even when terms ride along.
+    #[test]
+    fn conversation_backstop_skips_breadth_but_keeps_recent_terms_forced() {
+        let (decision, backstop) = apply_conversation_backstop(
+            "the conversation with bob@example.com about the invoice",
+            RouterDecision {
+                sender: Some("bob@example.com".to_string()),
+                terms: vec!["invoice".to_string()],
+                ..Default::default()
+            },
+        );
+        assert!(!backstop);
+        assert!(!decision.conversation);
+        let (decision, backstop) = apply_conversation_backstop(
+            "most recent conversation with bob@example.com about the invoice",
+            RouterDecision {
+                sender: Some("bob@example.com".to_string()),
+                terms: vec!["invoice".to_string()],
+                order: Some(Order::Recent),
+                ..Default::default()
+            },
+        );
+        assert!(backstop);
+        assert!(decision.conversation);
+    }
+
+    /// The livecheck battery's literal question shape, on the corpus
+    /// fixture contact: singular "most recent conversation with" must
+    /// stay forced or the corpus conversation checks re-route.
+    #[test]
+    fn conversation_backstop_keeps_the_battery_question_forced() {
+        let question = "most recent conversation with marc.tremblay@halcyoncafe.example";
+        let (decision, backstop) = apply_conversation_backstop(
+            question,
+            RouterDecision {
+                sender: Some("marc.tremblay@halcyoncafe.example".to_string()),
+                order: Some(Order::Recent),
+                ..Default::default()
+            },
+        );
+        assert!(backstop);
+        assert!(decision.conversation);
+        // Even when the model also drops the order: no terms means no
+        // breadth shape, so the singular shape still forces.
+        let (decision, backstop) = apply_conversation_backstop(
+            question,
+            RouterDecision {
+                sender: Some("marc.tremblay@halcyoncafe.example".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(backstop);
+        assert!(decision.conversation);
     }
 
     #[test]

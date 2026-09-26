@@ -2,6 +2,24 @@
 //! app's sender-class vocabulary, one seed per email whose class has
 //! a mapping, joined to the app by the corpus Message-ID (the same
 //! bare form LabelsDoc carries).
+//!
+//! Machine classes (newsletter, transactional, notification,
+//! automated) are machine truth when they come from a machine
+//! mailbox: a role account's notifications seed as `system` even
+//! when that account also sends calendar invitations, because a
+//! shared mailbox has no human classification to protect. A person's
+//! machine-class mail is guarded instead: the classifier resolves a
+//! sender by their newest fact-carrying message, so pinning
+//! `system` on a receipt or an away auto-reply would reclassify a
+//! real correspondent as a machine. A person's machine-class mail
+//! stays unseeded whenever the same address also sends personal or
+//! calendar mail in the corpus; a person whose only corpus mail is
+//! machine-shaped has nothing human to protect, so their machine
+//! truth seeds. Calendar mail stays unmapped entirely: invites read
+//! as person mail from persons, and the app's own opinion is the
+//! safer input there.
+
+use std::collections::HashSet;
 
 use serde::Serialize;
 
@@ -14,40 +32,64 @@ pub struct SenderClassSeed {
     pub sender_class: String,
 }
 
+/// Addresses that send personal or calendar mail anywhere in the
+/// corpus — the human-class participation the person-protection
+/// guard checks.
+fn senders_with_human_class_mail(emails: &[ExpectedEmail]) -> HashSet<&str> {
+    emails
+        .iter()
+        .filter(|email| matches!(email.class.as_str(), "personal" | "calendar"))
+        .map(|email| email.from_addr.as_str())
+        .collect()
+}
+
 /// Manifest class + sender person-hood onto the app vocabulary:
 /// Personal→person, Newsletter→newsletter, Transactional→business,
-/// Notification→system, Automated→system.
+/// Notification and Automated→system. `sender_has_human_mail` says
+/// whether the same address also sends personal or calendar mail.
 ///
-/// OOO DECISION (Automated + person sender → None, i.e. SKIP): an
-/// away auto-reply is machine-generated, but it is generated ON
-/// BEHALF of a person — pinning `system` on it would reclassify that
-/// person as automated in the effective view, and the classifier
-/// resolves a sender by their NEWEST fact-carrying message. The OOO
-/// trio (E082–E084) are exactly that shape, so they stay unseeded and
-/// their senders keep the class their human-written mail pins.
-///
-/// Calendar is likewise unmapped: the corpus's invites all come from
-/// persons (an invite a friend sends is person mail), and pinning a
-/// machine class on a person would replay the OOO problem. Unseeded
-/// classes fall back to the model's own opinion.
-pub fn sender_class_for(class: &str, sender_is_person: bool) -> Option<&'static str> {
-    match class {
-        "personal" => Some("person"),
+/// Machine classes from a non-person mailbox always map: role
+/// accounts don't stand to be reclassified, so their machine mail is
+/// trusted outright. From a person, a machine class maps only when
+/// that person sends no human-class mail of their own — a person who
+/// also writes personal or calendar mail keeps the class that mail
+/// pins, because an away auto-reply is generated on their behalf, a
+/// stray receipt is sent in their name, and the newest fact would
+/// otherwise flip them to a machine class. Calendar never maps.
+pub fn sender_class_for(
+    class: &str,
+    sender_is_person: bool,
+    sender_has_human_mail: bool,
+) -> Option<&'static str> {
+    let machine_class = match class {
         "newsletter" => Some("newsletter"),
         "transactional" => Some("business"),
-        "notification" => Some("system"),
-        "automated" if !sender_is_person => Some("system"),
-        _ => None,
+        "notification" | "automated" => Some("system"),
+        "personal" => return Some("person"),
+        _ => return None,
+    };
+    if sender_is_person && sender_has_human_mail {
+        None
+    } else {
+        machine_class
     }
 }
 
 /// The full seed payload for one scenario: every email whose class
-/// maps, keyed by its corpus Message-ID.
+/// maps, keyed by its corpus Message-ID. Human-class participation
+/// is precomputed once from the whole corpus, then applied per
+/// email.
 pub fn seed_payload(scenario_id: &str, emails: &[ExpectedEmail]) -> Vec<SenderClassSeed> {
+    let human_mail_senders = senders_with_human_class_mail(emails);
     emails
         .iter()
         .filter_map(|email| {
-            sender_class_for(&email.class, email.sender_is_person).map(|class| SenderClassSeed {
+            sender_class_for(
+                &email.class,
+                email.sender_is_person,
+                human_mail_senders.contains(email.from_addr.as_str()),
+            )
+            .map(|class| SenderClassSeed {
                 rfc_message_id: expected_rfc_message_id_bare(
                     &email.id,
                     scenario_id,
@@ -82,22 +124,57 @@ mod tests {
     }
 
     #[test]
-    fn mapping_covers_the_five_classes_and_skips_ooo_and_calendar() {
-        assert_eq!(sender_class_for("personal", true), Some("person"));
-        assert_eq!(sender_class_for("personal", false), Some("person"));
-        assert_eq!(sender_class_for("newsletter", false), Some("newsletter"));
-        assert_eq!(sender_class_for("transactional", false), Some("business"));
-        assert_eq!(sender_class_for("notification", false), Some("system"));
-        assert_eq!(sender_class_for("automated", false), Some("system"));
-        // The OOO skip: a person's auto-reply never reclassifies them.
-        assert_eq!(sender_class_for("automated", true), None);
+    fn mapping_covers_the_classes_and_guards_only_person_senders() {
+        assert_eq!(sender_class_for("personal", true, true), Some("person"));
+        assert_eq!(sender_class_for("personal", false, true), Some("person"));
         // Calendar and unknown labels stay unseeded.
-        assert_eq!(sender_class_for("calendar", true), None);
-        assert_eq!(sender_class_for("mystery", false), None);
+        assert_eq!(sender_class_for("calendar", true, true), None);
+        assert_eq!(sender_class_for("mystery", false, false), None);
+
+        // Machine mailboxes always carry machine truth, even when the
+        // address also sends calendar invitations (the role-account
+        // carve-out).
+        assert_eq!(
+            sender_class_for("newsletter", false, true),
+            Some("newsletter")
+        );
+        assert_eq!(
+            sender_class_for("transactional", false, true),
+            Some("business")
+        );
+        assert_eq!(
+            sender_class_for("notification", false, true),
+            Some("system")
+        );
+        assert_eq!(sender_class_for("automated", false, true), Some("system"));
+
+        // A person with no human-class mail of their own has nothing
+        // human to protect: machine truth stands.
+        assert_eq!(
+            sender_class_for("newsletter", true, false),
+            Some("newsletter")
+        );
+        assert_eq!(
+            sender_class_for("transactional", true, false),
+            Some("business")
+        );
+        assert_eq!(
+            sender_class_for("notification", true, false),
+            Some("system")
+        );
+        assert_eq!(sender_class_for("automated", true, false), Some("system"));
+
+        // A person who also sends personal or calendar mail: every
+        // machine class from that address stays unseeded so their
+        // newest fact keeps pinning a human class.
+        assert_eq!(sender_class_for("newsletter", true, true), None);
+        assert_eq!(sender_class_for("transactional", true, true), None);
+        assert_eq!(sender_class_for("notification", true, true), None);
+        assert_eq!(sender_class_for("automated", true, true), None);
     }
 
     #[test]
-    fn payload_skips_ooo_and_calendar_and_mints_bare_mids() {
+    fn payload_skips_participating_persons_and_mints_bare_mids() {
         let emails = vec![
             email(
                 "E001",
@@ -106,6 +183,12 @@ mod tests {
                 true,
             ),
             email("E002", "no-reply@ledgerly.example", "transactional", false),
+            email(
+                "E006",
+                "devi.rao@northlightstudio.example",
+                "personal",
+                true,
+            ),
             email(
                 "E082",
                 "devi.rao@northlightstudio.example",
@@ -128,6 +211,10 @@ mod tests {
                     sender_class: "business".to_string(),
                 },
                 SenderClassSeed {
+                    rfc_message_id: "e006.northlight-machine@northlightstudio.example".to_string(),
+                    sender_class: "person".to_string(),
+                },
+                SenderClassSeed {
                     rfc_message_id: "e085.northlight-machine@designmtl.example".to_string(),
                     sender_class: "system".to_string(),
                 },
@@ -135,10 +222,96 @@ mod tests {
         );
     }
 
+    /// The role-account carve-out, in the frozen corpus's exact
+    /// shape: communications@ is not a person, so its calendar mail
+    /// never maps AND its notifications seed as machine truth — the
+    /// calendar participation must not gate them. The person-entity
+    /// counterpart: a real correspondent with personal mail keeps
+    /// every machine class from that address unseeded.
+    #[test]
+    fn participation_guard_keys_on_person_senders_only() {
+        let role_account = vec![
+            email("E073", "communications@edsmtl.example", "calendar", false),
+            email("E074", "communications@edsmtl.example", "calendar", false),
+            email(
+                "E075",
+                "communications@edsmtl.example",
+                "notification",
+                false,
+            ),
+            email(
+                "E076",
+                "communications@edsmtl.example",
+                "notification",
+                false,
+            ),
+        ];
+        let payload = seed_payload("northlight-machine", &role_account);
+        assert_eq!(
+            payload
+                .iter()
+                .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("e075.northlight-machine@edsmtl.example", "system"),
+                ("e076.northlight-machine@edsmtl.example", "system"),
+            ]
+        );
+
+        let person = vec![
+            email(
+                "E006",
+                "devi.rao@northlightstudio.example",
+                "personal",
+                true,
+            ),
+            email(
+                "E091",
+                "devi.rao@northlightstudio.example",
+                "notification",
+                true,
+            ),
+            email(
+                "E092",
+                "devi.rao@northlightstudio.example",
+                "automated",
+                true,
+            ),
+        ];
+        let payload = seed_payload("northlight-machine", &person);
+        assert_eq!(
+            payload
+                .iter()
+                .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("e006.northlight-machine@northlightstudio.example", "person")]
+        );
+
+        // A person whose only corpus mail is machine-shaped has no
+        // human classification to protect: the machine truth seeds.
+        let machine_only_person = vec![email(
+            "E027",
+            "domains@registrar-press.example",
+            "notification",
+            true,
+        )];
+        let payload = seed_payload("northlight-machine", &machine_only_person);
+        assert_eq!(
+            payload
+                .iter()
+                .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("e027.northlight-machine@registrar-press.example", "system")]
+        );
+    }
+
     /// The frozen corpus's seed payload: every mapped class counted,
-    /// the OOO trio and all calendar mail skipped. 69+10 personal,
-    /// 13 newsletter, 22 transactional, 18 notification, 11 automated
-    /// minus the 3 person auto-replies, 8 calendar → 140 seeds.
+    /// the person auto-replies and all calendar mail skipped. 69+10
+    /// personal, 13 newsletter (12 machine mailboxes plus the
+    /// machine-only person at promotions@winbig), 22 transactional
+    /// (plus invoice.desk), 18 notification (plus registrar-press)
+    /// and 8 automated from machine mailboxes → 26 system, 3 person
+    /// auto-replies skipped, 8 calendar → 140 seeds.
     #[test]
     fn fixture_payload_counts_match_the_frozen_corpus() {
         let manifest: ExpectedManifest =
@@ -170,7 +343,7 @@ mod tests {
     /// human half — E136–E149 pin seven distinct persons (damien.
     /// rocher, helene.vidal, frederic.bonnet, celine.aubry, vincent.
     /// leclercq, tom.s.ferreira, yusuf.adeyemi, all Personal →
-    /// person; the calendar E137 stays unseeded by the OOO/calendar
+    /// person; the calendar E137 stays unseeded by the calendar
     /// rule). The automated half — the `recent_service` skeleton tag
     /// mints two fresh bulletin@meridianbank emails inside the window
     /// (E150 notification → system, E151 newsletter → newsletter), so
@@ -184,6 +357,14 @@ mod tests {
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
+        let human_mail_senders = senders_with_human_class_mail(&manifest.emails);
+        let class_of = |email: &ExpectedEmail| {
+            sender_class_for(
+                &email.class,
+                email.sender_is_person,
+                human_mail_senders.contains(email.from_addr.as_str()),
+            )
+        };
         let cutoff = "2026-02-27T00:00:00+00:00";
         let window: Vec<&ExpectedEmail> = manifest
             .emails
@@ -204,9 +385,7 @@ mod tests {
 
         let mut humans: Vec<&str> = window
             .iter()
-            .filter(|email| {
-                sender_class_for(&email.class, email.sender_is_person) == Some("person")
-            })
+            .filter(|email| class_of(email) == Some("person"))
             .map(|email| email.from_addr.as_str())
             .collect();
         humans.sort_unstable();
@@ -229,16 +408,11 @@ mod tests {
             .iter()
             .filter(|email| {
                 matches!(
-                    sender_class_for(&email.class, email.sender_is_person),
+                    class_of(email),
                     Some("business") | Some("system") | Some("newsletter")
                 )
             })
-            .map(|email| {
-                (
-                    email.from_addr.as_str(),
-                    sender_class_for(&email.class, email.sender_is_person).unwrap(),
-                )
-            })
+            .map(|email| (email.from_addr.as_str(), class_of(email).unwrap()))
             .collect();
         automated.sort_unstable();
         automated.dedup();

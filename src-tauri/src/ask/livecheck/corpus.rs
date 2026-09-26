@@ -15,6 +15,10 @@
 //! # 2. Run the battery on the corpus store (pinned clock, isolated
 //! #    out dir so the corpus baseline never touches the real-store
 //! #    baseline):
+//! #    LIVECHECK_OUT_DIR is optional here: any LIVECHECK_STORE other
+//! #    than the app's derives its default out dir beside the store,
+//! #    never the real battery's ~/.anymatter-livecheck. The explicit
+//! #    value below simply keeps artifacts grouped under "corpus".
 //! LIVECHECK_STORE="$HOME/.anymatter-livecheck/corpus-store/anymatter.db" \
 //!   ANYMATTER_FIXED_NOW=2026-03-13T00:00:00Z \
 //!   LIVECHECK_CONTACT=marc.tremblay@halcyoncafe.example \

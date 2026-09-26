@@ -203,23 +203,45 @@ fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
     }
 }
 
-/// How many people wrote in the sender-list window, stated up front
-/// of the plain bridge: the window leads and a colon opens the rows.
-/// Days pluralize ("1 day", "2 days"); the French singular window
-/// reads "ce dernier jour" without the numeral.
-pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
+/// The bare day-window phrase every sender-list surface states, so
+/// the count lead and the window note never disagree on
+/// pluralization ("1 day", "ce dernier jour").
+fn day_window(lang: Lang, days: u32) -> String {
     let day_word = if days == 1 { "day" } else { "days" };
     match lang {
+        Lang::En => format!("the last {days} {day_word}"),
+        Lang::Fr if days == 1 => "ce dernier jour".to_string(),
+        Lang::Fr => format!("ces {days} derniers jours"),
+    }
+}
+
+/// The window phrase with its first letter capitalized, as the French
+/// count lead opens with it.
+fn capitalized_day_window(lang: Lang, days: u32) -> String {
+    let window = day_window(lang, days);
+    let mut chars = window.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => window,
+    }
+}
+
+/// How many people wrote in the sender-list window, stated up front
+/// of the plain bridge: the window leads and a colon opens the rows.
+pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
+    match lang {
         Lang::En if people == 1 => {
-            format!("In the last {days} {day_word}, 1 person has written to you:")
+            format!(
+                "In {}, 1 person has written to you:",
+                day_window(lang, days)
+            )
         }
-        Lang::En => format!("In the last {days} {day_word}, {people} people have written to you:"),
+        Lang::En => format!(
+            "In {}, {people} people have written to you:",
+            day_window(lang, days)
+        ),
         Lang::Fr => {
-            let window = if days == 1 {
-                "Ce dernier jour".to_string()
-            } else {
-                format!("Ces {days} derniers jours")
-            };
+            let window = capitalized_day_window(lang, days);
             if people == 1 {
                 format!("{window}, 1 personne vous a écrit :")
             } else {
@@ -231,11 +253,11 @@ pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
 
 /// The window statement appended to a narrowed sender-list bridge:
 /// the candidate list the picker saw, scoped to the window actually
-/// used. Same day pluralization as counts_sentence.
+/// used. Shares the count lead's window phrase.
 pub(crate) fn sender_window_note(lang: Lang, days: u32) -> String {
     match lang {
-        Lang::En => format!("People who wrote to you in the last {days} days."),
-        Lang::Fr => format!("Personnes qui vous ont écrit ces {days} derniers jours."),
+        Lang::En => format!("People who wrote to you in {}.", day_window(lang, days)),
+        Lang::Fr => format!("Personnes qui vous ont écrit {}.", day_window(lang, days)),
     }
 }
 
@@ -691,7 +713,8 @@ mod tests {
     /// the 1-person and 1-day shapes: the lead opens with the window
     /// and a colon, days pluralize in English, and the French
     /// singular window drops the numeral. The narrowed window note
-    /// keeps the counts_sentence plural-always shape.
+    /// shares the same window phrase, so day 1 agrees on both
+    /// surfaces.
     #[test]
     fn sender_list_lead_and_window_sentences_render_both_languages() {
         assert_eq!(
@@ -720,7 +743,7 @@ mod tests {
         );
         assert_eq!(
             sender_window_note(Lang::En, 1),
-            "People who wrote to you in the last 1 days."
+            "People who wrote to you in the last 1 day."
         );
         assert_eq!(
             sender_window_note(Lang::Fr, 14),
@@ -728,7 +751,7 @@ mod tests {
         );
         assert_eq!(
             sender_window_note(Lang::Fr, 1),
-            "Personnes qui vous ont écrit ces 1 derniers jours."
+            "Personnes qui vous ont écrit ce dernier jour."
         );
     }
 

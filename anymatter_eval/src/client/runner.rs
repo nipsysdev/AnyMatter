@@ -123,11 +123,14 @@ async fn phases(
         .map_err(|err| err.to_string())?;
     record.ingest = Some(ingest);
 
-    // The owner's sent mail lives in a fixed sibling file; a scenario
-    // without one is legacy-shaped, not broken — record the skip and
-    // keep going.
+    // The owner's sent mail lives in a fixed sibling file. Render
+    // writes it unconditionally, so an owner-less scenario yields a
+    // zero-byte sent.mbox whose ingest would fail with NoMessages;
+    // absent (legacy shape) and empty are both skips, not failures.
     let sent_path = spec.corpus_path.with_file_name(SENT_MBOX_NAME);
-    if sent_path.is_file() {
+    if let Some(note) = sent_skip_note(&sent_path) {
+        record.notes.push(note);
+    } else {
         let sent_ingest: IngestDoc = session
             .call_doc(
                 "ingest",
@@ -138,10 +141,6 @@ async fn phases(
             .await
             .map_err(|err| err.to_string())?;
         record.sent_ingest = Some(sent_ingest);
-    } else {
-        record
-            .notes
-            .push(format!("{SENT_MBOX_NAME} absent; sent-mail ingest skipped"));
     }
     record
         .phases_ms
@@ -268,6 +267,25 @@ fn elapsed_ms(started: tokio::time::Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
+/// Why the sent-mail ingest is skipped, or None when it should run:
+/// the sibling file is absent (a legacy scenario shape) or exists but
+/// carries no messages (render writes sent.mbox unconditionally, so
+/// an owner-less scenario produces a zero-byte file). Either way an
+/// ingest call would fail with NoMessages and kill the repeat.
+fn sent_skip_note(path: &Path) -> Option<String> {
+    let is_empty_file = std::fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .is_some_and(|meta| meta.len() == 0);
+    if is_empty_file {
+        Some(format!("{SENT_MBOX_NAME} empty; sent-mail ingest skipped"))
+    } else if path.is_file() {
+        None
+    } else {
+        Some(format!("{SENT_MBOX_NAME} absent; sent-mail ingest skipped"))
+    }
+}
+
 fn path_arg(
     key: &str,
     value: &Path,
@@ -348,6 +366,35 @@ mod tests {
         assert!(
             !second.path().join("stale.txt").exists(),
             "stale dir cleared"
+        );
+    }
+
+    #[test]
+    fn sent_skip_note_distinguishes_absent_empty_and_ingestable() {
+        let guard = TempDirGuard::create(2).expect("create guard");
+        let absent = guard.path().join("sent.mbox");
+        assert_eq!(
+            sent_skip_note(&absent),
+            Some("sent.mbox absent; sent-mail ingest skipped".to_string())
+        );
+
+        let empty = guard.path().with_file_name("sent-empty.mbox");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            sent_skip_note(&empty),
+            Some("sent.mbox empty; sent-mail ingest skipped".to_string())
+        );
+
+        let populated = guard.path().with_file_name("sent-full.mbox");
+        std::fs::write(&populated, b"From a@example.test\n\nbody\n").unwrap();
+        assert_eq!(sent_skip_note(&populated), None, "a real mbox ingests");
+
+        let directory = guard.path().join("sent-dir.mbox");
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(
+            sent_skip_note(&directory),
+            Some("sent.mbox absent; sent-mail ingest skipped".to_string()),
+            "a non-file is not ingestable"
         );
     }
 }

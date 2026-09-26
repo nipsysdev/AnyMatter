@@ -271,7 +271,9 @@ struct ExistingConversations {
 /// and only conversations inside the reserved band — apple
 /// conversations can never be joined or merged, and one scan of the
 /// import-origin rows beats per-mid lookups (no index serves
-/// rfc_message_id).
+/// rfc_message_id). Stored ids are normalized with the same
+/// `normalize_mid` the batch keys use, so a stored angle-bracketed
+/// or padded form still joins.
 fn existing_import_conversations(
     tx: &Transaction,
     mids: &[String],
@@ -295,16 +297,19 @@ fn existing_import_conversations(
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
-        .map_err(store_err)?
-        .collect::<Result<Vec<_>, _>>()
         .map_err(store_err)?;
     let mut split_parent: HashMap<i64, i64> = HashMap::new();
-    let mut conversations_of_mid: HashMap<&str, Vec<i64>> = HashMap::new();
-    for (mid, conversation) in rows.iter().filter(|(mid, _)| wanted.contains(mid.as_str())) {
-        split_parent.entry(*conversation).or_insert(*conversation);
-        let conversations = conversations_of_mid.entry(mid.as_str()).or_default();
-        if !conversations.contains(conversation) {
-            conversations.push(*conversation);
+    let mut conversations_of_mid: HashMap<String, Vec<i64>> = HashMap::new();
+    for row in rows {
+        let (stored_mid, conversation) = row.map_err(store_err)?;
+        let mid = threading::normalize_mid(&stored_mid);
+        if !wanted.contains(mid) {
+            continue;
+        }
+        split_parent.entry(conversation).or_insert(conversation);
+        let conversations = conversations_of_mid.entry(mid.to_string()).or_default();
+        if !conversations.contains(&conversation) {
+            conversations.push(conversation);
         }
     }
     for conversations in conversations_of_mid.values() {
@@ -336,12 +341,7 @@ fn existing_import_conversations(
     let existing = ExistingConversations {
         by_mid: conversations_of_mid
             .into_iter()
-            .map(|(mid, conversations)| {
-                (
-                    mid.to_string(),
-                    split_root(&mut split_parent, conversations[0]),
-                )
-            })
+            .map(|(mid, conversations)| (mid, split_root(&mut split_parent, conversations[0])))
             .collect(),
         split_merges: merges,
     };

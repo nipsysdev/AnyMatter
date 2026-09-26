@@ -83,7 +83,7 @@ pub(crate) fn group_threads(messages: &[ThreadMessage]) -> Threads {
 
 /// Mids compare exactly (case-sensitive) after trimming whitespace
 /// and stripping one surrounding `<>` pair.
-fn normalize_mid(mid: &str) -> &str {
+pub(crate) fn normalize_mid(mid: &str) -> &str {
     let trimmed = mid.trim();
     trimmed
         .strip_prefix('<')
