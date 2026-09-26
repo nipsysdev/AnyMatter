@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank notice: daily wire transfer cutoff time change",
+    "body": "This is an automated system notice from Meridian Bank, issued 5 March 2026. As a reminder, the daily wire transfer cutoff time is 12:00 PM. Wire transfer requests submitted after 12:00 PM are processed the next business day. No action is required. Questions: contact your account representative or call the number on the back of your card.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -99,6 +99,54 @@ pub(crate) fn conversation_hits(
     Ok(hits)
 }
 
+/// Store-probe view of the scoped contact's newest conversation, for
+/// the livecheck battery's conversation invariants: the conversation
+/// id behind the retrieval, the deduped member count (uncapped), and
+/// each member's (date_received, subject) in presentation order
+/// (oldest→newest, capped at CONVERSATION_CAP like the retrieval
+/// itself). None when no involving message is threaded — the same
+/// condition under which the retrieval falls back to date-sorted
+/// contact mail, which is not one conversation.
+#[cfg(test)]
+pub(crate) struct ConversationFacts {
+    pub(crate) conversation_id: i64,
+    pub(crate) member_count: usize,
+    pub(crate) members: Vec<(i64, Option<String>)>,
+}
+
+#[cfg(test)]
+pub(crate) fn conversation_facts(
+    conn: &Connection,
+    scopes: &ContactScopes,
+) -> Result<Option<ConversationFacts>, rusqlite::Error> {
+    let Some(conversation_id) = newest_conversation(conn, scopes)? else {
+        return Ok(None);
+    };
+    let member_count = conn
+        .query_row(
+            "SELECT COUNT(*) FROM (
+               SELECT m.message_id FROM messages m
+                WHERE m.deleted = 0 AND m.message_id IN
+                      (SELECT message_id FROM conversation_members WHERE conversation_id = ?1)
+                GROUP BY m.message_id)",
+            [conversation_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count as usize)?;
+    let hits = contact_messages_chronological(conn, scopes, Some(conversation_id))?;
+    if hits.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ConversationFacts {
+        conversation_id,
+        member_count,
+        members: hits
+            .into_iter()
+            .map(|hit| (hit.date_received.unwrap_or_default(), hit.subject))
+            .collect(),
+    }))
+}
+
 pub(crate) fn counts(
     conn: &Connection,
     decision: &RouterDecision,

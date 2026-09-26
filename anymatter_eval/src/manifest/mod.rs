@@ -11,7 +11,8 @@
 //! Bodies: the greeting/sign-off mention surfaces are scanned out of
 //! `bodies` (the frozen envelope text supplied by the render stage), so
 //! the key reflects what each mail's text actually says; a world email
-//! without body text fails the write.
+//! without body text fails the write, and a role account's bare first
+//! token never becomes gold — the write fails loudly instead.
 
 mod answers;
 mod tables;
@@ -73,6 +74,16 @@ pub enum ManifestError {
     TrapWithoutRefusal { query_id: String, entity: String },
     #[error("answer_shape key '{0}' is missing from the projected fields")]
     ShapeKey(String),
+    #[error(
+        "given-name form '{given}' of {entity} ('{name}') would mint mention gold, \
+         but the account is a oneoff role account — it never corresponds as a human; \
+         rename the account or keep its bare first token out of greeting/sign-off text"
+    )]
+    RoleAccountGivenName {
+        entity: String,
+        name: String,
+        given: String,
+    },
 }
 
 /// Create a fresh single-file SQLite manifest at `out_path` and derive

@@ -19,13 +19,15 @@ pub(crate) mod ask;
 pub(crate) mod labels;
 pub(crate) mod model;
 pub(crate) mod pipeline;
+pub(crate) mod seed;
 
-pub use crate::import::import_mbox;
+pub use crate::import::{import_mbox, MailboxKind};
 pub use crate::store::Store;
 pub use ask::{ask_envelope, AskEnvelope};
 pub use labels::{eval_labels_snapshot, LabelsDoc, Versions};
 pub use model::{EndpointSlot, EndpointStatus, ModelEndpoint};
 pub use pipeline::{PipelineRunner, PipelineState};
+pub use seed::{seed_sender_facts, SeedDoc, SenderClassSeed};
 
 use std::path::Path;
 

@@ -282,8 +282,8 @@ fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import::import_mbox_bytes;
     use crate::import::testdata::two_message_mbox;
+    use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
     use crate::store::ledger::{set_classification, ClassificationSource};
     use crate::store::testutil::scratch;
@@ -293,7 +293,7 @@ mod tests {
         let dir = scratch(tag);
         let store = Store::new(dir.join("anymatter.db"));
         store.ensure_open(1_000).unwrap();
-        import_mbox_bytes(&store, &two_message_mbox(), tag).unwrap();
+        import_mbox_bytes(&store, &two_message_mbox(), tag, MailboxKind::Archive).unwrap();
         let reply_message_id: i64 = store
             .with_conn(|conn| {
                 conn.query_row(

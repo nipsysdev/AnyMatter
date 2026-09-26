@@ -65,6 +65,18 @@ pub struct StartedDoc {
     pub started: bool,
 }
 
+/// seed_sender_facts result: resolved/unknown counts plus the
+/// unresolved Message-IDs (a harness mismatch to surface, not a
+/// failure).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeedDoc {
+    pub schema_version: u32,
+    pub resolved: u64,
+    pub unknown: u64,
+    pub unknown_mids: Vec<String>,
+}
+
 /// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's
 /// fields sit next to schema_version/versions. Terminal ⟺ `!running`;
 /// success ⟺ `idle_done && last_error.is_none()`.
@@ -263,6 +275,22 @@ mod tests {
             doc.facts[0].evidence,
             Some(serde_json::json!([{ "message_id": 1, "span": "Ann" }]))
         );
+    }
+
+    #[test]
+    fn seed_doc_decodes_counts_and_unknown_mids() {
+        let doc: SeedDoc = serde_json::from_str(
+            r#"{"schema_version":1,"resolved":138,"unknown":0,"unknown_mids":[],"future":true}"#,
+        )
+        .unwrap();
+        assert_eq!(doc.resolved, 138);
+        assert_eq!(doc.unknown, 0);
+        assert!(doc.unknown_mids.is_empty());
+        let doc: SeedDoc = serde_json::from_str(
+            r#"{"schema_version":1,"resolved":2,"unknown":1,"unknown_mids":["ghost@example.test"]}"#,
+        )
+        .unwrap();
+        assert_eq!(doc.unknown_mids, vec!["ghost@example.test".to_string()]);
     }
 
     #[test]

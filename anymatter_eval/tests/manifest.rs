@@ -3,7 +3,7 @@ use anymatter_eval::lookup::{self, LookupError, Value, Views};
 use anymatter_eval::manifest::{self, answer_json, ManifestError, ManifestMeta};
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{
-    Lookup, LookupStep, ProjectField, Query, TieBreak, TieBreakRule, World,
+    Lookup, LookupStep, Participant, ProjectField, Query, TieBreak, TieBreakRule, World,
 };
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -246,6 +246,15 @@ fn tables_carry_the_world() {
         scalar(&conn, "SELECT spam_flag FROM emails WHERE id = 'E016'"),
         1
     );
+    // Mailbox truth: the owner's own sends are 'sent', everything
+    // else — including org-sent mail to her — is 'archive'.
+    assert_eq!(
+        col(
+            &conn,
+            "SELECT mailbox FROM emails WHERE id IN ('E001', 'E002') ORDER BY id"
+        ),
+        vec!["sent", "archive"]
+    );
 
     assert_eq!(scalar(&conn, "SELECT count(*) FROM matters"), 2);
     assert_eq!(
@@ -367,7 +376,7 @@ fn tables_carry_the_world() {
 
     for (key, want) in [
         ("scenario_id", "minimal-fixture"),
-        ("schema_version", "1"),
+        ("schema_version", "2"),
         ("generator", "anymatter_eval render"),
         ("realifier_severity", "nominal"),
         ("bodies_vintage", "2"),
@@ -379,7 +388,7 @@ fn tables_carry_the_world() {
     assert_eq!(hash.len(), 16, "world_hash is 16 hex digits: {hash}");
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 
-    assert_eq!(scalar(&conn, "PRAGMA user_version"), 1);
+    assert_eq!(scalar(&conn, "PRAGMA user_version"), 2);
 
     assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
     assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
@@ -590,6 +599,86 @@ fn derivation_failures_name_the_query_and_step() {
         "{text}"
     );
 
+    let _ = std::fs::remove_file(&db);
+}
+
+#[test]
+fn given_name_gold_refuses_oneoff_role_accounts() {
+    let db = temp_db("role-account-gate");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    // P07 is the fixture's role account: machine-class sender of E016,
+    // never addressed anywhere. A canonical name whose first token reads
+    // as a given name (no honorific, no role-account suffix) plus that
+    // bare token in E016's sign-off region is the leak shape the gate
+    // exists to catch.
+    for person in &mut world.cast.people {
+        if person.id == "P07" {
+            person.canonical.name = "Accounts Receivable".to_owned();
+        }
+    }
+    let mut bodies = plain_bodies(&world);
+    bodies.insert(
+        "E016".to_owned(),
+        "Hello,\n\nYour invoice is attached.\n\nThanks,\nAccounts".to_owned(),
+    );
+    let error = manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &bodies,
+        ManifestMeta::default(),
+    )
+    .expect_err("a role account's given-name row must fail the write");
+    let text = error.to_string();
+    assert!(
+        text.contains("P07") && text.contains("Accounts") && text.contains("role account"),
+        "{text}"
+    );
+
+    // The same shape addressed by name (a TO-participant) stops being a
+    // role account, so the same bare token in a greeting mints normally.
+    let mut addressed = minimal();
+    for person in &mut addressed.cast.people {
+        if person.id == "P02" {
+            person.canonical.name = "Accounts Receivable".to_owned();
+        }
+    }
+    let e016 = addressed
+        .emails
+        .iter_mut()
+        .find(|email| email.id == "E016")
+        .expect("E016 exists");
+    e016.to.clear();
+    e016.to.push(Participant {
+        person: Some("P02".to_owned()),
+        organization: None,
+        alias: "Accounts Receivable".to_owned(),
+        address: "marc@halcyon.example".to_owned(),
+    });
+    let mut bodies = plain_bodies(&addressed);
+    bodies.insert(
+        "E016".to_owned(),
+        "Hi Accounts,\n\nYour invoice is attached.\n\nBye now.".to_owned(),
+    );
+    manifest::write(
+        &addressed,
+        &db,
+        &BTreeMap::new(),
+        &bodies,
+        ManifestMeta::default(),
+    )
+    .expect("an addressed human correspondent mints given-name rows");
+    let conn = Connection::open(&db).expect("open manifest");
+    let surfaces = col(
+        &conn,
+        "SELECT surface FROM email_mentions WHERE email_id = 'E016' AND entity_id = 'P02'",
+    );
+    assert_eq!(
+        surfaces,
+        vec!["greeting".to_owned(), "header".to_owned()],
+        "given-name greeting row plus the header display row"
+    );
     let _ = std::fs::remove_file(&db);
 }
 
@@ -877,19 +966,19 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     // pass inside a loose threshold.
     assert_eq!(
         count("greeting"),
-        121,
+        122,
         "greeting rows: {}",
         count("greeting")
     );
     assert_eq!(
         count("sign_off"),
-        130,
+        132,
         "sign_off rows: {}",
         count("sign_off")
     );
-    assert_eq!(count("header"), 295, "header rows: {}", count("header"));
+    assert_eq!(count("header"), 299, "header rows: {}", count("header"));
     assert_eq!(count("prose"), 76);
-    assert_eq!(rows.len(), 622, "total mention rows: {}", rows.len());
+    assert_eq!(rows.len(), 629, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")

@@ -165,19 +165,37 @@ pub fn validate(
     }
 }
 
-/// Reader-vs-writer agreement at the container layer: same message
-/// count, and each read-back message equals its emitted bytes after
-/// the single-trailing-LF normalization both layers share.
+/// Reader-vs-writer agreement at the container layer, for both mbox
+/// files: same message count per mailbox, and each read-back message
+/// equals its emitted bytes after the single-trailing-LF normalization
+/// both layers share.
 pub fn validate_mbox_roundtrip(corpus: &EmittedCorpus) -> Result<(), String> {
-    let read = read_mboxrd(&corpus.mbox)?;
-    if read.len() != corpus.messages.len() {
+    let mut archive = Vec::new();
+    let mut sent = Vec::new();
+    for message in &corpus.messages {
+        match message.mailbox {
+            super::emit::Mailbox::Archive => archive.push(message),
+            super::emit::Mailbox::Sent => sent.push(message),
+        }
+    }
+    validate_mbox_blob("corpus.mbox", &corpus.mbox, &archive)?;
+    validate_mbox_blob("sent.mbox", &corpus.sent_mbox, &sent)
+}
+
+fn validate_mbox_blob(
+    label: &str,
+    blob: &[u8],
+    messages: &[&super::emit::EmittedMessage],
+) -> Result<(), String> {
+    let read = read_mboxrd(blob)?;
+    if read.len() != messages.len() {
         return Err(format!(
-            "{} messages in the mbox, {} emitted",
+            "{label}: {} messages in the mbox, {} emitted",
             read.len(),
-            corpus.messages.len()
+            messages.len()
         ));
     }
-    for (read, message) in read.iter().zip(&corpus.messages) {
+    for (read, message) in read.iter().zip(messages) {
         let mut expected = message.bytes.clone();
         while expected.last() == Some(&b'\n') {
             expected.pop();
@@ -185,7 +203,7 @@ pub fn validate_mbox_roundtrip(corpus: &EmittedCorpus) -> Result<(), String> {
         expected.push(b'\n');
         if read.bytes != expected {
             return Err(format!(
-                "message {} differs after the mbox round-trip",
+                "{label}: message {} differs after the mbox round-trip",
                 message.email_id
             ));
         }

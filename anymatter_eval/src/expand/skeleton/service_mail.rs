@@ -681,3 +681,116 @@ pub(super) fn add_bulletin_trio(
         ));
     }
 }
+
+/// Days behind the newest existing mail that each recent-service email
+/// lands: the notice a week back, the digest three days back, so both
+/// sit inside any final-days window while the personal filler keeps
+/// the newest spot.
+const RECENT_NOTICE_DAYS_BEHIND: i64 = 7;
+const RECENT_DIGEST_DAYS_BEHIND: i64 = 3;
+
+/// Fresh service mail at the corpus tail (stress tag
+/// `recent_service`): one account notice and one bulletin digest from
+/// the bank's publication address, dated behind the newest existing
+/// mail. Sender-class fixtures resolve a sender by their newest
+/// message, so a final-days window with only trailing personal filler
+/// can never demonstrate an automated sender. Census-guarded like
+/// every post-solver addition: the pair mints only when the simulated
+/// volumes keep the top-10 concentration and the automated share
+/// inside their calibration ranges. Runs after every enrichment pass —
+/// the pair joins no matter, carries no anchors, and mints only its
+/// own note slots.
+pub(super) fn mint_recent_service_mail(
+    roster: &Roster,
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+) {
+    if !roster.stress.iter().any(|s| s == "recent_service") {
+        return;
+    }
+    let Some(latest) = world.emails.iter().map(|email| email.date).max() else {
+        return;
+    };
+    // Same org pick as add_bulletin_trio: the bank's bulletin@ address
+    // is always registered on the org, so no new sender appears.
+    let Some(bank) = roster
+        .organizations
+        .iter()
+        .find(|o| o.kind == "bank")
+        .or_else(|| roster.organizations.first())
+        .and_then(|org| {
+            world
+                .cast
+                .organizations
+                .iter()
+                .find(|o| o.domain == org.domain)
+        })
+    else {
+        return;
+    };
+    let bulletin = format!("bulletin@{}", bank.domain);
+    let total_after = world.emails.len() + 2;
+    let mut simulated: HashMap<String, usize> = HashMap::new();
+    for email in &world.emails {
+        *simulated.entry(email.sender.address.clone()).or_default() += 1;
+    }
+    *simulated.entry(bulletin.clone()).or_default() += 2;
+    let mut volumes: Vec<usize> = simulated.values().copied().collect();
+    volumes.sort_unstable_by(|a, b| b.cmp(a));
+    let top10: usize = volumes.iter().take(10).sum();
+    let cal = world.meta.calibration.clone();
+    if top10 as f64 / total_after as f64 > cal.top10_sender_share.max {
+        return;
+    }
+    let automated = world
+        .emails
+        .iter()
+        .filter(|email| email.class.is_automated())
+        .count();
+    if (automated + 2) as f64 / total_after as f64 > cal.automated_share.max {
+        return;
+    }
+    let Some(owner_id) = world.cast.people.first().map(|person| person.id.clone()) else {
+        return;
+    };
+    let noon_behind = |days_behind: i64| -> chrono::NaiveDateTime {
+        (latest.date_naive() - chrono::Duration::days(days_behind))
+            .and_hms_opt(12, 0, 0)
+            .unwrap_or(latest.naive_utc())
+    };
+    let planned = [
+        (
+            EmailClass::Notification,
+            Flags::default(),
+            "notice",
+            noon_behind(RECENT_NOTICE_DAYS_BEHIND),
+        ),
+        (
+            EmailClass::Newsletter,
+            Flags::default(),
+            "digest",
+            noon_behind(RECENT_DIGEST_DAYS_BEHIND),
+        ),
+    ];
+    for (class, flags, purpose, day) in planned {
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let sender = org_or_person_sender(world, &bulletin);
+        let to = vec![participant(world, &owner_id)];
+        let note = Some(slot(slots, "note", &purpose_context(purpose, &class)));
+        let date = chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(day), chrono::Utc);
+        world.emails.push(Email {
+            flags,
+            ..base_email(&id, &thread_id, date, class, sender, to, note)
+        });
+        world.threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![id],
+            structure: None,
+        });
+    }
+}

@@ -3,7 +3,9 @@
 //! manifest never appear here — only observed ask answers do. All
 //! maps are BTreeMaps / ordered structs so the JSON is stable.
 
-use crate::client::docs::{AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
+use crate::client::docs::{
+    AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,16 @@ pub struct RepeatRecord {
     pub stderr_tail: Option<String>,
     pub phases_ms: BTreeMap<String, u64>,
     pub ingest: Option<IngestDoc>,
+    /// The sent.mbox ingest when the scenario ships one; absent (and
+    /// explained in `notes`) when it does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_ingest: Option<IngestDoc>,
+    /// The ground-truth seed result when a seed payload ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<SeedDoc>,
+    /// Environment notes (e.g. a skipped sent-mail ingest).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub health: Option<HealthDoc>,
     pub pipeline_status: Option<PipelineStatusDoc>,
     pub labels: Option<LabelsDoc>,
@@ -59,6 +71,9 @@ impl RepeatRecord {
             stderr_tail: None,
             phases_ms: BTreeMap::new(),
             ingest: None,
+            sent_ingest: None,
+            seed: None,
+            notes: Vec::new(),
             health: None,
             pipeline_status: None,
             labels: None,

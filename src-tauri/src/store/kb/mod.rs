@@ -391,8 +391,8 @@ pub(crate) mod testkit {
 mod tests {
     use super::testkit::*;
     use super::*;
-    use crate::import::import_mbox_bytes;
     use crate::import::testdata::three_message_mbox;
+    use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::rebuild::reconcile_derivation_versions;
     use crate::store::schema;
     use crate::store::testutil::scratch;
@@ -477,7 +477,13 @@ mod tests {
                 event(conn, "merge", Some(4), Some(1), None, None, "{}");
             })
             .unwrap();
-        import_mbox_bytes(&k.store, &three_message_mbox(), "kb-rich").unwrap();
+        import_mbox_bytes(
+            &k.store,
+            &three_message_mbox(),
+            "kb-rich",
+            MailboxKind::Archive,
+        )
+        .unwrap();
     }
 
     /// The projection dump used by the byte-stability ratchet: every
@@ -1182,7 +1188,13 @@ mod tests {
     #[test]
     fn import_rows_seed_with_rfc_provenance_and_negative_message_ids() {
         let k = kbh("kb-import");
-        import_mbox_bytes(&k.store, &three_message_mbox(), "kb-import").unwrap();
+        import_mbox_bytes(
+            &k.store,
+            &three_message_mbox(),
+            "kb-import",
+            MailboxKind::Archive,
+        )
+        .unwrap();
         rebuild(&k);
         k.store
             .with_conn(|conn| {

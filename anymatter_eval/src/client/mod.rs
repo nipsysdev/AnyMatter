@@ -5,10 +5,14 @@
 
 pub mod docs;
 pub mod runner;
+pub mod seeds;
 pub mod session;
 
-pub use docs::{AskEnvelope, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, StartedDoc};
+pub use docs::{
+    AskEnvelope, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
+};
 pub use runner::run_all_repeats;
+pub use seeds::{seed_payload, sender_class_for, SenderClassSeed};
 pub use session::{CliSession, SessionError, SharedTail, StderrTail};
 
 use std::collections::BTreeMap;
@@ -30,6 +34,9 @@ pub struct RepeatSpec {
     pub cli_path: PathBuf,
     pub corpus_path: PathBuf,
     pub queries: Vec<AskQuery>,
+    /// Sender-class seeds derived from the manifest, landed via the
+    /// CLI's seed_sender_facts tool after the pipeline drain.
+    pub seeds: Vec<SenderClassSeed>,
     pub timeouts: Timeouts,
 }
 
@@ -41,6 +48,10 @@ pub const MODEL_ENV_KEYS: [&str; 4] = [
     "ANYMATTER_MLX_MODEL",
     "ANYMATTER_EMBEDDINGS_MODEL",
 ];
+
+/// The ask path's deterministic-clock pin (RFC 3339), forwarded when
+/// set so corpus runs observe a fixed "now" for every recency window.
+pub const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
 
 pub const PHASES: [&str; 7] = [
     "handshake",
@@ -84,8 +95,8 @@ fn env_set(key: &str) -> bool {
     std::env::var_os(key).is_some_and(|value| !value.is_empty())
 }
 
-/// Deterministic child env: PATH + HOME + the model vars only, so a
-/// repeat never depends on ambient environment.
+/// Deterministic child env: PATH + HOME + the model vars + the clock
+/// pin only, so a repeat never depends on ambient environment.
 pub fn apply_child_env(cmd: &mut tokio::process::Command) {
     cmd.env_clear();
     for key in ["PATH", "HOME"] {
@@ -97,6 +108,9 @@ pub fn apply_child_env(cmd: &mut tokio::process::Command) {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
+    }
+    if let Some(value) = std::env::var_os(FIXED_NOW_ENV) {
+        cmd.env(FIXED_NOW_ENV, value);
     }
 }
 
@@ -166,7 +180,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn child_env_carries_only_path_home_and_model_vars() {
+    fn child_env_carries_only_path_home_model_vars_and_the_clock_pin() {
         let mut cmd = tokio::process::Command::new("unused");
         apply_child_env(&mut cmd);
         let keys: Vec<&str> = cmd
@@ -182,7 +196,7 @@ mod tests {
             assert!(keys.contains(&key), "forwarded {key}");
         }
         assert!(
-            keys.len() <= 2 + MODEL_ENV_KEYS.len(),
+            keys.len() <= 2 + MODEL_ENV_KEYS.len() + 1,
             "no ambient env leaks: {keys:?}"
         );
     }

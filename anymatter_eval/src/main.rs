@@ -212,6 +212,7 @@ async fn run_command(args: &[String]) -> ExitCode {
             .expect("phase names validated at parse time");
     }
     let repeats = resolve_repeats(&parsed);
+    let seeds = anymatter_eval::client::seed_payload(&expected.scenario_id, &expected.emails);
     let spec = anymatter_eval::client::RepeatSpec {
         cli_path: cli_abs.clone(),
         corpus_path: corpus_abs,
@@ -223,12 +224,14 @@ async fn run_command(args: &[String]) -> ExitCode {
                 question: query.question.clone(),
             })
             .collect(),
+        seeds,
         timeouts,
     };
     println!(
-        "eval run: scenario {} ({} queries), {} repeats, model mode {}, cli {}",
+        "eval run: scenario {} ({} queries, {} sender-class seeds), {} repeats, model mode {}, cli {}",
         expected.scenario_id,
         spec.queries.len(),
+        spec.seeds.len(),
         repeats,
         mode.as_str(),
         cli_abs.display()
@@ -454,7 +457,7 @@ fn render_command(args: &[String]) -> ExitCode {
         .unwrap_or_else(|| format!("{world_dir}/bodies"));
     let options = anymatter_eval::render::RenderOptions { severity };
     println!(
-        "rendering {} emails ({severity_label}) -> {out_dir}/corpus.mbox + manifest_eval.db",
+        "rendering {} emails ({severity_label}) -> {out_dir}/corpus.mbox + sent.mbox + manifest_eval.db",
         world.emails.len()
     );
     match anymatter_eval::render::render(
@@ -469,6 +472,7 @@ fn render_command(args: &[String]) -> ExitCode {
                 report.email_count, report.query_count
             );
             println!("mbox: {}", report.mbox_path.display());
+            println!("sent mbox: {}", report.sent_mbox_path.display());
             println!("manifest: {}", report.manifest_path.display());
             ExitCode::SUCCESS
         }

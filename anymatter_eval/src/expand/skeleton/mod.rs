@@ -20,8 +20,8 @@ use filler::{slot, solve_filler, CensusBase};
 use queries::{mint_french_question, templated_queries};
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
-    build_org_purposes, mint_list_post, register_extra_addresses, spread_purposes,
-    top_up_automated, top_up_class_floors,
+    build_org_purposes, mint_list_post, mint_recent_service_mail, register_extra_addresses,
+    spread_purposes, top_up_automated, top_up_class_floors,
 };
 use stress_threads::{
     complete_french_share, materialize_filler_chains, materialize_filler_singletons,
@@ -488,6 +488,12 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     let french_target = mint_french_question(&world, &persona_hints, &mut slots);
     world.queries = templated_queries(&world, french_target);
     world.coverage = queries::derive_coverage(&world);
+    // The final structural act: fresh service mail near the corpus
+    // tail, dated behind the newest existing mail so recent-window
+    // fixtures (the sender-class seeds) always hold machine classes.
+    // Runs after every enrichment pass — the pair joins no matter,
+    // carries no anchors, and mints only its own note slots.
+    mint_recent_service_mail(roster, &mut world, &mut mint, &mut slots);
     Ok(Skeleton { world, slots })
 }
 
@@ -822,6 +828,19 @@ impl DateMint {
 
     pub(super) fn next_spread(&mut self) -> chrono::NaiveDateTime {
         self.mint(1)
+    }
+
+    /// Reserve a computed instant without walking the cursor: late
+    /// top-ups date relative to the corpus tail (newest mail minus
+    /// fixed offsets), not to the cursor's forward walk, which would
+    /// overshoot the span. Uniqueness keeps the mint contract — a
+    /// collision nudges forward 37 seconds, exactly like `mint`.
+    pub(super) fn at_instant(&mut self, candidate: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
+        let mut candidate = candidate;
+        while !self.used.insert(candidate.and_utc().to_rfc3339()) {
+            candidate += chrono::Duration::seconds(37);
+        }
+        candidate
     }
 }
 
