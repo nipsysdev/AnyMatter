@@ -1240,9 +1240,9 @@ mod tests {
         let parked = poll_progress(&runner, PipelinePhase::Filing, 2)
             .progress
             .expect("post-resume progress");
-        // claim_one writes nothing at claim time — if claims ever
-        // become exclusive, the row leaves the denominator and this
-        // pin must flip.
+        // The claim writes nothing that removes the conversation from
+        // the pending set — if that ever changes, the row leaves the
+        // denominator and this pin must flip.
         assert_eq!(parked.total, 3, "conversation three is mid-tick");
         assert!(
             parked.rate_per_sec < before.rate_per_sec,
@@ -1383,6 +1383,7 @@ mod tests {
     #[test]
     fn human_duration_left_covers_the_boundaries() {
         assert_eq!(human_duration_left(59_000), "~59s left");
+        assert_eq!(human_duration_left(60_000), "~60s left");
         // The seconds→minutes threshold: 99s stays seconds, 100s
         // rounds up to two minutes.
         assert_eq!(human_duration_left(99_000), "~99s left");
