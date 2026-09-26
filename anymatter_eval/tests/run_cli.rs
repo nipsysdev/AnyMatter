@@ -368,8 +368,8 @@ fn happy_path_single_repeat() {
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // Q01 asks who the inbox owner is; her sent.mbox mail now ingests,
-    // so the who-is search grounds where it used to no_match.
+    // Q01 asks who the inbox owner is; her sent.mbox mail grounds
+    // the who-is search.
     assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
     assert_eq!(
         by_id("Q09")["form"]["rows"].as_array().map(Vec::len),

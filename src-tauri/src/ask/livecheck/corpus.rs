@@ -30,21 +30,21 @@
 //! `LIVECHECK_CORPUS_STORE` (default
 //! `~/.anymatter-livecheck/corpus-store/anymatter.db`) scope step 1.
 //!
-//! # LIVECHECK_CONTACT fixture (verified on the frozen corpus)
+//! # LIVECHECK_CONTACT fixture (pinned on the frozen corpus)
 //!
 //! A corpus fixture contact needs BOTH (i) owner-sent mail to the
 //! address and (ii) a multi-message newest conversation (<8 members,
-//! every member with subject + sender display). Since cross-import
-//! conversation joining landed, `marc.tremblay@halcyoncafe.example`
+//! every member with subject + sender display). With cross-import
+//! conversation joining, `marc.tremblay@halcyoncafe.example`
 //! satisfies both: five owner-sent mails ground the sent question,
-//! and his newest involving mail — the owner's sent reply E023 — now
+//! and his newest involving mail — the owner's sent reply E023 —
 //! threads with its corpus-side parent E022 (References carry
 //! e022), so his newest conversation is the two-member E022+E023
 //! exchange and the multi-row rendering path IS exercised. See
 //! `marc_newest_conversation_is_the_joined_thread_after_cross_import`,
 //! which pins the evidence. chantal.dubois and olivier.girard also
-//! qualify now (each joined a two-member thread); devi.rao and
-//! amelie.lavoie still fail condition (ii) — each one's newest
+//! qualify (each joined a two-member thread); devi.rao and
+//! amelie.lavoie fail condition (ii) — each one's newest
 //! involving mail is a late-2025 OOO auto-reply that references
 //! nothing.
 //!

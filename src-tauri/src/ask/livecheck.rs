@@ -472,8 +472,8 @@ fn contact_conversation_facts(conn: &Connection, contact: &str) -> Option<Conver
 /// newest, per the store probe; (d) rows ordered oldest→newest;
 /// (e) every row carrying a non-empty sanitized subject and sender
 /// display; (f) row count equal to the conversation's deduped member
-/// count (fixtures keep threads under the 8-row cap so the tail is
-/// the whole thread); (g) the answer text referencing the thread's
+/// count capped at the form's row limit (the form renders a long
+/// thread's newest tail); (g) the answer text referencing the thread's
 /// subject. On a store whose newest conversation is a singleton,
 /// (b)–(g) reduce to the one-row shape and still pass.
 fn zorbia_conv_invariants(
@@ -539,7 +539,9 @@ fn zorbia_conv_invariants(
         ),
         (
             "rows_match_member_count",
-            conv.is_some_and(|facts| rows.len() == facts.member_count),
+            conv.is_some_and(|facts| {
+                rows.len() == facts.member_count.min(super::HIT_LIMIT as usize)
+            }),
         ),
         (
             "legacy_references_subject",
@@ -1449,6 +1451,23 @@ fn thread_probe() -> ConversationFacts {
     }
 }
 
+fn nine_member_probe() -> ConversationFacts {
+    ConversationFacts {
+        conversation_id: 9_300,
+        member_count: 9,
+        members: (0..9)
+            .map(|i| {
+                let subject = if i == 0 {
+                    "Planning meeting Thursday"
+                } else {
+                    "Re: Planning meeting Thursday"
+                };
+                (1_740_000_000 + i * 8_600, Some(subject.to_string()))
+            })
+            .collect(),
+    }
+}
+
 fn message_row(subject: &str, sender: &str, date: i64) -> super::form::FormRow {
     super::form::FormRow {
         kind: RowKind::Message,
@@ -1546,6 +1565,27 @@ fn conversation_invariants_pass_on_a_three_member_thread() {
     let form = form_with(rows, Outcome::Answered);
     let answer = "Hiroshi Tanaka — Planning meeting Thursday; replies through the thread";
     let probe = thread_probe();
+    for (name, pass) in zorbia_conv_invariants(answer, Some(&form), Some(&probe)) {
+        assert!(pass, "expected {name} to pass");
+    }
+}
+
+/// A thread longer than the form's row cap renders only its newest
+/// tail: the count invariant holds against the member count capped
+/// at the form's row limit, not the probe's uncapped member count.
+#[test]
+fn conversation_invariants_pass_on_a_thread_over_the_row_cap() {
+    use super::form::Outcome;
+    let probe = nine_member_probe();
+    let rows: Vec<_> = probe
+        .members
+        .iter()
+        .skip(1)
+        .map(|(date, subject)| message_row(subject.as_deref().unwrap(), "Hiroshi Tanaka", *date))
+        .collect();
+    assert_eq!(rows.len(), 8);
+    let form = form_with(rows, Outcome::Answered);
+    let answer = "Hiroshi Tanaka — Re: Planning meeting Thursday; replies through the thread";
     for (name, pass) in zorbia_conv_invariants(answer, Some(&form), Some(&probe)) {
         assert!(pass, "expected {name} to pass");
     }
@@ -1652,7 +1692,7 @@ fn conversation_invariants_fail_on_the_locked_violations() {
     ));
 }
 
-/// Story DONE criterion: the store-shape skip gates are gone — no
+/// The battery's contract: every check runs on every store — no
 /// why-tag codes, no retention filters keyed on store origin. The
 /// scan covers everything before this test so the needles' own
 /// occurrences here cannot satisfy it.

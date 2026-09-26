@@ -161,12 +161,12 @@ mod tests {
         assert_eq!(mids.len(), payload.len(), "mids are unique");
     }
 
-    /// FIXTURE VERIFICATION for the corpus sender-list window (story
-    /// #126 decision 3): the final 14 days relative to the clock pin
-    /// 2026-03-13T00:00:00Z must hold ≥1 human-classified and ≥1
-    /// automated-classified sender for the seeded-facts tier.
+    /// FIXTURE VERIFICATION for the corpus sender-list window: the
+    /// final 14 days relative to the clock pin 2026-03-13T00:00:00Z
+    /// must hold ≥1 human-classified and ≥1 automated-classified
+    /// sender for the seeded-facts tier.
     ///
-    /// VERIFIED RESULT ON THE FROZEN CORPUS: both halves hold. The
+    /// On the frozen corpus, both halves hold. The
     /// human half — E136–E149 pin seven distinct persons (damien.
     /// rocher, helene.vidal, frederic.bonnet, celine.aubry, vincent.
     /// leclercq, tom.s.ferreira, yusuf.adeyemi, all Personal →
@@ -175,11 +175,11 @@ mod tests {
     /// mints two fresh bulletin@meridianbank emails inside the window
     /// (E150 notification → system, E151 newsletter → newsletter), so
     /// the bank's bulletin address resolves to its newest fact, the
-    /// issue-#4 digest. Wave-3 (livecheck) can build its "automated
-    /// sender in the last 14 days" fixture from these two rows; if
-    /// the corpus loses in-window machine mail or the mapping changes,
-    /// this assertion breaks and the inventory must be re-derived
-    /// deliberately.
+    /// issue-#4 digest. The livecheck corpus battery builds its
+    /// "automated sender in the last 14 days" fixture from these two
+    /// rows; if the corpus loses in-window machine mail or the
+    /// mapping changes, this assertion breaks and the inventory must
+    /// be re-derived deliberately.
     #[test]
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =

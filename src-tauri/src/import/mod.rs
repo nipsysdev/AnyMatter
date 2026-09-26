@@ -253,25 +253,42 @@ impl ImportIds {
     }
 }
 
+/// The store side of cross-import joining: every batch mid mapped to
+/// the conversation its stored message lives in (already pointing at
+/// a legacy split's survivor), plus the merge pairs that fold those
+/// splits away.
+struct ExistingConversations {
+    by_mid: HashMap<String, i64>,
+    split_merges: Vec<(i64, i64)>,
+}
+
 /// Map every batch mid that already exists in the store to the
-/// conversation its message lives in. Import-origin rows only, and
-/// only conversations inside the reserved band — apple conversations
-/// can never be joined or merged, and one scan of the import-origin
-/// rows beats per-mid lookups (no index serves rfc_message_id).
+/// conversation its message lives in, and surface legacy splits —
+/// the same mid filed under two conversations — as (absorbed,
+/// survivor) merge pairs. The map points every mid at its split's
+/// surviving (minimum) conversation so the batch joins the
+/// conversation that outlives the merge. Import-origin rows only,
+/// and only conversations inside the reserved band — apple
+/// conversations can never be joined or merged, and one scan of the
+/// import-origin rows beats per-mid lookups (no index serves
+/// rfc_message_id).
 fn existing_import_conversations(
     tx: &Transaction,
     mids: &[String],
-) -> Result<HashMap<String, i64>, ImportError> {
+) -> Result<ExistingConversations, ImportError> {
     if mids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ExistingConversations {
+            by_mid: HashMap::new(),
+            split_merges: Vec::new(),
+        });
     }
     let wanted: std::collections::HashSet<&str> = mids.iter().map(String::as_str).collect();
     let mut stmt = tx
         .prepare(&format!(
             "SELECT rfc_message_id, conversation_id FROM messages
-              WHERE rfc_message_id IS NOT NULL
-                AND conversation_id >= {IMPORT_CONVERSATION_BAND_BASE}
-                AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')"
+               WHERE rfc_message_id IS NOT NULL
+                 AND conversation_id >= {IMPORT_CONVERSATION_BAND_BASE}
+                 AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')"
         ))
         .map_err(store_err)?;
     let rows = stmt
@@ -281,10 +298,71 @@ fn existing_import_conversations(
         .map_err(store_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(store_err)?;
-    Ok(rows
-        .into_iter()
-        .filter(|(mid, _)| wanted.contains(mid.as_str()))
-        .collect())
+    let mut split_parent: HashMap<i64, i64> = HashMap::new();
+    let mut conversations_of_mid: HashMap<&str, Vec<i64>> = HashMap::new();
+    for (mid, conversation) in rows.iter().filter(|(mid, _)| wanted.contains(mid.as_str())) {
+        split_parent.entry(*conversation).or_insert(*conversation);
+        let conversations = conversations_of_mid.entry(mid.as_str()).or_default();
+        if !conversations.contains(conversation) {
+            conversations.push(*conversation);
+        }
+    }
+    for conversations in conversations_of_mid.values() {
+        for pair in conversations.windows(2) {
+            let (a, b) = (
+                split_root(&mut split_parent, pair[0]),
+                split_root(&mut split_parent, pair[1]),
+            );
+            let (survivor, absorbed) = (a.min(b), a.max(b));
+            if survivor != absorbed {
+                split_parent.insert(absorbed, survivor);
+            }
+        }
+    }
+    let stored_conversations: Vec<i64> = split_parent.keys().copied().collect();
+    let mut class_members: HashMap<i64, Vec<i64>> = HashMap::new();
+    for conversation in stored_conversations {
+        let root = split_root(&mut split_parent, conversation);
+        class_members.entry(root).or_default().push(conversation);
+    }
+    let mut merges: Vec<(i64, i64)> = Vec::new();
+    for (_, mut members) in class_members {
+        if members.len() > 1 {
+            members.sort_unstable();
+            let survivor = members[0];
+            merges.extend(members[1..].iter().map(|&absorbed| (absorbed, survivor)));
+        }
+    }
+    let existing = ExistingConversations {
+        by_mid: conversations_of_mid
+            .into_iter()
+            .map(|(mid, conversations)| {
+                (
+                    mid.to_string(),
+                    split_root(&mut split_parent, conversations[0]),
+                )
+            })
+            .collect(),
+        split_merges: merges,
+    };
+    Ok(existing)
+}
+
+/// Union-find root over legacy-split conversations, path-compressed;
+/// unions always point at the smaller id, so the class root doubles
+/// as the merge survivor.
+fn split_root(parent: &mut HashMap<i64, i64>, id: i64) -> i64 {
+    let mut root = id;
+    while parent[&root] != root {
+        root = parent[&root];
+    }
+    let mut current = id;
+    while parent[&current] != root {
+        let next = parent[&current];
+        parent.insert(current, root);
+        current = next;
+    }
+    root
 }
 
 /// Re-point every member of an absorbed conversation at its survivor
@@ -345,7 +423,13 @@ fn write_import(
 ) -> Result<ImportReport, ImportError> {
     let tx = conn.unchecked_transaction().map_err(store_err)?;
     let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;
-    let plan = plan_threads(messages, threads, &existing);
+    let mut plan = plan_threads(messages, threads, &existing.by_mid);
+    // Split pairs re-point first: a split's survivor can itself be
+    // absorbed by a plan merge, never the reverse, so the chain of
+    // re-pointing must flow forward through the survivor.
+    let mut merges = existing.split_merges;
+    merges.append(&mut plan.merges);
+    plan.merges = merges;
     let ids = ImportIds::allocate(&tx)?;
 
     tx.execute(
@@ -1262,6 +1346,110 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(rollup, (1, 4));
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A legacy store can hold the same mid filed under two
+    /// conversations (imports written before mid-based joining could
+    /// produce that split; current imports cannot, so the split is
+    /// planted directly). The next import that cites the duplicated
+    /// mid must converge the store loudly: the two conversations
+    /// merge into the smaller id, every member re-points there, and
+    /// the citing message lands in the survivor — never a silent
+    /// last-wins pick of one side.
+    #[test]
+    fn duplicate_mid_across_conversations_merges_on_next_import() {
+        let (store, dir) = store_with("legacy-split");
+        let original = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Original\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <dup@example.test>\n\
+             \n\
+             Original body.\n";
+        import_mbox_bytes(&store, original, "one", MailboxKind::Archive).unwrap();
+        let twin = b"From b@example.test Fri Feb 21 09:00:00 2025\n\
+             From: b@example.test\n\
+             To: x@example.test\n\
+             Subject: Split twin\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             Message-ID: <twin@example.test>\n\
+             \n\
+             Twin body.\n";
+        import_mbox_bytes(&store, twin, "two", MailboxKind::Archive).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET rfc_message_id = 'dup@example.test'
+                      WHERE subject = 'Split twin'",
+                    [],
+                )
+                .unwrap();
+            })
+            .unwrap();
+
+        let citing = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Original\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <reply@example.test>\n\
+             References: <dup@example.test>\n\
+             \n\
+             Citing reply body.\n";
+        let report = import_mbox_bytes(&store, citing, "three", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        store
+            .with_conn(|conn| {
+                let conversations: Vec<(i64, i64, Option<i64>)> = conn
+                    .prepare(
+                        "SELECT conversation_id, message_count, last_date_sent
+                           FROM conversations ORDER BY conversation_id",
+                    )
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversations,
+                    vec![(IMPORT_CONVERSATION_BAND_BASE, 3, Some(1_740_218_400))]
+                );
+                let conversation_of: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversation_of,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+                let members: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM conversation_members ORDER BY message_id")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    members,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
             })
             .unwrap();
 
