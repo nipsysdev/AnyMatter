@@ -99,7 +99,8 @@ pub struct PipelineEmbeddingsDoc {
 }
 
 /// Progress of the current drain phase: done against the live
-/// denominator, the whole-phase-average rate, and an eta that stays
+/// denominator, the whole-phase-average rate over active time
+/// (ask-priority pause windows excluded), and an eta that stays
 /// null through the warm-up window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

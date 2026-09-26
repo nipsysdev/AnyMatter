@@ -50,8 +50,8 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
             ),
         };
         let duration_ms = started.elapsed().as_millis() as u64;
-        record_projection_duration(&mut durations_ms, &record, duration_ms);
-        let end_projection = projection_ms(&durations_ms, repeats - index - 1);
+        let end_projection =
+            end_projection_ms(&mut durations_ms, &record, duration_ms, index, repeats);
         println!(
             "{}",
             repeat_end_text(index, &record.status, duration_ms, end_projection)
@@ -299,8 +299,9 @@ async fn pipeline_phase(
 
 /// Human "~time left" rendering, kept in step with the CLI child's
 /// own progress lines: seconds below 100, whole minutes below an
-/// hour, hours with leftover minutes above (`~90s left`, `~4m left`,
-/// `~1h 5m left`).
+/// hour, hours with leftover minutes below a day, days with leftover
+/// hours above (`~90s left`, `~4m left`, `~1h 5m left`, `~2d left`,
+/// `~1d 3h left`).
 fn human_duration_left(ms: u64) -> String {
     let secs = (ms + 500) / 1000;
     if secs < 100 {
@@ -311,11 +312,20 @@ fn human_duration_left(ms: u64) -> String {
         return format!("~{total_minutes}m left");
     }
     let hours = total_minutes / 60;
-    let minutes = total_minutes % 60;
-    if minutes == 0 {
-        format!("~{hours}h left")
+    if hours < 24 {
+        let minutes = total_minutes % 60;
+        return if minutes == 0 {
+            format!("~{hours}h left")
+        } else {
+            format!("~{hours}h {minutes}m left")
+        };
+    }
+    let days = hours / 24;
+    let leftover_hours = hours % 24;
+    if leftover_hours == 0 {
+        format!("~{days}d left")
     } else {
-        format!("~{hours}h {minutes}m left")
+        format!("~{days}d {leftover_hours}h left")
     }
 }
 
@@ -357,6 +367,25 @@ fn projection_ms(completed_ms: &[u64], remaining: usize) -> Option<u64> {
     mean_ms(completed_ms).map(|mean| mean * remaining as u64)
 }
 
+/// End-of-repeat run projection. The finished repeat's duration
+/// enters the history first, so repeat 2's line already reflects
+/// repeat 1; the mean then covers the repeats still queued. The
+/// first repeat closes with no projection — its single sample is
+/// the line just printed, not an estimate.
+fn end_projection_ms(
+    history: &mut Vec<u64>,
+    record: &RepeatRecord,
+    duration_ms: u64,
+    index: usize,
+    repeats: usize,
+) -> Option<u64> {
+    record_projection_duration(history, record, duration_ms);
+    if index == 0 {
+        return None;
+    }
+    projection_ms(history, repeats - index - 1)
+}
+
 /// Time left in the run at print time, while a repeat is still in
 /// flight: that repeat's remaining tail (mean minus elapsed, floored
 /// at zero once it has outlasted the mean) plus one mean per repeat
@@ -378,6 +407,18 @@ fn print_phase_name(phase: &str) -> &str {
     }
 }
 
+/// Rate rendering, kept in step with the CLI child's own progress
+/// lines: one decimal at 0.1/s and above, two significant digits
+/// below — a slow drain must not render as "0.0/s".
+fn rate_text(rate: f64) -> String {
+    if rate >= 0.1 || rate <= 0.0 {
+        format!("{rate:.1}")
+    } else {
+        let decimals = (1.0 - rate.log10().floor()).clamp(1.0, 9.0) as usize;
+        format!("{rate:.decimals$}")
+    }
+}
+
 fn pipeline_progress_text(
     repeat: usize,
     total_repeats: usize,
@@ -394,8 +435,8 @@ fn pipeline_progress_text(
     );
     match progress.eta_ms {
         Some(eta_ms) => format!(
-            "{head} ({:.1}/s, {})",
-            progress.rate_per_sec,
+            "{head} ({}/s, {})",
+            rate_text(progress.rate_per_sec),
             human_duration_left(eta_ms)
         ),
         None => head,
@@ -618,6 +659,26 @@ mod tests {
         assert_eq!(human_duration_left(3_599_500), "~1h left");
         assert_eq!(human_duration_left(3_600_000), "~1h left");
         assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
+        // Day tier above 24h; zero-hour leftovers drop the hours,
+        // and rounding carries into the day tier too.
+        assert_eq!(human_duration_left(86_400_000), "~1d left");
+        assert_eq!(human_duration_left(97_200_000), "~1d 3h left");
+        assert_eq!(human_duration_left(172_800_000), "~2d left");
+        assert_eq!(human_duration_left(86_399_500), "~1d left");
+    }
+
+    /// Slow phases keep two significant digits below 0.1/s — a slow
+    /// drain rendering as "0.0/s" hides the only signal it has.
+    #[test]
+    fn rate_text_keeps_two_significant_digits_below_a_tenth() {
+        assert_eq!(rate_text(0.0), "0.0");
+        assert_eq!(rate_text(1.0), "1.0");
+        assert_eq!(rate_text(12.5), "12.5");
+        assert_eq!(rate_text(0.25), "0.2");
+        assert_eq!(rate_text(0.1), "0.1");
+        assert_eq!(rate_text(0.099), "0.099");
+        assert_eq!(rate_text(0.032), "0.032");
+        assert_eq!(rate_text(0.0032), "0.0032");
     }
 
     #[test]
@@ -703,6 +764,16 @@ mod tests {
             pipeline_progress_text(0, 3, "filing", &warmup),
             "repeat 1/3: pipeline filing 3/149",
         );
+        let slow = PipelineProgressDoc {
+            done: 12,
+            total: 149_000,
+            rate_per_sec: 0.032,
+            eta_ms: Some(97_200_000),
+        };
+        assert_eq!(
+            pipeline_progress_text(0, 3, "extracting", &slow),
+            "repeat 1/3: pipeline extracting 12/149000 (0.032/s, ~1d 3h left)",
+        );
         // A phase outside the known vocabulary renders as the fixed
         // token, keeping the line intact even when the value carries
         // a newline.
@@ -751,6 +822,43 @@ mod tests {
         assert_eq!(
             repeat_end_text(1, "ok", 20 * 60_000 + 55_000, Some(21 * 60_000)),
             "repeat 2: ok (20m 55s), ~21m left in run",
+        );
+    }
+
+    #[test]
+    fn end_projection_composition() {
+        // The first repeat closes with no projection: its single
+        // sample is the line just printed, not an estimate.
+        let first = 21 * 60_000 + 4_000;
+        let mut history = Vec::new();
+        assert_eq!(
+            end_projection_ms(&mut history, &RepeatRecord::new(0), first, 0, 3),
+            None
+        );
+        assert_eq!(
+            history,
+            vec![first],
+            "the first repeat's duration still feeds later estimates"
+        );
+        // Repeat 2: the mean of both finished repeats covers the one
+        // repeat queued after it.
+        let second = 20 * 60_000 + 55_000;
+        assert_eq!(
+            end_projection_ms(&mut history, &RepeatRecord::new(1), second, 1, 3),
+            Some(1_259_500)
+        );
+        // A failed repeat's duration never enters the mean; the
+        // surviving mean still covers the remaining repeat.
+        let mut after_failure = vec![first];
+        let failed = RepeatRecord::failed(1, "repeat timed out".to_string());
+        assert_eq!(
+            end_projection_ms(&mut after_failure, &failed, 2_700_000, 1, 3),
+            Some(first)
+        );
+        // The last repeat has nothing queued after it.
+        assert_eq!(
+            end_projection_ms(&mut history, &RepeatRecord::new(2), 21 * 60_000, 2, 3),
+            None
         );
     }
 
