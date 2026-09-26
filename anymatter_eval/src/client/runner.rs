@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use crate::record::{AskRecord, RepeatRecord};
 
-use super::docs::{IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc};
+use super::docs::{
+    IngestDoc, LabelsDoc, PipelineProgressDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
+};
 use super::session::{CliSession, SessionError, SharedTail, StderrTail, POLL_INTERVAL};
 use super::RepeatSpec;
 
@@ -17,6 +19,9 @@ const MODEL_WARMING: &str = "model warming";
 /// The sibling file the emission stage writes the owner's sent mail
 /// into, beside corpus.mbox.
 const SENT_MBOX_NAME: &str = "sent.mbox";
+/// At most one progress line per interval — the same cadence the CLI
+/// child applies to its own stderr progress lines.
+const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Run `repeats` independent repeats sequentially, returning one
 /// record per repeat (ok or failed). A panicking repeat becomes a
@@ -24,8 +29,21 @@ const SENT_MBOX_NAME: &str = "sent.mbox";
 /// next repeat still runs.
 pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRecord> {
     let mut records = Vec::with_capacity(repeats);
+    let mut durations_ms = Vec::with_capacity(repeats);
     for index in 0..repeats {
-        let handle = tokio::spawn(run_repeat(spec.clone(), index));
+        // Run projection needs finished-repeat history, so the first
+        // repeat runs without one.
+        let projection = if index >= 1 {
+            projection_ms(&durations_ms, repeats - index - 1)
+        } else {
+            None
+        };
+        let started = tokio::time::Instant::now();
+        let handle = tokio::spawn(run_repeat(
+            spec.clone(),
+            index,
+            RepeatProgress::new(index, repeats, projection),
+        ));
         let record = match handle.await {
             Ok(record) => record,
             Err(join_error) => RepeatRecord::failed(
@@ -38,13 +56,23 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
                 .to_string(),
             ),
         };
-        println!("repeat {}: {}", index, record.status);
+        let duration_ms = started.elapsed().as_millis() as u64;
+        durations_ms.push(duration_ms);
+        let end_projection = if index >= 1 {
+            projection_ms(&durations_ms, repeats - index - 1)
+        } else {
+            None
+        };
+        println!(
+            "{}",
+            repeat_end_text(index, &record.status, duration_ms, end_projection)
+        );
         records.push(record);
     }
     records
 }
 
-async fn run_repeat(spec: RepeatSpec, index: usize) -> RepeatRecord {
+async fn run_repeat(spec: RepeatSpec, index: usize, mut progress: RepeatProgress) -> RepeatRecord {
     let mut record = RepeatRecord::new(index);
     let Some(dir) = TempDirGuard::create(index) else {
         record.mark_failed("cannot create the repeat temp dir".to_string());
@@ -53,7 +81,13 @@ async fn run_repeat(spec: RepeatSpec, index: usize) -> RepeatRecord {
     let stderr_tail: SharedTail = Arc::new(Mutex::new(StderrTail::default()));
     let outcome = tokio::time::timeout(
         spec.timeouts.repeat,
-        repeat_phases(&spec, dir.path(), stderr_tail.clone(), &mut record),
+        repeat_phases(
+            &spec,
+            dir.path(),
+            stderr_tail.clone(),
+            &mut record,
+            &mut progress,
+        ),
     )
     .await;
     match outcome {
@@ -77,6 +111,7 @@ async fn repeat_phases(
     dir: &Path,
     stderr_tail: SharedTail,
     record: &mut RepeatRecord,
+    progress: &mut RepeatProgress,
 ) -> Result<(), String> {
     let db_path = dir.join("store.db");
 
@@ -91,7 +126,7 @@ async fn repeat_phases(
     .map_err(|err| err.to_string())?;
     record.phases_ms.insert("spawn".into(), elapsed_ms(started));
 
-    let result = phases(spec, &session, record).await;
+    let result = phases(spec, &session, record, progress).await;
     session.shutdown().await;
     result
 }
@@ -100,6 +135,7 @@ async fn phases(
     spec: &RepeatSpec,
     session: &CliSession,
     record: &mut RepeatRecord,
+    progress: &mut RepeatProgress,
 ) -> Result<(), String> {
     let started = tokio::time::Instant::now();
     let health = session
@@ -147,7 +183,7 @@ async fn phases(
         .insert("ingest".into(), elapsed_ms(started));
 
     let started = tokio::time::Instant::now();
-    pipeline_phase(session, spec.timeouts.pipeline, record).await?;
+    pipeline_phase(session, spec.timeouts.pipeline, record, progress).await?;
     record
         .phases_ms
         .insert("pipeline".into(), elapsed_ms(started));
@@ -198,6 +234,7 @@ async fn phases(
             latency_ms: elapsed_ms(ask_started),
             form: envelope.form,
         });
+        progress.asks(record.asks.len(), spec.queries.len());
     }
     record.phases_ms.insert("asks".into(), elapsed_ms(started));
 
@@ -212,7 +249,9 @@ async fn pipeline_phase(
     session: &CliSession,
     budget: Duration,
     record: &mut RepeatRecord,
+    progress: &mut RepeatProgress,
 ) -> Result<(), String> {
+    let phase_started = tokio::time::Instant::now();
     let deadline = tokio::time::Instant::now() + budget;
     loop {
         match session
@@ -249,6 +288,7 @@ async fn pipeline_phase(
         if !status.running {
             record.pipeline_status = Some(status.clone());
             if status.succeeded() {
+                progress.pipeline_done(elapsed_ms(phase_started));
                 return Ok(());
             }
             let code = status
@@ -256,10 +296,187 @@ async fn pipeline_phase(
                 .unwrap_or_else(|| "pipeline finished without idle_done".to_string());
             return Err(format!("pipeline failed: {code}"));
         }
+        if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {
+            progress.pipeline_progress(phase, pipeline_progress);
+        }
         if tokio::time::Instant::now() >= deadline {
             return Err("pipeline did not reach a terminal state within the budget".to_string());
         }
         tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Human "~time left" rendering, kept in step with the CLI child's
+/// own progress lines: seconds below 100, whole minutes below an
+/// hour, hours with leftover minutes above (`~90s left`, `~4m left`,
+/// `~1h 5m left`).
+fn human_duration_left(ms: u64) -> String {
+    let secs = (ms + 500) / 1000;
+    if secs < 100 {
+        return format!("~{secs}s left");
+    }
+    let total_minutes = (secs + 30) / 60;
+    if total_minutes < 60 {
+        return format!("~{total_minutes}m left");
+    }
+    let hours = total_minutes / 60;
+    let minutes = total_minutes % 60;
+    if minutes == 0 {
+        format!("~{hours}h left")
+    } else {
+        format!("~{hours}h {minutes}m left")
+    }
+}
+
+/// Elapsed rendering for completed-phase lines (`18m 02s`); plain
+/// seconds under a minute.
+fn human_duration_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
+}
+
+/// Mean duration of the finished repeats times the repeats still to
+/// come; None with no history or nothing left to project.
+fn projection_ms(completed_ms: &[u64], remaining: usize) -> Option<u64> {
+    if completed_ms.is_empty() || remaining == 0 {
+        return None;
+    }
+    let mean_ms = completed_ms.iter().sum::<u64>() / completed_ms.len() as u64;
+    Some(mean_ms * remaining as u64)
+}
+
+fn pipeline_progress_text(
+    repeat: usize,
+    total_repeats: usize,
+    phase: &str,
+    progress: &PipelineProgressDoc,
+) -> String {
+    let head = format!(
+        "repeat {}/{}: pipeline {} {}/{}",
+        repeat + 1,
+        total_repeats,
+        phase,
+        progress.done,
+        progress.total
+    );
+    match progress.eta_ms {
+        Some(eta_ms) => format!(
+            "{head} ({:.1}/s, {})",
+            progress.rate_per_sec,
+            human_duration_left(eta_ms)
+        ),
+        None => head,
+    }
+}
+
+fn pipeline_done_text(
+    repeat: usize,
+    total_repeats: usize,
+    elapsed_ms: u64,
+    projection: Option<u64>,
+) -> String {
+    let base = format!(
+        "repeat {}/{}: pipeline done ({})",
+        repeat + 1,
+        total_repeats,
+        human_duration_elapsed(elapsed_ms)
+    );
+    match projection {
+        Some(ms) => format!("{base}, {} in run", human_duration_left(ms)),
+        None => base,
+    }
+}
+
+fn asks_text(repeat: usize, total_repeats: usize, done: usize, total: usize) -> String {
+    format!(
+        "repeat {}/{}: asks {}/{}",
+        repeat + 1,
+        total_repeats,
+        done,
+        total
+    )
+}
+
+fn repeat_end_text(
+    repeat: usize,
+    status: &str,
+    duration_ms: u64,
+    projection: Option<u64>,
+) -> String {
+    let base = format!(
+        "repeat {}: {} ({})",
+        repeat + 1,
+        status,
+        human_duration_elapsed(duration_ms)
+    );
+    match projection {
+        Some(ms) => format!("{base}, {} in run", human_duration_left(ms)),
+        None => base,
+    }
+}
+
+/// The runner is the run's single progress voice: throttled stdout
+/// lines built from the CLI's own pipeline_status numbers (relayed
+/// verbatim, never recomputed) plus a run-level projection snapshot
+/// taken when earlier repeats have finished.
+struct RepeatProgress {
+    repeat: usize,
+    total_repeats: usize,
+    projection: Option<u64>,
+    last_line: Option<tokio::time::Instant>,
+}
+
+impl RepeatProgress {
+    fn new(repeat: usize, total_repeats: usize, projection: Option<u64>) -> Self {
+        Self {
+            repeat,
+            total_repeats,
+            projection,
+            last_line: None,
+        }
+    }
+
+    /// One line per PROGRESS_LINE_INTERVAL; the first line of a
+    /// repeat always prints.
+    fn line_due(&mut self) -> bool {
+        let due = self
+            .last_line
+            .is_none_or(|at| at.elapsed() >= PROGRESS_LINE_INTERVAL);
+        if due {
+            self.last_line = Some(tokio::time::Instant::now());
+        }
+        due
+    }
+
+    fn pipeline_progress(&mut self, phase: &str, progress: &PipelineProgressDoc) {
+        if self.line_due() {
+            println!(
+                "{}",
+                pipeline_progress_text(self.repeat, self.total_repeats, phase, progress)
+            );
+        }
+    }
+
+    /// Terminal marker for the phase — always prints, never throttled.
+    fn pipeline_done(&mut self, elapsed_ms: u64) {
+        self.last_line = Some(tokio::time::Instant::now());
+        println!(
+            "{}",
+            pipeline_done_text(self.repeat, self.total_repeats, elapsed_ms, self.projection,)
+        );
+    }
+
+    fn asks(&mut self, done: usize, total: usize) {
+        if self.line_due() {
+            println!(
+                "{}",
+                asks_text(self.repeat, self.total_repeats, done, total)
+            );
+        }
     }
 }
 
@@ -344,6 +561,99 @@ impl Drop for TempDirGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn human_duration_left_boundaries() {
+        assert_eq!(human_duration_left(59_000), "~59s left");
+        assert_eq!(human_duration_left(60_000), "~60s left");
+        assert_eq!(human_duration_left(99_000), "~99s left");
+        assert_eq!(human_duration_left(100_000), "~2m left");
+        assert_eq!(human_duration_left(3_600_000), "~1h left");
+        assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
+    }
+
+    #[test]
+    fn human_duration_elapsed_boundaries() {
+        assert_eq!(human_duration_elapsed(0), "0s");
+        assert_eq!(human_duration_elapsed(59_999), "59s");
+        assert_eq!(human_duration_elapsed(60_000), "1m 00s");
+        assert_eq!(human_duration_elapsed(1_264_000), "21m 04s");
+    }
+
+    #[test]
+    fn projection_is_mean_times_remaining() {
+        assert_eq!(projection_ms(&[], 3), None, "no history");
+        assert_eq!(
+            projection_ms(&[120_000], 0),
+            None,
+            "nothing left to project"
+        );
+        assert_eq!(projection_ms(&[120_000], 2), Some(240_000));
+        assert_eq!(projection_ms(&[120_000, 180_000], 1), Some(150_000));
+    }
+
+    #[test]
+    fn pipeline_progress_line_shapes() {
+        let warmup = PipelineProgressDoc {
+            done: 3,
+            total: 149,
+            rate_per_sec: 0.6,
+            eta_ms: None,
+        };
+        assert_eq!(
+            pipeline_progress_text(0, 3, "extracting", &warmup),
+            "repeat 1/3: pipeline extracting 3/149",
+        );
+        let moving = PipelineProgressDoc {
+            done: 34,
+            total: 149,
+            rate_per_sec: 2.1,
+            eta_ms: Some(90_000),
+        };
+        assert_eq!(
+            pipeline_progress_text(0, 3, "extracting", &moving),
+            "repeat 1/3: pipeline extracting 34/149 (2.1/s, ~90s left)",
+        );
+    }
+
+    #[test]
+    fn pipeline_done_and_end_of_repeat_line_shapes() {
+        assert_eq!(
+            pipeline_done_text(0, 3, 18 * 60_000 + 2_000, None),
+            "repeat 1/3: pipeline done (18m 02s)",
+        );
+        assert_eq!(
+            pipeline_done_text(1, 3, 17 * 60_000 + 40_000, Some(19 * 60_000)),
+            "repeat 2/3: pipeline done (17m 40s), ~19m left in run",
+        );
+        assert_eq!(
+            repeat_end_text(0, "ok", 21 * 60_000 + 4_000, None),
+            "repeat 1: ok (21m 04s)",
+        );
+        assert_eq!(
+            repeat_end_text(1, "ok", 20 * 60_000 + 55_000, Some(21 * 60_000)),
+            "repeat 2: ok (20m 55s), ~21m left in run",
+        );
+    }
+
+    #[test]
+    fn asks_line_shape() {
+        assert_eq!(asks_text(0, 3, 3, 10), "repeat 1/3: asks 3/10");
+    }
+
+    #[test]
+    fn throttle_suppresses_lines_inside_the_interval() {
+        let mut progress = RepeatProgress::new(1, 3, None);
+        assert!(progress.line_due(), "the first line always prints");
+        assert!(
+            !progress.line_due(),
+            "an immediate second line is suppressed"
+        );
+        progress.last_line = Some(tokio::time::Instant::now() - Duration::from_secs(4));
+        assert!(!progress.line_due(), "still inside the interval");
+        progress.last_line = Some(tokio::time::Instant::now() - PROGRESS_LINE_INTERVAL);
+        assert!(progress.line_due(), "due again once the interval passed");
+    }
 
     #[test]
     fn temp_dir_guard_creates_and_drop_removes() {
