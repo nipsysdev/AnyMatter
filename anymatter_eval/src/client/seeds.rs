@@ -32,13 +32,16 @@ pub struct SenderClassSeed {
     pub sender_class: String,
 }
 
-/// Addresses that send personal or calendar mail anywhere in the
-/// corpus — the human-class participation the person-protection
-/// guard checks.
+/// Person senders that send personal or calendar mail anywhere in
+/// the corpus — the human-class participation the person-protection
+/// guard checks. Role accounts never participate: their machine mail
+/// is trusted outright instead (the role-account carve-out).
 fn senders_with_human_class_mail(emails: &[ExpectedEmail]) -> HashSet<&str> {
     emails
         .iter()
-        .filter(|email| matches!(email.class.as_str(), "personal" | "calendar"))
+        .filter(|email| {
+            email.sender_is_person && matches!(email.class.as_str(), "personal" | "calendar")
+        })
         .map(|email| email.from_addr.as_str())
         .collect()
 }
@@ -303,6 +306,39 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("e027.northlight-machine@registrar-press.example", "system")]
         );
+    }
+
+    /// The participation set, directly: only person senders with
+    /// personal-or-calendar mail enter it — a person's machine mail
+    /// is gated by their human-class mail, a machine-only person is
+    /// absent, and a role account never participates even when its
+    /// mailbox sends calendar invitations (the role-account
+    /// carve-out). Mirrors the src-tauri corpus battery's own pin.
+    #[test]
+    fn participation_set_keys_on_person_senders_with_human_class_mail() {
+        let emails = vec![
+            email(
+                "E001",
+                "devi.rao@northlightstudio.example",
+                "calendar",
+                true,
+            ),
+            email(
+                "E002",
+                "devi.rao@northlightstudio.example",
+                "notification",
+                true,
+            ),
+            email("E003", "amelie.lavoie@freemail.example", "personal", true),
+            email("E004", "domains@registrar-press.example", "automated", true),
+            email("E005", "communications@edsmtl.example", "calendar", false),
+        ];
+        let set = senders_with_human_class_mail(&emails);
+        assert!(set.contains("devi.rao@northlightstudio.example"));
+        assert!(set.contains("amelie.lavoie@freemail.example"));
+        assert!(!set.contains("domains@registrar-press.example"));
+        assert!(!set.contains("communications@edsmtl.example"));
+        assert_eq!(set.len(), 2);
     }
 
     /// The frozen corpus's seed payload: every mapped class counted,

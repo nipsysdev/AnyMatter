@@ -279,6 +279,12 @@ fn ask_now_unix() -> i64 {
     wall_now_unix()
 }
 
+/// One-time notice per process that the pinned ask clock is active.
+/// The eprintln covers every terminal-launched context (where stderr
+/// is visible); a Finder/Dock-launched GUI has no visible stderr.
+/// That residual is accepted because the env var is operator test
+/// tooling — GUI launches don't inherit a shell environment, so a
+/// stray pin cannot reach them.
 fn notice_fixed_now(pinned: &str) {
     static NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !NOTICED.swap(true, std::sync::atomic::Ordering::Relaxed) {

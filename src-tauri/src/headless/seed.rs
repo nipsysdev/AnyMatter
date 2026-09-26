@@ -33,7 +33,11 @@ pub struct SenderClassSeed {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SeedDoc {
     pub schema_version: u32,
+    /// Facts landed, one per matching row: a mid filed under several
+    /// import-origin rows lands several facts, so this can exceed the
+    /// seed count.
     pub resolved: u64,
+    /// Unresolved mids — seeds that matched no row.
     pub unknown: u64,
     /// Unresolved Message-IDs, reported verbatim — unknown ids are a
     /// harness mismatch to surface, not a fatal error.

@@ -1456,6 +1456,66 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The stored side of the join is normalized with the same
+    /// `normalize_mid` the batch keys use, so a legacy row whose
+    /// rfc_message_id carries an angle-bracketed, whitespace-padded
+    /// form still joins a citing import. Normal imports store bare
+    /// mids, so the padded form is planted with the planted-UPDATE
+    /// pattern.
+    #[test]
+    fn stored_padded_or_bracketed_mid_still_joins() {
+        let (store, dir) = store_with("stored-mid-normalization");
+        let original = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Original\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <norm@example.test>\n\
+             \n\
+             Original body.\n";
+        import_mbox_bytes(&store, original, "one", MailboxKind::Archive).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET rfc_message_id = ' <norm@example.test> '
+                      WHERE subject = 'Original'",
+                    [],
+                )
+                .unwrap();
+            })
+            .unwrap();
+
+        let citing = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Original\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <reply@example.test>\n\
+             References: <norm@example.test>\n\
+             \n\
+             Citing reply body.\n";
+        let report = import_mbox_bytes(&store, citing, "two", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        let conversation_of: Vec<i64> = store
+            .with_conn(|conn| {
+                conn.prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(conversation_of.len(), 2);
+        assert_eq!(
+            conversation_of[0], conversation_of[1],
+            "the citing reply joins the stored conversation despite the stored mid's form"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The join lookup only ever matches import-origin rows: even an
     /// apple message carrying the referenced mid keeps its own
     /// conversation, and the batch lands in a fresh band id.

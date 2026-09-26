@@ -378,14 +378,14 @@ mod tests {
             Some("sent.mbox absent; sent-mail ingest skipped".to_string())
         );
 
-        let empty = guard.path().with_file_name("sent-empty.mbox");
+        let empty = guard.path().join("sent-empty.mbox");
         std::fs::write(&empty, b"").unwrap();
         assert_eq!(
             sent_skip_note(&empty),
             Some("sent.mbox empty; sent-mail ingest skipped".to_string())
         );
 
-        let populated = guard.path().with_file_name("sent-full.mbox");
+        let populated = guard.path().join("sent-full.mbox");
         std::fs::write(&populated, b"From a@example.test\n\nbody\n").unwrap();
         assert_eq!(sent_skip_note(&populated), None, "a real mbox ingests");
 

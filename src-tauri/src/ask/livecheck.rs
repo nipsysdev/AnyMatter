@@ -99,18 +99,41 @@ impl LiveEnv {
         let store = env_path("LIVECHECK_STORE", default_store.clone());
         let out_dir = env_path(
             "LIVECHECK_OUT_DIR",
-            default_out_dir(&store, &default_store, home.join(".anymatter-livecheck")),
+            default_out_dir(
+                &store,
+                &default_store,
+                home.join(".anymatter-livecheck"),
+                home.join(".anymatter-livecheck-scratch"),
+            ),
         );
         Self { store, out_dir }
+    }
+}
+
+/// Store equality that survives symlinked or differently-spelled
+/// variants of the same path: canonicalize both sides when both
+/// resolve, and fall back to the raw compare when either path does
+/// not exist yet.
+fn same_store(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(canonical_a), Ok(canonical_b)) => canonical_a == canonical_b,
+        _ => a == b,
     }
 }
 
 /// A store other than the app's own must never share the real
 /// battery's out dir — a corpus run that sets LIVECHECK_STORE but
 /// forgets LIVECHECK_OUT_DIR would poison the real baseline and
-/// answers. Its unpinned out dir is derived beside the store instead.
-fn default_out_dir(store: &Path, app_store: &Path, app_out_dir: PathBuf) -> PathBuf {
-    if store == app_store {
+/// answers. Its unpinned out dir is derived beside the store instead;
+/// a parentless store path gets the distinct scratch dir, never the
+/// real battery dir.
+fn default_out_dir(
+    store: &Path,
+    app_store: &Path,
+    app_out_dir: PathBuf,
+    scratch_out_dir: PathBuf,
+) -> PathBuf {
+    if same_store(store, app_store) {
         return app_out_dir;
     }
     let stem = store.file_stem().map_or_else(
@@ -119,7 +142,7 @@ fn default_out_dir(store: &Path, app_store: &Path, app_out_dir: PathBuf) -> Path
     );
     store
         .parent()
-        .map_or(app_out_dir, |dir| dir.join(format!("{stem}-livecheck")))
+        .map_or(scratch_out_dir, |dir| dir.join(format!("{stem}-livecheck")))
 }
 
 fn env_path(name: &str, default: PathBuf) -> PathBuf {
@@ -127,6 +150,18 @@ fn env_path(name: &str, default: PathBuf) -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or(default)
+}
+
+/// A read-only parent or unwritable out dir must fail naming the
+/// derived path — a bare os error hides which dir was attempted, and
+/// falling back to the home dir would reopen baseline poisoning.
+fn ensure_out_dir(out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).unwrap_or_else(|error| {
+        panic!(
+            "livecheck out dir {} cannot be created: {error}",
+            out_dir.display()
+        )
+    });
 }
 
 fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
@@ -1090,7 +1125,7 @@ fn livecheck_run_inner() {
     outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
-    std::fs::create_dir_all(&env.out_dir).unwrap();
+    ensure_out_dir(&env.out_dir);
     let latest_path = env.out_dir.join("livecheck-latest.json");
     let baseline_path = env.out_dir.join("livecheck-baseline.json");
     let answers_path = env.out_dir.join("livecheck-answers.txt");
@@ -1183,7 +1218,7 @@ fn livecheck_adhoc() {
         );
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        std::fs::create_dir_all(&env.out_dir).unwrap();
+        ensure_out_dir(&env.out_dir);
         std::fs::write(env.out_dir.join("adhoc-answers.txt"), answers)
             .expect("write adhoc answers artifact");
     }));
@@ -1227,7 +1262,7 @@ fn livecheck_backstop_inner() {
         failed,
         outcome.answer_chars
     );
-    std::fs::create_dir_all(&env.out_dir).unwrap();
+    ensure_out_dir(&env.out_dir);
     std::fs::write(
         env.out_dir.join("backstop-answer.txt"),
         format!("who-is backstop rescue: {outcome:?}\n"),
@@ -1750,24 +1785,32 @@ fn sent_invariants_fail_on_received_direction_rows() {
 
 /// A corpus run that sets LIVECHECK_STORE but forgets
 /// LIVECHECK_OUT_DIR must not default into the real battery's out
-/// dir: the derived default lives beside the store, and the app
-/// store keeps ~/.anymatter-livecheck.
+/// dir: the derived default lives beside the store, the app store
+/// (raw or symlinked spelling) keeps ~/.anymatter-livecheck, and a
+/// parentless store path lands on the distinct scratch dir.
 #[test]
 fn non_default_store_derives_its_own_out_dir() {
     let app_out = PathBuf::from("/home/tester/.anymatter-livecheck");
+    let scratch = PathBuf::from("/home/tester/.anymatter-livecheck-scratch");
     let app_store =
         PathBuf::from("/home/tester/Library/Application Support/dev.xav.anymatter/anymatter.db");
     assert_eq!(
-        default_out_dir(&app_store, &app_store, app_out.clone()),
+        default_out_dir(&app_store, &app_store, app_out.clone(), scratch.clone()),
         app_out
     );
     assert_eq!(
         default_out_dir(
             &PathBuf::from("/home/tester/.anymatter-livecheck/corpus-store/anymatter.db"),
             &app_store,
-            app_out,
+            app_out.clone(),
+            scratch.clone(),
         ),
         PathBuf::from("/home/tester/.anymatter-livecheck/corpus-store/anymatter-livecheck")
+    );
+    assert_eq!(
+        default_out_dir(Path::new("/"), &app_store, app_out, scratch.clone()),
+        scratch,
+        "a parentless store path must never fall back onto the real battery dir"
     );
 }
 

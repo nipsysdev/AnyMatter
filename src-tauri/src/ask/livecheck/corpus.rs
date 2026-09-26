@@ -17,8 +17,10 @@
 //! #    baseline):
 //! #    LIVECHECK_OUT_DIR is optional here: any LIVECHECK_STORE other
 //! #    than the app's derives its default out dir beside the store,
-//! #    never the real battery's ~/.anymatter-livecheck. The explicit
-//! #    value below simply keeps artifacts grouped under "corpus".
+//! #    never the real battery's ~/.anymatter-livecheck (a parentless
+//! #    store path falls back to ~/.anymatter-livecheck-scratch, also
+//! #    never the real battery dir). The explicit value below simply
+//! #    keeps artifacts grouped under "corpus".
 //! LIVECHECK_STORE="$HOME/.anymatter-livecheck/corpus-store/anymatter.db" \
 //!   ANYMATTER_FIXED_NOW=2026-03-13T00:00:00Z \
 //!   LIVECHECK_CONTACT=marc.tremblay@halcyoncafe.example \
@@ -58,11 +60,13 @@
 //! src-tauri cannot depend on anymatter_eval (the app must not
 //! depend on its eval harness), and shelling out would need a new
 //! dumper binary inside anymatter_eval. The law being duplicated is
-//! small — a five-arm class mapping plus a Message-ID format — and
+//! small — a class mapping keyed on sender person-hood and
+//! human-class participation, plus a Message-ID format — and
 //! drift is pinned from both ends: synthetic-row unit tests below,
 //! and a frozen-corpus count test mirroring anymatter_eval's own pin
 //! (`anymatter_eval/src/client/seeds.rs`: 140 seeds, 79/13/22/26).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -142,18 +146,44 @@ fn read_manifest_emails(manifest: &Path) -> Result<(String, Vec<ManifestEmail>),
     Ok((scenario_id, emails))
 }
 
+/// Person senders that send personal or calendar mail anywhere in
+/// the corpus — the human-class participation the person-protection
+/// guard checks. Role accounts never participate: their machine mail
+/// is trusted outright instead (the role-account carve-out).
+fn senders_with_human_class_mail(emails: &[ManifestEmail]) -> HashSet<&str> {
+    emails
+        .iter()
+        .filter(|email| {
+            email.sender_is_person && matches!(email.class.as_str(), "personal" | "calendar")
+        })
+        .map(|email| email.from_addr.as_str())
+        .collect()
+}
+
 /// Manifest class + sender person-hood onto the app's sender-class
-/// vocabulary — the same law as `anymatter_eval/src/client/seeds.rs`:
-/// OOO (automated + person) and calendar stay unseeded so a machine
-/// class can never reclassify a person.
-fn sender_class_for(class: &str, sender_is_person: bool) -> Option<&'static str> {
-    match class {
-        "personal" => Some("person"),
+/// vocabulary — the same 3-arg law as
+/// `anymatter_eval/src/client/seeds.rs`: machine classes skip for
+/// person senders with personal-or-calendar participation (an away
+/// auto-reply must never reclassify a real correspondent);
+/// non-person senders seed all machine classes (a role account has
+/// no human classification to protect); person senders with NO
+/// human-class mail seed machine truth; calendar is unmapped.
+fn sender_class_for(
+    class: &str,
+    sender_is_person: bool,
+    sender_has_human_mail: bool,
+) -> Option<&'static str> {
+    let machine_class = match class {
         "newsletter" => Some("newsletter"),
         "transactional" => Some("business"),
-        "notification" => Some("system"),
-        "automated" if !sender_is_person => Some("system"),
-        _ => None,
+        "notification" | "automated" => Some("system"),
+        "personal" => return Some("person"),
+        _ => return None,
+    };
+    if sender_is_person && sender_has_human_mail {
+        None
+    } else {
+        machine_class
     }
 }
 
@@ -170,13 +200,20 @@ fn seed_mid(email_id: &str, scenario_id: &str, from_addr: &str) -> String {
 }
 
 /// The full seed payload for the frozen scenario, identical to the
-/// eval client's `seed_payload`.
+/// eval client's `seed_payload`: human-class participation is
+/// precomputed once from the whole corpus, then applied per email.
 pub(super) fn corpus_seed_payload(manifest: &Path) -> Result<Vec<SenderClassSeed>, String> {
     let (scenario_id, emails) = read_manifest_emails(manifest)?;
+    let human_mail_senders = senders_with_human_class_mail(&emails);
     Ok(emails
-        .into_iter()
+        .iter()
         .filter_map(|email| {
-            sender_class_for(&email.class, email.sender_is_person).map(|class| SenderClassSeed {
+            sender_class_for(
+                &email.class,
+                email.sender_is_person,
+                human_mail_senders.contains(email.from_addr.as_str()),
+            )
+            .map(|class| SenderClassSeed {
                 rfc_message_id: seed_mid(&email.id, &scenario_id, &email.from_addr),
                 sender_class: class.to_string(),
             })
@@ -301,18 +338,99 @@ mod tests {
         dir
     }
 
+    fn manifest_email(id: &str, from: &str, class: &str, person: bool) -> ManifestEmail {
+        ManifestEmail {
+            id: id.to_string(),
+            from_addr: from.to_string(),
+            class: class.to_string(),
+            sender_is_person: person,
+        }
+    }
+
+    /// The participation set, directly: only person senders with
+    /// personal-or-calendar mail enter it — a person's machine mail
+    /// is gated by their human-class mail, a machine-only person is
+    /// absent, and a role account never participates even when its
+    /// mailbox sends calendar invitations (the role-account
+    /// carve-out).
+    #[test]
+    fn participation_set_keys_on_person_senders_with_human_class_mail() {
+        let emails = vec![
+            manifest_email(
+                "E001",
+                "devi.rao@northlightstudio.example",
+                "calendar",
+                true,
+            ),
+            manifest_email(
+                "E002",
+                "devi.rao@northlightstudio.example",
+                "notification",
+                true,
+            ),
+            manifest_email("E003", "amelie.lavoie@freemail.example", "personal", true),
+            manifest_email("E004", "domains@registrar-press.example", "automated", true),
+            manifest_email("E005", "communications@edsmtl.example", "calendar", false),
+        ];
+        let set = senders_with_human_class_mail(&emails);
+        assert!(set.contains("devi.rao@northlightstudio.example"));
+        assert!(set.contains("amelie.lavoie@freemail.example"));
+        assert!(!set.contains("domains@registrar-press.example"));
+        assert!(!set.contains("communications@edsmtl.example"));
+        assert_eq!(set.len(), 2);
+    }
+
+    /// Mirrors `anymatter_eval/src/client/seeds.rs`'s own mapping
+    /// test: the role-account carve-out, the participating person,
+    /// and the machine-only person.
     #[test]
     fn seed_mapping_law_matches_the_eval_client() {
-        assert_eq!(sender_class_for("personal", true), Some("person"));
-        assert_eq!(sender_class_for("personal", false), Some("person"));
-        assert_eq!(sender_class_for("newsletter", false), Some("newsletter"));
-        assert_eq!(sender_class_for("transactional", false), Some("business"));
-        assert_eq!(sender_class_for("notification", false), Some("system"));
-        assert_eq!(sender_class_for("automated", false), Some("system"));
-        // OOO: a person's auto-reply never reclassifies the person.
-        assert_eq!(sender_class_for("automated", true), None);
-        assert_eq!(sender_class_for("calendar", true), None);
-        assert_eq!(sender_class_for("mystery", false), None);
+        assert_eq!(sender_class_for("personal", true, true), Some("person"));
+        assert_eq!(sender_class_for("personal", false, true), Some("person"));
+        // Calendar and unknown labels stay unseeded.
+        assert_eq!(sender_class_for("calendar", true, true), None);
+        assert_eq!(sender_class_for("mystery", false, false), None);
+
+        // Machine mailboxes always carry machine truth, even when the
+        // address also sends calendar invitations (the role-account
+        // carve-out).
+        assert_eq!(
+            sender_class_for("newsletter", false, true),
+            Some("newsletter")
+        );
+        assert_eq!(
+            sender_class_for("transactional", false, true),
+            Some("business")
+        );
+        assert_eq!(
+            sender_class_for("notification", false, true),
+            Some("system")
+        );
+        assert_eq!(sender_class_for("automated", false, true), Some("system"));
+
+        // A person with no human-class mail of their own has nothing
+        // human to protect: machine truth stands.
+        assert_eq!(
+            sender_class_for("newsletter", true, false),
+            Some("newsletter")
+        );
+        assert_eq!(
+            sender_class_for("transactional", true, false),
+            Some("business")
+        );
+        assert_eq!(
+            sender_class_for("notification", true, false),
+            Some("system")
+        );
+        assert_eq!(sender_class_for("automated", true, false), Some("system"));
+
+        // A person who also sends personal or calendar mail: every
+        // machine class from that address stays unseeded so their
+        // newest fact keeps pinning a human class.
+        assert_eq!(sender_class_for("newsletter", true, true), None);
+        assert_eq!(sender_class_for("transactional", true, true), None);
+        assert_eq!(sender_class_for("notification", true, true), None);
+        assert_eq!(sender_class_for("automated", true, true), None);
     }
 
     #[test]

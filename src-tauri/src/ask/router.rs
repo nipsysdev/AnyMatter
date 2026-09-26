@@ -705,8 +705,11 @@ pub(crate) fn apply_who_is_backstop(
 /// ask for breadth, and "thread" also appears in value-table and
 /// count phrasings ("the final value of X in its thread") where a
 /// forced flag would re-route the question away from its answer. A
-/// decision carrying topic terms without a recency order wants that
-/// breadth too, so it stays model-decided.
+/// decision carrying topic terms never forces, even with a recency
+/// order: conversation retrieval discards terms entirely, so a
+/// forced flag would answer the contact's newest conversation
+/// whatever its topic, while the un-forced search path still honors
+/// sender, terms and recency together.
 pub(crate) fn apply_conversation_backstop(
     question: &str,
     decision: RouterDecision,
@@ -715,12 +718,12 @@ pub(crate) fn apply_conversation_backstop(
         .to_lowercase()
         .split_whitespace()
         .any(|token| token.trim_matches(|c: char| !c.is_alphanumeric()) == "conversation");
-    let breadth_shaped = !decision.terms.is_empty() && decision.order != Some(Order::Recent);
+    let carries_terms = !decision.terms.is_empty();
     if decision.conversation
         || decision.action != Action::Search
         || (decision.sender.is_none() && decision.to.is_none())
         || !names_conversation
-        || breadth_shaped
+        || carries_terms
     {
         return (decision, false);
     }
@@ -1672,12 +1675,14 @@ mod tests {
         assert!(decision.conversation);
     }
 
-    /// Topic terms without a recency order ask for every match on the
-    /// topic, not the newest conversation — the backstop must not
-    /// collapse that breadth. With a recency order the singular shape
-    /// stays forced even when terms ride along.
+    /// Conversation retrieval discards terms entirely, so any
+    /// decision carrying topic terms stays un-forced — even with a
+    /// recency order, where the un-forced search path honors sender,
+    /// terms and recency together and answers better than the
+    /// contact's newest conversation regardless of topic. The
+    /// no-terms battery shape stays forced.
     #[test]
-    fn conversation_backstop_skips_breadth_but_keeps_recent_terms_forced() {
+    fn conversation_backstop_skips_terms_even_with_a_recency_order() {
         let (decision, backstop) = apply_conversation_backstop(
             "the conversation with bob@example.com about the invoice",
             RouterDecision {
@@ -1693,6 +1698,16 @@ mod tests {
             RouterDecision {
                 sender: Some("bob@example.com".to_string()),
                 terms: vec!["invoice".to_string()],
+                order: Some(Order::Recent),
+                ..Default::default()
+            },
+        );
+        assert!(!backstop);
+        assert!(!decision.conversation);
+        let (decision, backstop) = apply_conversation_backstop(
+            "most recent conversation with bob@example.com",
+            RouterDecision {
+                sender: Some("bob@example.com".to_string()),
                 order: Some(Order::Recent),
                 ..Default::default()
             },
@@ -1717,8 +1732,9 @@ mod tests {
         );
         assert!(backstop);
         assert!(decision.conversation);
-        // Even when the model also drops the order: no terms means no
-        // breadth shape, so the singular shape still forces.
+        // Even when the model also drops the order: no terms means
+        // nothing for conversation retrieval to discard, so the
+        // singular shape still forces.
         let (decision, backstop) = apply_conversation_backstop(
             question,
             RouterDecision {
