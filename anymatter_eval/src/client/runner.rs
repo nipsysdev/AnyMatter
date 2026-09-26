@@ -298,7 +298,9 @@ async fn pipeline_phase(
 }
 
 /// Human "~time left" rendering, kept in step with the CLI child's
-/// own progress lines: seconds below 100, whole minutes below an
+/// own progress lines (the mirror lives in
+/// src-tauri/src/headless/pipeline.rs — edit both together or the
+/// crates' lines disagree): seconds below 100, whole minutes below an
 /// hour, hours with leftover minutes below a day, days with leftover
 /// hours above (`~90s left`, `~4m left`, `~1h 5m left`, `~2d left`,
 /// `~1d 3h left`).
@@ -408,8 +410,10 @@ fn print_phase_name(phase: &str) -> &str {
 }
 
 /// Rate rendering, kept in step with the CLI child's own progress
-/// lines: one decimal at 0.1/s and above, two significant digits
-/// below — a slow drain must not render as "0.0/s".
+/// lines (the mirror lives in src-tauri/src/headless/pipeline.rs —
+/// edit both together): one decimal at 0.1/s and above, two
+/// significant digits below — a slow drain must not render as
+/// "0.0/s".
 fn rate_text(rate: f64) -> String {
     if rate >= 0.1 || rate <= 0.0 {
         format!("{rate:.1}")
@@ -656,6 +660,7 @@ mod tests {
         assert_eq!(human_duration_left(99_000), "~99s left");
         assert_eq!(human_duration_left(100_000), "~2m left");
         assert_eq!(human_duration_left(150_000), "~3m left");
+        assert_eq!(human_duration_left(240_000), "~4m left");
         assert_eq!(human_duration_left(3_599_500), "~1h left");
         assert_eq!(human_duration_left(3_600_000), "~1h left");
         assert_eq!(human_duration_left(3_660_000), "~1h 1m left");

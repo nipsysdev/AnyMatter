@@ -335,7 +335,8 @@ fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
 /// counts first, then rate and warm-up-gated ETA. Nothing prints
 /// while idle.
 /// Where a progress line goes: stderr in production, an injected
-/// collector in tests.
+/// collector in tests. Called with the phase_run lock held; must
+/// not re-enter the reporter or snapshot().
 type LineSink = Box<dyn FnMut(&str) + Send>;
 
 struct PhaseReporter {
@@ -1069,7 +1070,7 @@ mod tests {
                     *counting.lock().unwrap() += 1;
                     match order.fetch_add(1, Ordering::SeqCst) {
                         0 => {
-                            thread::sleep(Duration::from_millis(200));
+                            thread::sleep(Duration::from_millis(500));
                             c1_started_tx.send(()).unwrap();
                             c1_release_rx.recv().unwrap();
                         }
@@ -1128,7 +1129,10 @@ mod tests {
             .progress
             .expect("post-resume progress");
         // The mid-tick row stays in the live denominator until its
-        // decision commits, so the total still carries it.
+        // decision commits (claim_one writes nothing at claim time —
+        // if claims ever become exclusive, the row leaves the
+        // denominator and this pin must flip), so the total still
+        // carries it.
         assert_eq!(parked.total, 3, "row three is mid-tick");
         // Done doubled over a second of fresh active time, so the
         // rate sits below the pre-pause single-row pace; a clock that
@@ -1182,7 +1186,7 @@ mod tests {
                     *counting.lock().unwrap() += 1;
                     match order.fetch_add(1, Ordering::SeqCst) {
                         0 => {
-                            thread::sleep(Duration::from_millis(200));
+                            thread::sleep(Duration::from_millis(500));
                             c1_started_tx.send(()).unwrap();
                             c1_release_rx.recv().unwrap();
                         }
@@ -1236,6 +1240,9 @@ mod tests {
         let parked = poll_progress(&runner, PipelinePhase::Filing, 2)
             .progress
             .expect("post-resume progress");
+        // claim_one writes nothing at claim time — if claims ever
+        // become exclusive, the row leaves the denominator and this
+        // pin must flip.
         assert_eq!(parked.total, 3, "conversation three is mid-tick");
         assert!(
             parked.rate_per_sec < before.rate_per_sec,
@@ -1380,6 +1387,7 @@ mod tests {
         // rounds up to two minutes.
         assert_eq!(human_duration_left(99_000), "~99s left");
         assert_eq!(human_duration_left(100_000), "~2m left");
+        assert_eq!(human_duration_left(150_000), "~3m left");
         assert_eq!(human_duration_left(240_000), "~4m left");
         assert_eq!(human_duration_left(3_600_000), "~1h left");
         assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
@@ -1607,6 +1615,12 @@ mod tests {
             vec!["[anymatter:cli] pipeline extracting 1/2".to_string()],
             "a healthy read prints the phase's first line"
         );
+        report.settled(&store);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "a second settle inside the throttle interval prints nothing"
+        );
         // The briefing watermark tests' store-failure pattern: with
         // the messages table gone, the denominator read fails.
         store
@@ -1687,10 +1701,10 @@ mod tests {
             }
             if let (Some(phase), Some(progress)) = (state.phase, state.progress) {
                 if phase == PipelinePhase::Extracting && progress.done >= 1 {
-                    // One row may be mid-tick — claimed out of the
-                    // claimable set but not yet settled into done —
-                    // so the live total dips by one between commit
-                    // and settle.
+                    // One row may be mid-tick — its decision committed
+                    // out of the claimable set but the reporter's done
+                    // counter hasn't settled it yet — so the live total
+                    // dips by one between commit and settle.
                     assert!(
                         (11..=12).contains(&progress.total),
                         "per-run done + live claimable: {progress:?}"
