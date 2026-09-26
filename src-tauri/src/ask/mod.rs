@@ -46,8 +46,9 @@ use tauri::Manager;
 use crate::ask::context::plain_messages;
 use crate::ask::form::{AnswerForm, CountBreakdown, FormRow, Lang, Outcome, RowKind};
 use crate::ask::router::{
-    apply_who_is_backstop, corrective_instruction, missing_lang_instruction, parse_tool_arguments,
-    router_prompt, router_tools, tool_action, Action, Mailbox, RouterDecision,
+    apply_conversation_backstop, apply_who_is_backstop, corrective_instruction,
+    missing_lang_instruction, parse_tool_arguments, router_prompt, router_tools, tool_action,
+    Action, Mailbox, RouterDecision,
 };
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
@@ -1134,6 +1135,7 @@ pub(crate) fn ask_once(
         }
     };
     let (decision, backstop) = apply_who_is_backstop(question, decision);
+    let (decision, conversation_backstop) = apply_conversation_backstop(question, decision);
     let lang = decision.lang.unwrap_or(Lang::En);
     *trace = Some(RouterTrace {
         action: action_label(decision.action),
@@ -1146,7 +1148,7 @@ pub(crate) fn ask_once(
         unread_only: decision.unread_only,
         conversation: decision.conversation,
         provenance,
-        backstop,
+        backstop: backstop || conversation_backstop,
         degraded,
         hit_count: None,
         picked: None,

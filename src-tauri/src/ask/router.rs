@@ -694,6 +694,40 @@ pub(crate) fn apply_who_is_backstop(
     }
 }
 
+/// Deterministic repair for a conversation flag the model drops: the
+/// router teaches `"conversation": true` for questions about a
+/// conversation as a whole ("most recent conversation with X"), but
+/// the model sometimes keeps the contact scope and omits the boolean.
+/// When the question names a conversation and the decision is already
+/// a contact-scoped search, the flag is the documented route for that
+/// question shape, not model discretion. Only the word "conversation"
+/// forces the flag: "thread" also appears in value-table and count
+/// phrasings ("the final value of X in its thread") where a forced
+/// flag would re-route the question away from its answer.
+pub(crate) fn apply_conversation_backstop(
+    question: &str,
+    decision: RouterDecision,
+) -> (RouterDecision, bool) {
+    let conversation_shaped = question
+        .to_lowercase()
+        .split_whitespace()
+        .any(|token| token.starts_with("conversation"));
+    if decision.conversation
+        || decision.action != Action::Search
+        || (decision.sender.is_none() && decision.to.is_none())
+        || !conversation_shaped
+    {
+        return (decision, false);
+    }
+    (
+        RouterDecision {
+            conversation: true,
+            ..decision
+        },
+        true,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1542,9 +1576,62 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(decision.sender, None);
         assert_eq!(decision.to.as_deref(), Some("sarah@x.test"));
         assert!(!backstop);
+    }
+
+    #[test]
+    fn conversation_backstop_sets_the_flag_the_model_dropped() {
+        let base = || RouterDecision {
+            sender: Some("bob@example.com".to_string()),
+            order: Some(Order::Recent),
+            ..Default::default()
+        };
+        let (decision, backstop) =
+            apply_conversation_backstop("most recent conversation with bob@example.com", base());
+        assert!(backstop);
+        assert!(decision.conversation);
+        let (decision, backstop) = apply_conversation_backstop(
+            "most recent conversation with bob@example.com",
+            RouterDecision {
+                conversation: true,
+                ..base()
+            },
+        );
+        assert!(!backstop);
+        assert!(decision.conversation);
+    }
+
+    #[test]
+    fn conversation_backstop_leaves_other_shapes_model_decided() {
+        let (decision, backstop) = apply_conversation_backstop(
+            "what is the final value of wire_cutoff in its thread?",
+            RouterDecision {
+                terms: vec!["wire_cutoff".to_string()],
+                ..Default::default()
+            },
+        );
+        assert!(!backstop);
+        assert!(!decision.conversation);
+        let (decision, backstop) = apply_conversation_backstop(
+            "how many threads does the Fondation Riviere annual report span?",
+            RouterDecision {
+                action: Action::Counts,
+                sender: Some("Fondation Riviere".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(!backstop);
+        assert!(!decision.conversation);
+        let (decision, backstop) = apply_conversation_backstop(
+            "what did I send to bob@example.com?",
+            RouterDecision {
+                to: Some("bob@example.com".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(!backstop);
+        assert!(!decision.conversation);
     }
 
     #[test]

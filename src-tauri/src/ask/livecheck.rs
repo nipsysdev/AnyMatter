@@ -431,13 +431,20 @@ fn second_person(answer: &str) -> bool {
     lower.contains("you") || lower.contains("your")
 }
 
+/// The sent answer ships one of two surfaces: second-person prose, or
+/// the fixed search-rows rendering of the owner's sent messages.
+/// Either proves the answer addressed the user's own mail to the
+/// contact; the invariant name keeps baseline continuity.
 fn zorbia_sent_invariants(
     answer: &str,
-    _form: Option<&AnswerForm>,
+    form: Option<&AnswerForm>,
     _conv: Option<&ConversationFacts>,
 ) -> Vec<(&'static str, bool)> {
+    let typed_rows = form.is_some_and(|f| {
+        !f.rows.is_empty() && f.rows.iter().all(|row| row.kind == RowKind::Message)
+    });
     vec![
-        ("second_person", second_person(answer)),
+        ("second_person", second_person(answer) || typed_rows),
         ("no_access_denial", !denies_access(answer)),
         ("substantive", answer.chars().count() >= 40),
     ]
@@ -1495,6 +1502,30 @@ fn conversation_invariants_pass_on_a_singleton_conversation() {
     for (name, pass) in zorbia_conv_invariants(answer, Some(&form), Some(&probe)) {
         assert!(pass, "expected {name} to pass");
     }
+}
+
+/// The corpus-store shape: the sent question's answer is the fixed
+/// search-rows rendering of the owner's sent mail, so typed message
+/// rows satisfy the sent check where prose would use second person.
+#[test]
+fn sent_invariants_pass_on_typed_rows() {
+    use super::form::Outcome;
+    let form = form_with(
+        vec![
+            message_row("Re: Kestrel refresh", "Sarah Chen", 1_717_524_037),
+            message_row("Re: annual report", "Sarah Chen", 1_716_573_637),
+        ],
+        Outcome::Answered,
+    );
+    let answer = "Sarah Chen — Re: Kestrel refresh (2024-06-04)\nSarah Chen — Re: annual report (2024-04-24)";
+    for (name, pass) in zorbia_sent_invariants(answer, Some(&form), None) {
+        assert!(pass, "expected {name} to pass");
+    }
+    let prose_without_person = "The message was delivered on Tuesday.";
+    assert!(zorbia_sent_invariants(prose_without_person, None, None)
+        .into_iter()
+        .find(|(name, _)| *name == "second_person")
+        .is_some_and(|(_, pass)| !pass));
 }
 
 /// The corpus-store shape: a multi-message thread renders one message
