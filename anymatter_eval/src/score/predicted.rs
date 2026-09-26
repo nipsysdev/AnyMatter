@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::model;
-use crate::client::docs::{AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc};
+use crate::client::docs::{
+    AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc,
+};
 use crate::record::{AskRecord, RepeatRecord, RunConfigRecord, RunRecord};
 
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +45,9 @@ struct RepeatRecordJson {
     stderr_tail: Option<String>,
     phases_ms: BTreeMap<String, u64>,
     ingest: Option<IngestDoc>,
+    sent_ingest: Option<IngestDoc>,
+    seed: Option<SeedDoc>,
+    notes: Vec<String>,
     health: Option<HealthDoc>,
     pipeline_status: Option<PipelineStatusDoc>,
     labels: Option<LabelsDoc>,
@@ -113,6 +118,9 @@ impl From<RepeatRecordJson> for RepeatRecord {
             error: json.error,
             stderr_tail: json.stderr_tail,
             phases_ms: json.phases_ms,
+            sent_ingest: json.sent_ingest,
+            seed: json.seed,
+            notes: json.notes,
             ingest: json.ingest,
             health: json.health,
             pipeline_status: json.pipeline_status,

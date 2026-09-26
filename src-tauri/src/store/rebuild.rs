@@ -384,8 +384,8 @@ fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), SyncError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import::import_mbox_bytes;
     use crate::import::testdata::three_message_mbox;
+    use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationSource};
@@ -565,7 +565,13 @@ mod tests {
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
-        let report = import_mbox_bytes(&store, &three_message_mbox(), "wipe-scope").unwrap();
+        let report = import_mbox_bytes(
+            &store,
+            &three_message_mbox(),
+            "wipe-scope",
+            MailboxKind::Archive,
+        )
+        .unwrap();
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
 

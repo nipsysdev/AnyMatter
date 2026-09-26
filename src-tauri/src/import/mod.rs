@@ -1,8 +1,12 @@
 //! mbox import provider: an mboxrd file becomes the same store rows
 //! the Apple mirror writes, so downstream (extraction, ask, briefing)
 //! cannot tell the rows apart. Threading is computed in-app at import
-//! time; bodies are cleaned once, up front — imported rows are never
-//! left `pending`, which the emlx backfill would claim and destroy.
+//! time and spans imports: a batch mid matching a message already in
+//! the store (origin='import' only) joins that message's
+//! conversation, merging referenced conversations when a batch cites
+//! several. Bodies are cleaned once, up front — imported rows are
+//! never left `pending`, which the emlx backfill would claim and
+//! destroy.
 //!
 //! Id allocation is disjoint from Apple by construction: import
 //! mail_rowids and message_ids are strictly negative and continue
@@ -18,6 +22,7 @@ mod mboxrd;
 mod parse;
 mod threading;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -29,7 +34,9 @@ use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
 use parse::{parse_message, ParsedMessage};
-use threading::{group_threads, ThreadMessage, Threads};
+use threading::{
+    group_threads, mentioned_mids, plan_threads, GroupDestination, ThreadMessage, Threads,
+};
 
 /// mbox files beyond this would spike memory several times their
 /// size during parse and body cleaning — refused up front instead.
@@ -64,6 +71,28 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// Which mailbox role an import declares for its mailboxes row:
+/// archive mail (the default, the historical behavior) or mail the
+/// account owner sent. The kind is declared by the caller — never
+/// sniffed from the file name — and `sent` activates the store's
+/// sent-mail consumers (own-address derivation, greeting partners,
+/// reply evidence, rollup exclusion).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MailboxKind {
+    #[default]
+    Archive,
+    Sent,
+}
+
+impl MailboxKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::Sent => "sent",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImportReport {
     pub messages: u64,
@@ -73,7 +102,11 @@ pub struct ImportReport {
     pub mailbox_mail_rowid: i64,
 }
 
-pub fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, ImportError> {
+pub fn import_mbox(
+    store: &Store,
+    mbox_path: &Path,
+    kind: MailboxKind,
+) -> Result<ImportReport, ImportError> {
     match std::fs::metadata(mbox_path) {
         Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
             eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -96,13 +129,14 @@ pub fn import_mbox(store: &Store, mbox_path: &Path) -> Result<ImportReport, Impo
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    import_mbox_bytes(store, &bytes, &stem)
+    import_mbox_bytes(store, &bytes, &stem, kind)
 }
 
 pub(crate) fn import_mbox_bytes(
     store: &Store,
     bytes: &[u8],
     name: &str,
+    kind: MailboxKind,
 ) -> Result<ImportReport, ImportError> {
     if mbox_too_large(bytes.len()) {
         eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -131,7 +165,17 @@ pub(crate) fn import_mbox_bytes(
         return Err(ImportError::StoreInactive);
     }
     let stem = sanitize_stem(name);
-    let outcome = store.with_conn(|conn| write_import(conn, &stem, &parsed, &bodies, &threads));
+    let outcome = store.with_conn(|conn| {
+        write_import(
+            conn,
+            &stem,
+            kind,
+            &parsed,
+            &bodies,
+            &threading_input,
+            &threads,
+        )
+    });
     let report = match outcome {
         Some(Ok(report)) => report,
         Some(Err(e)) => {
@@ -207,10 +251,163 @@ impl ImportIds {
             first_conversation_id,
         })
     }
+}
 
-    fn conversation_id(&self, group: usize) -> i64 {
-        self.first_conversation_id + group as i64
+/// The store side of cross-import joining: every batch mid mapped to
+/// the conversation its stored message lives in (already pointing at
+/// a legacy split's survivor), plus the merge pairs that fold those
+/// splits away.
+struct ExistingConversations {
+    by_mid: HashMap<String, i64>,
+    split_merges: Vec<(i64, i64)>,
+}
+
+/// Map every batch mid that already exists in the store to the
+/// conversation its message lives in, and surface legacy splits —
+/// the same mid filed under two conversations — as (absorbed,
+/// survivor) merge pairs. The map points every mid at its split's
+/// surviving (minimum) conversation so the batch joins the
+/// conversation that outlives the merge. Import-origin rows only,
+/// and only conversations inside the reserved band — apple
+/// conversations can never be joined or merged, and one scan of the
+/// import-origin rows beats per-mid lookups (no index serves
+/// rfc_message_id). Stored ids are normalized with the same
+/// `normalize_mid` the batch keys use, so a stored angle-bracketed
+/// or padded form still joins.
+fn existing_import_conversations(
+    tx: &Transaction,
+    mids: &[String],
+) -> Result<ExistingConversations, ImportError> {
+    if mids.is_empty() {
+        return Ok(ExistingConversations {
+            by_mid: HashMap::new(),
+            split_merges: Vec::new(),
+        });
     }
+    let wanted: std::collections::HashSet<&str> = mids.iter().map(String::as_str).collect();
+    let mut stmt = tx
+        .prepare(&format!(
+            "SELECT rfc_message_id, conversation_id FROM messages
+               WHERE rfc_message_id IS NOT NULL
+                 AND conversation_id >= {IMPORT_CONVERSATION_BAND_BASE}
+                 AND mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')"
+        ))
+        .map_err(store_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(store_err)?;
+    let mut split_parent: HashMap<i64, i64> = HashMap::new();
+    let mut conversations_of_mid: HashMap<String, Vec<i64>> = HashMap::new();
+    for row in rows {
+        let (stored_mid, conversation) = row.map_err(store_err)?;
+        let mid = threading::normalize_mid(&stored_mid);
+        if !wanted.contains(mid) {
+            continue;
+        }
+        split_parent.entry(conversation).or_insert(conversation);
+        let conversations = conversations_of_mid.entry(mid.to_string()).or_default();
+        if !conversations.contains(&conversation) {
+            conversations.push(conversation);
+        }
+    }
+    for conversations in conversations_of_mid.values() {
+        for pair in conversations.windows(2) {
+            let (a, b) = (
+                split_root(&mut split_parent, pair[0]),
+                split_root(&mut split_parent, pair[1]),
+            );
+            let (survivor, absorbed) = (a.min(b), a.max(b));
+            if survivor != absorbed {
+                split_parent.insert(absorbed, survivor);
+            }
+        }
+    }
+    let stored_conversations: Vec<i64> = split_parent.keys().copied().collect();
+    let mut class_members: HashMap<i64, Vec<i64>> = HashMap::new();
+    for conversation in stored_conversations {
+        let root = split_root(&mut split_parent, conversation);
+        class_members.entry(root).or_default().push(conversation);
+    }
+    let mut merges: Vec<(i64, i64)> = Vec::new();
+    for (_, mut members) in class_members {
+        if members.len() > 1 {
+            members.sort_unstable();
+            let survivor = members[0];
+            merges.extend(members[1..].iter().map(|&absorbed| (absorbed, survivor)));
+        }
+    }
+    let existing = ExistingConversations {
+        by_mid: conversations_of_mid
+            .into_iter()
+            .map(|(mid, conversations)| (mid, split_root(&mut split_parent, conversations[0])))
+            .collect(),
+        split_merges: merges,
+    };
+    Ok(existing)
+}
+
+/// Union-find root over legacy-split conversations, path-compressed;
+/// unions always point at the smaller id, so the class root doubles
+/// as the merge survivor.
+fn split_root(parent: &mut HashMap<i64, i64>, id: i64) -> i64 {
+    let mut root = id;
+    while parent[&root] != root {
+        root = parent[&root];
+    }
+    let mut current = id;
+    while parent[&current] != root {
+        let next = parent[&current];
+        parent.insert(current, root);
+        current = next;
+    }
+    root
+}
+
+/// Re-point every member of an absorbed conversation at its survivor
+/// (messages and conversation_members), then drop the absorbed
+/// conversation row. The batch's fresh band allocation sits above
+/// every existing id, so survivors stay stable while merging.
+fn merge_conversations(tx: &Transaction, merges: &[(i64, i64)]) -> Result<(), ImportError> {
+    for (absorbed, survivor) in merges {
+        tx.execute(
+            "UPDATE conversation_members SET conversation_id = ?1 WHERE conversation_id = ?2",
+            params![survivor, absorbed],
+        )
+        .map_err(store_err)?;
+        tx.execute(
+            "UPDATE messages SET conversation_id = ?1 WHERE conversation_id = ?2",
+            params![survivor, absorbed],
+        )
+        .map_err(store_err)?;
+        tx.execute(
+            "DELETE FROM conversations WHERE conversation_id = ?1",
+            params![absorbed],
+        )
+        .map_err(store_err)?;
+    }
+    Ok(())
+}
+
+/// Recompute message_count and last_date_sent from the member table
+/// for every conversation that gained members this import (joined
+/// conversations and merge survivors).
+fn roll_up_touched_conversations(tx: &Transaction, touched: &[i64]) -> Result<(), ImportError> {
+    let mut rollup = tx
+        .prepare(
+            "UPDATE conversations SET
+               message_count = (SELECT COUNT(*) FROM conversation_members
+                                 WHERE conversation_id = conversations.conversation_id),
+               last_date_sent = (SELECT MAX(date_sent) FROM conversation_members
+                                  WHERE conversation_id = conversations.conversation_id)
+             WHERE conversation_id = ?1",
+        )
+        .map_err(store_err)?;
+    for conversation in touched {
+        rollup.execute(params![conversation]).map_err(store_err)?;
+    }
+    Ok(())
 }
 
 /// The whole import lands in one transaction. Parse and body cleaning
@@ -218,19 +415,50 @@ impl ImportIds {
 fn write_import(
     conn: &Connection,
     stem: &str,
+    kind: MailboxKind,
     parsed: &[ParsedMessage],
     bodies: &[Option<String>],
+    messages: &[ThreadMessage],
     threads: &Threads,
 ) -> Result<ImportReport, ImportError> {
     let tx = conn.unchecked_transaction().map_err(store_err)?;
+    let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;
+    let mut plan = plan_threads(messages, threads, &existing.by_mid);
+    // Split pairs re-point first: a split's survivor can itself be
+    // absorbed by a plan merge, never the reverse, so the chain of
+    // re-pointing must flow forward through the survivor.
+    let mut merges = existing.split_merges;
+    merges.append(&mut plan.merges);
+    plan.merges = merges;
     let ids = ImportIds::allocate(&tx)?;
 
     tx.execute(
         "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier, origin)
-         VALUES (?1, ?2, 'mbox-import', ?3, 'archive', NULL, 'import')",
-        params![ids.mailbox_rowid, format!("mbox-import://{stem}"), stem],
+         VALUES (?1, ?2, 'mbox-import', ?3, ?4, NULL, 'import')",
+        params![
+            ids.mailbox_rowid,
+            format!("mbox-import://{stem}"),
+            stem,
+            kind.as_str()
+        ],
     )
     .map_err(store_err)?;
+
+    merge_conversations(&tx, &plan.merges)?;
+
+    let mut next_fresh = ids.first_conversation_id;
+    let group_conversation: Vec<i64> = plan
+        .destination
+        .iter()
+        .map(|destination| match destination {
+            GroupDestination::Fresh => {
+                let id = next_fresh;
+                next_fresh += 1;
+                id
+            }
+            GroupDestination::Existing(conversation) => *conversation,
+        })
+        .collect();
 
     {
         let mut insert_conversation = tx
@@ -240,10 +468,13 @@ fn write_import(
             )
             .map_err(store_err)?;
         for (group_index, members) in threads.groups.iter().enumerate() {
+            if !matches!(plan.destination[group_index], GroupDestination::Fresh) {
+                continue;
+            }
             let last_date_sent = members.iter().filter_map(|&i| parsed[i].date_sent).max();
             insert_conversation
                 .execute(params![
-                    ids.conversation_id(group_index),
+                    group_conversation[group_index],
                     members.len() as i64,
                     last_date_sent
                 ])
@@ -272,7 +503,7 @@ fn write_import(
         for (i, row) in parsed.iter().enumerate() {
             let mail_rowid = ids.first_mail_rowid - i as i64;
             let message_id = ids.first_message_id - i as i64;
-            let conversation_id = ids.conversation_id(threads.group_of[i]);
+            let conversation_id = group_conversation[threads.group_of[i]];
             let (body_text, body_state) = match bodies[i] {
                 Some(ref text) => (Some(text.as_str()), "ready"),
                 None => (None, "unavailable"),
@@ -328,11 +559,25 @@ fn write_import(
     )
     .map_err(store_err)?;
 
+    let mut touched: Vec<i64> = plan
+        .destination
+        .iter()
+        .filter_map(|destination| match destination {
+            GroupDestination::Existing(conversation) => Some(*conversation),
+            GroupDestination::Fresh => None,
+        })
+        .collect();
+    touched.extend(plan.merges.iter().map(|&(_, survivor)| survivor));
+    touched.sort_unstable();
+    touched.dedup();
+    roll_up_touched_conversations(&tx, &touched)?;
+
     tx.commit().map_err(store_err)?;
     let bodies_ready = bodies.iter().filter(|body| body.is_some()).count() as u64;
     Ok(ImportReport {
         messages: parsed.len() as u64,
-        conversations: threads.groups.len() as u64,
+        // Only groups with no cross-import join create a conversation.
+        conversations: plan.fresh as u64,
         bodies_ready,
         bodies_unavailable: bodies.len() as u64 - bodies_ready,
         mailbox_mail_rowid: ids.mailbox_rowid,
@@ -463,7 +708,7 @@ pub(crate) mod testdata {
 
 #[cfg(test)]
 mod tests {
-    use super::testdata::parity_mbox;
+    use super::testdata::{parity_mbox, two_message_mbox};
     use super::*;
     use crate::ingest::fixture;
     use crate::store::sync::{sync_tick, SyncTick};
@@ -511,7 +756,8 @@ mod tests {
     #[test]
     fn import_writes_parity_rows() {
         let (store, dir) = store_with("parity");
-        let report = import_mbox_bytes(&store, &parity_mbox(), "Parity Mail").unwrap();
+        let report =
+            import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
 
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
@@ -675,7 +921,7 @@ mod tests {
     #[test]
     fn conversations_and_members_roll_up() {
         let (store, dir) = store_with("rollup");
-        import_mbox_bytes(&store, &parity_mbox(), "rollup").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "rollup", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -730,7 +976,7 @@ mod tests {
     #[test]
     fn contacts_roll_up_scoped_to_import() {
         let (store, dir) = store_with("contacts");
-        import_mbox_bytes(&store, &parity_mbox(), "contacts").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "contacts", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -760,7 +1006,13 @@ mod tests {
     #[test]
     fn imported_conversations_are_visible_to_thread_consumers() {
         let (store, dir) = store_with("consumer-visibility");
-        import_mbox_bytes(&store, &parity_mbox(), "consumer-visibility").unwrap();
+        import_mbox_bytes(
+            &store,
+            &parity_mbox(),
+            "consumer-visibility",
+            MailboxKind::Archive,
+        )
+        .unwrap();
 
         store
             .with_conn(|conn| {
@@ -793,10 +1045,11 @@ mod tests {
     #[test]
     fn second_import_allocates_further_negative_ids() {
         let (store, dir) = store_with("twice");
-        let first = import_mbox_bytes(&store, &parity_mbox(), "one").unwrap();
+        let first = import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
         assert_eq!(first.mailbox_mail_rowid, -1);
 
-        let second = import_mbox_bytes(&store, &parity_mbox(), "two").unwrap();
+        let second =
+            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
         assert_eq!(second.mailbox_mail_rowid, -2);
 
         store
@@ -821,7 +1074,517 @@ mod tests {
                 let conversations: i64 = conn
                     .query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0))
                     .unwrap();
-                assert_eq!(conversations, 4);
+                assert_eq!(conversations, 3);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Re-importing the same content under a new stem: the duplicate
+    /// mids join the first import's conversations (the same mail is
+    /// the same thread), so only the mid-less newsletter group stays
+    /// fresh — the report counts conversations CREATED, not joined.
+    #[test]
+    fn second_import_joins_first_imports_conversations() {
+        let (store, dir) = store_with("twice-join");
+        import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
+        let second =
+            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
+        assert_eq!(second.conversations, 1);
+
+        store
+            .with_conn(|conn| {
+                let thread: (i64, i64, Option<i64>) = conn
+                    .query_row(
+                        "SELECT conversation_id, message_count, last_date_sent
+                           FROM conversations WHERE conversation_id = ?1",
+                        [IMPORT_CONVERSATION_BAND_BASE],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(thread, (IMPORT_CONVERSATION_BAND_BASE, 4, Some(REPLY_DATE)));
+                let thread_members: Vec<i64> = conn
+                    .prepare(
+                        "SELECT message_id FROM conversation_members
+                          WHERE conversation_id = ?1 ORDER BY message_id",
+                    )
+                    .unwrap()
+                    .query_map([IMPORT_CONVERSATION_BAND_BASE], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(thread_members, vec![-5, -4, -2, -1]);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The two-phase corpus shape: a sent mailbox imported after the
+    /// archive joins replies to their corpus-side parents instead of
+    /// landing as singleton conversations.
+    #[test]
+    fn cross_import_reply_joins_existing_conversation() {
+        let (store, dir) = store_with("cross-join");
+        let corpus =
+            import_mbox_bytes(&store, &two_message_mbox(), "corpus", MailboxKind::Archive).unwrap();
+        assert_eq!(corpus.conversations, 1);
+
+        let later = b"From bob@example.test Sat Feb 22 10:00:00 2025\n\
+             From: Bob <bob@example.test>\n\
+             To: ann@example.test\n\
+             Subject: Re: Root note\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <later@example.test>\n\
+             In-Reply-To: <root@example.test>\n\
+             References: <root@example.test>\n\
+             \n\
+             Later reply body.\n";
+        let sent = import_mbox_bytes(&store, later, "sent", MailboxKind::Sent).unwrap();
+        assert_eq!(sent.conversations, 0);
+        assert_eq!(sent.messages, 1);
+
+        store
+            .with_conn(|conn| {
+                let conversations: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(conversations, 1);
+                let rollup: (i64, Option<i64>) = conn
+                    .query_row(
+                        "SELECT message_count, last_date_sent FROM conversations",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                let later_date = 1_740_218_400;
+                assert_eq!(rollup, (3, Some(later_date)));
+                let conversation_of: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversation_of,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+                let members: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM conversation_members", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(members, 3);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A batch message referencing messages from TWO existing
+    /// conversations merges them into one: all members re-point to
+    /// the smaller conversation id, the absorbed row disappears, and
+    /// the survivor's rollup reflects the union.
+    #[test]
+    fn cross_import_batch_merges_two_existing_conversations() {
+        let (store, dir) = store_with("cross-merge");
+        let roots = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Root A\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <a@example.test>\n\
+             \n\
+             Root A body.\n\
+             \n\
+             From b@example.test Fri Feb 21 09:00:00 2025\n\
+             From: b@example.test\n\
+             To: x@example.test\n\
+             Subject: Root B\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             Message-ID: <b@example.test>\n\
+             \n\
+             Root B body.\n";
+        import_mbox_bytes(&store, roots, "roots", MailboxKind::Archive).unwrap();
+        let before: Vec<i64> = store
+            .with_conn(|conn| {
+                conn.prepare("SELECT conversation_id FROM conversations ORDER BY conversation_id")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            before,
+            vec![
+                IMPORT_CONVERSATION_BAND_BASE,
+                IMPORT_CONVERSATION_BAND_BASE + 1
+            ]
+        );
+
+        let stitcher = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Root A and Root B\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <c@example.test>\n\
+             References: <a@example.test> <b@example.test>\n\
+             \n\
+             Stitching reply body.\n";
+        let report = import_mbox_bytes(&store, stitcher, "stitcher", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        store
+            .with_conn(|conn| {
+                let conversations: Vec<(i64, i64)> = conn
+                    .prepare("SELECT conversation_id, message_count FROM conversations")
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(conversations, vec![(IMPORT_CONVERSATION_BAND_BASE, 3)]);
+                let conversation_of: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversation_of,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+                let members: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM conversation_members ORDER BY message_id")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    members,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two batch groups that share no mid within the file still land
+    /// together when both reference mids of the SAME existing
+    /// conversation — the union is transitive through the store.
+    #[test]
+    fn cross_import_groups_union_through_shared_conversation() {
+        let (store, dir) = store_with("cross-transitive");
+        let thread = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Root\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <a@example.test>\n\
+             \n\
+             Root body.\n\
+             \n\
+             From b@example.test Fri Feb 21 09:00:00 2025\n\
+             From: b@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Root\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             Message-ID: <b@example.test>\n\
+             In-Reply-To: <a@example.test>\n\
+             \n\
+             Reply body.\n";
+        import_mbox_bytes(&store, thread, "corpus", MailboxKind::Archive).unwrap();
+
+        let siblings = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Root\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <c@example.test>\n\
+             References: <a@example.test>\n\
+             \n\
+             First sibling body.\n\
+             \n\
+             From d@example.test Sun Feb 23 10:00:00 2025\n\
+             From: d@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Root\n\
+             Date: Sun, 23 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <d@example.test>\n\
+             References: <b@example.test>\n\
+             \n\
+             Second sibling body.\n";
+        let report = import_mbox_bytes(&store, siblings, "siblings", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        store
+            .with_conn(|conn| {
+                let rollup: (i64, i64) = conn
+                    .query_row(
+                        "SELECT COUNT(*), SUM(message_count) FROM conversations",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(rollup, (1, 4));
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A legacy store can hold the same mid filed under two
+    /// conversations (imports written before mid-based joining could
+    /// produce that split; current imports cannot, so the split is
+    /// planted directly). The next import that cites the duplicated
+    /// mid must converge the store loudly: the two conversations
+    /// merge into the smaller id, every member re-points there, and
+    /// the citing message lands in the survivor — never a silent
+    /// last-wins pick of one side.
+    #[test]
+    fn duplicate_mid_across_conversations_merges_on_next_import() {
+        let (store, dir) = store_with("legacy-split");
+        let original = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Original\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <dup@example.test>\n\
+             \n\
+             Original body.\n";
+        import_mbox_bytes(&store, original, "one", MailboxKind::Archive).unwrap();
+        let twin = b"From b@example.test Fri Feb 21 09:00:00 2025\n\
+             From: b@example.test\n\
+             To: x@example.test\n\
+             Subject: Split twin\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             Message-ID: <twin@example.test>\n\
+             \n\
+             Twin body.\n";
+        import_mbox_bytes(&store, twin, "two", MailboxKind::Archive).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET rfc_message_id = 'dup@example.test'
+                      WHERE subject = 'Split twin'",
+                    [],
+                )
+                .unwrap();
+            })
+            .unwrap();
+
+        let citing = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Original\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <reply@example.test>\n\
+             References: <dup@example.test>\n\
+             \n\
+             Citing reply body.\n";
+        let report = import_mbox_bytes(&store, citing, "three", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        store
+            .with_conn(|conn| {
+                let conversations: Vec<(i64, i64, Option<i64>)> = conn
+                    .prepare(
+                        "SELECT conversation_id, message_count, last_date_sent
+                           FROM conversations ORDER BY conversation_id",
+                    )
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversations,
+                    vec![(IMPORT_CONVERSATION_BAND_BASE, 3, Some(1_740_218_400))]
+                );
+                let conversation_of: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    conversation_of,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+                let members: Vec<i64> = conn
+                    .prepare("SELECT conversation_id FROM conversation_members ORDER BY message_id")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    members,
+                    vec![
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE,
+                        IMPORT_CONVERSATION_BAND_BASE
+                    ]
+                );
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The stored side of the join is normalized with the same
+    /// `normalize_mid` the batch keys use, so a legacy row whose
+    /// rfc_message_id carries an angle-bracketed, whitespace-padded
+    /// form still joins a citing import. Normal imports store bare
+    /// mids, so the padded form is planted with the planted-UPDATE
+    /// pattern.
+    #[test]
+    fn stored_padded_or_bracketed_mid_still_joins() {
+        let (store, dir) = store_with("stored-mid-normalization");
+        let original = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Original\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Message-ID: <norm@example.test>\n\
+             \n\
+             Original body.\n";
+        import_mbox_bytes(&store, original, "one", MailboxKind::Archive).unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET rfc_message_id = ' <norm@example.test> '
+                      WHERE subject = 'Original'",
+                    [],
+                )
+                .unwrap();
+            })
+            .unwrap();
+
+        let citing = b"From c@example.test Sat Feb 22 10:00:00 2025\n\
+             From: c@example.test\n\
+             To: x@example.test\n\
+             Subject: Re: Original\n\
+             Date: Sat, 22 Feb 2025 10:00:00 +0000\n\
+             Message-ID: <reply@example.test>\n\
+             References: <norm@example.test>\n\
+             \n\
+             Citing reply body.\n";
+        let report = import_mbox_bytes(&store, citing, "two", MailboxKind::Archive).unwrap();
+        assert_eq!(report.conversations, 0);
+
+        let conversation_of: Vec<i64> = store
+            .with_conn(|conn| {
+                conn.prepare("SELECT conversation_id FROM messages ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(conversation_of.len(), 2);
+        assert_eq!(
+            conversation_of[0], conversation_of[1],
+            "the citing reply joins the stored conversation despite the stored mid's form"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The join lookup only ever matches import-origin rows: even an
+    /// apple message carrying the referenced mid keeps its own
+    /// conversation, and the batch lands in a fresh band id.
+    #[test]
+    fn apple_origin_conversations_are_never_joined() {
+        let (store, dir) = store_with("apple-guard");
+        let fix = fixture::build();
+        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET rfc_message_id = 'root@example.test'
+                      WHERE message_id = 1001",
+                    [],
+                )
+                .unwrap();
+            })
+            .unwrap();
+        let apple_conversation: Option<i64> = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT conversation_id FROM messages WHERE message_id = 1001",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+
+        let reply = b"From bob@example.test Fri Feb 21 09:00:00 2025\n\
+             From: bob@example.test\n\
+             To: ann@example.test\n\
+             Subject: Re: Root note\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             Message-ID: <reply@example.test>\n\
+             In-Reply-To: <root@example.test>\n\
+             \n\
+             Reply body.\n";
+        import_mbox_bytes(&store, reply, "late", MailboxKind::Archive).unwrap();
+
+        store
+            .with_conn(|conn| {
+                let apple_now: Option<i64> = conn
+                    .query_row(
+                        "SELECT conversation_id FROM messages WHERE message_id = 1001",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(apple_now, apple_conversation);
+                assert!(apple_conversation.unwrap() < IMPORT_CONVERSATION_BAND_BASE);
+                let imported: Option<i64> = conn
+                    .query_row(
+                        "SELECT conversation_id FROM messages WHERE mail_rowid < 0",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert!(imported.unwrap() >= IMPORT_CONVERSATION_BAND_BASE);
+                assert_ne!(imported, apple_conversation);
+                let apple_members: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ?1",
+                        [apple_conversation],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(apple_members, 2);
             })
             .unwrap();
 
@@ -831,11 +1594,66 @@ mod tests {
     #[test]
     fn same_stem_twice_is_a_store_error() {
         let (store, dir) = store_with("collision");
-        import_mbox_bytes(&store, &parity_mbox(), "dupe").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "dupe", MailboxKind::Archive).unwrap();
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "dupe"),
+            import_mbox_bytes(&store, &parity_mbox(), "dupe", MailboxKind::Archive),
             Err(ImportError::Store)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sent-kind import declares `kind='sent'` on its mailbox row and
+    /// nothing else changes: same url contract, same origin, same id
+    /// allocation — the two-file corpus layout (corpus.mbox +
+    /// sent.mbox) imports both as distinct stems.
+    #[test]
+    fn sent_kind_lands_in_a_sent_mailbox() {
+        let (store, dir) = store_with("sent-kind");
+        let archive =
+            import_mbox_bytes(&store, &two_message_mbox(), "corpus", MailboxKind::Archive).unwrap();
+        let sent = import_mbox_bytes(&store, &parity_mbox(), "sent", MailboxKind::Sent).unwrap();
+        assert_eq!(archive.mailbox_mail_rowid, -1);
+        assert_eq!(sent.mailbox_mail_rowid, -2);
+
+        store
+            .with_conn(|conn| {
+                let mailboxes: Vec<(i64, String, String)> = conn
+                    .prepare("SELECT mail_rowid, url, kind FROM mailboxes ORDER BY mail_rowid")
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    mailboxes,
+                    vec![
+                        (-2, "mbox-import://sent".to_string(), "sent".to_string()),
+                        (
+                            -1,
+                            "mbox-import://corpus".to_string(),
+                            "archive".to_string()
+                        ),
+                    ]
+                );
+                let origins: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM mailboxes WHERE origin = 'import'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(origins, 2);
+                let sent_message_rows: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE mailbox_id = -2",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sent_message_rows, 3);
+            })
+            .unwrap();
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -863,10 +1681,10 @@ mod tests {
     #[test]
     fn failed_import_leaves_store_unchanged() {
         let (store, dir) = store_with("atomic");
-        import_mbox_bytes(&store, &parity_mbox(), "atomic").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "atomic", MailboxKind::Archive).unwrap();
         let before = store.with_conn(table_counts).unwrap();
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "atomic"),
+            import_mbox_bytes(&store, &parity_mbox(), "atomic", MailboxKind::Archive),
             Err(ImportError::Store)
         );
         assert_eq!(store.with_conn(table_counts).unwrap(), before);
@@ -879,8 +1697,9 @@ mod tests {
         let fix = fixture::build();
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
 
-        import_mbox_bytes(&store, &parity_mbox(), "one").unwrap();
-        let second = import_mbox_bytes(&store, &parity_mbox(), "two").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
+        let second =
+            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
         assert_eq!(second.mailbox_mail_rowid, -2);
 
         store
@@ -933,7 +1752,7 @@ mod tests {
                      Message-ID: <later@example.test>\n\
                      \n\
                      Later body words.\n";
-        import_mbox_bytes(&store, mbox, "merge").unwrap();
+        import_mbox_bytes(&store, mbox, "merge", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
@@ -964,7 +1783,7 @@ mod tests {
                 }
             })
             .collect();
-        let report = import_mbox_bytes(&store, &crlf, "crlf").unwrap();
+        let report = import_mbox_bytes(&store, &crlf, "crlf", MailboxKind::Archive).unwrap();
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
         assert_eq!(report.bodies_ready, 3);
@@ -984,7 +1803,10 @@ mod tests {
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_MBOX_BYTES as u64 + 1).unwrap();
         drop(file);
-        assert_eq!(import_mbox(&store, &path), Err(ImportError::TooLarge));
+        assert_eq!(
+            import_mbox(&store, &path, MailboxKind::Archive),
+            Err(ImportError::TooLarge)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -995,7 +1817,7 @@ mod tests {
                      From: a@example.test\n\
                      Subject: headers only prose\n\
                      \n";
-        let report = import_mbox_bytes(&store, mbox, "headers").unwrap();
+        let report = import_mbox_bytes(&store, mbox, "headers", MailboxKind::Archive).unwrap();
         assert_eq!(report.messages, 1);
         assert_eq!(report.bodies_ready, 0);
         assert_eq!(report.bodies_unavailable, 1);
@@ -1028,7 +1850,7 @@ mod tests {
         assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
         assert_eq!(store.status().messages, 4);
 
-        import_mbox_bytes(&store, &parity_mbox(), "coexist").unwrap();
+        import_mbox_bytes(&store, &parity_mbox(), "coexist", MailboxKind::Archive).unwrap();
 
         for _ in 0..3 {
             assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
@@ -1088,15 +1910,20 @@ mod tests {
     fn leading_garbage_empty_and_missing_file_are_errors() {
         let (store, dir) = store_with("errors");
         assert_eq!(
-            import_mbox_bytes(&store, b"junk before any From_ line\n", "x"),
+            import_mbox_bytes(
+                &store,
+                b"junk before any From_ line\n",
+                "x",
+                MailboxKind::Archive
+            ),
             Err(ImportError::LeadingGarbage)
         );
         assert_eq!(
-            import_mbox_bytes(&store, b"\n\n", "x"),
+            import_mbox_bytes(&store, b"\n\n", "x", MailboxKind::Archive),
             Err(ImportError::NoMessages)
         );
         assert_eq!(
-            import_mbox(&store, &dir.join("missing.mbox")),
+            import_mbox(&store, &dir.join("missing.mbox"), MailboxKind::Archive),
             Err(ImportError::Read)
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1107,7 +1934,7 @@ mod tests {
         let dir = scratch("inactive");
         let store = Store::new(dir.join("no-such-dir").join("anymatter.db"));
         assert_eq!(
-            import_mbox_bytes(&store, &parity_mbox(), "x"),
+            import_mbox_bytes(&store, &parity_mbox(), "x", MailboxKind::Archive),
             Err(ImportError::StoreInactive)
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1142,7 +1969,7 @@ mod tests {
              Content-Type: text/plain; charset=utf-8\n\
              \n\
              Digest body words.\n";
-        import_mbox_bytes(&store, mbox, "sniff").unwrap();
+        import_mbox_bytes(&store, mbox, "sniff", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {

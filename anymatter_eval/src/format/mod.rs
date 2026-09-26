@@ -1,4 +1,5 @@
-//! RFC 5322 + mboxrd emission: world file + frozen bodies -> `corpus.mbox`.
+//! RFC 5322 + mboxrd emission: world file + frozen bodies ->
+//! `corpus.mbox` + `sent.mbox` (the owner's sent mail).
 //! Byte-deterministic: every rendering choice derives from the scenario
 //! seed, never from wall-clock or memory state.
 //!
@@ -23,8 +24,8 @@ pub use crate::generate::compile::mint_otp;
 pub use crate::generate::validate::otp_code_present;
 pub use dates::{domain_offset, rfc5322_date};
 pub use emit::{
-    composed_bodies, emit, load_bodies_dir, EmissionInputs, EmitError, EmittedCorpus,
-    EmittedMessage, FrozenBody,
+    composed_bodies, emit, load_bodies_dir, mailbox_of, EmissionInputs, EmitError, EmittedCorpus,
+    EmittedMessage, FrozenBody, Mailbox,
 };
 pub use encode::{
     base64_encode, base64_wrap, choose_transfer, encode_words, is_seven_bit_safe,

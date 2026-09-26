@@ -88,6 +88,28 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         "the committed corpus must be reproducible from world + bodies alone"
     );
 
+    let sent_a = std::fs::read(&report_a.sent_mbox_path).unwrap();
+    let sent_b = std::fs::read(&report_b.sent_mbox_path).unwrap();
+    assert_eq!(sent_a, sent_b, "the sent mbox is byte-stable too");
+    let committed_sent = include_bytes!("../scenarios/northlight-machine/sent.mbox");
+    assert_eq!(sent_a, committed_sent[..]);
+
+    // The split: the owner's ten sends leave the archive for sent.mbox.
+    assert_eq!(
+        report_a.email_count, 151,
+        "the manifest still covers all emails"
+    );
+    assert_eq!(
+        anymatter_eval::format::read_mboxrd(&mbox_a).unwrap().len(),
+        141,
+        "archive holds the 141 non-owner messages"
+    );
+    assert_eq!(
+        anymatter_eval::format::read_mboxrd(&sent_a).unwrap().len(),
+        10,
+        "sent.mbox holds the owner's 10 messages"
+    );
+
     // The committed manifest is ratcheted too: an edit that changes
     // answer derivation without touching emission bytes must fail
     // here instead of passing with a stale db. The mention rows are
@@ -124,7 +146,7 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         );
     }
 
-    assert_eq!(report_a.email_count, 149);
+    assert_eq!(report_a.email_count, 151);
     assert_eq!(report_a.query_count, 10);
 
     let _ = std::fs::remove_dir_all(&first);

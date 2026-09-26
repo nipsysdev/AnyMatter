@@ -22,13 +22,24 @@
 //! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
 //!   cargo test --lib frontdoor_spawn_wrap_adopt_and_survive -- --ignored --nocapture
 //! ```
-//! Env: `LIVECHECK_STORE` (default the app's anymatter.db),
-//! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck),
+//! Env: `LIVECHECK_STORE` (default the app's anymatter.db; any other
+//! store derives its default out dir beside itself — a corpus run
+//! can never poison the real battery's artifacts),
+//! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck for the app
+//! store),
 //! `LIVECHECK_SIDECAR_CMD` (falls back to GOLDEN_SIDECAR_CMD) or
 //! `ANYMATTER_MLX_BASE_URL`. The contact questions run under BOTH
 //! framings — shipped system-message and legacy single-prompt — so
 //! the A/B artifacts exist for review; invariant regressions against
 //! the baseline fail the test.
+//!
+//! Every check runs on every store — real or corpus-built (see the
+//! `corpus` submodule for the corpus-store provisioning procedure);
+//! there are no store-shape skips. The observation clock follows
+//! `ANYMATTER_FIXED_NOW`, so corpus runs pin the sender-list window
+//! to the corpus clock.
+
+mod corpus;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -37,9 +48,12 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
 
+use super::executor::{self, ConversationFacts};
 use super::fixed::sanitize_line;
 use super::form::{AnswerForm, RowKind};
-use super::{ask_once, execute, AskEvent, Responder, ToolsRouter, RESPONDER_MAX_TOKENS};
+use super::{
+    ask_now_unix, ask_once, execute, AskEvent, Responder, ToolsRouter, RESPONDER_MAX_TOKENS,
+};
 use crate::ask::greeting::greeting;
 use crate::ask::router::RouterDecision;
 use crate::ingest::envelope::percent_encode_path;
@@ -82,11 +96,53 @@ impl LiveEnv {
     fn resolve() -> Self {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         let default_store = home.join("Library/Application Support/dev.xav.anymatter/anymatter.db");
-        Self {
-            store: env_path("LIVECHECK_STORE", default_store),
-            out_dir: env_path("LIVECHECK_OUT_DIR", home.join(".anymatter-livecheck")),
-        }
+        let store = env_path("LIVECHECK_STORE", default_store.clone());
+        let out_dir = env_path(
+            "LIVECHECK_OUT_DIR",
+            default_out_dir(
+                &store,
+                &default_store,
+                home.join(".anymatter-livecheck"),
+                home.join(".anymatter-livecheck-scratch"),
+            ),
+        );
+        Self { store, out_dir }
     }
+}
+
+/// Store equality that survives symlinked or differently-spelled
+/// variants of the same path: canonicalize both sides when both
+/// resolve, and fall back to the raw compare when either path does
+/// not exist yet.
+fn same_store(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(canonical_a), Ok(canonical_b)) => canonical_a == canonical_b,
+        _ => a == b,
+    }
+}
+
+/// A store other than the app's own must never share the real
+/// battery's out dir — a corpus run that sets LIVECHECK_STORE but
+/// forgets LIVECHECK_OUT_DIR would poison the real baseline and
+/// answers. Its unpinned out dir is derived beside the store instead;
+/// a parentless store path gets the distinct scratch dir, never the
+/// real battery dir.
+fn default_out_dir(
+    store: &Path,
+    app_store: &Path,
+    app_out_dir: PathBuf,
+    scratch_out_dir: PathBuf,
+) -> PathBuf {
+    if same_store(store, app_store) {
+        return app_out_dir;
+    }
+    let stem = store.file_stem().map_or_else(
+        || "livecheck".to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    store
+        .parent()
+        .map_or(scratch_out_dir, |dir| dir.join(format!("{stem}-livecheck")))
 }
 
 fn env_path(name: &str, default: PathBuf) -> PathBuf {
@@ -94,6 +150,18 @@ fn env_path(name: &str, default: PathBuf) -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or(default)
+}
+
+/// A read-only parent or unwritable out dir must fail naming the
+/// derived path — a bare os error hides which dir was attempted, and
+/// falling back to the home dir would reopen baseline poisoning.
+fn ensure_out_dir(out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).unwrap_or_else(|error| {
+        panic!(
+            "livecheck out dir {} cannot be created: {error}",
+            out_dir.display()
+        )
+    });
 }
 
 fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
@@ -110,31 +178,6 @@ fn open_store_read_only(path: &Path) -> rusqlite::Result<Connection> {
     )?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     Ok(conn)
-}
-
-/// Sent-scoped checks need a mailbox the mirror classifies as sent.
-/// Imported corpora carry a single archive mailbox, so those checks
-/// skip with a why-tag instead of failing on store shape.
-fn has_sent_mailbox(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mailboxes WHERE kind = 'sent')",
-        [],
-        |r| r.get::<_, i64>(0),
-    )
-    .is_ok_and(|v| v != 0)
-}
-
-/// Conversation checks pin the one-collapsed-row rendering of Apple
-/// Mail conversations; import-band conversations render their member
-/// messages instead, so on pure-import stores the checks skip with a
-/// why-tag instead of failing on rendering shape.
-fn import_only_store(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM mailboxes WHERE origin != 'import')",
-        [],
-        |r| r.get::<_, i64>(0),
-    )
-    .is_ok_and(|v| v != 0)
 }
 
 // ---- model endpoints ----
@@ -374,10 +417,7 @@ fn run_question(
     model: &str,
     legacy: bool,
 ) -> Result<(String, Option<AnswerForm>, serde_json::Value), String> {
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
+    let now_unix = ask_now_unix();
     let mut events: Vec<AskEvent> = Vec::new();
     let mut emit = |ev: AskEvent| events.push(ev);
     let mut form: Option<AnswerForm> = None;
@@ -448,50 +488,206 @@ fn second_person(answer: &str) -> bool {
     lower.contains("you") || lower.contains("your")
 }
 
-fn zorbia_sent_invariants(answer: &str, _form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
+/// The store-backed evidence the invariant fns probe against: the
+/// live connection (None in unit tests that exercise pure
+/// answer-shape logic) and the conversation probe.
+struct StoreProbes<'a> {
+    conn: Option<&'a Connection>,
+    conv: Option<ConversationFacts>,
+}
+
+/// Direction evidence for the sent check's typed rows: every rendered
+/// row must be backed by a store message whose sender is an own
+/// address or whose mailbox is a sent mailbox. Mail received from the
+/// contact satisfies neither, so a wrong-direction answer fails here
+/// even when the row shape alone looks right.
+fn rows_owner_direction(conn: &Connection, rows: &[super::form::FormRow]) -> bool {
+    let own: std::collections::HashSet<String> = match executor::own_addresses(conn) {
+        Ok(addresses) => addresses
+            .into_iter()
+            .map(|address| address.to_lowercase())
+            .collect(),
+        Err(_) => return false,
+    };
+    let Ok(mut candidates) = conn.prepare(
+        "SELECT m.sender, m.subject, mb.kind FROM messages m
+           JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+          WHERE m.deleted = 0
+            AND m.sender = ?1 COLLATE NOCASE
+            AND COALESCE(m.date_received, 0) = ?2",
+    ) else {
+        return false;
+    };
+    rows.iter().all(|row| {
+        let Some(address) = row.sender_address.as_deref() else {
+            return false;
+        };
+        let hits = candidates.query_map(
+            rusqlite::params![address, row.date_unix_s.unwrap_or_default()],
+            |hit| {
+                Ok((
+                    hit.get::<_, String>(0)?,
+                    hit.get::<_, Option<String>>(1)?,
+                    hit.get::<_, String>(2)?,
+                ))
+            },
+        );
+        let Ok(hits) = hits else {
+            return false;
+        };
+        hits.flatten().any(|(sender, subject, kind)| {
+            subject.as_deref().map(sanitize_line) == row.subject
+                && (kind == "sent" || own.contains(&sender.to_lowercase()))
+        })
+    })
+}
+
+/// The sent answer ships one of two surfaces: second-person prose, or
+/// the fixed search-rows rendering of the owner's sent messages.
+/// Either proves the answer addressed the user's own mail to the
+/// contact; typed rows additionally require store direction evidence
+/// — the row shape alone cannot prove owner direction. The invariant
+/// name keeps baseline continuity.
+fn zorbia_sent_invariants(
+    answer: &str,
+    form: Option<&AnswerForm>,
+    probes: &StoreProbes,
+) -> Vec<(&'static str, bool)> {
+    let rows = form.map(|f| f.rows.as_slice()).unwrap_or_default();
+    let typed_rows = !rows.is_empty() && rows.iter().all(|row| row.kind == RowKind::Message);
     vec![
-        ("second_person", second_person(answer)),
+        ("second_person", second_person(answer) || typed_rows),
+        (
+            "owner_direction",
+            !typed_rows
+                || probes
+                    .conn
+                    .is_some_and(|conn| rows_owner_direction(conn, rows)),
+        ),
         ("no_access_denial", !denies_access(answer)),
         ("substantive", answer.chars().count() >= 40),
     ]
 }
 
-/// The conversation question pins the typed-form answer shape: a
-/// form with exactly one message row — the conversation's latest
-/// message — whose subject and sender display name are populated,
-/// and a legacy Done string that is the bridge rendering of that
-/// same row (so it must reference the row's subject).
-fn zorbia_conv_invariants(answer: &str, form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
+/// The conversation check's store probe: the newest conversation of
+/// the contact the question names, resolved through the same
+/// directory the pipeline uses so name and address tokens both scope.
+/// Mirrors the executor's involvement semantics (either side of the
+/// exchange); None when the contact has no threaded conversation —
+/// under the locked invariant set that must fail the check, not skip.
+fn contact_conversation_facts(conn: &Connection, contact: &str) -> Option<ConversationFacts> {
+    let directory = super::identity::Directory::load(conn).ok()?;
+    let scopes = executor::ContactScopes {
+        senders: directory.scope_for(Some(contact)),
+        recipients: Vec::new(),
+    };
+    executor::conversation_facts(conn, &scopes).ok().flatten()
+}
+
+/// The conversation check's row cap is the ask path's HIT_LIMIT, and
+/// the probe's members list is capped at the executor's conversation
+/// cap — the member-count invariant below only holds while the probe
+/// can never be shorter than the expected row count.
+const _: () = assert!(executor::CONVERSATION_CAP >= super::HIT_LIMIT as i64);
+
+/// The conversation question pins the LOCKED answer shape, identical
+/// on every store: (a) a typed form emitted with outcome answered;
+/// (b) at least one row, all of them message rows; (c) every row
+/// backed by a distinct member of ONE conversation — the contact's
+/// newest, per the store probe; (d) rows ordered oldest→newest;
+/// (e) every row carrying a non-empty sanitized subject and sender
+/// display; (f) row count equal to the conversation's deduped member
+/// count capped at the form's row limit (the form renders a long
+/// thread's newest tail); (g) the answer text referencing the thread's
+/// subject. On a store whose newest conversation is a singleton,
+/// (b)–(g) reduce to the one-row shape and still pass.
+fn zorbia_conv_invariants(
+    answer: &str,
+    form: Option<&AnswerForm>,
+    probes: &StoreProbes,
+) -> Vec<(&'static str, bool)> {
+    let conv = probes.conv.as_ref();
     let lower = answer.to_lowercase();
-    let row = form.and_then(|f| f.rows.first());
-    let subject = row
-        .and_then(|r| r.subject.as_deref())
-        .map(sanitize_line)
-        .filter(|s| !s.is_empty());
-    let sender_display = row
-        .and_then(|r| r.sender_display.as_deref())
-        .map(sanitize_line)
-        .filter(|s| !s.is_empty());
+    let rows = form.map(|f| f.rows.as_slice()).unwrap_or_default();
+    // Dateless rows and dateless probe members normalize to 0 on both
+    // sides, so a dateless member still matches its row.
+    let row_dates: Vec<i64> = rows
+        .iter()
+        .map(|row| row.date_unix_s.unwrap_or_default())
+        .collect();
+    let fields_populated = |row: &super::form::FormRow| {
+        row.subject
+            .as_deref()
+            .map(sanitize_line)
+            .is_some_and(|s| !s.is_empty())
+            && row
+                .sender_display
+                .as_deref()
+                .map(sanitize_line)
+                .is_some_and(|s| !s.is_empty())
+    };
+    // (c): each row matches one distinct probe member on the pair the
+    // executor renders — date_received plus sanitized subject.
+    let one_conversation = conv.is_some_and(|facts| {
+        let mut unmatched: Vec<(i64, Option<String>)> = facts.members.clone();
+        rows.iter().all(|row| {
+            let row_subject = row.subject.as_deref().map(sanitize_line);
+            let position = unmatched.iter().position(|(date, subject)| {
+                row.date_unix_s.unwrap_or_default() == *date
+                    && subject.as_deref().map(sanitize_line) == row_subject
+            });
+            position.is_some_and(|at| {
+                unmatched.swap_remove(at);
+                true
+            })
+        })
+    });
     vec![
         ("no_via_an_mms", !lower.contains("via an mms")),
         ("no_access_denial", !denies_access(answer)),
         ("not_empty_match", !answer.contains("No matching mail")),
         ("form_emitted", form.is_some()),
-        ("one_row", form.is_some_and(|f| f.rows.len() == 1)),
         (
-            "row_kind_message",
-            row.is_some_and(|r| r.kind == RowKind::Message),
+            "outcome_answered",
+            form.is_some_and(|f| f.outcome == super::form::Outcome::Answered),
         ),
-        ("row_has_subject", subject.is_some()),
-        ("row_has_sender_display", sender_display.is_some()),
+        ("rows_nonempty", !rows.is_empty()),
+        (
+            "all_rows_message",
+            !rows.is_empty() && rows.iter().all(|row| row.kind == RowKind::Message),
+        ),
+        ("one_conversation", one_conversation),
+        (
+            "rows_oldest_first",
+            row_dates.windows(2).all(|pair| pair[0] <= pair[1]),
+        ),
+        (
+            "rows_have_fields",
+            !rows.is_empty() && rows.iter().all(fields_populated),
+        ),
+        (
+            "rows_match_member_count",
+            conv.is_some_and(|facts| {
+                rows.len() == facts.member_count.min(super::HIT_LIMIT as usize)
+            }),
+        ),
         (
             "legacy_references_subject",
-            subject.is_some_and(|s| answer.contains(&s)),
+            rows.iter().any(|row| {
+                row.subject
+                    .as_deref()
+                    .map(sanitize_line)
+                    .is_some_and(|s| !s.is_empty() && answer.contains(&s))
+            }),
         ),
     ]
 }
 
-fn capabilities_invariants(answer: &str, _form: Option<&AnswerForm>) -> Vec<(&'static str, bool)> {
+fn capabilities_invariants(
+    answer: &str,
+    _form: Option<&AnswerForm>,
+    _probes: &StoreProbes,
+) -> Vec<(&'static str, bool)> {
     let lower = answer.to_lowercase();
     vec![
         ("no_access_denial", !denies_access(answer)),
@@ -622,10 +818,7 @@ fn unknown_person_check(
     base: &str,
     model: &str,
 ) -> Result<CheckOutcome, String> {
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
+    let now_unix = ask_now_unix();
     let mut responder = LiveResponder::new(base, model, false);
     let mut selector = super::picker::MlxSectionSelector::new(base, model);
     let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
@@ -668,10 +861,7 @@ fn who_is_backstop_check(
     base: &str,
     model: &str,
 ) -> Result<CheckOutcome, String> {
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
+    let now_unix = ask_now_unix();
     let question = format!("Who is {BACKSTOP_PERSON}, mentioned in the newsletter?");
     let mut responder = LiveResponder::new(base, model, false);
     let mut selector = super::picker::MlxSectionSelector::new(base, model);
@@ -741,10 +931,7 @@ fn sender_list_plain_check(
     base: &str,
     model: &str,
 ) -> Result<CheckOutcome, String> {
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
+    let now_unix = ask_now_unix();
     let mut responder = LiveResponder::new(base, model, false);
     let mut selector = super::picker::MlxSectionSelector::new(base, model);
     let mut oneliner = super::oneliner::MlxOneLinerSelector::new(base, model);
@@ -882,29 +1069,19 @@ fn livecheck_run_inner() {
     let contact = contact_token();
     let sent_q = sent_question(&contact);
     let conv_q = conversation_question(&contact);
-    let sent_present = has_sent_mailbox(&conn);
-    if !sent_present {
+    let conv_probe = contact_conversation_facts(&conn, &contact);
+    if conv_probe.is_none() {
         eprintln!(
-            "livecheck: skip contact-sent checks (code=no-sent-mailbox): \
-             this store has no kind='sent' mailbox (imported corpora)"
+            "livecheck: the pinned contact has no threaded conversation — the conversation \
+             invariants will fail on the store probe"
         );
     }
-    let import_only = import_only_store(&conn);
-    if import_only {
-        eprintln!(
-            "livecheck: skip contact-conversation checks (code=import-conversation-rendering): \
-             import-band conversations render member messages, not one collapsed row"
-        );
-    }
-    if import_only {
-        eprintln!(
-            "livecheck: skip sender-list check (code=import-sender-profile): \
-             the sender listing pins the real account's sender profile, \
-             which imported corpora do not reproduce"
-        );
-    }
-    type FormCheck = fn(&str, Option<&AnswerForm>) -> Vec<(&'static str, bool)>;
-    let mut checks: Vec<(&str, &str, FormCheck)> = vec![
+    let probes = StoreProbes {
+        conn: Some(&conn),
+        conv: conv_probe,
+    };
+    type FormCheck = fn(&str, Option<&AnswerForm>, &StoreProbes) -> Vec<(&'static str, bool)>;
+    let checks: Vec<(&str, &str, FormCheck)> = vec![
         (
             "contact-sent-system",
             sent_q.as_str(),
@@ -927,12 +1104,6 @@ fn livecheck_run_inner() {
         ),
         ("capabilities", CAPABILITIES_Q, capabilities_invariants),
     ];
-    if !sent_present {
-        checks.retain(|(id, _, _)| !id.starts_with("contact-sent"));
-    }
-    if import_only {
-        checks.retain(|(id, _, _)| !id.starts_with("contact-conversation"));
-    }
     for (id, question, invariants) in checks {
         let legacy = id.ends_with("-legacy");
         let (answer, form, retrieval) = run_question(question, &conn, &base, &model, legacy)
@@ -942,7 +1113,7 @@ fn livecheck_run_inner() {
         answers.push_str(&format!("===== {id} =====\n{answer}\n\n"));
         outcomes.push(CheckOutcome {
             id: id.to_string(),
-            invariants: invariants(&answer, form.as_ref()),
+            invariants: invariants(&answer, form.as_ref(), &probes),
             answer_hash: hash_text(&answer),
             answer_chars: answer.chars().count(),
             retrieval,
@@ -951,12 +1122,10 @@ fn livecheck_run_inner() {
 
     outcomes.push(unknown_person_check(&conn, &base, &model).expect("unknown-person check"));
     outcomes.push(who_is_backstop_check(&conn, &base, &model).expect("who-is backstop check"));
-    if !import_only {
-        outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
-    }
+    outcomes.push(sender_list_plain_check(&conn, &base, &model).expect("sender-list check"));
     outcomes.push(greeting_check(&conn).expect("greeting check"));
 
-    std::fs::create_dir_all(&env.out_dir).unwrap();
+    ensure_out_dir(&env.out_dir);
     let latest_path = env.out_dir.join("livecheck-latest.json");
     let baseline_path = env.out_dir.join("livecheck-baseline.json");
     let answers_path = env.out_dir.join("livecheck-answers.txt");
@@ -1049,7 +1218,7 @@ fn livecheck_adhoc() {
         );
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        std::fs::create_dir_all(&env.out_dir).unwrap();
+        ensure_out_dir(&env.out_dir);
         std::fs::write(env.out_dir.join("adhoc-answers.txt"), answers)
             .expect("write adhoc answers artifact");
     }));
@@ -1093,7 +1262,7 @@ fn livecheck_backstop_inner() {
         failed,
         outcome.answer_chars
     );
-    std::fs::create_dir_all(&env.out_dir).unwrap();
+    ensure_out_dir(&env.out_dir);
     std::fs::write(
         env.out_dir.join("backstop-answer.txt"),
         format!("who-is backstop rescue: {outcome:?}\n"),
@@ -1387,50 +1556,433 @@ fn second_person_invariant_matches_pronouns() {
     assert!(!second_person("The message was delivered on Tuesday."));
 }
 
-#[test]
-fn conversation_invariants_pin_the_typed_row_shape() {
-    use super::form::{FormRow, Lang, Outcome};
-    let form = AnswerForm {
-        outcome: Outcome::Answered,
-        lang: Lang::En,
+fn singleton_probe() -> ConversationFacts {
+    ConversationFacts {
+        conversation_id: 9_100,
+        member_count: 1,
+        members: vec![(1_740_000_000, Some("Re: contract".to_string()))],
+    }
+}
+
+fn thread_probe() -> ConversationFacts {
+    ConversationFacts {
+        conversation_id: 9_200,
+        member_count: 3,
+        members: vec![
+            (1_740_000_000, Some("Planning meeting Thursday".to_string())),
+            (
+                1_740_008_600,
+                Some("Re: Planning meeting Thursday".to_string()),
+            ),
+            (
+                1_740_017_200,
+                Some("Re: Planning meeting Thursday".to_string()),
+            ),
+        ],
+    }
+}
+
+fn nine_member_probe() -> ConversationFacts {
+    ConversationFacts {
+        conversation_id: 9_300,
+        member_count: 9,
+        members: (0..9)
+            .map(|i| {
+                let subject = if i == 0 {
+                    "Planning meeting Thursday"
+                } else {
+                    "Re: Planning meeting Thursday"
+                };
+                (1_740_000_000 + i * 8_600, Some(subject.to_string()))
+            })
+            .collect(),
+    }
+}
+
+fn message_row(subject: &str, sender: &str, date: i64) -> super::form::FormRow {
+    sent_row(subject, sender, None, date)
+}
+
+fn sent_row(subject: &str, sender: &str, address: Option<&str>, date: i64) -> super::form::FormRow {
+    super::form::FormRow {
+        kind: RowKind::Message,
+        subject: Some(subject.to_string()),
+        sender_display: Some(sender.to_string()),
+        sender_address: address.map(str::to_string),
+        date_unix_s: Some(date),
+        message_count: None,
+        group: None,
+    }
+}
+
+fn form_with(rows: Vec<super::form::FormRow>, outcome: super::form::Outcome) -> AnswerForm {
+    AnswerForm {
+        outcome,
+        lang: super::form::Lang::En,
         tool: Some("search_mail".to_string()),
-        rows: vec![FormRow {
-            kind: RowKind::Message,
-            subject: Some("Re: contract".to_string()),
-            sender_display: Some("Sarah Chen".to_string()),
-            sender_address: Some("sarah@x.test".to_string()),
-            date_unix_s: Some(1_740_000_000),
-            message_count: None,
-            group: None,
-        }],
+        rows,
         counts: None,
         plain_text: None,
         notes: Vec::new(),
         dropped_rows: 0,
-    };
+    }
+}
+
+fn probes(conv: Option<ConversationFacts>) -> StoreProbes<'static> {
+    StoreProbes { conn: None, conv }
+}
+
+fn invariant_of(
+    answer: &str,
+    form: Option<&AnswerForm>,
+    conv: Option<ConversationFacts>,
+    needle: &str,
+) -> bool {
+    zorbia_conv_invariants(answer, form, &probes(conv))
+        .into_iter()
+        .find(|(name, _)| *name == needle)
+        .map(|(_, pass)| pass)
+        .expect("named invariant exists")
+}
+
+/// The real dev store's shape: the pinned contact's newest
+/// conversation is a singleton, and the locked set reduces to the
+/// one-row form without any store-conditional logic.
+#[test]
+fn conversation_invariants_pass_on_a_singleton_conversation() {
+    use super::form::Outcome;
+    let form = form_with(
+        vec![message_row("Re: contract", "Sarah Chen", 1_740_000_000)],
+        Outcome::Answered,
+    );
     let answer = "Sarah Chen — Re: contract (2025-02-19)";
-    for (name, pass) in zorbia_conv_invariants(answer, Some(&form)) {
+    for (name, pass) in
+        zorbia_conv_invariants(answer, Some(&form), &probes(Some(singleton_probe())))
+    {
         assert!(pass, "expected {name} to pass");
     }
+}
 
-    let named = |answer: &str, form: Option<&AnswerForm>, needle: &str| {
-        zorbia_conv_invariants(answer, form)
-            .into_iter()
-            .find(|(name, _)| *name == needle)
-            .map(|(_, pass)| pass)
-    };
-    let doubled = AnswerForm {
-        rows: form.rows.iter().cloned().chain(form.rows.clone()).collect(),
-        ..form.clone()
-    };
-    assert!(!named(answer, Some(&doubled), "one_row").unwrap());
-    assert!(!named(
-        "Sarah Chen — unrelated",
-        Some(&form),
-        "legacy_references_subject"
+/// The corpus-store shape: the sent question's answer is the fixed
+/// search-rows rendering of the owner's sent mail, so typed message
+/// rows satisfy the sent check where prose would use second person.
+/// A scratch store holding two messages so the direction probe has
+/// real evidence: `kind` is the mailbox kind, `sender` the messages'
+/// sender.
+fn direction_conn(tag: &str, kind: &str, sender: &str) -> (Connection, std::path::PathBuf) {
+    let dir = crate::store::testutil::scratch(tag);
+    let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
+    conn.execute(
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+         VALUES (500, 'livecheck-test://box', 'acct', 'box', ?1)",
+        [kind],
     )
-    .unwrap());
-    assert!(!named("I couldn't find any matching mail.", None, "form_emitted").unwrap());
+    .unwrap();
+    conn.execute(
+        "INSERT INTO messages
+           (mail_rowid, mailbox_id, message_id, sender, subject, date_sent, date_received)
+         VALUES (900, 500, 900, ?1, 'Re: Kestrel refresh', 1717524037, 1717524037)",
+        [sender],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO messages
+           (mail_rowid, mailbox_id, message_id, sender, subject, date_sent, date_received)
+         VALUES (901, 500, 901, ?1, 'Re: annual report', 1716573637, 1716573637)",
+        [sender],
+    )
+    .unwrap();
+    (conn, dir)
+}
+
+/// The corpus-store shape: the sent question's answer is the fixed
+/// search-rows rendering of the owner's sent mail, so typed message
+/// rows satisfy the sent check where prose would use second person —
+/// and the store's sent mailbox carries the direction evidence.
+#[test]
+fn sent_invariants_pass_on_typed_rows() {
+    use super::form::Outcome;
+    let (conn, dir) = direction_conn("livecheck-sent-pass", "sent", "owner@example.test");
+    let form = form_with(
+        vec![
+            sent_row(
+                "Re: Kestrel refresh",
+                "Owner Person",
+                Some("owner@example.test"),
+                1_717_524_037,
+            ),
+            sent_row(
+                "Re: annual report",
+                "Owner Person",
+                Some("owner@example.test"),
+                1_716_573_637,
+            ),
+        ],
+        Outcome::Answered,
+    );
+    let answer = "Owner Person — Re: Kestrel refresh (2024-06-04)\nOwner Person — Re: annual report (2024-04-24)";
+    let probes = StoreProbes {
+        conn: Some(&conn),
+        conv: None,
+    };
+    for (name, pass) in zorbia_sent_invariants(answer, Some(&form), &probes) {
+        assert!(pass, "expected {name} to pass");
+    }
+    let prose_without_person = "The message was delivered on Tuesday.";
+    assert!(zorbia_sent_invariants(prose_without_person, None, &probes)
+        .into_iter()
+        .find(|(name, _)| *name == "second_person")
+        .is_some_and(|(_, pass)| !pass));
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The wrong-direction failure mode: rows of mail RECEIVED from the
+/// contact carry the right shape (all message rows, so second_person
+/// passes via typed rows) but no owner-direction evidence — the store
+/// holds them in an inbox from a non-own sender.
+#[test]
+fn sent_invariants_fail_on_received_direction_rows() {
+    use super::form::Outcome;
+    let (conn, dir) = direction_conn(
+        "livecheck-sent-wrong-direction",
+        "inbox",
+        "marc.tremblay@halcyoncafe.example",
+    );
+    let form = form_with(
+        vec![sent_row(
+            "Re: Kestrel refresh",
+            "Marc Tremblay",
+            Some("marc.tremblay@halcyoncafe.example"),
+            1_717_524_037,
+        )],
+        Outcome::Answered,
+    );
+    let answer = "Marc Tremblay — Re: Kestrel refresh (2024-06-04) — a long enough answer body";
+    let probes = StoreProbes {
+        conn: Some(&conn),
+        conv: None,
+    };
+    let invariants = zorbia_sent_invariants(answer, Some(&form), &probes);
+    let named = |needle: &str| {
+        invariants
+            .iter()
+            .find(|(name, _)| *name == needle)
+            .map(|(_, pass)| *pass)
+            .expect("named invariant exists")
+    };
+    assert!(
+        named("second_person"),
+        "the row shape alone satisfies second_person — that is the trap"
+    );
+    assert!(
+        !named("owner_direction"),
+        "mail received from the contact must fail the direction probe"
+    );
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A corpus run that sets LIVECHECK_STORE but forgets
+/// LIVECHECK_OUT_DIR must not default into the real battery's out
+/// dir: the derived default lives beside the store, the app store
+/// (raw or symlinked spelling) keeps ~/.anymatter-livecheck, and a
+/// parentless store path lands on the distinct scratch dir.
+#[test]
+fn non_default_store_derives_its_own_out_dir() {
+    let app_out = PathBuf::from("/home/tester/.anymatter-livecheck");
+    let scratch = PathBuf::from("/home/tester/.anymatter-livecheck-scratch");
+    let app_store =
+        PathBuf::from("/home/tester/Library/Application Support/dev.xav.anymatter/anymatter.db");
+    assert_eq!(
+        default_out_dir(&app_store, &app_store, app_out.clone(), scratch.clone()),
+        app_out
+    );
+    assert_eq!(
+        default_out_dir(
+            &PathBuf::from("/home/tester/.anymatter-livecheck/corpus-store/anymatter.db"),
+            &app_store,
+            app_out.clone(),
+            scratch.clone(),
+        ),
+        PathBuf::from("/home/tester/.anymatter-livecheck/corpus-store/anymatter-livecheck")
+    );
+    assert_eq!(
+        default_out_dir(Path::new("/"), &app_store, app_out, scratch.clone()),
+        scratch,
+        "a parentless store path must never fall back onto the real battery dir"
+    );
+}
+
+/// The corpus-store shape: a multi-message thread renders one message
+/// row per member, oldest→newest, every row populated, count equal to
+/// the member count, all rows from the one conversation.
+#[test]
+fn conversation_invariants_pass_on_a_three_member_thread() {
+    use super::form::Outcome;
+    let rows = vec![
+        message_row("Planning meeting Thursday", "Hiroshi Tanaka", 1_740_000_000),
+        message_row("Re: Planning meeting Thursday", "Sarah Chen", 1_740_008_600),
+        message_row(
+            "Re: Planning meeting Thursday",
+            "Hiroshi Tanaka",
+            1_740_017_200,
+        ),
+    ];
+    let form = form_with(rows, Outcome::Answered);
+    let answer = "Hiroshi Tanaka — Planning meeting Thursday; replies through the thread";
+    for (name, pass) in zorbia_conv_invariants(answer, Some(&form), &probes(Some(thread_probe()))) {
+        assert!(pass, "expected {name} to pass");
+    }
+}
+
+/// A thread longer than the form's row cap renders only its newest
+/// tail: the count invariant holds against the member count capped
+/// at the form's row limit, not the probe's uncapped member count.
+#[test]
+fn conversation_invariants_pass_on_a_thread_over_the_row_cap() {
+    use super::form::Outcome;
+    let probe = nine_member_probe();
+    let rows: Vec<_> = probe
+        .members
+        .iter()
+        .skip(1)
+        .map(|(date, subject)| message_row(subject.as_deref().unwrap(), "Hiroshi Tanaka", *date))
+        .collect();
+    assert_eq!(rows.len(), 8);
+    let form = form_with(rows, Outcome::Answered);
+    let answer = "Hiroshi Tanaka — Re: Planning meeting Thursday; replies through the thread";
+    for (name, pass) in zorbia_conv_invariants(answer, Some(&form), &probes(Some(probe))) {
+        assert!(pass, "expected {name} to pass");
+    }
+}
+
+#[test]
+fn conversation_invariants_fail_on_the_locked_violations() {
+    use super::form::Outcome;
+    let rows = vec![
+        message_row("Planning meeting Thursday", "Hiroshi Tanaka", 1_740_000_000),
+        message_row("Re: Planning meeting Thursday", "Sarah Chen", 1_740_008_600),
+        message_row(
+            "Re: Planning meeting Thursday",
+            "Hiroshi Tanaka",
+            1_740_017_200,
+        ),
+    ];
+    let good = form_with(rows, Outcome::Answered);
+    let answer = "thread about Planning meeting Thursday";
+
+    // (d) reversed order.
+    let mut reversed = good.clone();
+    reversed.rows.reverse();
+    assert!(!invariant_of(
+        answer,
+        Some(&reversed),
+        Some(thread_probe()),
+        "rows_oldest_first"
+    ));
+
+    // (f) a dropped member: rows 2, member count 3.
+    let mut dropped = good.clone();
+    dropped.rows.pop();
+    assert!(!invariant_of(
+        answer,
+        Some(&dropped),
+        Some(thread_probe()),
+        "rows_match_member_count"
+    ));
+
+    // (c) a row that belongs to no member of the conversation.
+    let mut foreign = good.clone();
+    foreign.rows[1].subject = Some("Unrelated thread".to_string());
+    assert!(!invariant_of(
+        answer,
+        Some(&foreign),
+        Some(thread_probe()),
+        "one_conversation"
+    ));
+
+    // (c) without a conversation behind the hits.
+    assert!(!invariant_of(answer, Some(&good), None, "one_conversation"));
+    assert!(!invariant_of(
+        answer,
+        Some(&good),
+        None,
+        "rows_match_member_count"
+    ));
+
+    // (b) a non-message row and an empty form.
+    let mut person_row = good.clone();
+    person_row.rows[0].kind = RowKind::Person;
+    assert!(!invariant_of(
+        answer,
+        Some(&person_row),
+        Some(thread_probe()),
+        "all_rows_message"
+    ));
+    let empty = form_with(Vec::new(), Outcome::Answered);
+    assert!(!invariant_of(
+        answer,
+        Some(&empty),
+        Some(thread_probe()),
+        "rows_nonempty"
+    ));
+
+    // (e) an empty sender display.
+    let mut bare = good.clone();
+    bare.rows[0].sender_display = Some("   ".to_string());
+    assert!(!invariant_of(
+        answer,
+        Some(&bare),
+        Some(thread_probe()),
+        "rows_have_fields"
+    ));
+
+    // (a) a non-answered outcome, and no form at all.
+    let no_match = form_with(good.rows.clone(), Outcome::NoMatch);
+    assert!(!invariant_of(
+        answer,
+        Some(&no_match),
+        Some(thread_probe()),
+        "outcome_answered"
+    ));
+    assert!(!invariant_of(
+        answer,
+        None,
+        Some(thread_probe()),
+        "form_emitted"
+    ));
+
+    // (g) an answer that names no row subject.
+    assert!(!invariant_of(
+        "a thread about something else entirely",
+        Some(&good),
+        Some(thread_probe()),
+        "legacy_references_subject"
+    ));
+}
+
+/// The battery's contract: every check runs on every store — no
+/// why-tag codes, no retention filters keyed on store origin. The
+/// scan covers everything before this test so the needles' own
+/// occurrences here cannot satisfy it.
+#[test]
+fn skip_gates_are_gone() {
+    let source = include_str!("livecheck.rs");
+    let machinery = &source[..source.find("fn skip_gates_are_gone").unwrap()];
+    for gone in [
+        "no-sent-mailbox",
+        "import-conversation-rendering",
+        "import-sender-profile",
+        "checks.retain",
+        "has_sent_mailbox",
+        "import_only_store",
+    ] {
+        assert!(
+            !machinery.contains(gone),
+            "skip machinery must not come back: {gone}"
+        );
+    }
 }
 
 #[test]

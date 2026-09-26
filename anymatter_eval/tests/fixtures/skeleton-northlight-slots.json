@@ -1998,5 +1998,15 @@
     "question-399",
     "question",
     "a question in French asking who Amélie Lavoie is, in the exact pattern \"Qui est Amélie Lavoie ? Donnez son nom et son organisation.\""
+  ],
+  [
+    "note-400",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-401",
+    "note",
+    "note for a periodic newsletter digest (class Newsletter, sent to the studio owner)"
   ]
 ]

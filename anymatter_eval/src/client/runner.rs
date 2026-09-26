@@ -8,12 +8,15 @@ use std::time::Duration;
 
 use crate::record::{AskRecord, RepeatRecord};
 
-use super::docs::{IngestDoc, LabelsDoc, PipelineStatusDoc, StartedDoc};
+use super::docs::{IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc};
 use super::session::{CliSession, SessionError, SharedTail, StderrTail, POLL_INTERVAL};
 use super::RepeatSpec;
 
 const PIPELINE_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_WARMING: &str = "model warming";
+/// The sibling file the emission stage writes the owner's sent mail
+/// into, beside corpus.mbox.
+const SENT_MBOX_NAME: &str = "sent.mbox";
 
 /// Run `repeats` independent repeats sequentially, returning one
 /// record per repeat (ok or failed). A panicking repeat becomes a
@@ -113,12 +116,32 @@ async fn phases(
         .call_doc(
             "ingest",
             "ingest_corpus",
-            Some(single_path_arg("mbox_path", &spec.corpus_path)),
+            Some(path_arg("mbox_path", &spec.corpus_path, "archive")),
             spec.timeouts.ingest,
         )
         .await
         .map_err(|err| err.to_string())?;
     record.ingest = Some(ingest);
+
+    // The owner's sent mail lives in a fixed sibling file. Render
+    // writes it unconditionally, so an owner-less scenario yields a
+    // zero-byte sent.mbox whose ingest would fail with NoMessages;
+    // absent (legacy shape) and empty are both skips, not failures.
+    let sent_path = spec.corpus_path.with_file_name(SENT_MBOX_NAME);
+    if let Some(note) = sent_skip_note(&sent_path) {
+        record.notes.push(note);
+    } else {
+        let sent_ingest: IngestDoc = session
+            .call_doc(
+                "ingest",
+                "ingest_corpus",
+                Some(path_arg("mbox_path", &sent_path, "sent")),
+                spec.timeouts.ingest,
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        record.sent_ingest = Some(sent_ingest);
+    }
     record
         .phases_ms
         .insert("ingest".into(), elapsed_ms(started));
@@ -128,6 +151,27 @@ async fn phases(
     record
         .phases_ms
         .insert("pipeline".into(), elapsed_ms(started));
+
+    // Ground-truth sender classes land AFTER the pipeline drain: the
+    // canonical newest-fact-wins precedence then makes the seeds
+    // override the model's classifications, deterministically. Labels
+    // and asks run after the seeds so both observe the seeded view.
+    if !spec.seeds.is_empty() {
+        let seed_started = tokio::time::Instant::now();
+        let seed: SeedDoc = session
+            .call_doc(
+                "seed",
+                "seed_sender_facts",
+                Some(seed_args(&spec.seeds)),
+                PIPELINE_CALL_TIMEOUT,
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        record.seed = Some(seed);
+        record
+            .phases_ms
+            .insert("seed".into(), elapsed_ms(seed_started));
+    }
 
     let started = tokio::time::Instant::now();
     let labels: LabelsDoc = session
@@ -223,11 +267,49 @@ fn elapsed_ms(started: tokio::time::Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
-fn single_path_arg(key: &str, value: &Path) -> serde_json::Map<String, serde_json::Value> {
+/// Why the sent-mail ingest is skipped, or None when it should run:
+/// the sibling file is absent (a legacy scenario shape) or exists but
+/// carries no messages (render writes sent.mbox unconditionally, so
+/// an owner-less scenario produces a zero-byte file). Either way an
+/// ingest call would fail with NoMessages and kill the repeat.
+fn sent_skip_note(path: &Path) -> Option<String> {
+    let is_empty_file = std::fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .is_some_and(|meta| meta.len() == 0);
+    if is_empty_file {
+        Some(format!("{SENT_MBOX_NAME} empty; sent-mail ingest skipped"))
+    } else if path.is_file() {
+        None
+    } else {
+        Some(format!("{SENT_MBOX_NAME} absent; sent-mail ingest skipped"))
+    }
+}
+
+fn path_arg(
+    key: &str,
+    value: &Path,
+    mailbox_kind: &str,
+) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     map.insert(
         key.to_string(),
         serde_json::Value::String(value.to_string_lossy().into_owned()),
+    );
+    map.insert(
+        "mailbox_kind".to_string(),
+        serde_json::Value::String(mailbox_kind.to_string()),
+    );
+    map
+}
+
+fn seed_args(
+    seeds: &[super::seeds::SenderClassSeed],
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "seeds".to_string(),
+        serde_json::to_value(seeds).expect("seed payload serializes"),
     );
     map
 }
@@ -284,6 +366,35 @@ mod tests {
         assert!(
             !second.path().join("stale.txt").exists(),
             "stale dir cleared"
+        );
+    }
+
+    #[test]
+    fn sent_skip_note_distinguishes_absent_empty_and_ingestable() {
+        let guard = TempDirGuard::create(2).expect("create guard");
+        let absent = guard.path().join("sent.mbox");
+        assert_eq!(
+            sent_skip_note(&absent),
+            Some("sent.mbox absent; sent-mail ingest skipped".to_string())
+        );
+
+        let empty = guard.path().join("sent-empty.mbox");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            sent_skip_note(&empty),
+            Some("sent.mbox empty; sent-mail ingest skipped".to_string())
+        );
+
+        let populated = guard.path().join("sent-full.mbox");
+        std::fs::write(&populated, b"From a@example.test\n\nbody\n").unwrap();
+        assert_eq!(sent_skip_note(&populated), None, "a real mbox ingests");
+
+        let directory = guard.path().join("sent-dir.mbox");
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(
+            sent_skip_note(&directory),
+            Some("sent.mbox absent; sent-mail ingest skipped".to_string()),
+            "a non-file is not ingestable"
         );
     }
 }

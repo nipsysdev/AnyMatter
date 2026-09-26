@@ -42,3 +42,13 @@ pub struct World {
     pub queries: Vec<Query>,
     pub coverage: Coverage,
 }
+
+impl World {
+    /// The inbox owner: the first cast person. The skeleton resolves
+    /// the roster's `inbox_owner` into that slot, and the templated
+    /// queries already treat `people.first()` as the owner — this is
+    /// the one place the convention is named.
+    pub fn owner_person_id(&self) -> Option<&str> {
+        self.cast.people.first().map(|person| person.id.as_str())
+    }
+}

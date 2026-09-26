@@ -1,6 +1,6 @@
 //! The header-matrix fixture table: class × flags -> the exact header
 //! set and MIME plan each combination produces, plus the frozen
-//! 149-email northlight-machine run asserting the matrix
+//! 151-email northlight-machine run asserting the matrix
 //! held for every email.
 
 use anymatter_eval::format::{
@@ -1001,6 +1001,11 @@ fn fixture_table_round_trips_and_holds_structure() {
     format::validate_mbox_roundtrip(&corpus).expect("mbox layer");
     validate_structure(&world, &corpus.messages).expect("matrix structure holds");
     assert_eq!(table_corpus().mbox, corpus.mbox, "byte-deterministic");
+    assert_eq!(
+        table_corpus().sent_mbox,
+        corpus.sent_mbox,
+        "byte-deterministic"
+    );
 }
 
 // ---- frozen world: the full 149-email matrix run ----
@@ -1025,14 +1030,25 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 149);
+    assert_eq!(corpus.messages.len(), 151);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
+    let sent = corpus
+        .messages
+        .iter()
+        .filter(|m| m.mailbox == format::Mailbox::Sent)
+        .count();
+    assert_eq!(sent, 10, "the owner's ten sends split into sent.mbox");
     assert_eq!(
         frozen_corpus().mbox,
         corpus.mbox,
         "frozen emission is deterministic"
+    );
+    assert_eq!(
+        frozen_corpus().sent_mbox,
+        corpus.sent_mbox,
+        "frozen sent emission is deterministic"
     );
 }
 
