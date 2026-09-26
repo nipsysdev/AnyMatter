@@ -30,24 +30,23 @@
 //! `LIVECHECK_CORPUS_STORE` (default
 //! `~/.anymatter-livecheck/corpus-store/anymatter.db`) scope step 1.
 //!
-//! # LIVECHECK_CONTACT fixture gap (verified on the frozen corpus)
+//! # LIVECHECK_CONTACT fixture (verified on the frozen corpus)
 //!
 //! A corpus fixture contact needs BOTH (i) owner-sent mail to the
-//! address and (ii) a multi-message newest conversation. NO persona
-//! satisfies both — see `owner_sent_recipients_newest_conversations_
-//! are_singletons`, which pins the evidence. Every owner-sent
-//! recipient's newest conversation is a singleton, for two structural
-//! reasons: the dual ingest threads each mbox in isolation (a sent
-//! reply never threads with its corpus-side parent; only E001+E003
-//! reference each other inside sent.mbox), and each candidate's
-//! newest involving mail is either the owner's final sent reply (a
-//! sent-side singleton) or a late 2025 OOO auto-reply (a corpus-side
-//! singleton). `marc.tremblay@halcyoncafe.example` is the documented
-//! default: five owner-sent mails ground the sent question, and his
-//! singleton newest conversation (E023) still passes the locked
-//! invariant set — the multi-row rendering path is simply not
-//! exercised by the corpus battery until the corpus grows a
-//! qualifying thread.
+//! address and (ii) a multi-message newest conversation (<8 members,
+//! every member with subject + sender display). Since cross-import
+//! conversation joining landed, `marc.tremblay@halcyoncafe.example`
+//! satisfies both: five owner-sent mails ground the sent question,
+//! and his newest involving mail — the owner's sent reply E023 — now
+//! threads with its corpus-side parent E022 (References carry
+//! e022), so his newest conversation is the two-member E022+E023
+//! exchange and the multi-row rendering path IS exercised. See
+//! `marc_newest_conversation_is_the_joined_thread_after_cross_import`,
+//! which pins the evidence. chantal.dubois and olivier.girard also
+//! qualify now (each joined a two-member thread); devi.rao and
+//! amelie.lavoie still fail condition (ii) — each one's newest
+//! involving mail is a late-2025 OOO auto-reply that references
+//! nothing.
 //!
 //! # Why the seed mapping lives here (and not a call into
 //! # anymatter_eval)
@@ -353,61 +352,99 @@ mod tests {
         }));
     }
 
-    /// THE FIXTURE GAP, pinned: every owner-sent recipient in the
-    /// frozen corpus has a SINGLETON newest conversation, so no
-    /// corpus LIVECHECK_CONTACT satisfies the story's multi-message
-    /// condition. Dual-ingests thread each mbox in isolation, and each
-    /// candidate's newest involving mail is the owner's last sent
-    /// reply (sent-side singleton) or a late OOO auto-reply
-    /// (corpus-side singleton). If corpus surgery ever fixes this,
-    /// this test breaks deliberately — revisit the designated contact
-    /// and the module docs together.
+    /// THE FIXTURE, pinned: with cross-import conversation joining,
+    /// the owner's sent reply E023 threads with its corpus-side
+    /// parent E022, so marc — the designated LIVECHECK_CONTACT — has
+    /// a two-member newest conversation and the corpus battery
+    /// exercises the multi-row rendering path. chantal and olivier
+    /// each joined a two-member thread too; devi and amelie still
+    /// have singleton newest conversations (late-2025 OOO
+    /// auto-replies referencing nothing). If corpus surgery or
+    /// threading changes any of this, this test breaks deliberately —
+    /// revisit the designated contact and the module docs together.
     #[test]
-    fn owner_sent_recipients_newest_conversations_are_singletons() {
+    fn marc_newest_conversation_is_the_joined_thread_after_cross_import() {
         let dir = scenario();
-        let scratch = crate::store::testutil::scratch("livecheck-corpus-gap");
+        let scratch = crate::store::testutil::scratch("livecheck-corpus-fixture");
         let store = open_store(&scratch.join("anymatter.db")).unwrap();
         import_mbox(&store, &dir.join("corpus.mbox"), MailboxKind::Archive).unwrap();
         import_mbox(&store, &dir.join("sent.mbox"), MailboxKind::Sent).unwrap();
 
-        let owner_sent_recipients = [
+        let newest_member_counts = |addresses: &[&str]| {
+            store
+                .with_conn(|conn| {
+                    addresses
+                        .iter()
+                        .map(|address| {
+                            super::super::contact_conversation_facts(conn, address)
+                                .map(|facts| (facts.conversation_id, facts.member_count))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap()
+                .expect("every owner-sent recipient has a threaded conversation")
+        };
+
+        let joined = newest_member_counts(&[
             "marc.tremblay@halcyoncafe.example",
-            "devi.rao@northlightstudio.example",
-            "amelie.lavoie@northlightstudio.example",
             "chantal.dubois@fondationriviere.example",
             "olivier.girard@atelierpresse.example",
-        ];
-        let probes = store
-            .with_conn(|conn| {
-                owner_sent_recipients
-                    .iter()
-                    .map(|address| {
-                        super::super::contact_conversation_facts(conn, address)
-                            .map(|facts| (facts.conversation_id, facts.member_count))
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .unwrap()
-            .expect("every owner-sent recipient has a threaded conversation");
-        for (address, (conversation_id, member_count)) in owner_sent_recipients.iter().zip(probes) {
+        ]);
+        for (address, (_, member_count)) in [
+            "marc.tremblay@halcyoncafe.example",
+            "chantal.dubois@fondationriviere.example",
+            "olivier.girard@atelierpresse.example",
+        ]
+        .iter()
+        .zip(joined)
+        {
+            assert_eq!(
+                member_count, 2,
+                "{address} was expected to have a joined two-member newest conversation"
+            );
+        }
+
+        let singletons = newest_member_counts(&[
+            "devi.rao@northlightstudio.example",
+            "amelie.lavoie@northlightstudio.example",
+        ]);
+        for (address, (_, member_count)) in [
+            "devi.rao@northlightstudio.example",
+            "amelie.lavoie@northlightstudio.example",
+        ]
+        .iter()
+        .zip(singletons)
+        {
             assert_eq!(
                 member_count, 1,
-                "{address} was expected to have a singleton newest conversation \
-                 (conversation {conversation_id}) — the fixture gap changed"
+                "{address} was expected to keep a singleton newest conversation (late OOO)"
             );
         }
 
         // The designated default contact: marc's newest conversation
-        // is E023 (2024-06-04T18:00:37+02:00), the owner's sent reply.
+        // is the joined E022+E023 exchange — corpus parent on
+        // 2024-05-24, owner's sent reply on 2024-06-04, oldest first.
         let marc = store
             .with_conn(|conn| {
-                super::super::contact_conversation_facts(conn, owner_sent_recipients[0])
+                super::super::contact_conversation_facts(conn, "marc.tremblay@halcyoncafe.example")
             })
             .unwrap()
             .expect("marc probe");
-        assert_eq!(marc.member_count, 1);
-        assert_eq!(marc.members.len(), 1);
-        assert_eq!(marc.members[0].0, 1_717_524_037);
+        assert_eq!(marc.member_count, 2);
+        assert_eq!(marc.members.len(), 2);
+        assert_eq!(
+            marc.members,
+            vec![
+                (
+                    1_716_573_637,
+                    Some("a short note about Kestrel brand refresh".to_string())
+                ),
+                (
+                    1_717_524_037,
+                    Some("Re: petite note sur le rafraîchissement de marque Kestrel".to_string())
+                ),
+            ]
+        );
 
         std::fs::remove_dir_all(&scratch).unwrap();
     }
