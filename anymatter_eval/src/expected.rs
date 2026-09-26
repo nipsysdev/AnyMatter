@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(manifest.scenario_id, "northlight-machine");
         assert!(!manifest.world_hash.is_empty());
         assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
-        assert_eq!(manifest.emails.len(), 149, "frozen fixture has 149 emails");
+        assert_eq!(manifest.emails.len(), 151, "frozen fixture has 151 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -190,7 +190,7 @@ mod tests {
     }
 
     /// The seed-side projection over the frozen manifest: mailbox split
-    /// (139 archive / 10 sent), every class label known, and the OOO
+    /// (141 archive / 10 sent), every class label known, and the OOO
     /// trio — automated class from person senders — flagged as the
     /// skip case the payload builder keys on.
     #[test]
@@ -206,7 +206,7 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(139),
+            Some(141),
             "archive holds the non-owner mail"
         );
         assert_eq!(by_mailbox.get("sent").copied(), Some(10), "owner-sent mail");

@@ -137,23 +137,23 @@ mod tests {
 
     /// The frozen corpus's seed payload: every mapped class counted,
     /// the OOO trio and all calendar mail skipped. 69+10 personal,
-    /// 12 newsletter, 22 transactional, 17 notification, 8 automated
-    /// minus the 3 person auto-replies, 8 calendar → 138 seeds.
+    /// 13 newsletter, 22 transactional, 18 notification, 11 automated
+    /// minus the 3 person auto-replies, 8 calendar → 140 seeds.
     #[test]
     fn fixture_payload_counts_match_the_frozen_corpus() {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
         let payload = seed_payload(&manifest.scenario_id, &manifest.emails);
-        assert_eq!(payload.len(), 138);
+        assert_eq!(payload.len(), 140);
         let by_class: BTreeMap<String, usize> =
             payload.iter().fold(BTreeMap::new(), |mut counts, seed| {
                 *counts.entry(seed.sender_class.clone()).or_insert(0) += 1;
                 counts
             });
         assert_eq!(by_class.get("person").copied(), Some(79));
-        assert_eq!(by_class.get("newsletter").copied(), Some(12));
+        assert_eq!(by_class.get("newsletter").copied(), Some(13));
         assert_eq!(by_class.get("business").copied(), Some(22));
-        assert_eq!(by_class.get("system").copied(), Some(25));
+        assert_eq!(by_class.get("system").copied(), Some(26));
         let mids: std::collections::HashSet<&str> = payload
             .iter()
             .map(|seed| seed.rfc_message_id.as_str())
@@ -166,20 +166,20 @@ mod tests {
     /// 2026-03-13T00:00:00Z must hold ≥1 human-classified and ≥1
     /// automated-classified sender for the seeded-facts tier.
     ///
-    /// VERIFIED RESULT ON THE FROZEN CORPUS: the human half HOLDS —
-    /// the window's 14 emails (E136–E149) pin seven distinct persons
-    /// (damien.rocher, helene.vidal, frederic.bonnet, celine.aubry,
-    /// vincent.leclercq, tom.s.ferreira, yusuf.adeyemi, all Personal
-    /// → person). The automated half DOES NOT: every window email is
-    /// personal except E137 (calendar from a person — unseeded by the
-    /// OOO/calendar rule), and the newest seedable machine mail is
-    /// E088 (2026-01-10, newsletter from bulletin@meridianbank) — 46
-    /// days before the pin, outside the window. This test PINS that
-    /// gap: if the corpus ever gains machine mail inside the window
-    /// or the mapping changes, this assertion breaks and the fixture
-    /// inventory must be re-derived deliberately. Wave-3 (livecheck)
-    /// cannot build its "automated sender in the last 14 days"
-    /// fixture from the current corpus without a content change.
+    /// VERIFIED RESULT ON THE FROZEN CORPUS: both halves hold. The
+    /// human half — E136–E149 pin seven distinct persons (damien.
+    /// rocher, helene.vidal, frederic.bonnet, celine.aubry, vincent.
+    /// leclercq, tom.s.ferreira, yusuf.adeyemi, all Personal →
+    /// person; the calendar E137 stays unseeded by the OOO/calendar
+    /// rule). The automated half — the `recent_service` skeleton tag
+    /// mints two fresh bulletin@meridianbank emails inside the window
+    /// (E150 notification → system, E151 newsletter → newsletter), so
+    /// the bank's bulletin address resolves to its newest fact, the
+    /// issue-#4 digest. Wave-3 (livecheck) can build its "automated
+    /// sender in the last 14 days" fixture from these two rows; if
+    /// the corpus loses in-window machine mail or the mapping changes,
+    /// this assertion breaks and the inventory must be re-derived
+    /// deliberately.
     #[test]
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =
@@ -197,7 +197,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "E136", "E137", "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145",
-                "E146", "E147", "E148", "E149"
+                "E146", "E147", "E148", "E149", "E150", "E151"
             ],
             "the final 14 days of the corpus"
         );
@@ -225,7 +225,7 @@ mod tests {
             "the human fixtures: seven persons pinned person"
         );
 
-        let automated: Vec<&str> = window
+        let mut automated: Vec<(&str, &str)> = window
             .iter()
             .filter(|email| {
                 matches!(
@@ -233,12 +233,24 @@ mod tests {
                     Some("business") | Some("system") | Some("newsletter")
                 )
             })
-            .map(|email| email.from_addr.as_str())
+            .map(|email| {
+                (
+                    email.from_addr.as_str(),
+                    sender_class_for(&email.class, email.sender_is_person).unwrap(),
+                )
+            })
             .collect();
-        assert!(
-            automated.is_empty(),
-            "the automated-half fixture gap: no machine-class seed lands inside \
-             the window (newest machine mail E088, 2026-01-10)"
+        automated.sort_unstable();
+        automated.dedup();
+        assert_eq!(
+            automated,
+            vec![
+                ("bulletin@meridianbank.example", "newsletter"),
+                ("bulletin@meridianbank.example", "system"),
+            ],
+            "the automated fixtures: the bank bulletin speaks in-window as both a \
+             notification (E150 → system) and the issue-#4 digest (E151 → newsletter), \
+             the digest newest so the sender's effective class is newsletter"
         );
     }
 }

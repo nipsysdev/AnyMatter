@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Meridian Bank Bulletin — Issue #4",
+    "body": "Hi Sarah,\n\nWelcome to issue #4 of the Meridian Bank bulletin.\n\nReminder: Wire cutoff is now noon, effective 8 March 2025. Plan transfers accordingly.\n\nNew: Online statements now export directly to your bookkeeping software.\n\nTip: Enable dual authorization for added payment security.\n\nQuestions? Reach our service team anytime.\n\nYou're receiving this because you subscribed. Unsubscribe at bulletin-list@meridianbank.example.\n\nBest,\nThe Meridian Bank Bulletin Team",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 2
+}

@@ -182,7 +182,7 @@ fn clean_e001() -> BodyEnvelope {
 fn northlight_world_compiles_into_the_frozen_job_set_deterministically() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 149, "one job per frozen email");
+    assert_eq!(jobs.len(), 151, "one job per frozen email");
     for (job, email) in jobs.iter().zip(world.emails.iter()) {
         assert_eq!(job.email.id, email.id);
         assert_eq!(job.email.thread, email.thread);

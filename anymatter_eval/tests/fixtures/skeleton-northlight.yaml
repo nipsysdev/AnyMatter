@@ -2605,6 +2605,20 @@ threads:
   - email: E149
     parent: E148
     omit_references: false
+- id: T136
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E150
+  structure: null
+- id: T137
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E151
+  structure: null
 emails:
 - id: E001
   thread: T001
@@ -8320,6 +8334,80 @@ emails:
   method: null
   otp: null
   notes: '{{k:note-250}}'
+- id: E150
+  thread: T136
+  date: 2026-03-05T12:00:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: bulletin@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-400}}'
+- id: E151
+  thread: T137
+  date: 2026-03-09T12:00:00Z
+  class: newsletter
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: bulletin@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-13}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: hi_first
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-401}}'
 value_tables:
 - thread: T001
   key: wire_cutoff

@@ -5,12 +5,12 @@
     "trap_leaks": [],
     "verdicts": [
       {
-        "detail": "149/149 bodies within the ±25% band (1.000 vs floor 0.85)",
+        "detail": "151/151 bodies within the ±25% band (1.000 vs floor 0.85)",
         "name": "length-fidelity",
         "pass": true
       },
       {
-        "detail": "mean same-sender bigram type/token ratio 0.809 vs floor 0.35 over 9 senders",
+        "detail": "mean same-sender bigram type/token ratio 0.806 vs floor 0.35 over 9 senders",
         "name": "distinct-2",
         "pass": true
       },
@@ -31,7 +31,7 @@
       }
     ]
   },
-  "email_count": 149,
+  "email_count": 151,
   "model": "glm-5.3",
   "per_email": {
     "E001": {
@@ -49,7 +49,7 @@
     "E003": {
       "attempts": 5,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E004": {
@@ -926,6 +926,18 @@
       "attempts": 1,
       "flagged": false,
       "reused": true,
+      "warns": 0
+    },
+    "E150": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": false,
+      "warns": 0
+    },
+    "E151": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": false,
       "warns": 0
     }
   },

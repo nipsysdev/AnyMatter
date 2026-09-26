@@ -69,6 +69,9 @@ internal notes. v1 bodies are text-only English + French.
 - **Subject-collision pairs (2):** "RE: Meeting" ×2 unrelated; "RE:
   Mockups" (Kestrel vs Lumen).
 - **French (3):** Fondation *vous* chain (2) + Halcyon *tu* singleton.
+- **Recent service mail (2):** a Meridian account notice + a Money Tips
+  digest in early March 2026 — machine mail inside the final days, so
+  recent-window sender fixtures always hold an automated sender.
 
 ## Timeline (mutable facts)
 

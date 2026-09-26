@@ -1,6 +1,6 @@
 //! The header-matrix fixture table: class × flags -> the exact header
 //! set and MIME plan each combination produces, plus the frozen
-//! 149-email northlight-machine run asserting the matrix
+//! 151-email northlight-machine run asserting the matrix
 //! held for every email.
 
 use anymatter_eval::format::{
@@ -1030,7 +1030,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 149);
+    assert_eq!(corpus.messages.len(), 151);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
