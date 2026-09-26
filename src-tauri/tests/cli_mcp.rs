@@ -798,6 +798,10 @@ async fn model_flow_drains_pipeline_and_answers_ask() {
     assert_eq!(status["embeddings"]["skipped_no_model"], json!(true));
     assert_eq!(status["embeddings"]["embedded"], json!(0));
     assert_eq!(status["last_error"], json!(null));
+    // The additive progress batch reports nothing once the drain is
+    // done: no phase is active.
+    assert_eq!(status["phase"], json!(null));
+    assert_eq!(status["progress"], json!(null));
 
     let labels = call_tool(&client, "eval_labels", json!({})).await;
     let messages = labels["messages"].as_array().unwrap();

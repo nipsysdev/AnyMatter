@@ -346,6 +346,23 @@ fn claimable_exists(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(&sql, [], |r| r.get(0))
 }
 
+/// Count of body-ready messages the claim predicate would take —
+/// the drain's live remaining denominator. None when the store is
+/// closed (nothing honest to report).
+pub(crate) fn extraction_claimable_count(store: &Store) -> Option<u64> {
+    store
+        .with_conn(|conn| {
+            let sql = format!(
+                "SELECT COUNT(*) FROM messages m
+                  WHERE m.body_state = 'ready' AND {}",
+                claimable_sql()
+            );
+            conn.query_row(&sql, [], |r| r.get::<_, i64>(0))
+        })
+        .and_then(|r| r.ok())
+        .map(|n| n.max(0) as u64)
+}
+
 /// Claim the single newest row below the rotating cursor. Cursor
 /// semantics copied from body_sync: 0 means start above the max; an
 /// empty claim rotates above the max (rowids are never reused, so
@@ -1039,6 +1056,29 @@ mod tests {
             Some((JobPhase::Running, 0, 1)),
             "processed stays scoped to body-ready messages"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The drain's live denominator: claimable counts ready messages
+    /// with no current-version decision, and drops each one as the
+    /// tick settles it.
+    #[test]
+    fn claimable_count_tracks_ready_undecided_messages() {
+        let (store, dir) = crafted("extract-claimable-count");
+        assert_eq!(extraction_claimable_count(&store), Some(0));
+        ready_row(&store, 1, 101, "One.");
+        ready_row(&store, 2, 102, "Two.");
+        ready_row(&store, 3, 103, "Three.");
+        assert_eq!(extraction_claimable_count(&store), Some(3));
+        // An older-version decision stays claimable; a current-version
+        // terminal decision does not.
+        decide(&store, 101, "extracted", EXTRACTION_VERSION as i64 - 1);
+        assert_eq!(extraction_claimable_count(&store), Some(3));
+        decide(&store, 102, "terminal_failed", EXTRACTION_VERSION as i64);
+        assert_eq!(extraction_claimable_count(&store), Some(2));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(extraction_claimable_count(&store), Some(1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
