@@ -308,23 +308,25 @@ fn rate_text(rate: f64) -> String {
     }
 }
 
-fn print_progress_line(run: &PhaseRun, progress: &PipelineProgress) {
+/// The exact stderr line for one progress sample. Pure so tests can
+/// assert the text without capturing stderr.
+fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     if let Some(eta_ms) = progress.eta_ms {
-        eprintln!(
+        format!(
             "[anymatter:cli] pipeline {} {}/{} ({}, {})",
             run.phase.as_str(),
             progress.done,
             progress.total,
             rate_text(progress.rate_per_sec),
             human_duration_left(eta_ms)
-        );
+        )
     } else {
-        eprintln!(
+        format!(
             "[anymatter:cli] pipeline {} {}/{}",
             run.phase.as_str(),
             progress.done,
             progress.total
-        );
+        )
     }
 }
 
@@ -332,9 +334,14 @@ fn print_progress_line(run: &PhaseRun, progress: &PipelineProgress) {
 /// snapshots read: at most one line per [`PROGRESS_LINE_INTERVAL`],
 /// counts first, then rate and warm-up-gated ETA. Nothing prints
 /// while idle.
+/// Where a progress line goes: stderr in production, an injected
+/// collector in tests.
+type LineSink = Box<dyn FnMut(&str) + Send>;
+
 struct PhaseReporter {
     run: Arc<Mutex<Option<PhaseRun>>>,
     last_line: Option<Instant>,
+    sink: LineSink,
 }
 
 impl PhaseReporter {
@@ -342,6 +349,7 @@ impl PhaseReporter {
         Self {
             run,
             last_line: None,
+            sink: Box::new(|line| eprintln!("{line}")),
         }
     }
 
@@ -408,7 +416,7 @@ impl PhaseReporter {
         // A failed denominator read skips the line entirely — no
         // fabricated "N/0" totals.
         if let Some(progress) = run.progress(store) {
-            print_progress_line(run, &progress);
+            (self.sink)(&progress_line_text(run, &progress));
         }
     }
 
@@ -1003,22 +1011,54 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// First snapshot where the drain reports the given phase with the
+    /// given per-run done count.
+    fn poll_progress(runner: &PipelineRunner, phase: PipelinePhase, done: u64) -> PipelineState {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = runner.snapshot();
+            if state.running
+                && state.phase == Some(phase)
+                && state.progress.as_ref().is_some_and(|p| p.done == done)
+            {
+                return state;
+            }
+            if Instant::now() > deadline {
+                panic!("never observed {phase:?} done={done}: {state:?}");
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// A cross-process ask holding the front-door ask lock pauses the
-    /// drain's model work: no LLM call runs while the guard lives,
-    /// and dropping it resumes the drain to a normal idle.
+    /// drain's model work AND its clock: no LLM call runs while the
+    /// guard lives, and the phase's rate — sampled with one row
+    /// settled before the hold and again two skip-intervals into it —
+    /// repeats its pre-pause value instead of decaying with the wall
+    /// clock. After release the resumed rate counts only working
+    /// time, then the drain idles.
     #[test]
     fn drain_pauses_while_a_cross_process_ask_holds_the_lock() {
         use crate::mlx::priority::AskPriorityGuard;
         use crate::mlx::runtime::FrontDoor;
 
         let (store, dir) = crafted_arc("pipeline-ask-priority");
-        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        for rowid in 1..=3 {
+            ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
+        }
         let door_dir = crate::store::testutil::scratch("pipeline-ask-priority-door");
         let door = FrontDoor {
             port: 0,
             state_dir: door_dir.clone(),
         };
-        let guard = AskPriorityGuard::acquire(&door);
+        let (c1_started_tx, c1_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c1_release_tx, c1_release_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_started_tx, c3_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_release_tx, c3_release_rx) = std::sync::mpsc::channel::<()>();
+        // Call 1 settles its row only after the test holds the lock;
+        // call 2 burns one second of measurable active time; call 3
+        // parks mid-tick so done=2 is sampleable on a live clock.
+        let order = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls = Arc::new(Mutex::new(0u32));
         let counting = Arc::clone(&calls);
         let runner = PipelineRunner::new(store);
@@ -1027,6 +1067,18 @@ mod tests {
                 Some("test-model".to_string()),
                 Box::new(move |_, _| {
                     *counting.lock().unwrap() += 1;
+                    match order.fetch_add(1, Ordering::SeqCst) {
+                        0 => {
+                            thread::sleep(Duration::from_millis(200));
+                            c1_started_tx.send(()).unwrap();
+                            c1_release_rx.recv().unwrap();
+                        }
+                        1 => thread::sleep(Duration::from_secs(1)),
+                        _ => {
+                            c3_started_tx.send(()).unwrap();
+                            c3_release_rx.recv().unwrap();
+                        }
+                    }
                     Ok(GOOD_JSON.to_string())
                 }),
                 filing_fake(),
@@ -1034,16 +1086,167 @@ mod tests {
                 Some(door.clone()),
             )
             .unwrap();
-        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 3);
+        c1_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first extraction call started");
+        let guard = AskPriorityGuard::acquire(&door);
+        c1_release_tx.send(()).unwrap();
+        let before = poll_progress(&runner, PipelinePhase::Extracting, 1)
+            .progress
+            .expect("pre-pause progress");
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 2);
+        let during = runner.snapshot().progress.expect("mid-pause progress");
         assert_eq!(
             *calls.lock().unwrap(),
-            0,
+            1,
             "no tick ran while the ask held the lock"
         );
+        assert_eq!(during.done, 1, "no row settles during the hold");
+        assert_eq!(during.total, 3);
+        // Two skip intervals of wall clock would drop a one-row rate
+        // by two thirds; the open pause window freezes active time, so
+        // the sampled rate (and the warm-up-suppressed ETA) repeat.
+        assert!(
+            during.rate_per_sec > before.rate_per_sec * 0.8,
+            "rate must not decay through the pause: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert!(
+            during.rate_per_sec < before.rate_per_sec * 1.2,
+            "rate must not grow while paused: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert_eq!(during.eta_ms, before.eta_ms);
+
         drop(guard);
+        c3_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("third extraction call started after the guard dropped");
+        let parked = poll_progress(&runner, PipelinePhase::Extracting, 2)
+            .progress
+            .expect("post-resume progress");
+        // The mid-tick row stays in the live denominator until its
+        // decision commits, so the total still carries it.
+        assert_eq!(parked.total, 3, "row three is mid-tick");
+        // Done doubled over a second of fresh active time, so the
+        // rate sits below the pre-pause single-row pace; a clock that
+        // never resumed would freeze at exactly double it.
+        assert!(
+            parked.rate_per_sec < before.rate_per_sec,
+            "resumed rate must count working time: {} vs {}",
+            parked.rate_per_sec,
+            before.rate_per_sec
+        );
+        c3_release_tx.send(()).unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        assert_eq!(state.extracted, 1);
+        assert_eq!(state.extracted, 3);
+        assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
+    }
+
+    /// The filing loop carries the same ask-priority pause wiring:
+    /// with one conversation decided before the hold, a cross-process
+    /// ask freezes the filing phase's rate for the duration and no
+    /// filing call runs; release resumes the phase to a normal idle.
+    #[test]
+    fn filing_drain_pauses_while_a_cross_process_ask_holds_the_lock() {
+        use crate::mlx::priority::AskPriorityGuard;
+        use crate::mlx::runtime::FrontDoor;
+
+        let (store, dir) = crafted_arc("pipeline-filing-ask-priority");
+        for rowid in 1..=3 {
+            ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
+        }
+        let door_dir = crate::store::testutil::scratch("pipeline-filing-ask-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let (c1_started_tx, c1_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c1_release_tx, c1_release_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_started_tx, c3_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_release_tx, c3_release_rx) = std::sync::mpsc::channel::<()>();
+        let order = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = Arc::new(Mutex::new(0u32));
+        let counting = Arc::clone(&calls);
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(move |_| {
+                    *counting.lock().unwrap() += 1;
+                    match order.fetch_add(1, Ordering::SeqCst) {
+                        0 => {
+                            thread::sleep(Duration::from_millis(200));
+                            c1_started_tx.send(()).unwrap();
+                            c1_release_rx.recv().unwrap();
+                        }
+                        1 => thread::sleep(Duration::from_secs(1)),
+                        _ => {
+                            c3_started_tx.send(()).unwrap();
+                            c3_release_rx.recv().unwrap();
+                        }
+                    }
+                    Ok(FILING_CREATE.to_string())
+                }),
+                injected_fake(),
+                Some(door.clone()),
+            )
+            .unwrap();
+        c1_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first filing call started");
+        let guard = AskPriorityGuard::acquire(&door);
+        c1_release_tx.send(()).unwrap();
+        let before = poll_progress(&runner, PipelinePhase::Filing, 1)
+            .progress
+            .expect("pre-pause progress");
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 2);
+        let during = runner.snapshot().progress.expect("mid-pause progress");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            1,
+            "no filing call ran while the ask held the lock"
+        );
+        assert_eq!(during.done, 1, "no conversation settles during the hold");
+        assert_eq!(during.total, 3);
+        assert!(
+            during.rate_per_sec > before.rate_per_sec * 0.8,
+            "filing rate must not decay through the pause: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert!(
+            during.rate_per_sec < before.rate_per_sec * 1.2,
+            "filing rate must not grow while paused: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert_eq!(during.eta_ms, before.eta_ms);
+
+        drop(guard);
+        c3_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("third filing call started after the guard dropped");
+        let parked = poll_progress(&runner, PipelinePhase::Filing, 2)
+            .progress
+            .expect("post-resume progress");
+        assert_eq!(parked.total, 3, "conversation three is mid-tick");
+        assert!(
+            parked.rate_per_sec < before.rate_per_sec,
+            "resumed filing rate must count working time: {} vs {}",
+            parked.rate_per_sec,
+            before.rate_per_sec
+        );
+        c3_release_tx.send(()).unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.filing.filed, 3);
         assert_eq!(state.last_error, None);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&door_dir).unwrap();
@@ -1276,6 +1479,77 @@ mod tests {
         assert!((resumed.eta_ms.unwrap() as f64 - 80_000.0).abs() < 800.0);
     }
 
+    /// The skip loop calls paused() on every iteration; a repeat call
+    /// must keep the first window open, not restart it.
+    #[test]
+    fn paused_twice_keeps_one_continuous_window() {
+        let mut run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 0,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        run.paused();
+        let opened = run.pause_started.unwrap();
+        thread::sleep(Duration::from_millis(30));
+        run.paused();
+        assert_eq!(
+            run.pause_started,
+            Some(opened),
+            "the second pause must not restart the window"
+        );
+        thread::sleep(Duration::from_millis(30));
+        run.resumed();
+        assert!(
+            run.excluded >= Duration::from_millis(50),
+            "one continuous window folds, not a restarted one: {:?}",
+            run.excluded
+        );
+    }
+
+    #[test]
+    fn resumed_without_a_pause_is_a_noop() {
+        let mut run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 0,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        run.resumed();
+        assert_eq!(run.excluded, Duration::ZERO);
+        assert!(run.pause_started.is_none());
+    }
+
+    /// Pause and resume after the phase ends are no-ops on the empty
+    /// slot, and the reporter stays usable for a fresh phase.
+    #[test]
+    fn paused_and_resumed_after_the_phase_ends_are_noops() {
+        let run = Arc::new(Mutex::new(None));
+        let mut report = PhaseReporter::new(run.clone());
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
+        report.paused();
+        report.end();
+        report.resumed();
+        report.paused();
+        assert!(run.lock().unwrap().is_none());
+        report.begin(
+            PipelinePhase::Filing,
+            PhaseRemaining::Filing {
+                baseline_decided: 0,
+            },
+        );
+        report.paused();
+        report.resumed();
+        assert!(run.lock().unwrap().is_some());
+    }
+
     #[test]
     fn progress_lines_throttle_to_one_per_interval() {
         let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
@@ -1294,6 +1568,68 @@ mod tests {
             report.line_due(t0 + PROGRESS_LINE_INTERVAL),
             "the next line is due after the interval"
         );
+    }
+
+    /// A failed denominator read degrades honestly: counts() returns
+    /// None, so a due line emits nothing and snapshot() keeps the
+    /// phase while progress reports null — the pipeline_status tool
+    /// description's promise. A fabricated zero denominator fails
+    /// here.
+    #[test]
+    fn failed_denominator_read_skips_the_line_and_nulls_progress() {
+        let (store, dir) = crafted_arc("pipeline-counts-failure");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        let runner = PipelineRunner::new(store.clone());
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recording = Arc::clone(&lines);
+        let mut report = PhaseReporter::new(runner.phase_run.clone());
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        *runner.state.lock().unwrap() = PipelineState {
+            running: true,
+            ..PipelineState::default()
+        };
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
+        let healthy = runner.snapshot();
+        assert_eq!(healthy.phase, Some(PipelinePhase::Extracting));
+        assert_eq!(
+            healthy
+                .progress
+                .expect("healthy store reports progress")
+                .total,
+            1
+        );
+        report.settled(&store);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec!["[anymatter:cli] pipeline extracting 1/2".to_string()],
+            "a healthy read prints the phase's first line"
+        );
+        // The briefing watermark tests' store-failure pattern: with
+        // the messages table gone, the denominator read fails.
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages", []))
+            .unwrap()
+            .unwrap();
+        assert_eq!(extraction_claimable_count(&store), None);
+        let broken = runner.snapshot();
+        assert!(broken.running);
+        assert_eq!(
+            broken.phase,
+            Some(PipelinePhase::Extracting),
+            "the phase survives a failed read"
+        );
+        assert_eq!(broken.progress, None, "progress reports null, not 0/0");
+        report.last_line = None;
+        report.settled(&store);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "a due line against a failed read emits nothing"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The serde names and the stderr-line names are the same
