@@ -31,18 +31,11 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
     let mut records = Vec::with_capacity(repeats);
     let mut durations_ms = Vec::with_capacity(repeats);
     for index in 0..repeats {
-        // Run projection needs finished-repeat history, so the first
-        // repeat runs without one.
-        let projection = if index >= 1 {
-            projection_ms(&durations_ms, repeats - index - 1)
-        } else {
-            None
-        };
         let started = tokio::time::Instant::now();
         let handle = tokio::spawn(run_repeat(
             spec.clone(),
             index,
-            RepeatProgress::new(index, repeats, projection),
+            RepeatProgress::new(index, repeats, mean_ms(&durations_ms)),
         ));
         let record = match handle.await {
             Ok(record) => record,
@@ -57,12 +50,8 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
             ),
         };
         let duration_ms = started.elapsed().as_millis() as u64;
-        durations_ms.push(duration_ms);
-        let end_projection = if index >= 1 {
-            projection_ms(&durations_ms, repeats - index - 1)
-        } else {
-            None
-        };
+        record_projection_duration(&mut durations_ms, &record, duration_ms);
+        let end_projection = projection_ms(&durations_ms, repeats - index - 1);
         println!(
             "{}",
             repeat_end_text(index, &record.status, duration_ms, end_projection)
@@ -251,7 +240,6 @@ async fn pipeline_phase(
     record: &mut RepeatRecord,
     progress: &mut RepeatProgress,
 ) -> Result<(), String> {
-    let phase_started = tokio::time::Instant::now();
     let deadline = tokio::time::Instant::now() + budget;
     loop {
         match session
@@ -275,6 +263,9 @@ async fn pipeline_phase(
             Err(err) => return Err(err.to_string()),
         }
     }
+    // The done line measures the drain itself; the warming window
+    // before it can run for minutes without any pipeline work.
+    let drain_started = tokio::time::Instant::now();
     loop {
         let status = session
             .call_doc::<PipelineStatusDoc>(
@@ -288,7 +279,7 @@ async fn pipeline_phase(
         if !status.running {
             record.pipeline_status = Some(status.clone());
             if status.succeeded() {
-                progress.pipeline_done(elapsed_ms(phase_started));
+                progress.pipeline_done(elapsed_ms(drain_started));
                 return Ok(());
             }
             let code = status
@@ -339,14 +330,52 @@ fn human_duration_elapsed(ms: u64) -> String {
     }
 }
 
+/// Mean duration of the finished repeats; None with no history.
+fn mean_ms(completed_ms: &[u64]) -> Option<u64> {
+    if completed_ms.is_empty() {
+        return None;
+    }
+    Some(completed_ms.iter().sum::<u64>() / completed_ms.len() as u64)
+}
+
+/// Feed a finished repeat's duration into the projection history
+/// only when the repeat completed ok — a failed repeat's duration is
+/// budget-bounded (a timeout cuts it off), not representative, and
+/// would skew every later estimate.
+fn record_projection_duration(history: &mut Vec<u64>, record: &RepeatRecord, duration_ms: u64) {
+    if record.is_ok() {
+        history.push(duration_ms);
+    }
+}
+
 /// Mean duration of the finished repeats times the repeats still to
 /// come; None with no history or nothing left to project.
 fn projection_ms(completed_ms: &[u64], remaining: usize) -> Option<u64> {
-    if completed_ms.is_empty() || remaining == 0 {
+    if remaining == 0 {
         return None;
     }
-    let mean_ms = completed_ms.iter().sum::<u64>() / completed_ms.len() as u64;
-    Some(mean_ms * remaining as u64)
+    mean_ms(completed_ms).map(|mean| mean * remaining as u64)
+}
+
+/// Time left in the run at print time, while a repeat is still in
+/// flight: that repeat's remaining tail (mean minus elapsed, floored
+/// at zero once it has outlasted the mean) plus one mean per repeat
+/// queued after it. None with no history or nothing left.
+fn run_left_ms(mean: Option<u64>, repeats_after: usize, elapsed_ms: u64) -> Option<u64> {
+    let mean = mean?;
+    let left = mean.saturating_sub(elapsed_ms) + mean * repeats_after as u64;
+    (left > 0).then_some(left)
+}
+
+/// Maps a decoded phase string onto the known vocabulary at the
+/// print boundary; anything else (e.g. from a mismatched --cli
+/// binary) renders as the fixed token "unknown", so a stray newline
+/// cannot corrupt the line-oriented stdout.
+fn print_phase_name(phase: &str) -> &str {
+    match phase {
+        "extracting" | "filing" | "embedding" => phase,
+        _ => "unknown",
+    }
 }
 
 fn pipeline_progress_text(
@@ -359,7 +388,7 @@ fn pipeline_progress_text(
         "repeat {}/{}: pipeline {} {}/{}",
         repeat + 1,
         total_repeats,
-        phase,
+        print_phase_name(phase),
         progress.done,
         progress.total
     );
@@ -421,21 +450,28 @@ fn repeat_end_text(
 
 /// The runner is the run's single progress voice: throttled stdout
 /// lines built from the CLI's own pipeline_status numbers (relayed
-/// verbatim, never recomputed) plus a run-level projection snapshot
-/// taken when earlier repeats have finished.
+/// verbatim, never recomputed) plus a run-level time-left computed
+/// at print time from the finished repeats' mean duration.
 struct RepeatProgress {
     repeat: usize,
     total_repeats: usize,
-    projection: Option<u64>,
+    /// Mean duration of the repeats that finished ok before this
+    /// one; None while there is no history to project from.
+    mean_ms: Option<u64>,
+    /// Repeats queued after this one.
+    repeats_after: usize,
+    repeat_started: tokio::time::Instant,
     last_line: Option<tokio::time::Instant>,
 }
 
 impl RepeatProgress {
-    fn new(repeat: usize, total_repeats: usize, projection: Option<u64>) -> Self {
+    fn new(repeat: usize, total_repeats: usize, mean_ms: Option<u64>) -> Self {
         Self {
             repeat,
             total_repeats,
-            projection,
+            mean_ms,
+            repeats_after: total_repeats - repeat - 1,
+            repeat_started: tokio::time::Instant::now(),
             last_line: None,
         }
     }
@@ -462,11 +498,21 @@ impl RepeatProgress {
     }
 
     /// Terminal marker for the phase — always prints, never throttled.
-    fn pipeline_done(&mut self, elapsed_ms: u64) {
+    fn pipeline_done(&mut self, pipeline_elapsed_ms: u64) {
         self.last_line = Some(tokio::time::Instant::now());
+        let run_left = run_left_ms(
+            self.mean_ms,
+            self.repeats_after,
+            elapsed_ms(self.repeat_started),
+        );
         println!(
             "{}",
-            pipeline_done_text(self.repeat, self.total_repeats, elapsed_ms, self.projection,)
+            pipeline_done_text(
+                self.repeat,
+                self.total_repeats,
+                pipeline_elapsed_ms,
+                run_left,
+            )
         );
     }
 
@@ -568,6 +614,8 @@ mod tests {
         assert_eq!(human_duration_left(60_000), "~60s left");
         assert_eq!(human_duration_left(99_000), "~99s left");
         assert_eq!(human_duration_left(100_000), "~2m left");
+        assert_eq!(human_duration_left(150_000), "~3m left");
+        assert_eq!(human_duration_left(3_599_500), "~1h left");
         assert_eq!(human_duration_left(3_600_000), "~1h left");
         assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
     }
@@ -590,6 +638,43 @@ mod tests {
         );
         assert_eq!(projection_ms(&[120_000], 2), Some(240_000));
         assert_eq!(projection_ms(&[120_000, 180_000], 1), Some(150_000));
+
+        // Failed repeats never enter the history, so their
+        // budget-bounded durations cannot move the mean.
+        let ok_repeat = RepeatRecord::new(0);
+        let failed_repeat = RepeatRecord::failed(1, "repeat timed out".to_string());
+        let mut history = Vec::new();
+        record_projection_duration(&mut history, &ok_repeat, 120_000);
+        record_projection_duration(&mut history, &failed_repeat, 2_700_000);
+        assert_eq!(projection_ms(&history, 1), Some(120_000));
+
+        let mut only_failed = Vec::new();
+        record_projection_duration(&mut only_failed, &failed_repeat, 2_700_000);
+        assert_eq!(
+            projection_ms(&only_failed, 1),
+            None,
+            "a run whose only completed repeat failed projects nothing"
+        );
+    }
+
+    #[test]
+    fn run_left_accounts_for_the_in_flight_tail() {
+        let mean = Some(20 * 60_000);
+        // 17m40s into the in-flight repeat, one repeat queued after
+        // it: 2m20s tail plus one mean.
+        assert_eq!(
+            run_left_ms(mean, 1, 17 * 60_000 + 40_000),
+            Some(22 * 60_000 + 20_000)
+        );
+        // Elapsed past the mean floors the tail at zero.
+        assert_eq!(run_left_ms(mean, 1, 25 * 60_000), Some(20 * 60_000));
+        // The last repeat still shows its own remaining tail.
+        assert_eq!(run_left_ms(mean, 0, 15 * 60_000), Some(5 * 60_000));
+        // Nothing left at all.
+        assert_eq!(run_left_ms(mean, 0, 25 * 60_000), None);
+        // No history: the first repeat, or every earlier repeat
+        // failed.
+        assert_eq!(run_left_ms(None, 2, 60_000), None);
     }
 
     #[test]
@@ -614,6 +699,17 @@ mod tests {
             pipeline_progress_text(0, 3, "extracting", &moving),
             "repeat 1/3: pipeline extracting 34/149 (2.1/s, ~90s left)",
         );
+        assert_eq!(
+            pipeline_progress_text(0, 3, "filing", &warmup),
+            "repeat 1/3: pipeline filing 3/149",
+        );
+        // A phase outside the known vocabulary renders as the fixed
+        // token, keeping the line intact even when the value carries
+        // a newline.
+        assert_eq!(
+            pipeline_progress_text(0, 3, "weird\nvalue", &warmup),
+            "repeat 1/3: pipeline unknown 3/149",
+        );
     }
 
     #[test]
@@ -625,6 +721,28 @@ mod tests {
         assert_eq!(
             pipeline_done_text(1, 3, 17 * 60_000 + 40_000, Some(19 * 60_000)),
             "repeat 2/3: pipeline done (17m 40s), ~19m left in run",
+        );
+        // Print-time projection with an in-flight tail: 17m40s into
+        // the repeat, mean 20m, one repeat queued after it.
+        assert_eq!(
+            pipeline_done_text(
+                1,
+                3,
+                17 * 60_000 + 40_000,
+                run_left_ms(Some(20 * 60_000), 1, 17 * 60_000 + 40_000),
+            ),
+            "repeat 2/3: pipeline done (17m 40s), ~22m left in run",
+        );
+        // Elapsed past the mean: only the queued repeat's mean is
+        // left to report.
+        assert_eq!(
+            pipeline_done_text(
+                1,
+                3,
+                25 * 60_000,
+                run_left_ms(Some(20 * 60_000), 1, 25 * 60_000),
+            ),
+            "repeat 2/3: pipeline done (25m 00s), ~20m left in run",
         );
         assert_eq!(
             repeat_end_text(0, "ok", 21 * 60_000 + 4_000, None),

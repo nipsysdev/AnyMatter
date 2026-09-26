@@ -341,7 +341,16 @@ fn happy_path_single_repeat() {
         repeat["pipeline_status"]["embeddings"].is_object(),
         "embeddings counts present in the stored pipeline status"
     );
-    assert!(repeat["pipeline_status"]["embeddings"]["embedded"].is_u64());
+    // Whether embeddings ran is machine-dependent (they need a model
+    // endpoint): either the CLI embedded something, or it skipped for
+    // lack of a model with nothing embedded.
+    let embeddings = &repeat["pipeline_status"]["embeddings"];
+    let skipped_no_model = embeddings["skipped_no_model"].as_bool().unwrap();
+    let embedded = embeddings["embedded"].as_u64().unwrap();
+    assert!(
+        (skipped_no_model && embedded == 0) || embedded > 0,
+        "embeddings must either embed messages or skip with no model"
+    );
     // The manifest maps 140 of 151 emails (OOO trio + calendar stay
     // unseeded) and every mid resolves against the imported rows.
     assert_eq!(repeat["seed"]["resolved"], json!(140));
