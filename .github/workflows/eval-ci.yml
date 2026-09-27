@@ -24,29 +24,30 @@ concurrency:
 # workload, each job's first step parks until the host is genuinely free.
 env:
   WAIT_FOR_HOST: |
+    page_size=$(sysctl -n hw.pagesize)
     for i in $(seq 1 120); do
       busy=""
-      pgrep -x swiftlm >/dev/null 2>&1 && busy="model sidecar running"
-      pgrep -x anymatter_eval >/dev/null 2>&1 && busy="$busy eval run active"
-      pgrep -x anymatter-cli >/dev/null 2>&1 && busy="$busy CLI active"
-      free_mb=$(vm_stat | awk '
+      pgrep -x swiftlm >/dev/null 2>&1 && busy="${busy:+$busy; }model sidecar running"
+      pgrep -x anymatter_eval >/dev/null 2>&1 && busy="${busy:+$busy; }eval run active"
+      pgrep -x anymatter-cli >/dev/null 2>&1 && busy="${busy:+$busy; }CLI active"
+      free_mb=$(vm_stat | awk -v ps="$page_size" '
         /Pages free/        {gsub(/\./,""); f=$3}
         /Pages speculative/ {gsub(/\./,""); s=$3}
         /Pages purgeable/   {gsub(/\./,""); p=$3}
         /Pages inactive/    {gsub(/\./,""); i=$3}
-        END {printf "%d", (f+s+p+i)*4096/1048576}')
+        END {printf "%d", (f+s+p+i)*ps/1048576}')
       if [ -n "$busy" ]; then
-        echo "host busy ($busy) — waiting 30s"
-        sleep 30
+        reason="host busy ($busy)"
       elif [ "$free_mb" -lt 4096 ]; then
-        echo "host low on memory (${free_mb}MB disposable) — waiting 30s"
-        sleep 30
+        reason="host low on memory (${free_mb}MB disposable)"
       else
         echo "host free (${free_mb}MB disposable) — proceeding"
         exit 0
       fi
+      echo "$reason — waiting 30s"
+      sleep 30
     done
-    echo "host still busy after 60 minutes — failing rather than building into contention"
+    echo "host still busy after 60 minutes — $reason"
     exit 1
 
 jobs:
