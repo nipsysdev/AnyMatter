@@ -339,8 +339,7 @@ fn rate_text(rate: f64) -> String {
 /// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
 /// minute (seconds zero-padded), `4:05` and `59:59` under an hour,
 /// `1:04:05` above. Mirrored in anymatter_eval/src/client/runner.rs
-/// — edit both together; the eval-side mirror lands with the next
-/// slice.
+/// — edit both together.
 fn clock_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
     if secs < 60 {

@@ -26,9 +26,10 @@ const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
 /// Carriage return plus the ANSI erase-line sequence: rewinding to
 /// column 0 and clearing the row before reprinting.
 const ERASE_LINE: &[u8] = b"\r\x1b[2K";
-/// Rewritten update lines truncate here. Terminal width is unknown
-/// from inside the process; 79 keeps the line inside even an
-/// 80-column terminal so a rewrite can never soft-wrap.
+/// Rewritten update lines truncate here. Terminal width is not
+/// queried; 79 keeps the line inside even an 80-column terminal so a
+/// rewrite can never soft-wrap. Chars are columns only because update
+/// lines are ASCII by construction (counts, fixed vocabulary, digits).
 const MAX_UPDATE_WIDTH: usize = 79;
 
 /// The runner's single stdout voice, adaptive to where output lands.
@@ -591,7 +592,7 @@ fn pipeline_progress_text(
             clock_elapsed(progress.elapsed_ms),
             human_duration_left(eta_ms)
         ),
-        // Warm-up: counts only, exactly the pre-elapsed shape.
+        // Warm-up: counts only, no rate, elapsed, or eta.
         None => head,
     }
 }
@@ -1017,7 +1018,7 @@ mod tests {
             pipeline_progress_text(0, 3, "extracting", &moving),
             "repeat 1/3: pipeline extracting 34/149 (2.1/s, 0:12 elapsed, ~90s left)",
         );
-        // The owner-approved line shape end to end: per-minute rate,
+        // The line shape end to end: per-minute rate below 1/s,
         // clock elapsed, whole-minute eta.
         let steady = PipelineProgressDoc {
             done: 61,
