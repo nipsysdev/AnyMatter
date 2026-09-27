@@ -287,53 +287,53 @@ fn build_progress(done: u64, remaining: u64, active: Duration, wall: Duration) -
 
 /// Human "~time left" rendering: seconds up to two digits, whole
 /// minutes below an hour, hours with leftover minutes below a day,
-/// days with leftover hours above (`~90s left`, `~4m left`,
-/// `~1h 5m left`, `~2d left`, `~1d 3h left`).
+/// days with leftover hours above (`~90sec left`, `~4min left`,
+/// `~1hr 5min left`, `~2day left`, `~1day 3hr left`).
 fn human_duration_left(ms: u64) -> String {
     let secs = (ms + 500) / 1000;
     if secs < 100 {
-        return format!("~{secs}s left");
+        return format!("~{secs}sec left");
     }
     let total_minutes = (secs + 30) / 60;
     if total_minutes < 60 {
-        return format!("~{total_minutes}m left");
+        return format!("~{total_minutes}min left");
     }
     let hours = total_minutes / 60;
     if hours < 24 {
         let minutes = total_minutes % 60;
         return if minutes == 0 {
-            format!("~{hours}h left")
+            format!("~{hours}hr left")
         } else {
-            format!("~{hours}h {minutes}m left")
+            format!("~{hours}hr {minutes}min left")
         };
     }
     let days = hours / 24;
     let leftover_hours = hours % 24;
     if leftover_hours == 0 {
-        format!("~{days}d left")
+        format!("~{days}day left")
     } else {
-        format!("~{days}d {leftover_hours}h left")
+        format!("~{days}day {leftover_hours}hr left")
     }
 }
 
 /// Rate rendering, kept in step with the eval client's own progress
 /// lines (the mirror lives in anymatter_eval/src/client/runner.rs —
 /// edit both together): per-minute below one item per second (a slow
-/// drain must not render as "0.2/s"), one-decimal per-second at 1.0
+/// drain must not render as "0.2/sec"), one-decimal per-second at 1.0
 /// and above. Whole minutes from ten per minute up, one decimal below.
 fn rate_text(rate: f64) -> String {
     if rate <= 0.0 {
-        return "0.0/s".to_string();
+        return "0.0/sec".to_string();
     }
     if rate < 1.0 {
         let minutes = rate * 60.0;
         return if minutes >= 10.0 {
-            format!("{minutes:.0}/m")
+            format!("{minutes:.0}/min")
         } else {
-            format!("{minutes:.1}/m")
+            format!("{minutes:.1}/min")
         };
     }
-    format!("{rate:.1}/s")
+    format!("{rate:.1}/sec")
 }
 
 /// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
@@ -1443,38 +1443,38 @@ mod tests {
 
     #[test]
     fn human_duration_left_covers_the_boundaries() {
-        assert_eq!(human_duration_left(59_000), "~59s left");
-        assert_eq!(human_duration_left(60_000), "~60s left");
+        assert_eq!(human_duration_left(59_000), "~59sec left");
+        assert_eq!(human_duration_left(60_000), "~60sec left");
         // The seconds→minutes threshold: 99s stays seconds, 100s
         // rounds up to two minutes.
-        assert_eq!(human_duration_left(99_000), "~99s left");
-        assert_eq!(human_duration_left(100_000), "~2m left");
-        assert_eq!(human_duration_left(150_000), "~3m left");
-        assert_eq!(human_duration_left(240_000), "~4m left");
-        assert_eq!(human_duration_left(3_600_000), "~1h left");
-        assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
+        assert_eq!(human_duration_left(99_000), "~99sec left");
+        assert_eq!(human_duration_left(100_000), "~2min left");
+        assert_eq!(human_duration_left(150_000), "~3min left");
+        assert_eq!(human_duration_left(240_000), "~4min left");
+        assert_eq!(human_duration_left(3_600_000), "~1hr left");
+        assert_eq!(human_duration_left(3_660_000), "~1hr 1min left");
         // Rounding carries: just under an hour renders as the hour.
-        assert_eq!(human_duration_left(3_599_500), "~1h left");
+        assert_eq!(human_duration_left(3_599_500), "~1hr left");
         // Day tier above 24h; zero-hour leftovers drop the hours.
-        assert_eq!(human_duration_left(86_400_000), "~1d left");
-        assert_eq!(human_duration_left(97_200_000), "~1d 3h left");
-        assert_eq!(human_duration_left(172_800_000), "~2d left");
+        assert_eq!(human_duration_left(86_400_000), "~1day left");
+        assert_eq!(human_duration_left(97_200_000), "~1day 3hr left");
+        assert_eq!(human_duration_left(172_800_000), "~2day left");
         // Rounding carries into the day tier too.
-        assert_eq!(human_duration_left(86_399_500), "~1d left");
+        assert_eq!(human_duration_left(86_399_500), "~1day left");
     }
 
     /// Slow phases switch to per-minute — a slow drain rendering as
-    /// "0.2/s" hides the only signal it has.
+    /// "0.2/sec" hides the only signal it has.
     #[test]
     fn rate_text_switches_to_per_minute_below_one_per_second() {
-        assert_eq!(rate_text(0.0), "0.0/s");
-        assert_eq!(rate_text(1.0), "1.0/s");
-        assert_eq!(rate_text(12.5), "12.5/s");
-        assert_eq!(rate_text(0.25), "15/m");
-        assert_eq!(rate_text(0.1), "6.0/m");
-        assert_eq!(rate_text(0.099), "5.9/m");
-        assert_eq!(rate_text(0.032), "1.9/m");
-        assert_eq!(rate_text(0.0032), "0.2/m");
+        assert_eq!(rate_text(0.0), "0.0/sec");
+        assert_eq!(rate_text(1.0), "1.0/sec");
+        assert_eq!(rate_text(12.5), "12.5/sec");
+        assert_eq!(rate_text(0.25), "15/min");
+        assert_eq!(rate_text(0.1), "6.0/min");
+        assert_eq!(rate_text(0.099), "5.9/min");
+        assert_eq!(rate_text(0.032), "1.9/min");
+        assert_eq!(rate_text(0.0032), "0.2/min");
     }
 
     #[test]
@@ -1510,7 +1510,7 @@ mod tests {
         };
         assert_eq!(
             progress_line_text(&run, &progress),
-            "[anymatter:cli] pipeline extracting 6/149 (15/m, 0:12 elapsed, ~90s left)"
+            "[anymatter:cli] pipeline extracting 6/149 (15/min, 0:12 elapsed, ~90sec left)"
         );
     }
 

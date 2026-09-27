@@ -428,32 +428,32 @@ async fn pipeline_phase<W: Write>(
 /// src-tauri/src/headless/pipeline.rs — edit both together or the
 /// crates' lines disagree): seconds below 100, whole minutes below an
 /// hour, hours with leftover minutes below a day, days with leftover
-/// hours above (`~90s left`, `~4m left`, `~1h 5m left`, `~2d left`,
-/// `~1d 3h left`).
+/// hours above (`~90sec left`, `~4min left`, `~1hr 5min left`,
+/// `~2day left`, `~1day 3hr left`).
 fn human_duration_left(ms: u64) -> String {
     let secs = (ms + 500) / 1000;
     if secs < 100 {
-        return format!("~{secs}s left");
+        return format!("~{secs}sec left");
     }
     let total_minutes = (secs + 30) / 60;
     if total_minutes < 60 {
-        return format!("~{total_minutes}m left");
+        return format!("~{total_minutes}min left");
     }
     let hours = total_minutes / 60;
     if hours < 24 {
         let minutes = total_minutes % 60;
         return if minutes == 0 {
-            format!("~{hours}h left")
+            format!("~{hours}hr left")
         } else {
-            format!("~{hours}h {minutes}m left")
+            format!("~{hours}hr {minutes}min left")
         };
     }
     let days = hours / 24;
     let leftover_hours = hours % 24;
     if leftover_hours == 0 {
-        format!("~{days}d left")
+        format!("~{days}day left")
     } else {
-        format!("~{days}d {leftover_hours}h left")
+        format!("~{days}day {leftover_hours}hr left")
     }
 }
 
@@ -473,14 +473,14 @@ fn clock_elapsed(ms: u64) -> String {
     }
 }
 
-/// Elapsed rendering for completed-phase lines (`18m 02s`); plain
-/// seconds under a minute.
+/// Elapsed rendering for completed-phase lines (`18min 02sec`);
+/// plain seconds under a minute.
 fn human_duration_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
     if secs < 60 {
-        format!("{secs}s")
+        format!("{secs}sec")
     } else {
-        format!("{}m {:02}s", secs / 60, secs % 60)
+        format!("{}min {:02}sec", secs / 60, secs % 60)
     }
 }
 
@@ -554,21 +554,21 @@ fn print_phase_name(phase: &str) -> &str {
 /// Rate rendering, kept in step with the CLI child's own progress
 /// lines (the mirror lives in src-tauri/src/headless/pipeline.rs —
 /// edit both together): per-minute below one item per second (a slow
-/// drain must not render as "0.2/s"), one-decimal per-second at 1.0
+/// drain must not render as "0.2/sec"), one-decimal per-second at 1.0
 /// and above. Whole minutes from ten per minute up, one decimal below.
 fn rate_text(rate: f64) -> String {
     if rate <= 0.0 {
-        return "0.0/s".to_string();
+        return "0.0/sec".to_string();
     }
     if rate < 1.0 {
         let minutes = rate * 60.0;
         return if minutes >= 10.0 {
-            format!("{minutes:.0}/m")
+            format!("{minutes:.0}/min")
         } else {
-            format!("{minutes:.1}/m")
+            format!("{minutes:.1}/min")
         };
     }
-    format!("{rate:.1}/s")
+    format!("{rate:.1}/sec")
 }
 
 fn pipeline_progress_text(
@@ -807,35 +807,35 @@ mod tests {
 
     #[test]
     fn human_duration_left_boundaries() {
-        assert_eq!(human_duration_left(59_000), "~59s left");
-        assert_eq!(human_duration_left(60_000), "~60s left");
-        assert_eq!(human_duration_left(99_000), "~99s left");
-        assert_eq!(human_duration_left(100_000), "~2m left");
-        assert_eq!(human_duration_left(150_000), "~3m left");
-        assert_eq!(human_duration_left(240_000), "~4m left");
-        assert_eq!(human_duration_left(3_599_500), "~1h left");
-        assert_eq!(human_duration_left(3_600_000), "~1h left");
-        assert_eq!(human_duration_left(3_660_000), "~1h 1m left");
+        assert_eq!(human_duration_left(59_000), "~59sec left");
+        assert_eq!(human_duration_left(60_000), "~60sec left");
+        assert_eq!(human_duration_left(99_000), "~99sec left");
+        assert_eq!(human_duration_left(100_000), "~2min left");
+        assert_eq!(human_duration_left(150_000), "~3min left");
+        assert_eq!(human_duration_left(240_000), "~4min left");
+        assert_eq!(human_duration_left(3_599_500), "~1hr left");
+        assert_eq!(human_duration_left(3_600_000), "~1hr left");
+        assert_eq!(human_duration_left(3_660_000), "~1hr 1min left");
         // Day tier above 24h; zero-hour leftovers drop the hours,
         // and rounding carries into the day tier too.
-        assert_eq!(human_duration_left(86_400_000), "~1d left");
-        assert_eq!(human_duration_left(97_200_000), "~1d 3h left");
-        assert_eq!(human_duration_left(172_800_000), "~2d left");
-        assert_eq!(human_duration_left(86_399_500), "~1d left");
+        assert_eq!(human_duration_left(86_400_000), "~1day left");
+        assert_eq!(human_duration_left(97_200_000), "~1day 3hr left");
+        assert_eq!(human_duration_left(172_800_000), "~2day left");
+        assert_eq!(human_duration_left(86_399_500), "~1day left");
     }
 
     /// Slow phases switch to per-minute — a slow drain rendering as
-    /// "0.2/s" hides the only signal it has.
+    /// "0.2/sec" hides the only signal it has.
     #[test]
     fn rate_text_switches_to_per_minute_below_one_per_second() {
-        assert_eq!(rate_text(0.0), "0.0/s");
-        assert_eq!(rate_text(1.0), "1.0/s");
-        assert_eq!(rate_text(12.5), "12.5/s");
-        assert_eq!(rate_text(0.25), "15/m");
-        assert_eq!(rate_text(0.1), "6.0/m");
-        assert_eq!(rate_text(0.099), "5.9/m");
-        assert_eq!(rate_text(0.032), "1.9/m");
-        assert_eq!(rate_text(0.0032), "0.2/m");
+        assert_eq!(rate_text(0.0), "0.0/sec");
+        assert_eq!(rate_text(1.0), "1.0/sec");
+        assert_eq!(rate_text(12.5), "12.5/sec");
+        assert_eq!(rate_text(0.25), "15/min");
+        assert_eq!(rate_text(0.1), "6.0/min");
+        assert_eq!(rate_text(0.099), "5.9/min");
+        assert_eq!(rate_text(0.032), "1.9/min");
+        assert_eq!(rate_text(0.0032), "0.2/min");
     }
 
     /// Byte-identical mirror of the CLI child's clock digits — the
@@ -873,14 +873,14 @@ mod tests {
     fn plain_line_after_an_update_erases_the_stale_sample_first() {
         let out = ProgressOut::new(Vec::new(), true);
         out.update("sample");
-        out.line("repeat 1: ok (21m 04s)");
+        out.line("repeat 1: ok (21min 04sec)");
         // A later plain line has nothing on screen to erase.
         out.line("run record: /tmp/run.json");
         let buf = out.into_writer().expect("sole handle owns the writer");
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             "\r\x1b[2Ksample\
-             \r\x1b[2Krepeat 1: ok (21m 04s)\n\
+             \r\x1b[2Krepeat 1: ok (21min 04sec)\n\
              run record: /tmp/run.json\n"
         );
     }
@@ -931,18 +931,18 @@ mod tests {
             .expect("sole handle owns the writer");
         assert_eq!(
             String::from_utf8(buf).unwrap(),
-            "\r\x1b[2Krepeat 1/3: pipeline extracting 34/149 (2.1/s, 0:12 elapsed, ~90s left)\
-             \r\x1b[2Krepeat 1/3: pipeline done (18m 02s)\n\
+            "\r\x1b[2Krepeat 1/3: pipeline extracting 34/149 (2.1/sec, 0:12 elapsed, ~90sec left)\
+             \r\x1b[2Krepeat 1/3: pipeline done (18min 02sec)\n\
              \r\x1b[2Krepeat 1/3: asks 4/10"
         );
     }
 
     #[test]
     fn human_duration_elapsed_boundaries() {
-        assert_eq!(human_duration_elapsed(0), "0s");
-        assert_eq!(human_duration_elapsed(59_999), "59s");
-        assert_eq!(human_duration_elapsed(60_000), "1m 00s");
-        assert_eq!(human_duration_elapsed(1_264_000), "21m 04s");
+        assert_eq!(human_duration_elapsed(0), "0sec");
+        assert_eq!(human_duration_elapsed(59_999), "59sec");
+        assert_eq!(human_duration_elapsed(60_000), "1min 00sec");
+        assert_eq!(human_duration_elapsed(1_264_000), "21min 04sec");
     }
 
     #[test]
@@ -1016,7 +1016,7 @@ mod tests {
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &moving),
-            "repeat 1/3: pipeline extracting 34/149 (2.1/s, 0:12 elapsed, ~90s left)",
+            "repeat 1/3: pipeline extracting 34/149 (2.1/sec, 0:12 elapsed, ~90sec left)",
         );
         // The line shape end to end: per-minute rate below 1/s,
         // clock elapsed, whole-minute eta.
@@ -1029,7 +1029,7 @@ mod tests {
         };
         assert_eq!(
             pipeline_progress_text(1, 3, "extracting", &steady),
-            "repeat 2/3: pipeline extracting 61/149 (15/m, 0:12 elapsed, ~4m left)",
+            "repeat 2/3: pipeline extracting 61/149 (15/min, 0:12 elapsed, ~4min left)",
         );
         assert_eq!(
             pipeline_progress_text(0, 3, "filing", &warmup),
@@ -1044,7 +1044,7 @@ mod tests {
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &slow),
-            "repeat 1/3: pipeline extracting 12/149000 (1.9/m, 0:12 elapsed, ~1d 3h left)",
+            "repeat 1/3: pipeline extracting 12/149000 (1.9/min, 0:12 elapsed, ~1day 3hr left)",
         );
         // A phase outside the known vocabulary renders as the fixed
         // token, keeping the line intact even when the value carries
@@ -1059,11 +1059,11 @@ mod tests {
     fn pipeline_done_and_end_of_repeat_line_shapes() {
         assert_eq!(
             pipeline_done_text(0, 3, 18 * 60_000 + 2_000, None),
-            "repeat 1/3: pipeline done (18m 02s)",
+            "repeat 1/3: pipeline done (18min 02sec)",
         );
         assert_eq!(
             pipeline_done_text(1, 3, 17 * 60_000 + 40_000, Some(19 * 60_000)),
-            "repeat 2/3: pipeline done (17m 40s), ~19m left in run",
+            "repeat 2/3: pipeline done (17min 40sec), ~19min left in run",
         );
         // Print-time projection with an in-flight tail: 17m40s into
         // the repeat, mean 20m, one repeat queued after it.
@@ -1074,7 +1074,7 @@ mod tests {
                 17 * 60_000 + 40_000,
                 run_left_ms(Some(20 * 60_000), 1, 17 * 60_000 + 40_000),
             ),
-            "repeat 2/3: pipeline done (17m 40s), ~22m left in run",
+            "repeat 2/3: pipeline done (17min 40sec), ~22min left in run",
         );
         // Elapsed past the mean: only the queued repeat's mean is
         // left to report.
@@ -1085,15 +1085,15 @@ mod tests {
                 25 * 60_000,
                 run_left_ms(Some(20 * 60_000), 1, 25 * 60_000),
             ),
-            "repeat 2/3: pipeline done (25m 00s), ~20m left in run",
+            "repeat 2/3: pipeline done (25min 00sec), ~20min left in run",
         );
         assert_eq!(
             repeat_end_text(0, "ok", 21 * 60_000 + 4_000, None),
-            "repeat 1: ok (21m 04s)",
+            "repeat 1: ok (21min 04sec)",
         );
         assert_eq!(
             repeat_end_text(1, "ok", 20 * 60_000 + 55_000, Some(21 * 60_000)),
-            "repeat 2: ok (20m 55s), ~21m left in run",
+            "repeat 2: ok (20min 55sec), ~21min left in run",
         );
     }
 
