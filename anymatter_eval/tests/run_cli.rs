@@ -330,6 +330,27 @@ fn happy_path_single_repeat() {
     // absent array both mean "nothing to report".
     assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
+    // Record catch-up: the filing/embeddings sub-objects must survive
+    // into the stored record (proving those drains ran or skipped)
+    // instead of being dropped by an outdated mirror.
+    assert!(
+        repeat["pipeline_status"]["filing"].is_object(),
+        "filing counts present in the stored pipeline status"
+    );
+    assert!(
+        repeat["pipeline_status"]["embeddings"].is_object(),
+        "embeddings counts present in the stored pipeline status"
+    );
+    // Whether embeddings ran is machine-dependent (they need a model
+    // endpoint): either the CLI embedded something, or it skipped for
+    // lack of a model with nothing embedded.
+    let embeddings = &repeat["pipeline_status"]["embeddings"];
+    let skipped_no_model = embeddings["skipped_no_model"].as_bool().unwrap();
+    let embedded = embeddings["embedded"].as_u64().unwrap();
+    assert!(
+        (skipped_no_model && embedded == 0) || embedded > 0,
+        "embeddings must either embed messages or skip with no model"
+    );
     // The manifest maps 140 of 151 emails (OOO trio + calendar stay
     // unseeded) and every mid resolves against the imported rows.
     assert_eq!(repeat["seed"]["resolved"], json!(140));
