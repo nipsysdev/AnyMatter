@@ -2,6 +2,7 @@
 //! repeat; phases timed into the run record; every failure path
 //! (error, timeout, panic) still cleans up its temp dir.
 
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,12 +23,130 @@ const SENT_MBOX_NAME: &str = "sent.mbox";
 /// At most one progress line per interval — the same cadence the CLI
 /// child applies to its own stderr progress lines.
 const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
+/// Carriage return plus the ANSI erase-line sequence: rewinding to
+/// column 0 and clearing the row before reprinting.
+const ERASE_LINE: &[u8] = b"\r\x1b[2K";
+/// Rewritten update lines truncate here. Terminal width is unknown
+/// from inside the process; 79 keeps the line inside even an
+/// 80-column terminal so a rewrite can never soft-wrap.
+const MAX_UPDATE_WIDTH: usize = 79;
+
+/// The runner's single stdout voice, adaptive to where output lands.
+/// On a live terminal the current phase's transient progress line
+/// rewrites itself in place; in pipes, log files, and agent captures
+/// every print stays a plain newline line. The run's audit trail
+/// survives in both modes: headers, phase-done, and end-of-repeat
+/// lines are real newline lines — only the transient samples
+/// rewrite. A Ctrl-C arriving mid-update leaves at most one
+/// unterminated line on screen; acceptable.
+///
+/// Cloned handles share one writer and one on-screen-update flag
+/// (the in-flight repeat prints samples while the repeat loop prints
+/// the audit lines between repeats); a poisoned lock is recovered,
+/// not propagated, so a panicking repeat cannot silence the
+/// end-of-repeat line.
+pub struct ProgressOut<W> {
+    inner: Arc<Mutex<ProgressOutInner<W>>>,
+}
+
+impl<W> Clone for ProgressOut<W> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+struct ProgressOutInner<W> {
+    interactive: bool,
+    /// A rewritten update line is on screen; the next plain line
+    /// erases it first so the audit trail replaces the stale
+    /// sample.
+    update_on_screen: bool,
+    writer: W,
+}
+
+impl ProgressOut<std::io::Stdout> {
+    /// Run-start construction: whether stdout is a terminal is
+    /// decided exactly once, here, and holds for the whole run.
+    pub fn stdout() -> Self {
+        let stdout = std::io::stdout();
+        let interactive = stdout.is_terminal();
+        Self::new(stdout, interactive)
+    }
+}
+
+impl<W: Write> ProgressOut<W> {
+    pub fn new(writer: W, interactive: bool) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(ProgressOutInner {
+                interactive,
+                update_on_screen: false,
+                writer,
+            })),
+        }
+    }
+
+    /// Transient progress sample: rewrites in place on a terminal —
+    /// erase, then the text truncated to [`MAX_UPDATE_WIDTH`], then
+    /// a mandatory flush (the stdout LineWriter never flushes
+    /// without a newline) — and a plain newline line anywhere else.
+    pub fn update(&self, text: &str) {
+        let mut out = self.locked();
+        if !out.interactive {
+            plain_line(&mut out.writer, text);
+            return;
+        }
+        let text: String = text.chars().take(MAX_UPDATE_WIDTH).collect();
+        let _ = out.writer.write_all(ERASE_LINE);
+        let _ = out.writer.write_all(text.as_bytes());
+        let _ = out.writer.flush();
+        out.update_on_screen = true;
+    }
+
+    /// Audit-trail line: a real newline line in both modes. On a
+    /// terminal an on-screen update is erased first, and the update
+    /// state resets with it.
+    pub fn line(&self, text: &str) {
+        let mut out = self.locked();
+        if out.interactive && out.update_on_screen {
+            let _ = out.writer.write_all(ERASE_LINE);
+            out.update_on_screen = false;
+        }
+        plain_line(&mut out.writer, text);
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, ProgressOutInner<W>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[cfg(test)]
+    fn into_writer(self) -> Option<W> {
+        Arc::try_unwrap(self.inner).ok().map(|mutex| {
+            let inner = mutex
+                .into_inner()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            inner.writer
+        })
+    }
+}
+
+fn plain_line<W: Write>(writer: &mut W, text: &str) {
+    let _ = writer.write_all(text.as_bytes());
+    let _ = writer.write_all(b"\n");
+}
 
 /// Run `repeats` independent repeats sequentially, returning one
 /// record per repeat (ok or failed). A panicking repeat becomes a
 /// failed record — its temp-dir guard unwinds with the task — and the
 /// next repeat still runs.
-pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRecord> {
+pub async fn run_all_repeats<W: Write + Send + 'static>(
+    spec: &RepeatSpec,
+    repeats: usize,
+    out: ProgressOut<W>,
+) -> Vec<RepeatRecord> {
     let mut records = Vec::with_capacity(repeats);
     let mut durations_ms = Vec::with_capacity(repeats);
     for index in 0..repeats {
@@ -35,7 +154,7 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
         let handle = tokio::spawn(run_repeat(
             spec.clone(),
             index,
-            RepeatProgress::new(index, repeats, mean_ms(&durations_ms)),
+            RepeatProgress::new(index, repeats, mean_ms(&durations_ms), out.clone()),
         ));
         let record = match handle.await {
             Ok(record) => record,
@@ -52,16 +171,22 @@ pub async fn run_all_repeats(spec: &RepeatSpec, repeats: usize) -> Vec<RepeatRec
         let duration_ms = started.elapsed().as_millis() as u64;
         let end_projection =
             end_projection_ms(&mut durations_ms, &record, duration_ms, index, repeats);
-        println!(
-            "{}",
-            repeat_end_text(index, &record.status, duration_ms, end_projection)
-        );
+        out.line(&repeat_end_text(
+            index,
+            &record.status,
+            duration_ms,
+            end_projection,
+        ));
         records.push(record);
     }
     records
 }
 
-async fn run_repeat(spec: RepeatSpec, index: usize, mut progress: RepeatProgress) -> RepeatRecord {
+async fn run_repeat<W: Write + Send + 'static>(
+    spec: RepeatSpec,
+    index: usize,
+    mut progress: RepeatProgress<W>,
+) -> RepeatRecord {
     let mut record = RepeatRecord::new(index);
     let Some(dir) = TempDirGuard::create(index) else {
         record.mark_failed("cannot create the repeat temp dir".to_string());
@@ -95,12 +220,12 @@ async fn run_repeat(spec: RepeatSpec, index: usize, mut progress: RepeatProgress
     record
 }
 
-async fn repeat_phases(
+async fn repeat_phases<W: Write>(
     spec: &RepeatSpec,
     dir: &Path,
     stderr_tail: SharedTail,
     record: &mut RepeatRecord,
-    progress: &mut RepeatProgress,
+    progress: &mut RepeatProgress<W>,
 ) -> Result<(), String> {
     let db_path = dir.join("store.db");
 
@@ -120,11 +245,11 @@ async fn repeat_phases(
     result
 }
 
-async fn phases(
+async fn phases<W: Write>(
     spec: &RepeatSpec,
     session: &CliSession,
     record: &mut RepeatRecord,
-    progress: &mut RepeatProgress,
+    progress: &mut RepeatProgress<W>,
 ) -> Result<(), String> {
     let started = tokio::time::Instant::now();
     let health = session
@@ -234,11 +359,11 @@ async fn phases(
 /// error within the budget) and poll status until the terminal state;
 /// success requires idle_done with a null last_error. The terminal
 /// status doc is recorded on both the success and failure paths.
-async fn pipeline_phase(
+async fn pipeline_phase<W: Write>(
     session: &CliSession,
     budget: Duration,
     record: &mut RepeatRecord,
-    progress: &mut RepeatProgress,
+    progress: &mut RepeatProgress<W>,
 ) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + budget;
     loop {
@@ -328,6 +453,22 @@ fn human_duration_left(ms: u64) -> String {
         format!("~{days}d left")
     } else {
         format!("~{days}d {leftover_hours}h left")
+    }
+}
+
+/// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
+/// minute (seconds zero-padded), `4:05` and `59:59` under an hour,
+/// `1:04:05` above. Mirrored in
+/// src-tauri/src/headless/pipeline.rs — edit both together or the
+/// crates' lines disagree.
+fn clock_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("0:{secs:02}")
+    } else if secs < 3_600 {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    } else {
+        format!("{}:{:02}:{:02}", secs / 3_600, (secs / 60) % 60, secs % 60)
     }
 }
 
@@ -445,10 +586,12 @@ fn pipeline_progress_text(
     );
     match progress.eta_ms {
         Some(eta_ms) => format!(
-            "{head} ({}, {})",
+            "{head} ({}, {} elapsed, {})",
             rate_text(progress.rate_per_sec),
+            clock_elapsed(progress.elapsed_ms),
             human_duration_left(eta_ms)
         ),
+        // Warm-up: counts only, exactly the pre-elapsed shape.
         None => head,
     }
 }
@@ -499,11 +642,12 @@ fn repeat_end_text(
     }
 }
 
-/// The runner is the run's single progress voice: throttled stdout
-/// lines built from the CLI's own pipeline_status numbers (relayed
+/// The runner is the run's single progress voice: throttled progress
+/// samples (rewritten in place on a terminal, plain lines anywhere
+/// else) built from the CLI's own pipeline_status numbers (relayed
 /// verbatim, never recomputed) plus a run-level time-left computed
 /// at print time from the finished repeats' mean duration.
-struct RepeatProgress {
+struct RepeatProgress<W> {
     repeat: usize,
     total_repeats: usize,
     /// Mean duration of the repeats that finished ok before this
@@ -513,10 +657,11 @@ struct RepeatProgress {
     repeats_after: usize,
     repeat_started: tokio::time::Instant,
     last_line: Option<tokio::time::Instant>,
+    out: ProgressOut<W>,
 }
 
-impl RepeatProgress {
-    fn new(repeat: usize, total_repeats: usize, mean_ms: Option<u64>) -> Self {
+impl<W: Write> RepeatProgress<W> {
+    fn new(repeat: usize, total_repeats: usize, mean_ms: Option<u64>, out: ProgressOut<W>) -> Self {
         Self {
             repeat,
             total_repeats,
@@ -524,6 +669,7 @@ impl RepeatProgress {
             repeats_after: total_repeats - repeat - 1,
             repeat_started: tokio::time::Instant::now(),
             last_line: None,
+            out,
         }
     }
 
@@ -541,10 +687,12 @@ impl RepeatProgress {
 
     fn pipeline_progress(&mut self, phase: &str, progress: &PipelineProgressDoc) {
         if self.line_due() {
-            println!(
-                "{}",
-                pipeline_progress_text(self.repeat, self.total_repeats, phase, progress)
-            );
+            self.out.update(&pipeline_progress_text(
+                self.repeat,
+                self.total_repeats,
+                phase,
+                progress,
+            ));
         }
     }
 
@@ -556,23 +704,20 @@ impl RepeatProgress {
             self.repeats_after,
             elapsed_ms(self.repeat_started),
         );
-        println!(
-            "{}",
-            pipeline_done_text(
-                self.repeat,
-                self.total_repeats,
-                pipeline_elapsed_ms,
-                run_left,
-            )
-        );
+        self.out.line(&pipeline_done_text(
+            self.repeat,
+            self.total_repeats,
+            pipeline_elapsed_ms,
+            run_left,
+        ));
     }
 
+    /// The asks counter is a transient sample of the same phase:
+    /// updated in place alongside the pipeline samples.
     fn asks(&mut self, done: usize, total: usize) {
         if self.line_due() {
-            println!(
-                "{}",
-                asks_text(self.repeat, self.total_repeats, done, total)
-            );
+            self.out
+                .update(&asks_text(self.repeat, self.total_repeats, done, total));
         }
     }
 }
@@ -692,6 +837,105 @@ mod tests {
         assert_eq!(rate_text(0.0032), "0.2/m");
     }
 
+    /// Byte-identical mirror of the CLI child's clock digits — the
+    /// same pins src-tauri's pipeline.rs locks.
+    #[test]
+    fn clock_elapsed_covers_the_boundaries() {
+        assert_eq!(clock_elapsed(0), "0:00");
+        assert_eq!(clock_elapsed(4_999), "0:04");
+        assert_eq!(clock_elapsed(5_000), "0:05");
+        assert_eq!(clock_elapsed(59_999), "0:59");
+        assert_eq!(clock_elapsed(60_000), "1:00");
+        assert_eq!(clock_elapsed(3_599_000), "59:59");
+        assert_eq!(clock_elapsed(3_600_000), "1:00:00");
+        assert_eq!(clock_elapsed(3_723_000), "1:02:03");
+    }
+
+    #[test]
+    fn interactive_update_rewrites_in_place_without_a_newline() {
+        let out = ProgressOut::new(Vec::new(), true);
+        out.update("pipeline extracting 34/149");
+        let buf = out.into_writer().expect("sole handle owns the writer");
+        assert_eq!(buf, b"\r\x1b[2Kpipeline extracting 34/149");
+    }
+
+    #[test]
+    fn interactive_update_truncates_at_seventy_nine_chars() {
+        let out = ProgressOut::new(Vec::new(), true);
+        out.update(&"x".repeat(200));
+        let buf = out.into_writer().expect("sole handle owns the writer");
+        assert_eq!(buf.len(), ERASE_LINE.len() + MAX_UPDATE_WIDTH);
+        assert!(buf.ends_with(&[b'x'; MAX_UPDATE_WIDTH]));
+    }
+
+    #[test]
+    fn plain_line_after_an_update_erases_the_stale_sample_first() {
+        let out = ProgressOut::new(Vec::new(), true);
+        out.update("sample");
+        out.line("repeat 1: ok (21m 04s)");
+        // A later plain line has nothing on screen to erase.
+        out.line("run record: /tmp/run.json");
+        let buf = out.into_writer().expect("sole handle owns the writer");
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "\r\x1b[2Ksample\
+             \r\x1b[2Krepeat 1: ok (21m 04s)\n\
+             run record: /tmp/run.json\n"
+        );
+    }
+
+    #[test]
+    fn non_interactive_output_is_plain_lines_without_escapes() {
+        let out = ProgressOut::new(Vec::new(), false);
+        out.update("pipeline extracting 34/149");
+        out.line("repeat 1: ok");
+        out.update("repeat 1/3: asks 3/10");
+        let buf = out.into_writer().expect("sole handle owns the writer");
+        let text = String::from_utf8(buf).unwrap();
+        assert_eq!(
+            text,
+            "pipeline extracting 34/149\nrepeat 1: ok\nrepeat 1/3: asks 3/10\n"
+        );
+        assert!(
+            !text.as_bytes().contains(&0x1b),
+            "no escape bytes in piped output"
+        );
+    }
+
+    /// Samples route through update() (in-place rewrites), markers
+    /// through line() (erase, then the newline-terminated audit
+    /// line) — the audit trail survives the adaptive display. The
+    /// throttled ask inside the interval emits nothing; the due one
+    /// rewrites in place.
+    #[test]
+    fn repeat_progress_routes_samples_and_markers_through_the_seam() {
+        let mut progress = RepeatProgress::new(0, 3, None, ProgressOut::new(Vec::new(), true));
+        progress.pipeline_progress(
+            "extracting",
+            &PipelineProgressDoc {
+                done: 34,
+                total: 149,
+                rate_per_sec: 2.1,
+                eta_ms: Some(90_000),
+                elapsed_ms: 12_000,
+            },
+        );
+        progress.pipeline_done(18 * 60_000 + 2_000);
+        progress.asks(3, 10);
+        progress.last_line = Some(tokio::time::Instant::now() - PROGRESS_LINE_INTERVAL);
+        progress.asks(4, 10);
+        let buf = progress
+            .out
+            .into_writer()
+            .expect("sole handle owns the writer");
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "\r\x1b[2Krepeat 1/3: pipeline extracting 34/149 (2.1/s, 0:12 elapsed, ~90s left)\
+             \r\x1b[2Krepeat 1/3: pipeline done (18m 02s)\n\
+             \r\x1b[2Krepeat 1/3: asks 4/10"
+        );
+    }
+
     #[test]
     fn human_duration_elapsed_boundaries() {
         assert_eq!(human_duration_elapsed(0), "0s");
@@ -756,6 +1000,7 @@ mod tests {
             total: 149,
             rate_per_sec: 0.6,
             eta_ms: None,
+            elapsed_ms: 4_000,
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &warmup),
@@ -766,10 +1011,24 @@ mod tests {
             total: 149,
             rate_per_sec: 2.1,
             eta_ms: Some(90_000),
+            elapsed_ms: 12_000,
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &moving),
-            "repeat 1/3: pipeline extracting 34/149 (2.1/s, ~90s left)",
+            "repeat 1/3: pipeline extracting 34/149 (2.1/s, 0:12 elapsed, ~90s left)",
+        );
+        // The owner-approved line shape end to end: per-minute rate,
+        // clock elapsed, whole-minute eta.
+        let steady = PipelineProgressDoc {
+            done: 61,
+            total: 149,
+            rate_per_sec: 0.25,
+            eta_ms: Some(240_000),
+            elapsed_ms: 12_000,
+        };
+        assert_eq!(
+            pipeline_progress_text(1, 3, "extracting", &steady),
+            "repeat 2/3: pipeline extracting 61/149 (15/m, 0:12 elapsed, ~4m left)",
         );
         assert_eq!(
             pipeline_progress_text(0, 3, "filing", &warmup),
@@ -780,10 +1039,11 @@ mod tests {
             total: 149_000,
             rate_per_sec: 0.032,
             eta_ms: Some(97_200_000),
+            elapsed_ms: 12_000,
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &slow),
-            "repeat 1/3: pipeline extracting 12/149000 (1.9/m, ~1d 3h left)",
+            "repeat 1/3: pipeline extracting 12/149000 (1.9/m, 0:12 elapsed, ~1d 3h left)",
         );
         // A phase outside the known vocabulary renders as the fixed
         // token, keeping the line intact even when the value carries
@@ -880,7 +1140,7 @@ mod tests {
 
     #[test]
     fn throttle_suppresses_lines_inside_the_interval() {
-        let mut progress = RepeatProgress::new(1, 3, None);
+        let mut progress = RepeatProgress::new(1, 3, None, ProgressOut::new(Vec::new(), false));
         assert!(progress.line_due(), "the first line always prints");
         assert!(
             !progress.line_due(),

@@ -100,14 +100,22 @@ pub struct PipelineEmbeddingsDoc {
 
 /// Progress of the current drain phase: done against the live
 /// denominator, the whole-phase-average rate over active time
-/// (ask-priority pause windows excluded), and an eta that stays
-/// null through the warm-up window.
+/// (ask-priority pause windows excluded), wall-clock elapsed
+/// (pauses included), and an eta that stays null through the
+/// warm-up window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineProgressDoc {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
+    /// Additive: wall-clock milliseconds since the current phase
+    /// began, ask-priority pause windows included — only the rate
+    /// uses active time. JSON from CLI builds before the field
+    /// decodes with 0.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// Null until the CLI's warm-up window passes.
     pub eta_ms: Option<u64>,
 }
 
@@ -323,6 +331,15 @@ mod tests {
         assert_eq!((progress.done, progress.total), (700, 812));
         assert_eq!(progress.eta_ms, Some(4000));
         assert_eq!(progress.rate_per_sec, 28.4);
+        assert_eq!(
+            progress.elapsed_ms, 0,
+            "pre-elapsed progress JSON decodes with zero elapsed"
+        );
+        let elapsed: PipelineProgressDoc = serde_json::from_str(
+            r#"{"done":61,"total":149,"rate_per_sec":0.25,"elapsed_ms":12000,"eta_ms":240000}"#,
+        )
+        .unwrap();
+        assert_eq!(elapsed.elapsed_ms, 12_000);
     }
 
     #[test]

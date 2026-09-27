@@ -11,7 +11,7 @@ pub mod session;
 pub use docs::{
     AskEnvelope, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
 };
-pub use runner::run_all_repeats;
+pub use runner::{run_all_repeats, ProgressOut};
 pub use seeds::{seed_payload, sender_class_for, SenderClassSeed};
 pub use session::{CliSession, SessionError, SharedTail, StderrTail};
 
