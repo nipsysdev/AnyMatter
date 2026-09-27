@@ -297,15 +297,22 @@ fn human_duration_left(ms: u64) -> String {
     }
 }
 
-/// Rate rendering: one decimal at 0.1/s and above, two significant
-/// digits below — a slow 149k-row drain must not render as "0.0/s".
+/// Rate rendering: per-minute below one item per second (a slow drain
+/// must not render as "0.2/s"), one-decimal per-second at 1.0 and
+/// above. Whole minutes from ten per minute up, one decimal below.
 fn rate_text(rate: f64) -> String {
-    if rate >= 0.1 || rate <= 0.0 {
-        format!("{rate:.1}")
-    } else {
-        let decimals = (1.0 - rate.log10().floor()).clamp(1.0, 9.0) as usize;
-        format!("{rate:.decimals$}")
+    if rate <= 0.0 {
+        return "0.0/s".to_string();
     }
+    if rate < 1.0 {
+        let minutes = rate * 60.0;
+        return if minutes >= 10.0 {
+            format!("{minutes:.0}/m")
+        } else {
+            format!("{minutes:.1}/m")
+        };
+    }
+    format!("{rate:.1}/s")
 }
 
 /// The exact stderr line for one progress sample. Pure so tests can
@@ -1406,15 +1413,39 @@ mod tests {
     /// 149k-row drain rendering as "0.0/s" hides the only signal it
     /// has.
     #[test]
-    fn rate_text_keeps_two_significant_digits_below_a_tenth() {
-        assert_eq!(rate_text(0.0), "0.0");
-        assert_eq!(rate_text(1.0), "1.0");
-        assert_eq!(rate_text(12.5), "12.5");
-        assert_eq!(rate_text(0.25), "0.2");
-        assert_eq!(rate_text(0.1), "0.1");
-        assert_eq!(rate_text(0.099), "0.099");
-        assert_eq!(rate_text(0.032), "0.032");
-        assert_eq!(rate_text(0.0032), "0.0032");
+    fn rate_text_switches_to_per_minute_below_one_per_second() {
+        assert_eq!(rate_text(0.0), "0.0/s");
+        assert_eq!(rate_text(1.0), "1.0/s");
+        assert_eq!(rate_text(12.5), "12.5/s");
+        assert_eq!(rate_text(0.25), "15/m");
+        assert_eq!(rate_text(0.1), "6.0/m");
+        assert_eq!(rate_text(0.099), "5.9/m");
+        assert_eq!(rate_text(0.032), "1.9/m");
+        assert_eq!(rate_text(0.0032), "0.2/m");
+    }
+
+    /// The composed eta-bearing line, byte-pinned: the rate carries
+    /// its own unit.
+    #[test]
+    fn progress_line_text_composes_rate_unit_and_eta() {
+        let run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 6,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        let progress = PipelineProgress {
+            done: 6,
+            total: 149,
+            rate_per_sec: 0.25,
+            eta_ms: Some(90_000),
+        };
+        assert_eq!(
+            progress_line_text(&run, &progress),
+            "[anymatter:cli] pipeline extracting 6/149 (15/m, ~90s left)"
+        );
     }
 
     /// Warm-up suppression: no ETA before ETA_WARMUP_DONE items — a

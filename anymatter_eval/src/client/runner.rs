@@ -411,16 +411,22 @@ fn print_phase_name(phase: &str) -> &str {
 
 /// Rate rendering, kept in step with the CLI child's own progress
 /// lines (the mirror lives in src-tauri/src/headless/pipeline.rs —
-/// edit both together): one decimal at 0.1/s and above, two
-/// significant digits below — a slow drain must not render as
-/// "0.0/s".
+/// edit both together): per-minute below one item per second (a slow
+/// drain must not render as "0.2/s"), one-decimal per-second at 1.0
+/// and above.
 fn rate_text(rate: f64) -> String {
-    if rate >= 0.1 || rate <= 0.0 {
-        format!("{rate:.1}")
-    } else {
-        let decimals = (1.0 - rate.log10().floor()).clamp(1.0, 9.0) as usize;
-        format!("{rate:.decimals$}")
+    if rate <= 0.0 {
+        return "0.0/s".to_string();
     }
+    if rate < 1.0 {
+        let minutes = rate * 60.0;
+        return if minutes >= 10.0 {
+            format!("{minutes:.0}/m")
+        } else {
+            format!("{minutes:.1}/m")
+        };
+    }
+    format!("{rate:.1}/s")
 }
 
 fn pipeline_progress_text(
@@ -439,7 +445,7 @@ fn pipeline_progress_text(
     );
     match progress.eta_ms {
         Some(eta_ms) => format!(
-            "{head} ({}/s, {})",
+            "{head} ({}, {})",
             rate_text(progress.rate_per_sec),
             human_duration_left(eta_ms)
         ),
@@ -672,18 +678,18 @@ mod tests {
         assert_eq!(human_duration_left(86_399_500), "~1d left");
     }
 
-    /// Slow phases keep two significant digits below 0.1/s — a slow
-    /// drain rendering as "0.0/s" hides the only signal it has.
+    /// Slow phases switch to per-minute — a slow drain rendering as
+    /// "0.2/s" hides the only signal it has.
     #[test]
-    fn rate_text_keeps_two_significant_digits_below_a_tenth() {
-        assert_eq!(rate_text(0.0), "0.0");
-        assert_eq!(rate_text(1.0), "1.0");
-        assert_eq!(rate_text(12.5), "12.5");
-        assert_eq!(rate_text(0.25), "0.2");
-        assert_eq!(rate_text(0.1), "0.1");
-        assert_eq!(rate_text(0.099), "0.099");
-        assert_eq!(rate_text(0.032), "0.032");
-        assert_eq!(rate_text(0.0032), "0.0032");
+    fn rate_text_switches_to_per_minute_below_one_per_second() {
+        assert_eq!(rate_text(0.0), "0.0/s");
+        assert_eq!(rate_text(1.0), "1.0/s");
+        assert_eq!(rate_text(12.5), "12.5/s");
+        assert_eq!(rate_text(0.25), "15/m");
+        assert_eq!(rate_text(0.1), "6.0/m");
+        assert_eq!(rate_text(0.099), "5.9/m");
+        assert_eq!(rate_text(0.032), "1.9/m");
+        assert_eq!(rate_text(0.0032), "0.2/m");
     }
 
     #[test]
@@ -777,7 +783,7 @@ mod tests {
         };
         assert_eq!(
             pipeline_progress_text(0, 3, "extracting", &slow),
-            "repeat 1/3: pipeline extracting 12/149000 (0.032/s, ~1d 3h left)",
+            "repeat 1/3: pipeline extracting 12/149000 (1.9/m, ~1d 3h left)",
         );
         // A phase outside the known vocabulary renders as the fixed
         // token, keeping the line intact even when the value carries
