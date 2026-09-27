@@ -77,10 +77,54 @@ pub struct SeedDoc {
     pub unknown_mids: Vec<String>,
 }
 
+/// Filing-stage counts; JSON from CLI builds before the stage decodes
+/// with zeros.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineFilingDoc {
+    pub filed: u64,
+    pub pending: u64,
+    pub failed: u64,
+}
+
+/// Embeddings-stage counts; `skipped_no_model` records a graceful
+/// no-model no-op so stored records can prove whether the semantic
+/// layer ran.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineEmbeddingsDoc {
+    pub embedded: u64,
+    pub skipped_no_model: bool,
+    pub elapsed_ms: u64,
+}
+
+/// Progress of the current drain phase: done against the live
+/// denominator, the whole-phase-average rate over active time
+/// (ask-priority pause windows excluded), wall-clock elapsed
+/// (pauses included), and an eta that stays null through the
+/// warm-up window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineProgressDoc {
+    pub done: u64,
+    pub total: u64,
+    pub rate_per_sec: f64,
+    /// Additive: wall-clock milliseconds since the current phase
+    /// began, ask-priority pause windows included — only the rate
+    /// uses active time. JSON from CLI builds before the field
+    /// decodes with 0.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// Null until the CLI's warm-up window passes.
+    pub eta_ms: Option<u64>,
+}
+
 /// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's
 /// fields sit next to schema_version/versions. Terminal ⟺ `!running`;
-/// success ⟺ `idle_done && last_error.is_none()`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// success ⟺ `idle_done && last_error.is_none()`. `filing`,
+/// `embeddings`, `phase`, and `progress` are additive: JSON from CLI
+/// builds before each field decodes with defaults (zeros / null).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineStatusDoc {
     pub schema_version: u32,
@@ -92,6 +136,12 @@ pub struct PipelineStatusDoc {
     pub retryable: u64,
     pub idle_done: bool,
     pub last_error: Option<String>,
+    pub filing: PipelineFilingDoc,
+    pub embeddings: PipelineEmbeddingsDoc,
+    /// Raw phase name ("extracting" | "filing" | "embedding"): a
+    /// future CLI phase must decode, not break the client.
+    pub phase: Option<String>,
+    pub progress: Option<PipelineProgressDoc>,
 }
 
 impl PipelineStatusDoc {
@@ -237,6 +287,12 @@ mod tests {
         )
         .unwrap();
         assert!(doc.succeeded());
+        // Old-shape doc (pre filing/embeddings/phase/progress): every
+        // additive field decodes with defaults.
+        assert_eq!(doc.filing, PipelineFilingDoc::default());
+        assert_eq!(doc.embeddings, PipelineEmbeddingsDoc::default());
+        assert_eq!(doc.phase, None);
+        assert_eq!(doc.progress, None);
         let failed: PipelineStatusDoc = serde_json::from_str(
             r#"{"schema_version":1,"versions":{},
                 "running":false,"processed":0,"extracted":0,"terminal_failed":0,"retryable":7,
@@ -248,6 +304,42 @@ mod tests {
             failed.last_error.as_deref(),
             Some("pipeline endpoint unavailable")
         );
+        let live: PipelineStatusDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "running":true,"processed":34,"extracted":34,"terminal_failed":0,"retryable":0,
+                "idle_done":false,"last_error":null,
+                "filing":{"filed":2,"pending":5,"failed":0},
+                "embeddings":{"embedded":700,"skipped_no_model":false,"elapsed_ms":9000},
+                "phase":"embedding",
+                "progress":{"done":700,"total":812,"rate_per_sec":28.4,"eta_ms":4000}}"#,
+        )
+        .unwrap();
+        assert!(live.running);
+        assert_eq!(
+            live.filing,
+            PipelineFilingDoc {
+                filed: 2,
+                pending: 5,
+                failed: 0
+            }
+        );
+        assert_eq!(live.embeddings.embedded, 700);
+        assert!(!live.embeddings.skipped_no_model);
+        assert_eq!(live.embeddings.elapsed_ms, 9000);
+        assert_eq!(live.phase.as_deref(), Some("embedding"));
+        let progress = live.progress.expect("progress decodes");
+        assert_eq!((progress.done, progress.total), (700, 812));
+        assert_eq!(progress.eta_ms, Some(4000));
+        assert_eq!(progress.rate_per_sec, 28.4);
+        assert_eq!(
+            progress.elapsed_ms, 0,
+            "pre-elapsed progress JSON decodes with zero elapsed"
+        );
+        let elapsed: PipelineProgressDoc = serde_json::from_str(
+            r#"{"done":61,"total":149,"rate_per_sec":0.25,"elapsed_ms":12000,"eta_ms":240000}"#,
+        )
+        .unwrap();
+        assert_eq!(elapsed.elapsed_ms, 12_000);
     }
 
     #[test]

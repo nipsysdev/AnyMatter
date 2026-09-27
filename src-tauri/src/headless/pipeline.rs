@@ -30,7 +30,8 @@ use crate::store::embedding_sync::{
     embedding_backfill_tick, embedding_state_counts, EmbeddingTick, EMBEDDING_FAILURE_STREAK_LIMIT,
 };
 use crate::store::facts::extraction::{
-    call_extraction_llm, extraction_tick, layer0_pass, TickOutcome, EXTRACTION_READ_TIMEOUT,
+    call_extraction_llm, extraction_claimable_count, extraction_tick, layer0_pass, TickOutcome,
+    EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
@@ -49,6 +50,13 @@ const ASK_PRIORITY_SKIP_PAUSE: Duration = Duration::from_millis(200);
 /// How long a graceful stop waits for an in-flight tick before
 /// detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);
+/// How often a phase's progress line may print — one line per
+/// interval also bounds what a downstream 64KiB stderr ring buffer
+/// must absorb.
+const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
+/// Completed items before an ETA is shown: the rate over the first
+/// few items is noise, and a wrong ETA is worse than none.
+const ETA_WARMUP_DONE: u64 = 5;
 
 pub(crate) type PipelineLlm =
     dyn FnMut(&ExtractionInput, Option<&str>) -> Result<String, LlmCallError> + Send + 'static;
@@ -77,6 +85,46 @@ pub struct PipelineEmbeddingsState {
     pub elapsed_ms: u64,
 }
 
+/// The drain phase currently running, as surfaced in
+/// [`PipelineState::phase`] and the progress lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PipelinePhase {
+    Extracting,
+    Filing,
+    Embedding,
+}
+
+impl PipelinePhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            PipelinePhase::Extracting => "extracting",
+            PipelinePhase::Filing => "filing",
+            PipelinePhase::Embedding => "embedding",
+        }
+    }
+}
+
+/// Progress of the current drain phase: per-run done against the
+/// live denominator, the whole-phase-average rate over active time
+/// (ask-priority pause windows excluded), wall-clock elapsed
+/// (pauses included), and an ETA once past warm-up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineProgress {
+    pub done: u64,
+    pub total: u64,
+    pub rate_per_sec: f64,
+    /// Additive: wall-clock milliseconds since the current phase
+    /// began, ask-priority pause windows included — only the rate
+    /// uses active time. JSON from builds before the field decodes
+    /// with 0.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// Null until [`ETA_WARMUP_DONE`] items completed this phase.
+    pub eta_ms: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineState {
@@ -97,6 +145,338 @@ pub struct PipelineState {
     /// JSON from builds before the stage decodes with zeros.
     #[serde(default)]
     pub embeddings: PipelineEmbeddingsState,
+    /// Additive (progress batch): the drain phase currently running.
+    /// JSON from builds before the batch decodes with null.
+    #[serde(default)]
+    pub phase: Option<PipelinePhase>,
+    /// Additive (progress batch): the current phase's progress, with
+    /// denominators read lazily at line/snapshot time — never per
+    /// tick. Null when no phase is active.
+    #[serde(default)]
+    pub progress: Option<PipelineProgress>,
+}
+
+/// How a phase's live (done, remaining) pair is read from the store
+/// when a progress line or snapshot is due — never per tick.
+#[derive(Clone)]
+enum PhaseRemaining {
+    /// Claimable body-ready messages; done is the drain's per-run
+    /// settled counter.
+    ExtractionClaimable,
+    /// Filing bookkeeping in message units (one tick settles a whole
+    /// conversation): done is the decided-rows delta over the
+    /// phase-start baseline, remaining the live claimable set.
+    Filing { baseline_decided: u64 },
+    /// Embedding bookkeeping: done is the processed delta over the
+    /// phase-start baseline, remaining the live claimable rows.
+    Embeddings {
+        model_hash: String,
+        baseline_processed: u64,
+    },
+}
+
+/// The phase currently draining, shared between the worker (which
+/// advances it) and snapshots (which read it lazily). Ask-priority
+/// pause windows are subtracted from the clock: [`PhaseRun::
+/// active_elapsed`] is the only time the rate ever divides by.
+#[derive(Clone)]
+struct PhaseRun {
+    phase: PipelinePhase,
+    started: Instant,
+    /// Per-run settled items — read only by the extraction source;
+    /// filing and embeddings derive done from bookkeeping deltas.
+    done: u64,
+    remaining: PhaseRemaining,
+    /// An open ask-priority pause window (a drain loop sleeping while
+    /// a cross-process ask holds the front-door lock), if any.
+    pause_started: Option<Instant>,
+    /// Accumulated closed pause windows.
+    excluded: Duration,
+}
+
+impl PhaseRun {
+    /// Open a pause window; idempotent while one is open.
+    fn paused(&mut self) {
+        if self.pause_started.is_none() {
+            self.pause_started = Some(Instant::now());
+        }
+    }
+
+    /// Close the open window into `excluded`; a no-op when none is
+    /// open.
+    fn resumed(&mut self) {
+        if let Some(started) = self.pause_started.take() {
+            self.excluded += started.elapsed();
+        }
+    }
+
+    /// Wall time since the phase began, pause windows included —
+    /// elapsed is real time; only the rate divides by active time.
+    fn wall_elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// Wall time minus pause windows. While a window is open it keeps
+    /// contributing nothing, so rate and ETA hold their pre-pause
+    /// values instead of decaying while an ask runs.
+    fn active_elapsed(&self) -> Duration {
+        let mut active = self.started.elapsed().saturating_sub(self.excluded);
+        if let Some(pause_started) = self.pause_started {
+            active = active.saturating_sub(pause_started.elapsed());
+        }
+        active
+    }
+
+    fn progress(&self, store: &Store) -> Option<PipelineProgress> {
+        let (done, remaining) = self.counts(store)?;
+        Some(build_progress(
+            done,
+            remaining,
+            self.active_elapsed(),
+            self.wall_elapsed(),
+        ))
+    }
+
+    /// (done, remaining) right now; a failed count read is None so
+    /// callers report no progress rather than a fabricated
+    /// denominator.
+    fn counts(&self, store: &Store) -> Option<(u64, u64)> {
+        match &self.remaining {
+            PhaseRemaining::ExtractionClaimable => {
+                extraction_claimable_count(store).map(|remaining| (self.done, remaining))
+            }
+            PhaseRemaining::Filing { baseline_decided } => filing_counts(store).map(|counts| {
+                (
+                    (counts.filed + counts.failed).saturating_sub(*baseline_decided),
+                    counts.pending,
+                )
+            }),
+            PhaseRemaining::Embeddings {
+                model_hash,
+                baseline_processed,
+            } => embedding_state_counts(store, model_hash).map(|counts| {
+                (
+                    counts.processed().saturating_sub(*baseline_processed),
+                    counts.claimable,
+                )
+            }),
+        }
+    }
+}
+
+/// Whole-phase average over ACTIVE time — wall time minus ask
+/// priority pause windows: rate = done ÷ active, ETA = remaining ÷
+/// rate once past warm-up. During a pause rate and ETA hold (the
+/// remaining work did not change); after resume there is no pause
+/// scar — the denominator counts only working time. Deliberately not
+/// a trailing window: a windowed rate would balloon on resume.
+/// Elapsed is wall time, pauses included.
+fn build_progress(done: u64, remaining: u64, active: Duration, wall: Duration) -> PipelineProgress {
+    let secs = active.as_secs_f64();
+    let rate = if secs > 0.0 { done as f64 / secs } else { 0.0 };
+    let eta_ms = (done >= ETA_WARMUP_DONE && rate > 0.0)
+        .then(|| ((remaining as f64 / rate) * 1000.0) as u64);
+    PipelineProgress {
+        done,
+        total: done + remaining,
+        rate_per_sec: rate,
+        elapsed_ms: wall.as_millis() as u64,
+        eta_ms,
+    }
+}
+
+/// Human "~time left" rendering: seconds up to two digits, whole
+/// minutes below an hour, hours with leftover minutes below a day,
+/// days with leftover hours above (`~90sec left`, `~4min left`,
+/// `~1hr 5min left`, `~2day left`, `~1day 3hr left`).
+fn human_duration_left(ms: u64) -> String {
+    let secs = (ms + 500) / 1000;
+    if secs < 100 {
+        return format!("~{secs}sec left");
+    }
+    let total_minutes = (secs + 30) / 60;
+    if total_minutes < 60 {
+        return format!("~{total_minutes}min left");
+    }
+    let hours = total_minutes / 60;
+    if hours < 24 {
+        let minutes = total_minutes % 60;
+        return if minutes == 0 {
+            format!("~{hours}hr left")
+        } else {
+            format!("~{hours}hr {minutes}min left")
+        };
+    }
+    let days = hours / 24;
+    let leftover_hours = hours % 24;
+    if leftover_hours == 0 {
+        format!("~{days}day left")
+    } else {
+        format!("~{days}day {leftover_hours}hr left")
+    }
+}
+
+/// Rate rendering, kept in step with the eval client's own progress
+/// lines (the mirror lives in anymatter_eval/src/client/runner.rs —
+/// edit both together): per-minute below one item per second (a slow
+/// drain must not render as "0.2/sec"), one-decimal per-second at 1.0
+/// and above. Whole minutes from ten per minute up, one decimal below.
+fn rate_text(rate: f64) -> String {
+    if rate <= 0.0 {
+        return "0.0/sec".to_string();
+    }
+    if rate < 1.0 {
+        let minutes = rate * 60.0;
+        return if minutes >= 10.0 {
+            format!("{minutes:.0}/min")
+        } else {
+            format!("{minutes:.1}/min")
+        };
+    }
+    format!("{rate:.1}/sec")
+}
+
+/// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
+/// minute (seconds zero-padded), `4:05` and `59:59` under an hour,
+/// `1:04:05` above. Mirrored in anymatter_eval/src/client/runner.rs
+/// — edit both together.
+fn clock_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("0:{secs:02}")
+    } else if secs < 3_600 {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    } else {
+        format!("{}:{:02}:{:02}", secs / 3_600, (secs / 60) % 60, secs % 60)
+    }
+}
+
+/// The exact stderr line for one progress sample. Pure so tests can
+/// assert the text without capturing stderr.
+fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
+    if let Some(eta_ms) = progress.eta_ms {
+        format!(
+            "[anymatter:cli] pipeline {} {}/{} ({}, {} elapsed, {})",
+            run.phase.as_str(),
+            progress.done,
+            progress.total,
+            rate_text(progress.rate_per_sec),
+            clock_elapsed(progress.elapsed_ms),
+            human_duration_left(eta_ms)
+        )
+    } else {
+        format!(
+            "[anymatter:cli] pipeline {} {}/{}",
+            run.phase.as_str(),
+            progress.done,
+            progress.total
+        )
+    }
+}
+
+/// Per-phase stderr progress lines plus the shared run state
+/// snapshots read: at most one line per [`PROGRESS_LINE_INTERVAL`],
+/// counts first, then rate, elapsed, and warm-up-gated ETA. Nothing
+/// prints while idle.
+/// Where a progress line goes: stderr in production, an injected
+/// collector in tests. Called with the phase_run lock held; must
+/// not re-enter the reporter or snapshot().
+type LineSink = Box<dyn FnMut(&str) + Send>;
+
+struct PhaseReporter {
+    run: Arc<Mutex<Option<PhaseRun>>>,
+    last_line: Option<Instant>,
+    sink: LineSink,
+}
+
+impl PhaseReporter {
+    fn new(run: Arc<Mutex<Option<PhaseRun>>>) -> Self {
+        Self {
+            run,
+            last_line: None,
+            sink: Box::new(|line| eprintln!("{line}")),
+        }
+    }
+
+    /// Enter a phase: the shared run starts reporting again and the
+    /// line throttle resets.
+    fn begin(&mut self, phase: PipelinePhase, remaining: PhaseRemaining) {
+        *self.run.lock().unwrap() = Some(PhaseRun {
+            phase,
+            started: Instant::now(),
+            done: 0,
+            remaining,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        });
+        self.last_line = None;
+    }
+
+    /// One settled extraction item: bump the per-run counter and
+    /// maybe print.
+    fn settled(&mut self, store: &Store) {
+        self.record(store, 1);
+    }
+
+    /// A tick whose progress is bookkeeping-derived (filing,
+    /// embeddings) or settled nothing (retryable): maybe print.
+    fn ticked(&mut self, store: &Store) {
+        self.record(store, 0);
+    }
+
+    /// Leave the phase: snapshots stop reporting progress. Runs at
+    /// every phase boundary — post-extraction before filing begins,
+    /// post-filing before embeddings resolution, post-embeddings
+    /// before the layer-0 pass — and on every drain exit path.
+    fn end(&mut self) {
+        *self.run.lock().unwrap() = None;
+    }
+
+    /// A drain loop is sleep-waiting on ask priority: open a pause
+    /// window so the phase's rate and ETA hold steady instead of
+    /// decaying with the wall clock.
+    fn paused(&mut self) {
+        if let Some(run) = self.run.lock().unwrap().as_mut() {
+            run.paused();
+        }
+    }
+
+    /// Ask priority released: close the pause window.
+    fn resumed(&mut self) {
+        if let Some(run) = self.run.lock().unwrap().as_mut() {
+            run.resumed();
+        }
+    }
+
+    fn record(&mut self, store: &Store, settled: u64) {
+        let due = self.line_due(Instant::now());
+        let mut guard = self.run.lock().unwrap();
+        let Some(run) = guard.as_mut() else {
+            return;
+        };
+        run.done += settled;
+        if !due {
+            return;
+        }
+        // A failed denominator read skips the line entirely — no
+        // fabricated "N/0" totals.
+        if let Some(progress) = run.progress(store) {
+            (self.sink)(&progress_line_text(run, &progress));
+        }
+    }
+
+    /// True at most once per [`PROGRESS_LINE_INTERVAL`]; a phase's
+    /// first line prints on its first recorded event.
+    fn line_due(&mut self, now: Instant) -> bool {
+        if self
+            .last_line
+            .is_some_and(|last| now.duration_since(last) < PROGRESS_LINE_INTERVAL)
+        {
+            return false;
+        }
+        self.last_line = Some(now);
+        true
+    }
 }
 
 /// How the drain obtains its embedder: tests inject one (the fake);
@@ -112,6 +492,7 @@ pub(crate) enum EmbedderPlan {
 pub struct PipelineRunner {
     store: Arc<Store>,
     state: Arc<Mutex<PipelineState>>,
+    phase_run: Arc<Mutex<Option<PhaseRun>>>,
     stop: Arc<AtomicBool>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -121,6 +502,7 @@ impl PipelineRunner {
         Self {
             store,
             state: Arc::new(Mutex::new(PipelineState::default())),
+            phase_run: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             worker: Mutex::new(None),
         }
@@ -151,10 +533,11 @@ impl PipelineRunner {
         self.stop.store(false, Ordering::Release);
         let store = self.store.clone();
         let state = self.state.clone();
+        let phase_run = self.phase_run.clone();
         let stop = self.stop.clone();
         *worker = Some(thread::spawn(move || {
             drain(
-                store, state, stop, model_id, llm, filing_llm, embedder, ask_door,
+                store, state, phase_run, stop, model_id, llm, filing_llm, embedder, ask_door,
             )
         }));
         Ok(())
@@ -205,7 +588,18 @@ impl PipelineRunner {
     }
 
     pub fn snapshot(&self) -> PipelineState {
-        self.state.lock().unwrap().clone()
+        let mut state = self.state.lock().unwrap().clone();
+        // Denominators are read lazily here (never per tick) so the
+        // doc reports the phase's live progress at snapshot time; a
+        // failed read reports progress null, not a 0-total object.
+        if state.running {
+            let run = self.phase_run.lock().unwrap().clone();
+            if let Some(run) = run {
+                state.phase = Some(run.phase);
+                state.progress = run.progress(&self.store);
+            }
+        }
+        state
     }
 }
 
@@ -220,6 +614,7 @@ impl PipelineRunner {
 fn drain(
     store: Arc<Store>,
     state: Arc<Mutex<PipelineState>>,
+    phase_run: Arc<Mutex<Option<PhaseRun>>>,
     stop: Arc<AtomicBool>,
     model_id: Option<String>,
     mut llm: Box<PipelineLlm>,
@@ -228,13 +623,20 @@ fn drain(
     ask_door: Option<FrontDoor>,
 ) {
     let mut telemetry = ExtractionTelemetry::default();
+    let mut report = PhaseReporter::new(phase_run);
     'drain: {
         let mut transport_streak = 0u32;
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
         'extraction: while !stop.load(Ordering::Acquire) {
             if ask_priority_blocks(ask_door.as_ref()) {
+                report.paused();
                 thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                 continue;
             }
+            report.resumed();
             // SAFETY: a panic anywhere in one tick must not kill this
             // thread — nothing was committed, so the next tick re-claims
             // the same message (same containment contract as the app's
@@ -288,7 +690,18 @@ fn drain(
                 g.running = false;
                 break 'drain;
             }
+            drop(g);
+            if matches!(outcome, TickOutcome::Retryable) {
+                report.ticked(&store);
+            } else {
+                report.settled(&store);
+            }
         }
+        // Extraction is over on every loop exit (idle, stop): a
+        // snapshot in the handoff window before filing begins must
+        // not report a stale extracting phase while running stays
+        // true.
+        report.end();
         if !stop.load(Ordering::Acquire) {
             drain_filing(
                 &store,
@@ -298,10 +711,12 @@ fn drain(
                 &mut filing_llm,
                 embedder,
                 ask_door.as_ref(),
+                &mut report,
             );
         }
         finish(&state, None);
     }
+    report.end();
     // Counts only — safe under the PII rule.
     eprintln!("[anymatter:cli] pipeline telemetry ({})", telemetry.line());
 }
@@ -319,6 +734,7 @@ fn ask_priority_blocks(ask_door: Option<&FrontDoor>) -> bool {
 /// runs after extraction reaches idle; its own idle hands off to the
 /// embeddings drain and the layer-0 pass, and only then lands the
 /// combined idle flag.
+#[allow(clippy::too_many_arguments)]
 fn drain_filing(
     store: &Store,
     state: &Arc<Mutex<PipelineState>>,
@@ -327,14 +743,25 @@ fn drain_filing(
     filing_llm: &mut Box<PipelineFilingLlm>,
     embedder: EmbedderPlan,
     ask_door: Option<&FrontDoor>,
+    report: &mut PhaseReporter,
 ) {
     refresh_filing_counts(store, state);
+    let baseline_decided = {
+        let g = state.lock().unwrap();
+        g.filing.filed + g.filing.failed
+    };
+    report.begin(
+        PipelinePhase::Filing,
+        PhaseRemaining::Filing { baseline_decided },
+    );
     let mut transport_streak = 0u32;
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
+            report.paused();
             thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
             continue;
         }
+        report.resumed();
         // SAFETY: same per-tick containment contract — a panicked tick
         // committed nothing and the next tick re-claims the same
         // conversation.
@@ -364,7 +791,11 @@ fn drain_filing(
                     "[anymatter:cli] filing drained (filed={} pending={} failed={})",
                     filing.filed, filing.pending, filing.failed
                 );
-                let embeddings_ok = drain_embeddings(store, state, stop, embedder);
+                // Filing's phase work is over: embeddings resolution
+                // (which may load a model) and the layer-0 pass run
+                // phase-less until the embeddings phase begins.
+                report.end();
+                let embeddings_ok = drain_embeddings(store, state, stop, embedder, report);
                 if !embeddings_ok {
                     return;
                 }
@@ -387,6 +818,7 @@ fn drain_filing(
             g.running = false;
             return;
         }
+        report.ticked(store);
     }
 }
 
@@ -401,7 +833,9 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
 }
 
 /// Phase three: the embeddings drain. Pure CPU, no LLM endpoint —
-/// sweeps embedding ticks to quiescence after filing idles. No staged
+/// sweeps embedding ticks to quiescence after filing idles. No
+/// ask-priority branch here: the embedder never touches the
+/// front-door lock, so there is no pause window to mark. No staged
 /// model (env contract) records skipped_no_model and still counts as
 /// success; failed embeds write nothing and stay claimable, so Idle
 /// only ends the phase once the claimable set is actually drained,
@@ -414,6 +848,7 @@ fn drain_embeddings(
     state: &Arc<Mutex<PipelineState>>,
     stop: &AtomicBool,
     plan: EmbedderPlan,
+    report: &mut PhaseReporter,
 ) -> bool {
     let started = Instant::now();
     let mut embedder: Box<dyn Embedder> = match plan {
@@ -430,6 +865,16 @@ fn drain_embeddings(
         },
     };
     let model_hash = embedder.model_hash().to_string();
+    let baseline_processed = embedding_state_counts(store, &model_hash)
+        .map(|counts| counts.processed())
+        .unwrap_or(0);
+    report.begin(
+        PipelinePhase::Embedding,
+        PhaseRemaining::Embeddings {
+            model_hash: model_hash.clone(),
+            baseline_processed,
+        },
+    );
     let mut failure_streak = 0u32;
     while !stop.load(Ordering::Acquire) {
         // SAFETY: same per-tick containment contract — a panicked tick
@@ -454,7 +899,10 @@ fn drain_embeddings(
                 finish(state, Some("pipeline embedder dims mismatch"));
                 return false;
             }
-            Ok(Ok(EmbeddingTick::Ran)) => failure_streak = 0,
+            Ok(Ok(EmbeddingTick::Ran)) => {
+                failure_streak = 0;
+                report.ticked(store);
+            }
             Ok(Ok(EmbeddingTick::Failed)) => {
                 failure_streak += 1;
                 if failure_streak >= EMBEDDING_FAILURE_STREAK_LIMIT {
@@ -473,6 +921,10 @@ fn drain_embeddings(
             }
         }
     }
+    // The embeddings phase ended (drained or stopped): the final
+    // bookkeeping, the layer-0 pass, and the idle landing run
+    // phase-less while running stays true.
+    report.end();
     let embedded = embedding_state_counts(store, &model_hash)
         .map(|counts| counts.embedded)
         .unwrap_or(0);
@@ -604,22 +1056,54 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// First snapshot where the drain reports the given phase with the
+    /// given per-run done count.
+    fn poll_progress(runner: &PipelineRunner, phase: PipelinePhase, done: u64) -> PipelineState {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = runner.snapshot();
+            if state.running
+                && state.phase == Some(phase)
+                && state.progress.as_ref().is_some_and(|p| p.done == done)
+            {
+                return state;
+            }
+            if Instant::now() > deadline {
+                panic!("never observed {phase:?} done={done}: {state:?}");
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// A cross-process ask holding the front-door ask lock pauses the
-    /// drain's model work: no LLM call runs while the guard lives,
-    /// and dropping it resumes the drain to a normal idle.
+    /// drain's model work AND its clock: no LLM call runs while the
+    /// guard lives, and the phase's rate — sampled with one row
+    /// settled before the hold and again two skip-intervals into it —
+    /// repeats its pre-pause value instead of decaying with the wall
+    /// clock. After release the resumed rate counts only working
+    /// time, then the drain idles.
     #[test]
     fn drain_pauses_while_a_cross_process_ask_holds_the_lock() {
         use crate::mlx::priority::AskPriorityGuard;
         use crate::mlx::runtime::FrontDoor;
 
         let (store, dir) = crafted_arc("pipeline-ask-priority");
-        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        for rowid in 1..=3 {
+            ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
+        }
         let door_dir = crate::store::testutil::scratch("pipeline-ask-priority-door");
         let door = FrontDoor {
             port: 0,
             state_dir: door_dir.clone(),
         };
-        let guard = AskPriorityGuard::acquire(&door);
+        let (c1_started_tx, c1_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c1_release_tx, c1_release_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_started_tx, c3_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_release_tx, c3_release_rx) = std::sync::mpsc::channel::<()>();
+        // Call 1 settles its row only after the test holds the lock;
+        // call 2 burns one second of measurable active time; call 3
+        // parks mid-tick so done=2 is sampleable on a live clock.
+        let order = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls = Arc::new(Mutex::new(0u32));
         let counting = Arc::clone(&calls);
         let runner = PipelineRunner::new(store);
@@ -628,6 +1112,18 @@ mod tests {
                 Some("test-model".to_string()),
                 Box::new(move |_, _| {
                     *counting.lock().unwrap() += 1;
+                    match order.fetch_add(1, Ordering::SeqCst) {
+                        0 => {
+                            thread::sleep(Duration::from_millis(500));
+                            c1_started_tx.send(()).unwrap();
+                            c1_release_rx.recv().unwrap();
+                        }
+                        1 => thread::sleep(Duration::from_secs(1)),
+                        _ => {
+                            c3_started_tx.send(()).unwrap();
+                            c3_release_rx.recv().unwrap();
+                        }
+                    }
                     Ok(GOOD_JSON.to_string())
                 }),
                 filing_fake(),
@@ -635,16 +1131,173 @@ mod tests {
                 Some(door.clone()),
             )
             .unwrap();
-        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 3);
+        c1_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first extraction call started");
+        let guard = AskPriorityGuard::acquire(&door);
+        c1_release_tx.send(()).unwrap();
+        let before = poll_progress(&runner, PipelinePhase::Extracting, 1)
+            .progress
+            .expect("pre-pause progress");
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 2);
+        let during = runner.snapshot().progress.expect("mid-pause progress");
         assert_eq!(
             *calls.lock().unwrap(),
-            0,
+            1,
             "no tick ran while the ask held the lock"
         );
+        assert_eq!(during.done, 1, "no row settles during the hold");
+        assert_eq!(during.total, 3);
+        // Two skip intervals of wall clock would drop a one-row rate
+        // by two thirds; the open pause window freezes active time, so
+        // the sampled rate (and the warm-up-suppressed ETA) repeat.
+        assert!(
+            during.rate_per_sec > before.rate_per_sec * 0.8,
+            "rate must not decay through the pause: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert!(
+            during.rate_per_sec < before.rate_per_sec * 1.2,
+            "rate must not grow while paused: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert_eq!(during.eta_ms, before.eta_ms);
+
         drop(guard);
+        c3_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("third extraction call started after the guard dropped");
+        let parked = poll_progress(&runner, PipelinePhase::Extracting, 2)
+            .progress
+            .expect("post-resume progress");
+        // The mid-tick row stays in the live denominator until its
+        // decision commits (claim_one writes nothing at claim time —
+        // if claims ever become exclusive, the row leaves the
+        // denominator and this pin must flip), so the total still
+        // carries it.
+        assert_eq!(parked.total, 3, "row three is mid-tick");
+        // Done doubled over a second of fresh active time, so the
+        // rate sits below the pre-pause single-row pace; a clock that
+        // never resumed would freeze at exactly double it.
+        assert!(
+            parked.rate_per_sec < before.rate_per_sec,
+            "resumed rate must count working time: {} vs {}",
+            parked.rate_per_sec,
+            before.rate_per_sec
+        );
+        c3_release_tx.send(()).unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        assert_eq!(state.extracted, 1);
+        assert_eq!(state.extracted, 3);
+        assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
+    }
+
+    /// The filing loop carries the same ask-priority pause wiring:
+    /// with one conversation decided before the hold, a cross-process
+    /// ask freezes the filing phase's rate for the duration and no
+    /// filing call runs; release resumes the phase to a normal idle.
+    #[test]
+    fn filing_drain_pauses_while_a_cross_process_ask_holds_the_lock() {
+        use crate::mlx::priority::AskPriorityGuard;
+        use crate::mlx::runtime::FrontDoor;
+
+        let (store, dir) = crafted_arc("pipeline-filing-ask-priority");
+        for rowid in 1..=3 {
+            ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
+        }
+        let door_dir = crate::store::testutil::scratch("pipeline-filing-ask-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let (c1_started_tx, c1_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c1_release_tx, c1_release_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_started_tx, c3_started_rx) = std::sync::mpsc::channel::<()>();
+        let (c3_release_tx, c3_release_rx) = std::sync::mpsc::channel::<()>();
+        let order = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = Arc::new(Mutex::new(0u32));
+        let counting = Arc::clone(&calls);
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(move |_| {
+                    *counting.lock().unwrap() += 1;
+                    match order.fetch_add(1, Ordering::SeqCst) {
+                        0 => {
+                            thread::sleep(Duration::from_millis(500));
+                            c1_started_tx.send(()).unwrap();
+                            c1_release_rx.recv().unwrap();
+                        }
+                        1 => thread::sleep(Duration::from_secs(1)),
+                        _ => {
+                            c3_started_tx.send(()).unwrap();
+                            c3_release_rx.recv().unwrap();
+                        }
+                    }
+                    Ok(FILING_CREATE.to_string())
+                }),
+                injected_fake(),
+                Some(door.clone()),
+            )
+            .unwrap();
+        c1_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first filing call started");
+        let guard = AskPriorityGuard::acquire(&door);
+        c1_release_tx.send(()).unwrap();
+        let before = poll_progress(&runner, PipelinePhase::Filing, 1)
+            .progress
+            .expect("pre-pause progress");
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 2);
+        let during = runner.snapshot().progress.expect("mid-pause progress");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            1,
+            "no filing call ran while the ask held the lock"
+        );
+        assert_eq!(during.done, 1, "no conversation settles during the hold");
+        assert_eq!(during.total, 3);
+        assert!(
+            during.rate_per_sec > before.rate_per_sec * 0.8,
+            "filing rate must not decay through the pause: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert!(
+            during.rate_per_sec < before.rate_per_sec * 1.2,
+            "filing rate must not grow while paused: {} -> {}",
+            before.rate_per_sec,
+            during.rate_per_sec
+        );
+        assert_eq!(during.eta_ms, before.eta_ms);
+
+        drop(guard);
+        c3_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("third filing call started after the guard dropped");
+        let parked = poll_progress(&runner, PipelinePhase::Filing, 2)
+            .progress
+            .expect("post-resume progress");
+        // The claim writes nothing that removes the conversation from
+        // the pending set — if that ever changes, the row leaves the
+        // denominator and this pin must flip.
+        assert_eq!(parked.total, 3, "conversation three is mid-tick");
+        assert!(
+            parked.rate_per_sec < before.rate_per_sec,
+            "resumed filing rate must count working time: {} vs {}",
+            parked.rate_per_sec,
+            before.rate_per_sec
+        );
+        c3_release_tx.send(()).unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.filing.filed, 3);
         assert_eq!(state.last_error, None);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&door_dir).unwrap();
@@ -747,6 +1400,483 @@ mod tests {
         assert_eq!(state.extracted, 2);
         assert_eq!(state.filing, PipelineFilingState::default());
         assert_eq!(state.embeddings, PipelineEmbeddingsState::default());
+    }
+
+    /// Additive contract: PipelineState JSON from a pre-progress
+    /// build (no `phase`/`progress` keys) decodes with both null.
+    #[test]
+    fn old_pipeline_state_json_decodes_with_null_phase_and_progress() {
+        let old = serde_json::json!({
+            "running": false,
+            "processed": 2,
+            "extracted": 2,
+            "terminal_failed": 0,
+            "retryable": 0,
+            "idle_done": true,
+            "last_error": null,
+            "filing": { "filed": 2, "pending": 0, "failed": 0 },
+            "embeddings": { "embedded": 2, "skipped_no_model": false, "elapsed_ms": 5 },
+        });
+        let state: PipelineState =
+            serde_json::from_str(&old.to_string()).expect("old state JSON must decode");
+        assert!(state.idle_done);
+        assert_eq!(state.phase, None);
+        assert_eq!(state.progress, None);
+    }
+
+    /// Additive contract: PipelineProgress JSON from a pre-elapsed
+    /// build (no `elapsed_ms` key) decodes with zero elapsed.
+    #[test]
+    fn old_progress_json_decodes_with_zero_elapsed() {
+        let old = serde_json::json!({
+            "done": 6,
+            "total": 149,
+            "rate_per_sec": 0.25,
+            "eta_ms": 90_000,
+        });
+        let progress: PipelineProgress =
+            serde_json::from_str(&old.to_string()).expect("old progress JSON must decode");
+        assert_eq!(progress.elapsed_ms, 0);
+        assert_eq!(progress.done, 6);
+        assert_eq!(progress.eta_ms, Some(90_000));
+    }
+
+    #[test]
+    fn human_duration_left_covers_the_boundaries() {
+        assert_eq!(human_duration_left(59_000), "~59sec left");
+        assert_eq!(human_duration_left(60_000), "~60sec left");
+        // The seconds→minutes threshold: 99s stays seconds, 100s
+        // rounds up to two minutes.
+        assert_eq!(human_duration_left(99_000), "~99sec left");
+        assert_eq!(human_duration_left(100_000), "~2min left");
+        assert_eq!(human_duration_left(150_000), "~3min left");
+        assert_eq!(human_duration_left(240_000), "~4min left");
+        assert_eq!(human_duration_left(3_600_000), "~1hr left");
+        assert_eq!(human_duration_left(3_660_000), "~1hr 1min left");
+        // Rounding carries: just under an hour renders as the hour.
+        assert_eq!(human_duration_left(3_599_500), "~1hr left");
+        // Day tier above 24h; zero-hour leftovers drop the hours.
+        assert_eq!(human_duration_left(86_400_000), "~1day left");
+        assert_eq!(human_duration_left(97_200_000), "~1day 3hr left");
+        assert_eq!(human_duration_left(172_800_000), "~2day left");
+        // Rounding carries into the day tier too.
+        assert_eq!(human_duration_left(86_399_500), "~1day left");
+    }
+
+    /// Slow phases switch to per-minute — a slow drain rendering as
+    /// "0.2/sec" hides the only signal it has.
+    #[test]
+    fn rate_text_switches_to_per_minute_below_one_per_second() {
+        assert_eq!(rate_text(0.0), "0.0/sec");
+        assert_eq!(rate_text(1.0), "1.0/sec");
+        assert_eq!(rate_text(12.5), "12.5/sec");
+        assert_eq!(rate_text(0.25), "15/min");
+        assert_eq!(rate_text(0.1), "6.0/min");
+        assert_eq!(rate_text(0.099), "5.9/min");
+        assert_eq!(rate_text(0.032), "1.9/min");
+        assert_eq!(rate_text(0.0032), "0.2/min");
+    }
+
+    #[test]
+    fn clock_elapsed_covers_the_boundaries() {
+        assert_eq!(clock_elapsed(0), "0:00");
+        assert_eq!(clock_elapsed(4_999), "0:04");
+        assert_eq!(clock_elapsed(5_000), "0:05");
+        assert_eq!(clock_elapsed(59_999), "0:59");
+        assert_eq!(clock_elapsed(60_000), "1:00");
+        assert_eq!(clock_elapsed(3_599_000), "59:59");
+        assert_eq!(clock_elapsed(3_600_000), "1:00:00");
+        assert_eq!(clock_elapsed(3_723_000), "1:02:03");
+    }
+
+    /// The composed eta-bearing line, byte-pinned: the rate carries
+    /// its own unit and the elapsed its clock digits.
+    #[test]
+    fn progress_line_text_composes_rate_unit_and_eta() {
+        let run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 6,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        let progress = PipelineProgress {
+            done: 6,
+            total: 149,
+            rate_per_sec: 0.25,
+            elapsed_ms: 12_000,
+            eta_ms: Some(90_000),
+        };
+        assert_eq!(
+            progress_line_text(&run, &progress),
+            "[anymatter:cli] pipeline extracting 6/149 (15/min, 0:12 elapsed, ~90sec left)"
+        );
+    }
+
+    /// Warm-up suppression: no ETA before ETA_WARMUP_DONE items — a
+    /// wrong number is worse than no number. Elapsed is honest from
+    /// the first item; only the line withholds it.
+    #[test]
+    fn eta_stays_hidden_until_warmup_then_appears() {
+        let warm = build_progress(4, 96, Duration::from_secs(4), Duration::from_secs(4));
+        assert_eq!(warm.eta_ms, None);
+        assert_eq!(warm.total, 100);
+        assert_eq!(warm.rate_per_sec, 1.0);
+        assert_eq!(warm.elapsed_ms, 4_000);
+        let warm = build_progress(5, 95, Duration::from_secs(5), Duration::from_secs(5));
+        assert_eq!(warm.eta_ms, Some(95_000));
+    }
+
+    /// Rate and ETA divide by active time, not wall time. An
+    /// ask-priority pause window leaves the clock: sampled during
+    /// the pause, rate and ETA equal their pre-pause values (the
+    /// remaining work did not change); after resume, the rate
+    /// reflects only new work — no diluted denominator, no scar.
+    /// Elapsed deliberately counts the wall clock straight through
+    /// the pause.
+    #[test]
+    fn rate_and_eta_hold_steady_through_pause_windows() {
+        let mut run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now() - Duration::from_secs(10),
+            done: 10,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        // Pre-pause: ten settled in ten active seconds.
+        let before = build_progress(10, 90, run.active_elapsed(), Duration::from_secs(10));
+        assert!(
+            (before.rate_per_sec - 1.0).abs() < 1e-3,
+            "pre-pause rate: {}",
+            before.rate_per_sec
+        );
+        assert!((before.eta_ms.unwrap() as f64 - 90_000.0).abs() < 200.0);
+
+        // Ten wall seconds pass inside a still-open pause: active
+        // time is unchanged, so a mid-pause snapshot repeats the
+        // pre-pause rate and ETA instead of decaying toward zero.
+        run.started = Instant::now() - Duration::from_secs(20);
+        run.pause_started = Some(Instant::now() - Duration::from_secs(10));
+        let during = build_progress(10, 90, run.active_elapsed(), Duration::from_secs(20));
+        assert!(
+            (during.rate_per_sec - before.rate_per_sec).abs() < 1e-2,
+            "mid-pause rate must hold: {}",
+            during.rate_per_sec
+        );
+        assert!((during.eta_ms.unwrap() as f64 - 90_000.0).abs() < 900.0);
+        assert_eq!(
+            during.elapsed_ms, 20_000,
+            "elapsed counts wall time through the pause"
+        );
+        // The same wall clock WITHOUT pause accounting would halve
+        // the rate and double the ETA — the decay this guards
+        // against.
+        let wall_only = build_progress(10, 90, Duration::from_secs(20), Duration::from_secs(20));
+        assert_eq!(wall_only.rate_per_sec, 0.5);
+        assert_eq!(wall_only.eta_ms, Some(180_000));
+
+        // Resume folds the window into `excluded`; ten more settle in
+        // ten more active seconds (thirty wall): rate back at ~1/s —
+        // an unpaused run's numbers, with no pause term.
+        run.resumed();
+        assert!(run.excluded >= Duration::from_secs(10));
+        run.started = Instant::now() - Duration::from_secs(30);
+        run.done = 20;
+        let resumed = build_progress(20, 80, run.active_elapsed(), Duration::from_secs(30));
+        assert!(
+            (resumed.rate_per_sec - 1.0).abs() < 1e-2,
+            "post-resume rate must carry no pause term: {}",
+            resumed.rate_per_sec
+        );
+        assert!((resumed.eta_ms.unwrap() as f64 - 80_000.0).abs() < 800.0);
+        assert_eq!(resumed.elapsed_ms, 30_000);
+    }
+
+    /// The skip loop calls paused() on every iteration; a repeat call
+    /// must keep the first window open, not restart it.
+    #[test]
+    fn paused_twice_keeps_one_continuous_window() {
+        let mut run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 0,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        run.paused();
+        let opened = run.pause_started.unwrap();
+        thread::sleep(Duration::from_millis(30));
+        run.paused();
+        assert_eq!(
+            run.pause_started,
+            Some(opened),
+            "the second pause must not restart the window"
+        );
+        thread::sleep(Duration::from_millis(30));
+        run.resumed();
+        assert!(
+            run.excluded >= Duration::from_millis(50),
+            "one continuous window folds, not a restarted one: {:?}",
+            run.excluded
+        );
+    }
+
+    #[test]
+    fn resumed_without_a_pause_is_a_noop() {
+        let mut run = PhaseRun {
+            phase: PipelinePhase::Extracting,
+            started: Instant::now(),
+            done: 0,
+            remaining: PhaseRemaining::ExtractionClaimable,
+            pause_started: None,
+            excluded: Duration::ZERO,
+        };
+        run.resumed();
+        assert_eq!(run.excluded, Duration::ZERO);
+        assert!(run.pause_started.is_none());
+    }
+
+    /// Pause and resume after the phase ends are no-ops on the empty
+    /// slot, and the reporter stays usable for a fresh phase.
+    #[test]
+    fn paused_and_resumed_after_the_phase_ends_are_noops() {
+        let run = Arc::new(Mutex::new(None));
+        let mut report = PhaseReporter::new(run.clone());
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
+        report.paused();
+        report.end();
+        report.resumed();
+        report.paused();
+        assert!(run.lock().unwrap().is_none());
+        report.begin(
+            PipelinePhase::Filing,
+            PhaseRemaining::Filing {
+                baseline_decided: 0,
+            },
+        );
+        report.paused();
+        report.resumed();
+        assert!(run.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn progress_lines_throttle_to_one_per_interval() {
+        let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
+        let t0 = Instant::now();
+        assert!(report.line_due(t0), "a phase's first line is due");
+        assert!(!report.line_due(t0 + Duration::from_secs(1)));
+        assert!(
+            !report.line_due(t0 + PROGRESS_LINE_INTERVAL - Duration::from_millis(1)),
+            "still inside the interval"
+        );
+        assert!(
+            report.line_due(t0 + PROGRESS_LINE_INTERVAL),
+            "the next line is due after the interval"
+        );
+    }
+
+    /// A failed denominator read degrades honestly: counts() returns
+    /// None, so a due line emits nothing and snapshot() keeps the
+    /// phase while progress reports null — the pipeline_status tool
+    /// description's promise. A fabricated zero denominator fails
+    /// here.
+    #[test]
+    fn failed_denominator_read_skips_the_line_and_nulls_progress() {
+        let (store, dir) = crafted_arc("pipeline-counts-failure");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        let runner = PipelineRunner::new(store.clone());
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recording = Arc::clone(&lines);
+        let mut report = PhaseReporter::new(runner.phase_run.clone());
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        *runner.state.lock().unwrap() = PipelineState {
+            running: true,
+            ..PipelineState::default()
+        };
+        report.begin(
+            PipelinePhase::Extracting,
+            PhaseRemaining::ExtractionClaimable,
+        );
+        let healthy = runner.snapshot();
+        assert_eq!(healthy.phase, Some(PipelinePhase::Extracting));
+        assert_eq!(
+            healthy
+                .progress
+                .expect("healthy store reports progress")
+                .total,
+            1
+        );
+        report.settled(&store);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec!["[anymatter:cli] pipeline extracting 1/2".to_string()],
+            "a healthy read prints the phase's first line"
+        );
+        report.settled(&store);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "a second settle inside the throttle interval prints nothing"
+        );
+        // The briefing watermark tests' store-failure pattern: with
+        // the messages table gone, the denominator read fails.
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages", []))
+            .unwrap()
+            .unwrap();
+        assert_eq!(extraction_claimable_count(&store), None);
+        let broken = runner.snapshot();
+        assert!(broken.running);
+        assert_eq!(
+            broken.phase,
+            Some(PipelinePhase::Extracting),
+            "the phase survives a failed read"
+        );
+        assert_eq!(broken.progress, None, "progress reports null, not 0/0");
+        report.last_line = None;
+        report.settled(&store);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "a due line against a failed read emits nothing"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The serde names and the stderr-line names are the same
+    /// vocabulary; drifting apart would split the contract.
+    #[test]
+    fn phase_serializes_as_the_line_vocabulary() {
+        assert_eq!(
+            serde_json::to_string(&PipelinePhase::Extracting).unwrap(),
+            "\"extracting\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelinePhase::Filing).unwrap(),
+            "\"filing\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelinePhase::Embedding).unwrap(),
+            "\"embedding\""
+        );
+        assert_eq!(PipelinePhase::Extracting.as_str(), "extracting");
+        assert_eq!(PipelinePhase::Filing.as_str(), "filing");
+        assert_eq!(PipelinePhase::Embedding.as_str(), "embedding");
+    }
+
+    /// The doc's progress mirrors the drain: while extraction runs,
+    /// phase/progress report per-run done against the live claimable
+    /// denominator; once the drain lands idle, both go null. Phases
+    /// only ever move forward — a stale phase surviving into its
+    /// successor's window would regress the observed sequence.
+    #[test]
+    fn snapshot_reports_phase_and_progress_while_draining_then_nulls_at_idle() {
+        let (store, dir) = crafted_arc("pipeline-progress-snapshot");
+        for rowid in 1..=12 {
+            ready_row(&store, rowid, 100 + rowid, "Hello,\n\nBody.");
+        }
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| {
+                    thread::sleep(Duration::from_millis(25));
+                    Ok(GOOD_JSON.to_string())
+                }),
+                filing_fake(),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_live_progress = false;
+        let mut seen_phases: Vec<PipelinePhase> = Vec::new();
+        while Instant::now() < deadline {
+            let state = runner.snapshot();
+            if !state.running {
+                break;
+            }
+            if let (Some(phase), Some(progress)) = (state.phase, state.progress) {
+                if phase == PipelinePhase::Extracting && progress.done >= 1 {
+                    // One row may be mid-tick — its decision committed
+                    // out of the claimable set but the reporter's done
+                    // counter hasn't settled it yet — so the live total
+                    // dips by one between commit and settle.
+                    assert!(
+                        (11..=12).contains(&progress.total),
+                        "per-run done + live claimable: {progress:?}"
+                    );
+                    assert!(progress.total >= progress.done);
+                    saw_live_progress = true;
+                }
+                if seen_phases.last() != Some(&phase) {
+                    seen_phases.push(phase);
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(saw_live_progress, "never observed a live phase snapshot");
+        let order = [
+            PipelinePhase::Extracting,
+            PipelinePhase::Filing,
+            PipelinePhase::Embedding,
+        ];
+        let mut floor = 0;
+        for phase in seen_phases {
+            let index = order.iter().position(|known| *known == phase).unwrap();
+            assert!(
+                index >= floor,
+                "phase sequence regressed (stale phase survived): {phase:?}"
+            );
+            floor = index;
+        }
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.phase, None);
+        assert_eq!(state.progress, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// After the last drain phase ends, the finishing work (layer-0
+    /// pass, idle landing) runs with running=true and no phase: the
+    /// run ends exactly the way [`drain_embeddings`] leaves it.
+    #[test]
+    fn snapshot_reports_no_phase_after_the_last_drain_phase_ends() {
+        let (store, dir) = crafted_arc("pipeline-phase-null-after-embeddings");
+        let runner = PipelineRunner::new(store);
+        let mut report = PhaseReporter::new(runner.phase_run.clone());
+        *runner.state.lock().unwrap() = PipelineState {
+            running: true,
+            ..PipelineState::default()
+        };
+        report.begin(
+            PipelinePhase::Embedding,
+            PhaseRemaining::Embeddings {
+                model_hash: "unused".to_string(),
+                baseline_processed: 0,
+            },
+        );
+        let live = runner.snapshot();
+        assert_eq!(live.phase, Some(PipelinePhase::Embedding));
+        report.end();
+        let landed = runner.snapshot();
+        assert!(
+            landed.running,
+            "the layer-0 finishing pass and idle landing still run"
+        );
+        assert_eq!(landed.phase, None);
+        assert_eq!(landed.progress, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The embeddings phase drains after filing idle: with a fake

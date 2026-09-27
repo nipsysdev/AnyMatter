@@ -227,7 +227,8 @@ async fn run_command(args: &[String]) -> ExitCode {
         seeds,
         timeouts,
     };
-    println!(
+    let out = anymatter_eval::client::ProgressOut::stdout();
+    out.line(&format!(
         "eval run: scenario {} ({} queries, {} sender-class seeds), {} repeats, model mode {}, cli {}",
         expected.scenario_id,
         spec.queries.len(),
@@ -235,8 +236,8 @@ async fn run_command(args: &[String]) -> ExitCode {
         repeats,
         mode.as_str(),
         cli_abs.display()
-    );
-    let repeat_records = anymatter_eval::client::run_all_repeats(&spec, repeats).await;
+    ));
+    let repeat_records = anymatter_eval::client::run_all_repeats(&spec, repeats, out.clone()).await;
     let record = anymatter_eval::record::RunRecord {
         schema_version: anymatter_eval::record::RUN_RECORD_SCHEMA_VERSION,
         scenario_id: expected.scenario_id.clone(),
@@ -255,7 +256,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         repeats: repeat_records,
     };
     match anymatter_eval::record::write_record(&runs_dir, &record) {
-        Ok(path) => println!("run record: {}", path.display()),
+        Ok(path) => out.line(&format!("run record: {}", path.display())),
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
