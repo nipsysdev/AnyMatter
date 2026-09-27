@@ -413,7 +413,7 @@ fn print_phase_name(phase: &str) -> &str {
 /// lines (the mirror lives in src-tauri/src/headless/pipeline.rs —
 /// edit both together): per-minute below one item per second (a slow
 /// drain must not render as "0.2/s"), one-decimal per-second at 1.0
-/// and above.
+/// and above. Whole minutes from ten per minute up, one decimal below.
 fn rate_text(rate: f64) -> String {
     if rate <= 0.0 {
         return "0.0/s".to_string();

@@ -297,9 +297,11 @@ fn human_duration_left(ms: u64) -> String {
     }
 }
 
-/// Rate rendering: per-minute below one item per second (a slow drain
-/// must not render as "0.2/s"), one-decimal per-second at 1.0 and
-/// above. Whole minutes from ten per minute up, one decimal below.
+/// Rate rendering, kept in step with the eval client's own progress
+/// lines (the mirror lives in anymatter_eval/src/client/runner.rs —
+/// edit both together): per-minute below one item per second (a slow
+/// drain must not render as "0.2/s"), one-decimal per-second at 1.0
+/// and above. Whole minutes from ten per minute up, one decimal below.
 fn rate_text(rate: f64) -> String {
     if rate <= 0.0 {
         return "0.0/s".to_string();
@@ -1409,9 +1411,8 @@ mod tests {
         assert_eq!(human_duration_left(86_399_500), "~1d left");
     }
 
-    /// Slow phases must keep two significant digits below 0.1/s — a
-    /// 149k-row drain rendering as "0.0/s" hides the only signal it
-    /// has.
+    /// Slow phases switch to per-minute — a slow drain rendering as
+    /// "0.2/s" hides the only signal it has.
     #[test]
     fn rate_text_switches_to_per_minute_below_one_per_second() {
         assert_eq!(rate_text(0.0), "0.0/s");
