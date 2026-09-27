@@ -107,14 +107,20 @@ impl PipelinePhase {
 
 /// Progress of the current drain phase: per-run done against the
 /// live denominator, the whole-phase-average rate over active time
-/// (ask-priority pause windows excluded), and an ETA once past
-/// warm-up.
+/// (ask-priority pause windows excluded), wall-clock elapsed
+/// (pauses included), and an ETA once past warm-up.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineProgress {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
+    /// Additive: wall-clock milliseconds since the current phase
+    /// began, ask-priority pause windows included — only the rate
+    /// uses active time. JSON from builds before the field decodes
+    /// with 0.
+    #[serde(default)]
+    pub elapsed_ms: u64,
     /// Null until [`ETA_WARMUP_DONE`] items completed this phase.
     pub eta_ms: Option<u64>,
 }
@@ -204,6 +210,12 @@ impl PhaseRun {
         }
     }
 
+    /// Wall time since the phase began, pause windows included —
+    /// elapsed is real time; only the rate divides by active time.
+    fn wall_elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
     /// Wall time minus pause windows. While a window is open it keeps
     /// contributing nothing, so rate and ETA hold their pre-pause
     /// values instead of decaying while an ask runs.
@@ -217,7 +229,12 @@ impl PhaseRun {
 
     fn progress(&self, store: &Store) -> Option<PipelineProgress> {
         let (done, remaining) = self.counts(store)?;
-        Some(build_progress(done, remaining, self.active_elapsed()))
+        Some(build_progress(
+            done,
+            remaining,
+            self.active_elapsed(),
+            self.wall_elapsed(),
+        ))
     }
 
     /// (done, remaining) right now; a failed count read is None so
@@ -253,7 +270,8 @@ impl PhaseRun {
 /// remaining work did not change); after resume there is no pause
 /// scar — the denominator counts only working time. Deliberately not
 /// a trailing window: a windowed rate would balloon on resume.
-fn build_progress(done: u64, remaining: u64, active: Duration) -> PipelineProgress {
+/// Elapsed is wall time, pauses included.
+fn build_progress(done: u64, remaining: u64, active: Duration, wall: Duration) -> PipelineProgress {
     let secs = active.as_secs_f64();
     let rate = if secs > 0.0 { done as f64 / secs } else { 0.0 };
     let eta_ms = (done >= ETA_WARMUP_DONE && rate > 0.0)
@@ -262,6 +280,7 @@ fn build_progress(done: u64, remaining: u64, active: Duration) -> PipelineProgre
         done,
         total: done + remaining,
         rate_per_sec: rate,
+        elapsed_ms: wall.as_millis() as u64,
         eta_ms,
     }
 }
@@ -317,16 +336,33 @@ fn rate_text(rate: f64) -> String {
     format!("{rate:.1}/s")
 }
 
+/// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
+/// minute (seconds zero-padded), `4:05` and `59:59` under an hour,
+/// `1:04:05` above. Mirrored in anymatter_eval/src/client/runner.rs
+/// — edit both together; the eval-side mirror lands with the next
+/// slice.
+fn clock_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("0:{secs:02}")
+    } else if secs < 3_600 {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    } else {
+        format!("{}:{:02}:{:02}", secs / 3_600, (secs / 60) % 60, secs % 60)
+    }
+}
+
 /// The exact stderr line for one progress sample. Pure so tests can
 /// assert the text without capturing stderr.
 fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     if let Some(eta_ms) = progress.eta_ms {
         format!(
-            "[anymatter:cli] pipeline {} {}/{} ({}, {})",
+            "[anymatter:cli] pipeline {} {}/{} ({}, {} elapsed, {})",
             run.phase.as_str(),
             progress.done,
             progress.total,
             rate_text(progress.rate_per_sec),
+            clock_elapsed(progress.elapsed_ms),
             human_duration_left(eta_ms)
         )
     } else {
@@ -341,8 +377,8 @@ fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
 
 /// Per-phase stderr progress lines plus the shared run state
 /// snapshots read: at most one line per [`PROGRESS_LINE_INTERVAL`],
-/// counts first, then rate and warm-up-gated ETA. Nothing prints
-/// while idle.
+/// counts first, then rate, elapsed, and warm-up-gated ETA. Nothing
+/// prints while idle.
 /// Where a progress line goes: stderr in production, an injected
 /// collector in tests. Called with the phase_run lock held; must
 /// not re-enter the reporter or snapshot().
@@ -1389,6 +1425,23 @@ mod tests {
         assert_eq!(state.progress, None);
     }
 
+    /// Additive contract: PipelineProgress JSON from a pre-elapsed
+    /// build (no `elapsed_ms` key) decodes with zero elapsed.
+    #[test]
+    fn old_progress_json_decodes_with_zero_elapsed() {
+        let old = serde_json::json!({
+            "done": 6,
+            "total": 149,
+            "rate_per_sec": 0.25,
+            "eta_ms": 90_000,
+        });
+        let progress: PipelineProgress =
+            serde_json::from_str(&old.to_string()).expect("old progress JSON must decode");
+        assert_eq!(progress.elapsed_ms, 0);
+        assert_eq!(progress.done, 6);
+        assert_eq!(progress.eta_ms, Some(90_000));
+    }
+
     #[test]
     fn human_duration_left_covers_the_boundaries() {
         assert_eq!(human_duration_left(59_000), "~59s left");
@@ -1425,8 +1478,20 @@ mod tests {
         assert_eq!(rate_text(0.0032), "0.2/m");
     }
 
+    #[test]
+    fn clock_elapsed_covers_the_boundaries() {
+        assert_eq!(clock_elapsed(0), "0:00");
+        assert_eq!(clock_elapsed(4_999), "0:04");
+        assert_eq!(clock_elapsed(5_000), "0:05");
+        assert_eq!(clock_elapsed(59_999), "0:59");
+        assert_eq!(clock_elapsed(60_000), "1:00");
+        assert_eq!(clock_elapsed(3_599_000), "59:59");
+        assert_eq!(clock_elapsed(3_600_000), "1:00:00");
+        assert_eq!(clock_elapsed(3_723_000), "1:02:03");
+    }
+
     /// The composed eta-bearing line, byte-pinned: the rate carries
-    /// its own unit.
+    /// its own unit and the elapsed its clock digits.
     #[test]
     fn progress_line_text_composes_rate_unit_and_eta() {
         let run = PhaseRun {
@@ -1441,23 +1506,26 @@ mod tests {
             done: 6,
             total: 149,
             rate_per_sec: 0.25,
+            elapsed_ms: 12_000,
             eta_ms: Some(90_000),
         };
         assert_eq!(
             progress_line_text(&run, &progress),
-            "[anymatter:cli] pipeline extracting 6/149 (15/m, ~90s left)"
+            "[anymatter:cli] pipeline extracting 6/149 (15/m, 0:12 elapsed, ~90s left)"
         );
     }
 
     /// Warm-up suppression: no ETA before ETA_WARMUP_DONE items — a
-    /// wrong number is worse than no number.
+    /// wrong number is worse than no number. Elapsed is honest from
+    /// the first item; only the line withholds it.
     #[test]
     fn eta_stays_hidden_until_warmup_then_appears() {
-        let warm = build_progress(4, 96, Duration::from_secs(4));
+        let warm = build_progress(4, 96, Duration::from_secs(4), Duration::from_secs(4));
         assert_eq!(warm.eta_ms, None);
         assert_eq!(warm.total, 100);
         assert_eq!(warm.rate_per_sec, 1.0);
-        let warm = build_progress(5, 95, Duration::from_secs(5));
+        assert_eq!(warm.elapsed_ms, 4_000);
+        let warm = build_progress(5, 95, Duration::from_secs(5), Duration::from_secs(5));
         assert_eq!(warm.eta_ms, Some(95_000));
     }
 
@@ -1466,6 +1534,8 @@ mod tests {
     /// the pause, rate and ETA equal their pre-pause values (the
     /// remaining work did not change); after resume, the rate
     /// reflects only new work — no diluted denominator, no scar.
+    /// Elapsed deliberately counts the wall clock straight through
+    /// the pause.
     #[test]
     fn rate_and_eta_hold_steady_through_pause_windows() {
         let mut run = PhaseRun {
@@ -1477,7 +1547,7 @@ mod tests {
             excluded: Duration::ZERO,
         };
         // Pre-pause: ten settled in ten active seconds.
-        let before = build_progress(10, 90, run.active_elapsed());
+        let before = build_progress(10, 90, run.active_elapsed(), Duration::from_secs(10));
         assert!(
             (before.rate_per_sec - 1.0).abs() < 1e-3,
             "pre-pause rate: {}",
@@ -1490,17 +1560,21 @@ mod tests {
         // pre-pause rate and ETA instead of decaying toward zero.
         run.started = Instant::now() - Duration::from_secs(20);
         run.pause_started = Some(Instant::now() - Duration::from_secs(10));
-        let during = build_progress(10, 90, run.active_elapsed());
+        let during = build_progress(10, 90, run.active_elapsed(), Duration::from_secs(20));
         assert!(
             (during.rate_per_sec - before.rate_per_sec).abs() < 1e-2,
             "mid-pause rate must hold: {}",
             during.rate_per_sec
         );
         assert!((during.eta_ms.unwrap() as f64 - 90_000.0).abs() < 900.0);
+        assert_eq!(
+            during.elapsed_ms, 20_000,
+            "elapsed counts wall time through the pause"
+        );
         // The same wall clock WITHOUT pause accounting would halve
         // the rate and double the ETA — the decay this guards
         // against.
-        let wall_only = build_progress(10, 90, Duration::from_secs(20));
+        let wall_only = build_progress(10, 90, Duration::from_secs(20), Duration::from_secs(20));
         assert_eq!(wall_only.rate_per_sec, 0.5);
         assert_eq!(wall_only.eta_ms, Some(180_000));
 
@@ -1511,13 +1585,14 @@ mod tests {
         assert!(run.excluded >= Duration::from_secs(10));
         run.started = Instant::now() - Duration::from_secs(30);
         run.done = 20;
-        let resumed = build_progress(20, 80, run.active_elapsed());
+        let resumed = build_progress(20, 80, run.active_elapsed(), Duration::from_secs(30));
         assert!(
             (resumed.rate_per_sec - 1.0).abs() < 1e-2,
             "post-resume rate must carry no pause term: {}",
             resumed.rate_per_sec
         );
         assert!((resumed.eta_ms.unwrap() as f64 - 80_000.0).abs() < 800.0);
+        assert_eq!(resumed.elapsed_ms, 30_000);
     }
 
     /// The skip loop calls paused() on every iteration; a repeat call
