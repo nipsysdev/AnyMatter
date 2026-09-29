@@ -654,6 +654,9 @@ mod tests {
             messages,
             conversations: Vec::new(),
             facts,
+            // This fixture predates KB sections; the new fields stay
+            // None exactly as older stored records decode.
+            ..LabelsDoc::default()
         });
         repeat.asks = asks;
 

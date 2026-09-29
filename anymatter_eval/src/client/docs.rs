@@ -198,6 +198,32 @@ pub struct FactLabel {
     pub created_at_unix_ms: i64,
 }
 
+/// One KB person-book entry, mirrored for evidence preservation (the
+/// resolver's scoring arrives with the person book; records must stop
+/// dropping the payload now).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersonLabel {
+    pub entity_id: i64,
+    pub person_type: String,
+    pub display_name: String,
+    pub addresses: Vec<String>,
+}
+
+/// One KB matter with its member conversations. `conversation_ids`
+/// match `MessageLabel.conversation_id` for threaded conversations;
+/// unthreaded singletons file under the pipeline's `-|message_id|`
+/// key, which resolves to either id space (imports are negative,
+/// mirrored ids positive).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatterLabel {
+    pub entity_id: i64,
+    pub name: String,
+    pub status: String,
+    pub conversation_ids: Vec<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LabelsDoc {
@@ -206,6 +232,11 @@ pub struct LabelsDoc {
     pub messages: Vec<MessageLabel>,
     pub conversations: Vec<ConversationLabel>,
     pub facts: Vec<FactLabel>,
+    /// Additive KB sections. `None` means the CLI payload predates the
+    /// field (missing evidence, the card's dash); an empty vec is a
+    /// real "the pipeline produced none" result.
+    pub persons: Option<Vec<PersonLabel>>,
+    pub kb_matters: Option<Vec<MatterLabel>>,
 }
 
 /// The typed answer form the CLI attaches to ask envelopes. Only the
@@ -367,6 +398,41 @@ mod tests {
             doc.facts[0].evidence,
             Some(serde_json::json!([{ "message_id": 1, "span": "Ann" }]))
         );
+    }
+
+    /// kb_matters/persons decode through the mirror (they used to be
+    /// silently dropped, destroying the recorded evidence); payloads
+    /// predating the fields decode with None, not an empty vec.
+    #[test]
+    fn labels_doc_decodes_kb_matters_and_persons_additively() {
+        let doc: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{},
+                "messages":[],
+                "conversations":[],
+                "facts":[],
+                "persons":[{"entity_id":3,"person_type":"person",
+                            "display_name":"Sarah Chen",
+                            "addresses":["sarah@northlightstudio.example"]}],
+                "kb_matters":[{"entity_id":1099511627778,"name":"Halcyon rebrand",
+                               "status":"active","conversation_ids":[7,-5]}]}"#,
+        )
+        .unwrap();
+        let persons = doc.persons.expect("persons decode");
+        assert_eq!(persons.len(), 1);
+        assert_eq!(persons[0].display_name, "Sarah Chen");
+        let matters = doc.kb_matters.expect("kb_matters decode");
+        assert_eq!(matters.len(), 1);
+        assert_eq!(matters[0].entity_id, 1_099_511_627_778);
+        assert_eq!(matters[0].conversation_ids, vec![7, -5]);
+
+        let old: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "messages":[],"conversations":[],"facts":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.persons, None, "absent ≠ empty: evidence is missing");
+        assert_eq!(old.kb_matters, None, "absent ≠ empty: evidence is missing");
     }
 
     #[test]
