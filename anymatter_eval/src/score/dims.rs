@@ -53,9 +53,12 @@ pub struct ThreadingLine {
     pub n_emails: usize,
 }
 
-/// Matter reconstruction from two seats: the email view scores each
-/// truth email's matter sets with set precision/recall/F1, the matter
-/// view pairs every truth matter with its best-overlap prediction.
+/// Matter reconstruction from two seats: the email view scores, per
+/// truth email, whether the right emails sit together (B³-style
+/// co-membership — an email's peers are the union of every matter
+/// containing it, itself included, and labels never cross the
+/// gold/predicted namespaces), the matter view pairs every truth
+/// matter with its best-overlap prediction.
 #[derive(Debug, Clone, Default)]
 pub struct MattersLine {
     pub dash: bool,
@@ -345,19 +348,51 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
         .map(|e| (e.id.as_str(), e.rfc_message_id.as_str()))
         .collect();
 
+    // Email view, B³-style: for each truth email, the gold peer set is
+    // the union (over every gold matter containing it) of that
+    // matter's emails, itself included; the predicted peer set is the
+    // same over predicted matters containing its RFC id. An email in
+    // no matter on a side is its own singleton peer. Comparing peer
+    // sets — not matter labels — makes the score immune to the two
+    // namespaces never agreeing (a perfect grouping under foreign ids
+    // scores 1.0, and noise filing lands on precision, not on a
+    // namespace miss).
+    let mut gold_peers: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for matter in &truth.matters {
+        let members: Vec<&str> = matter
+            .emails
+            .iter()
+            .filter_map(|id| rfc_of.get(id.as_str()).copied())
+            .collect();
+        for rfc in &members {
+            gold_peers
+                .entry(*rfc)
+                .or_default()
+                .extend(members.iter().copied());
+        }
+    }
+    let mut predicted_peers: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for matter in predicted_matters {
+        let members: Vec<&str> = matter.emails.iter().map(String::as_str).collect();
+        for rfc in &members {
+            predicted_peers
+                .entry(*rfc)
+                .or_default()
+                .extend(members.iter().copied());
+        }
+    }
+
     let mut email_sums = (0.0, 0.0, 0.0);
     for email in &truth.emails {
-        let gold: HashSet<&str> = truth
-            .matters
-            .iter()
-            .filter(|m| m.emails.contains(email.id.as_str()))
-            .map(|m| m.id.as_str())
-            .collect();
-        let predicted: HashSet<&str> = predicted_matters
-            .iter()
-            .filter(|m| m.emails.contains(email.rfc_message_id.as_str()))
-            .map(|m| m.key.as_str())
-            .collect();
+        let rfc = email.rfc_message_id.as_str();
+        let mut gold: HashSet<&str> = HashSet::from([rfc]);
+        if let Some(peers) = gold_peers.get(rfc) {
+            gold.extend(peers.iter().copied());
+        }
+        let mut predicted: HashSet<&str> = HashSet::from([rfc]);
+        if let Some(peers) = predicted_peers.get(rfc) {
+            predicted.extend(peers.iter().copied());
+        }
         let (p, r, f) = set_prf1(&gold, &predicted);
         email_sums.0 += p;
         email_sums.1 += r;
@@ -1255,6 +1290,199 @@ mod tests {
         close(r, 1.0);
         close(f, 1.0);
         assert_eq!(line.n_matters, 1);
+    }
+
+    /// The regression this gauge once had: gold ids and pipeline ids
+    /// live in different namespaces, so a label-set comparison can
+    /// never match. Perfect grouping under a foreign key must score a
+    /// perfect email view.
+    #[test]
+    fn matters_email_view_scores_grouping_not_labels() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+            ],
+            vec![truth_thread("t1", "chain", &["a", "b"])],
+            vec![model::TruthMatter {
+                id: "M01".to_string(),
+                emails: email_set(&["a", "b"]),
+            }],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "1099511627778".to_string(),
+                emails: rfc_set(&["a", "b"]),
+            }]),
+        );
+        let line = score(&preds, &truth).matters;
+        let (p, r, f) = line.email_view;
+        close(p, 1.0);
+        close(r, 1.0);
+        close(f, 1.0);
+    }
+
+    /// Gold-empty emails clustered into one noise matter sit with the
+    /// wrong companions: precision falls, recall cannot (each is with
+    /// itself). Left alone — singleton against singleton — scores
+    /// perfect.
+    #[test]
+    fn matters_email_view_punishes_noise_companions() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t2"),
+                truth_email("c", "personal", "t3"),
+            ],
+            vec![
+                truth_thread("t1", "singleton", &["a"]),
+                truth_thread("t2", "singleton", &["b"]),
+                truth_thread("t3", "singleton", &["c"]),
+            ],
+            vec![],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 2, Some("personal")),
+                predicted("c", 3, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "x".to_string(),
+                emails: rfc_set(&["a", "b", "c"]),
+            }]),
+        );
+        let (p, r, f) = score(&preds, &truth).matters.email_view;
+        close(p, 1.0 / 3.0);
+        close(r, 1.0);
+        close(f, 0.5);
+    }
+
+    /// One gold matter split into singletons: every email sits with a
+    /// subset of its rightful peers — perfect precision, half recall.
+    /// The mirror image (two gold matters merged into one prediction)
+    /// lands on precision instead.
+    #[test]
+    fn matters_email_view_punishes_split_and_merge() {
+        let split_truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+            ],
+            vec![truth_thread("t1", "chain", &["a", "b"])],
+            vec![model::TruthMatter {
+                id: "m1".to_string(),
+                emails: email_set(&["a", "b"]),
+            }],
+        );
+        let split_preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+            ],
+            Some(vec![
+                model::PredictedMatter {
+                    key: "x".to_string(),
+                    emails: rfc_set(&["a"]),
+                },
+                model::PredictedMatter {
+                    key: "y".to_string(),
+                    emails: rfc_set(&["b"]),
+                },
+            ]),
+        );
+        let (p, r, f) = score(&split_preds, &split_truth).matters.email_view;
+        close(p, 1.0);
+        close(r, 0.5);
+        close(f, 2.0 / 3.0);
+
+        let merge_truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+                truth_email("c", "personal", "t2"),
+                truth_email("d", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a", "b"]),
+                truth_thread("t2", "chain", &["c", "d"]),
+            ],
+            vec![
+                model::TruthMatter {
+                    id: "m1".to_string(),
+                    emails: email_set(&["a", "b"]),
+                },
+                model::TruthMatter {
+                    id: "m2".to_string(),
+                    emails: email_set(&["c", "d"]),
+                },
+            ],
+        );
+        let merge_preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+                predicted("c", 2, Some("personal")),
+                predicted("d", 2, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "x".to_string(),
+                emails: rfc_set(&["a", "b", "c", "d"]),
+            }]),
+        );
+        let (p, r, f) = score(&merge_preds, &merge_truth).matters.email_view;
+        close(p, 0.5);
+        close(r, 1.0);
+        close(f, 2.0 / 3.0);
+    }
+
+    /// An email belonging to two gold matters carries the union of
+    /// both peer sets; a prediction covering exactly that union scores
+    /// perfect for the shared email and pays precision on the wings.
+    #[test]
+    fn matters_email_view_unions_dual_membership() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+                truth_email("c", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a", "b"]),
+                truth_thread("t2", "singleton", &["c"]),
+            ],
+            vec![
+                model::TruthMatter {
+                    id: "m1".to_string(),
+                    emails: email_set(&["a", "b"]),
+                },
+                model::TruthMatter {
+                    id: "m2".to_string(),
+                    emails: email_set(&["a", "c"]),
+                },
+            ],
+        );
+        let preds = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+                predicted("c", 2, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "x".to_string(),
+                emails: rfc_set(&["a", "b", "c"]),
+            }]),
+        );
+        let (p, r, f) = score(&preds, &truth).matters.email_view;
+        // a: {a,b,c} vs {a,b,c} → 1.0; b and c: gold {a,b}/{a,c} vs
+        // {a,b,c} → P 2/3, R 1, F 0.8.
+        close(p, (1.0 + 2.0 / 3.0 + 2.0 / 3.0) / 3.0);
+        close(r, 1.0);
+        close(f, (1.0 + 0.8 + 0.8) / 3.0);
     }
 
     fn truth_entity(
