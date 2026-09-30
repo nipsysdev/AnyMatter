@@ -228,10 +228,11 @@ pub(crate) struct ConversationSummary {
     pub(crate) thread_message_count: u32,
     pub(crate) thread_first_date: Option<String>,
     pub(crate) thread_last_date: Option<String>,
-    /// Every member message sniffed automated or carrying a machine
-    /// sender-class fact (business/system/newsletter). Selects the
-    /// machine menu: file-or-none, never create. Computed by the
-    /// tick; the model never sees the flag itself, only the menu it
+    /// The conversation's gate verdict: every member's sender-class
+    /// fact (when present) decides it — machine classes make the
+    /// conversation machine, a person verdict keeps it human even
+    /// against an automated sniff; members without facts fall to the
+    /// sniff. The model never sees the flag itself, only the menu it
     /// implies.
     pub(crate) machine: bool,
 }
@@ -1200,7 +1201,9 @@ mod tests {
         assert!(FEWSHOTS_MACHINE[1].user.contains("receipt"));
         // The demonstrations are fictional counterparts, never corpus
         // mail: no few-shot may quote a scored email's org or domain,
-        // or memorization inflates exactly those items.
+        // or memorization inflates exactly those items. The list is
+        // the world.yaml org census — keep it in sync when the
+        // scenario's orgs change.
         for fewshot in [
             FEWSHOT_FILE_USER,
             FEWSHOT_CREATE_USER,
@@ -1208,16 +1211,34 @@ mod tests {
             FEWSHOT_MACHINE_FILE_USER,
             FEWSHOT_MACHINE_NONE_USER,
         ] {
+            let lower = fewshot.to_lowercase();
             for corpus_org in [
                 "kestrelrobotics",
+                "kestrel robotics",
                 "meridianbank",
+                "meridian bank",
                 "halcyoncafe",
+                "halcyon caf",
                 "fondationriviere",
+                "fondation riviere",
                 "northlightstudio",
+                "northlight studio",
                 "edsmtl",
+                "ledgerly",
+                "northbeam",
+                "fieldnotesweekly",
+                "fieldnotes weekly",
+                "atelierpresse",
+                "atelier presse",
+                "designmtl",
+                "design mtl",
+                "winbig",
+                "win big",
+                "lumenhealth",
+                "lumen health",
             ] {
                 assert!(
-                    !fewshot.contains(corpus_org),
+                    !lower.contains(corpus_org),
                     "few-shot quotes corpus org {corpus_org}"
                 );
             }

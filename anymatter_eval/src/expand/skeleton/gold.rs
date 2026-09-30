@@ -209,7 +209,26 @@ const GOLD: &[(&str, &str, &str, &[(&str, bool)], &[&str])] = &[
 /// the last structural act of synthesize, after every pass that reads
 /// matter membership for corpus semantics (mentions, crosslinks,
 /// queries) — those minted against the cast shape stay untouched.
-pub(super) fn apply(world: &mut World) {
+/// Referential integrity is loud: a gold row naming an email or thread
+/// the mint never produced fails synthesis here, not silently in the
+/// scorer's lookup misses.
+pub(super) fn apply(world: &mut World) -> Result<(), String> {
+    let email_ids: std::collections::HashSet<&str> =
+        world.emails.iter().map(|e| e.id.as_str()).collect();
+    let thread_ids: std::collections::HashSet<&str> =
+        world.threads.iter().map(|t| t.id.as_str()).collect();
+    for (id, _, _, emails, threads) in GOLD {
+        for (email, _) in *emails {
+            if !email_ids.contains(*email) {
+                return Err(format!("gold matter {id} names unknown email {email}"));
+            }
+        }
+        for thread in *threads {
+            if !thread_ids.contains(*thread) {
+                return Err(format!("gold matter {id} names unknown thread {thread}"));
+            }
+        }
+    }
     world.matters = GOLD
         .iter()
         .map(|(id, name, summary, emails, threads)| Matter {
@@ -226,4 +245,5 @@ pub(super) fn apply(world: &mut World) {
             threads: threads.iter().map(|t| (*t).to_string()).collect(),
         })
         .collect();
+    Ok(())
 }

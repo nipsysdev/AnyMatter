@@ -502,7 +502,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // their minted shape and only the gold moves. Other scenarios
     // keep the mint's cast matters.
     if name == "northlight-machine" {
-        gold::apply(&mut world);
+        gold::apply(&mut world)?;
     }
     Ok(Skeleton { world, slots })
 }

@@ -483,12 +483,13 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
 /// (business/system/newsletter) makes it a machine member, and a
 /// person verdict overrides even an automated sniff — list-routed
 /// human replies carry List-Id headers, and a named human writing
-/// from a company address is still human mail. Only a member with no
-/// fact falls to the sniff. A sniff-human member whose extraction is
-/// still undecided defers the whole conversation (`None`): leaning
-/// human now could mint a matter machine mail can never earn, while
-/// the deciding fact may be moments away. Extraction decided with no
-/// fact resolves to the sniff verdict — the fact is not coming.
+/// from a company address is still human mail. A member with no fact
+/// and an undecided extraction defers the whole conversation (`None`)
+/// regardless of the sniff: the fact may be moments away and BOTH
+/// mis-reads are sticky — a sniff-machine verdict could permanently
+/// decline a person's thread, a sniff-human verdict could
+/// permanently mint machine mail. Extraction decided with no fact
+/// resolves to the sniff verdict — the fact is not coming.
 fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<bool> {
     if message_ids.is_empty() {
         return Some(false);
@@ -500,11 +501,11 @@ fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<boo
             }
             continue;
         }
-        if is_automated(&load_sniff(conn, *message_id).headers()) {
-            continue;
-        }
         if !extraction_decided(conn, *message_id) {
             return None;
+        }
+        if is_automated(&load_sniff(conn, *message_id).headers()) {
+            continue;
         }
         return Some(false);
     }
@@ -1245,10 +1246,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A sniff-human member whose extraction is undecided defers the
-    /// conversation: nothing is decided, no rows land, and the next
-    /// tick picks it up once extraction settles (decided extraction
-    /// with no fact falls back to the sniff — human here).
+    /// A member with no fact and undecided extraction defers the
+    /// conversation in BOTH sniff directions: the fact may be moments
+    /// away, and either mis-read is sticky. Nothing is decided, no
+    /// rows land, and the next tick picks it up once extraction
+    /// settles (decided extraction with no fact falls back to the
+    /// sniff — human for a clean sniff, machine for an automated
+    /// one).
     #[test]
     fn undecided_extraction_defers_the_conversation() {
         let (store, dir) = crafted("tick-defer");
@@ -1290,6 +1294,69 @@ mod tests {
             created,
             "decided extraction with no fact falls back to the sniff verdict"
         );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The machine direction defers too: a sniff-automated member
+        // with undecided extraction must not take the machine menu,
+        // because the arriving fact may be a person veto.
+        let (store, dir) = crafted("tick-defer-machine");
+        conv(
+            &store,
+            7,
+            "Re: Mailing list thread",
+            "person@listserv.test",
+            "a human reply routed through the list",
+            1_000,
+        );
+        sniff_automated(&store, 1_000);
+        extraction_undecided(&store, 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(none_payload())),
+            FilingOutcome::Idle,
+            "the sniff-machine direction defers as well"
+        );
+        seed_sender_class(&store, 1_000, "person");
+        let mut system_prompt = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                system_prompt = request.messages[0].1.clone();
+                Ok(create_payload("Mailing list thread"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed { created, .. } = outcome else {
+            panic!("expected Filed once the person fact landed");
+        };
+        assert!(created, "the person veto survives the deferral");
+        assert!(system_prompt.contains("unit of work"));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The signal the drain's done-check reads: a deferred
+    /// conversation keeps the claimable count nonzero, so a drain
+    /// that idles with work left must keep waiting rather than
+    /// declaring itself complete.
+    #[test]
+    fn deferred_conversation_stays_pending_in_counts() {
+        let (store, dir) = crafted("tick-defer-counts");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        extraction_undecided(&store, 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
+            FilingOutcome::Idle
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the deferral stays claimable");
+        assert_eq!(counts.filed + counts.tags_only + counts.failed, 0);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

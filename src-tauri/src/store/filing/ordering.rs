@@ -61,7 +61,8 @@ pub struct ConversationCard {
 /// between decisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchedulerState {
-    /// Decisions made (calls that picked a conversation). Pick index
+    /// Picks made (calls that took a conversation — including defers,
+    /// which claim and return without deciding). Pick index
     /// `picks % 5 == 4` is the A slot.
     pub picks: u64,
     /// Decisions each claimable conversation has waited out without
