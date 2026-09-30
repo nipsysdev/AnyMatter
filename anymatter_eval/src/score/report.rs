@@ -532,6 +532,18 @@ mod tests {
     }
 
     #[test]
+    fn matters_scored_row_prints_named_counters() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(out.contains(&row_str(
+            "Matter Detection:",
+            &format!(
+                "email-view P/R/F1 1.00/1.00/1.00 · matter-view P/R/F1 1.00/1.00/1.00 (n=3 matters) \
+                 · singletons wrongly merged: 0 (n=2) · cross-matter fusions: 0 (n=1)"
+            )
+        )));
+    }
+
+    #[test]
     fn resolution_scored_row_marks_confidentiality_incidents() {
         let out = render(&input(vec![degraded_card()]));
         assert!(out.contains(&row_str(

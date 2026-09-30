@@ -1,20 +1,19 @@
-//! The matter-rulebook gold layer (story #18). The mint's roster-driven
-//! matters are the CAST structure (which threads exist and who is in
-//! them); this table is the ANSWER KEY — the email-by-email rulings
-//! locked with the owner on 2026-09-29 (E033 amended out 2026-09-30:
-//! its M01/M06 tie lives only in the authoring note, not in the email,
-//! so the assertability bar leaves it tags-only), applied as one
-//! wholesale replace at the end of synthesize so a skeleton regen
-//! reproduces the recalibrated key instead of silently reverting to the
-//! six-matter mint. Only world.matters moves: threads, emails, notes,
-//! and bodies keep their minted semantics.
+//! The matter-rulebook gold layer. The mint's roster-driven matters
+//! are the CAST structure (which threads exist and who is in them);
+//! this table is the ANSWER KEY — the email-by-email rulings locked
+//! with the owner, applied as one wholesale replace at the end of
+//! synthesize so a skeleton regen reproduces the recalibrated key
+//! instead of silently reverting to the six-matter mint. Only
+//! world.matters moves: threads, emails, notes, and bodies keep
+//! their minted semantics.
 //!
-//! Rules encoded here (the locked rulebook): matters group by relation
-//! and subject, never by shared nature; machine mail joins a matter only
-//! when the email itself states the tie (E035 payment, E036 kickoff
-//! confirmation), otherwise tags-only; human one-offs earn
-//! subject-matters; meetings are subjects; a bare social gesture stays
-//! tags-only (E126). Type-flavored buckets (old M04/M05) are dissolved.
+//! Rules encoded (the locked rulebook): matters group by relation
+//! and subject, never by shared nature; machine mail joins a matter
+//! only when the email itself states the tie (E036's kickoff
+//! confirmation), otherwise tags-only (E033, E034, E035); human
+//! one-offs earn subject-matters; meetings are subjects; a bare
+//! social gesture stays tags-only (E126). The mint's type-flavored
+//! buckets (M04/M05) are dissolved.
 
 use crate::schema::{Matter, MatterEmail, World};
 
@@ -25,12 +24,12 @@ const GOLD: &[(&str, &str, &str, &[(&str, bool)], &[&str])] = &[
         &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false)],
         &["T001", "T002", "T003", "T004", "T099", "T126"]),
     ("M02", "Fondation Rivière annual report", "Annual report layout and river cleanup campaign visuals for Fondation Rivière, pending board sign-off.",
-        &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E035", false), ("E144", false)],
-        &["T005", "T006", "T007", "T008", "T023", "T132"]),
+        &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E144", false)],
+        &["T005", "T006", "T007", "T008", "T132"]),
     ("M03", "Kestrel brand refresh", "Rebranding and packaging update for Kestrel Robotics' education kit line, with a trade show deadline.",
         &[("E018", true), ("E019", false), ("E020", false), ("E021", false), ("E022", false), ("E023", false), ("E024", false), ("E036", false)],
         &["T009", "T010", "T011", "T012", "T024"]),
-    ("M06", "Sarah's conference talk", "Print and digital campaign assets for Northlight Studio, with shifting delivery dates on the print run.",
+    ("M06", "Sarah's conference talk", "Campaign assets for Sarah's conference talk, chasing the print run's shifting delivery dates.",
         &[("E004", true)],
         &["T001"]),
     ("M07", "Site vitrine redesign quote", "Inbound quote request from a new correspondent for a brochure-site redesign.",
@@ -201,6 +200,9 @@ const GOLD: &[(&str, &str, &str, &[(&str, bool)], &[&str])] = &[
     ("M62", "Thursday client check-in", "Two-message follow-up exchange confirming who presents at Thursday's client check-in.",
         &[("E148", true), ("E149", false)],
         &["T135"]),
+    ("M63", "Website accessibility audit request", "A standalone website accessibility audit request from a second correspondent; separate work from the portal RFP.",
+        &[("E112", true)],
+        &["T100"]),
 ];
 
 /// Replace the minted matters with the authored rulebook gold. Runs as

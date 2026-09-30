@@ -165,24 +165,24 @@ const FEWSHOTS_HUMAN: [FewShotPair; 3] = [
 
 const FEWSHOT_MACHINE_FILE_USER: &str = "\
 Subject: Confirmation: kickoff session booked
-From: notifications@kestrelrobotics.example
+From: noreply@harborviewrobotics.example
 To: xav@me.example
 Date: 2026-06-01
 Messages in thread: 1
 
 Body:
-This confirms your brand refresh kickoff session with Kestrel Robotics on 6 June 2024. The meeting is booked and no preparation is required beforehand.
+This confirms your packaging refresh kickoff session with Harborview Robotics on 6 June 2024. The meeting is booked and no preparation is required beforehand.
 
 Candidate matters:
-id=7 \"Kestrel brand refresh\"
-  subjects: \"Re: Kestrel brand refresh\"
-  participants: design@kestrelrobotics.example";
+id=7 \"Harborview packaging refresh\"
+  subjects: \"Re: Harborview packaging refresh\"
+  participants: design@harborviewrobotics.example";
 
 const FEWSHOT_MACHINE_FILE_ASSISTANT: &str = r#"{"action":"file","matter_id":7,"observations":[]}"#;
 
 const FEWSHOT_MACHINE_NONE_USER: &str = "\
 Subject: Payment received - receipt for October 2024
-From: statements@meridianbank.example
+From: statements@northgatesavings.example
 To: xav@me.example
 Date: 2026-10-31
 Messages in thread: 1
@@ -191,9 +191,9 @@ Body:
 We confirm that your payment for the October 2024 statement has been received in full. No further amount is due at this time.
 
 Candidate matters:
-id=7 \"Kestrel brand refresh\"
-  subjects: \"Re: Kestrel brand refresh\"
-  participants: design@kestrelrobotics.example";
+id=7 \"Harborview packaging refresh\"
+  subjects: \"Re: Harborview packaging refresh\"
+  participants: design@harborviewrobotics.example";
 
 const FEWSHOT_MACHINE_NONE_ASSISTANT: &str = r#"{"action":"none","observations":[]}"#;
 
@@ -271,9 +271,12 @@ pub(crate) enum FilingDecision {
     /// The gate's third outcome: no matter at all — the conversation
     /// stays grouped by its nature tags instead. Machine mail reaches
     /// this by declining or by the create-to-none override; human
-    /// mail only by declining a subject-less gesture.
+    /// mail only by declining a subject-less gesture. The override
+    /// carries a marker so the filing rows record that the model
+    /// proposed a matter and the gate suppressed it.
     TagsOnly {
         observations: Vec<FilingObservation>,
+        via_override: bool,
     },
 }
 
@@ -473,7 +476,13 @@ fn parse_and_canonicalize(
             let observations =
                 canonical_observations(wire.observations, body, dropped_observations);
             if !allow_create {
-                return Some((FilingDecision::TagsOnly { observations }, rung));
+                return Some((
+                    FilingDecision::TagsOnly {
+                        observations,
+                        via_override: true,
+                    },
+                    rung,
+                ));
             }
             let title = canonical_title(wire.title.as_deref()?)?;
             Some((
@@ -487,6 +496,7 @@ fn parse_and_canonicalize(
         "none" => Some((
             FilingDecision::TagsOnly {
                 observations: canonical_observations(wire.observations, body, dropped_observations),
+                via_override: false,
             },
             rung,
         )),
@@ -1054,7 +1064,8 @@ mod tests {
         assert_eq!(
             product.decision,
             FilingDecision::TagsOnly {
-                observations: vec![]
+                observations: vec![],
+                via_override: false
             }
         );
     }
@@ -1074,7 +1085,8 @@ mod tests {
         assert_eq!(
             product.decision,
             FilingDecision::TagsOnly {
-                observations: vec![]
+                observations: vec![],
+                via_override: true
             }
         );
     }
@@ -1184,7 +1196,31 @@ mod tests {
         assert!(FEWSHOTS_HUMAN[2].user.contains("Thank"));
         assert!(FEWSHOT_MACHINE_FILE_ASSISTANT.contains(r#""action":"file""#));
         assert!(FEWSHOT_MACHINE_NONE_ASSISTANT.contains(r#""action":"none""#));
-        assert!(FEWSHOTS_MACHINE[0].user.contains("Kestrel Robotics"));
+        assert!(FEWSHOTS_MACHINE[0].user.contains("Harborview Robotics"));
         assert!(FEWSHOTS_MACHINE[1].user.contains("receipt"));
+        // The demonstrations are fictional counterparts, never corpus
+        // mail: no few-shot may quote a scored email's org or domain,
+        // or memorization inflates exactly those items.
+        for fewshot in [
+            FEWSHOT_FILE_USER,
+            FEWSHOT_CREATE_USER,
+            FEWSHOT_NONE_USER,
+            FEWSHOT_MACHINE_FILE_USER,
+            FEWSHOT_MACHINE_NONE_USER,
+        ] {
+            for corpus_org in [
+                "kestrelrobotics",
+                "meridianbank",
+                "halcyoncafe",
+                "fondationriviere",
+                "northlightstudio",
+                "edsmtl",
+            ] {
+                assert!(
+                    !fewshot.contains(corpus_org),
+                    "few-shot quotes corpus org {corpus_org}"
+                );
+            }
+        }
     }
 }

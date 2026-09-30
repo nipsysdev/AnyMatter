@@ -36,10 +36,10 @@ pub fn assert_enrichment_axes(world: &World) {
     assert!(positive >= 25, "axis 1: {positive} < 25 non-trap mentions");
 
     // Axis 2: at least one email informs two matters — the
-    // many-to-many shape stays exercised. Was two until 2026-09-30:
-    // E033 left the gold (its M01/M06 tie lives in the authoring
-    // note, not in the email — the assertability bar rules it
-    // tags-only), leaving the mint's E004 crosslink as the exercise.
+    // many-to-many shape stays exercised. The gold's dual-member
+    // email is E004 (M01+M06); author-note-only ties do not earn
+    // membership (E033 is tags-only), so one crosslink is the full
+    // population.
     let mut matter_count: HashMap<&str, usize> = HashMap::new();
     for matter in &world.matters {
         for link in &matter.emails {

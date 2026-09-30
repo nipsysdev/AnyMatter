@@ -78,11 +78,14 @@ pub struct SeedDoc {
 }
 
 /// Filing-stage counts; JSON from CLI builds before the stage decodes
-/// with zeros.
+/// with zeros. `tags_only` records gate declines — without it, stored
+/// run records cannot prove how many conversations the gate turned
+/// away.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineFilingDoc {
     pub filed: u64,
+    pub tags_only: u64,
     pub pending: u64,
     pub failed: u64,
 }
@@ -199,8 +202,8 @@ pub struct FactLabel {
 }
 
 /// One KB person-book entry, mirrored for evidence preservation (the
-/// resolver's scoring arrives with the person book; records must stop
-/// dropping the payload now).
+/// resolver's scoring arrives with the person book; records carry the
+/// payload regardless).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersonLabel {
@@ -339,7 +342,7 @@ mod tests {
             r#"{"schema_version":1,"versions":{},
                 "running":true,"processed":34,"extracted":34,"terminal_failed":0,"retryable":0,
                 "idle_done":false,"last_error":null,
-                "filing":{"filed":2,"pending":5,"failed":0},
+                "filing":{"filed":2,"tags_only":7,"pending":5,"failed":0},
                 "embeddings":{"embedded":700,"skipped_no_model":false,"elapsed_ms":9000},
                 "phase":"embedding",
                 "progress":{"done":700,"total":812,"rate_per_sec":28.4,"eta_ms":4000}}"#,
@@ -350,6 +353,7 @@ mod tests {
             live.filing,
             PipelineFilingDoc {
                 filed: 2,
+                tags_only: 7,
                 pending: 5,
                 failed: 0
             }
@@ -400,9 +404,9 @@ mod tests {
         );
     }
 
-    /// kb_matters/persons decode through the mirror (they used to be
-    /// silently dropped, destroying the recorded evidence); payloads
-    /// predating the fields decode with None, not an empty vec.
+    /// kb_matters/persons decode through the mirror so run records
+    /// keep the payload as evidence; payloads predating the fields
+    /// decode with None, not an empty vec.
     #[test]
     fn labels_doc_decodes_kb_matters_and_persons_additively() {
         let doc: LabelsDoc = serde_json::from_str(

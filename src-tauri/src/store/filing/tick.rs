@@ -248,6 +248,10 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
     for (conversation_id, (newest_date_ms, message_ids)) in &scan {
         // Any human member makes the conversation human; an automated
         // verdict cannot short-circuit the scan, a human one can.
+        // Scheduling lanes use this sniff-only flag for pickup order;
+        // the gate's menu uses the broader fact-augmented signal —
+        // lanes stay sniff-only so ordering never shifts when
+        // extraction facts land.
         let mut human = false;
         for message_id in message_ids {
             let sniff = load_sniff(&tx, *message_id);
@@ -350,7 +354,9 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
         (1, starter.date_ms, starter.date_ms)
     };
     let matter_candidates = candidates::candidates(conn, &snapshot).ok()?;
-    let machine = conversation_is_machine(conn, &snapshot.message_ids);
+    // `None` defers the conversation (the tick reports Idle, nothing
+    // is decided) until extraction settles its members' facts.
+    let machine = conversation_is_machine(conn, &snapshot.message_ids)?;
     Some(PromptInputs {
         summary: ConversationSummary {
             subject: starter.subject,
@@ -472,22 +478,52 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
     )
 }
 
-/// The external half of the filing gate: a conversation is machine
-/// mail when EVERY member message is either sniffed automated by its
-/// headers or carries a machine sender-class fact (business, system,
-/// newsletter — the extraction/seed vocabulary; person and a missing
-/// fact both count as human). Sniff alone misses business-sent
-/// receipts from human-looking addresses; the fact alone is absent
-/// until extraction runs — the two signals union, and any gap leans
-/// human, where the full menu (including none) still applies.
-fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> bool {
-    !message_ids.is_empty()
-        && message_ids.iter().all(|message_id| {
-            let sniff = load_sniff(conn, *message_id);
-            is_automated(&sniff.headers())
-                || sender_class_fact(conn, *message_id)
-                    .is_some_and(|class| MACHINE_SENDER_CLASSES.contains(&class.as_str()))
-        })
+/// The external half of the filing gate. A member's sender-class
+/// fact, when present, decides it outright: a machine class
+/// (business/system/newsletter) makes it a machine member, and a
+/// person verdict overrides even an automated sniff — list-routed
+/// human replies carry List-Id headers, and a named human writing
+/// from a company address is still human mail. Only a member with no
+/// fact falls to the sniff. A sniff-human member whose extraction is
+/// still undecided defers the whole conversation (`None`): leaning
+/// human now could mint a matter machine mail can never earn, while
+/// the deciding fact may be moments away. Extraction decided with no
+/// fact resolves to the sniff verdict — the fact is not coming.
+fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<bool> {
+    if message_ids.is_empty() {
+        return Some(false);
+    }
+    for message_id in message_ids {
+        if let Some(class) = sender_class_fact(conn, *message_id) {
+            if !MACHINE_SENDER_CLASSES.contains(&class.as_str()) {
+                return Some(false);
+            }
+            continue;
+        }
+        if is_automated(&load_sniff(conn, *message_id).headers()) {
+            continue;
+        }
+        if !extraction_decided(conn, *message_id) {
+            return None;
+        }
+        return Some(false);
+    }
+    Some(true)
+}
+
+/// Extraction reaches a terminal state for every message eventually;
+/// 'pending' or an absent row means the sender-class fact may still
+/// land, so the gate verdict is not yet knowable.
+fn extraction_decided(conn: &Connection, message_id: i64) -> bool {
+    conn.query_row(
+        "SELECT state FROM message_extractions WHERE message_id = ?1",
+        params![message_id],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some_and(|state| state != "pending")
 }
 
 const MACHINE_SENDER_CLASSES: [&str; 3] = ["business", "system", "newsletter"];
@@ -530,11 +566,14 @@ fn write_filed(
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
     let created = matches!(decision, FilingDecision::Create { .. });
-    let tags_only = matches!(decision, FilingDecision::TagsOnly { .. });
+    let (tags_only, via_override) = match &decision {
+        FilingDecision::TagsOnly { via_override, .. } => (true, *via_override),
+        _ => (false, false),
+    };
     let observations = match &decision {
         FilingDecision::File { observations, .. }
         | FilingDecision::Create { observations, .. }
-        | FilingDecision::TagsOnly { observations } => observations,
+        | FilingDecision::TagsOnly { observations, .. } => observations,
     };
     let mut dropped = dropped_prefiltered;
     let mut landed: u32 = 0;
@@ -589,7 +628,14 @@ fn write_filed(
                 *message_id,
                 if tags_only { "tags_only" } else { "filed" },
                 matter_id,
-                None,
+                // A fixed code distinguishing a gate suppression from
+                // a model decline — the only non-null fail_reason a
+                // decided tags_only row ever carries.
+                if via_override {
+                    Some("gate_create_override")
+                } else {
+                    None
+                },
                 now_unix_ms,
             )?;
         }
@@ -949,14 +995,38 @@ mod tests {
     }
 
     fn seed_sender_class(store: &Store, message_id: i64, class: &str) {
+        seed_sender_class_row(store, message_id, class, "auto_accepted");
+    }
+
+    fn seed_sender_class_row(store: &Store, message_id: i64, class: &str, status: &str) {
         store
             .with_conn(|conn| {
                 conn.execute(
                     "INSERT INTO facts (kind, subject, predicate, value, status, source,
                                         model_id, extraction_version, evidence, created_at_unix_ms)
-                     VALUES ('message_meta', ?1, 'sender_class', ?2, 'auto_accepted', 'model',
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'model',
                              'test-model', 1, '[]', 1)",
-                    params![message_id.to_string(), class],
+                    params![
+                        KIND_MESSAGE_META,
+                        message_id.to_string(),
+                        PREDICATE_SENDER_CLASS,
+                        class,
+                        status
+                    ],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn extraction_done(store: &Store, message_id: i64) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                         (message_id, state, extraction_version, created_at_unix_ms, updated_at_unix_ms)
+                     VALUES (?1, 'extracted', 1, 1, 1)",
+                    params![message_id],
                 )
             })
             .unwrap()
@@ -1006,7 +1076,8 @@ mod tests {
         assert!(document.contains("None — reply with \"none\"."));
         assert_eq!(
             filing_row(&store, 1_000),
-            ("tags_only".to_string(), None, None)
+            ("tags_only".to_string(), None, None),
+            "a model decline carries no fail reason"
         );
         assert_eq!(filing_counts(&store).unwrap().tags_only, 1);
         assert_eq!(matter_rows(&store), 0, "no matter was minted");
@@ -1041,7 +1112,12 @@ mod tests {
         assert_eq!(outcome, FilingOutcome::TagsOnly { conversation_id: 9 });
         assert_eq!(
             filing_row(&store, 1_000),
-            ("tags_only".to_string(), None, None)
+            (
+                "tags_only".to_string(),
+                Some("gate_create_override".to_string()),
+                None
+            ),
+            "the suppressed proposal leaves a fixed-code trace"
         );
         assert_eq!(matter_rows(&store), 0);
         drop(store);
@@ -1082,6 +1158,8 @@ mod tests {
 
     /// Any human member keeps the full menu: the conversation files
     /// into a created matter even when one member sniffed automated.
+    /// The human member's extraction is decided — an undecided one
+    /// would defer instead.
     #[test]
     fn human_member_keeps_the_full_menu() {
         let (store, dir) = crafted("tick-human-mixed");
@@ -1127,6 +1205,173 @@ mod tests {
                 ("filed".to_string(), None, Some(matter_id))
             );
         }
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A person verdict overrides an automated sniff: list-routed
+    /// human replies carry List-Id headers, and the fact is the
+    /// classification layer's word, not a hint.
+    #[test]
+    fn person_fact_vetoes_sniff_automated() {
+        let (store, dir) = crafted("tick-person-veto");
+        conv(
+            &store,
+            7,
+            "Re: Mailing list thread",
+            "person@listserv.test",
+            "a human reply routed through the list",
+            1_000,
+        );
+        sniff_automated(&store, 1_000);
+        seed_sender_class(&store, 1_000, "person");
+        let mut system_prompt = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                system_prompt = request.messages[0].1.clone();
+                Ok(create_payload("Mailing list thread"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed { created, .. } = outcome else {
+            panic!("expected Filed");
+        };
+        assert!(created, "a person veto keeps the create arm available");
+        assert!(
+            system_prompt.contains("unit of work"),
+            "the human menu is served despite the sniff"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sniff-human member whose extraction is undecided defers the
+    /// conversation: nothing is decided, no rows land, and the next
+    /// tick picks it up once extraction settles (decided extraction
+    /// with no fact falls back to the sniff — human here).
+    #[test]
+    fn undecided_extraction_defers_the_conversation() {
+        let (store, dir) = crafted("tick-defer");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        extraction_undecided(&store, 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
+            FilingOutcome::Idle,
+            "undecided extraction defers instead of leaning human"
+        );
+        let rows: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE message_id = 1000",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows, 0, "no decision row lands on a deferral");
+
+        extraction_done(&store, 1_000);
+        let outcome = {
+            let mut llm = |_: &FilingRequest| Ok(create_payload("Vendor invoice"));
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed { created, .. } = outcome else {
+            panic!("expected Filed after extraction settled");
+        };
+        assert!(
+            created,
+            "decided extraction with no fact falls back to the sniff verdict"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Superseded facts are history: the newest live row is the
+    /// verdict, so a superseded business class loses to a newer
+    /// person fact — and the reverse ordering gates machine.
+    #[test]
+    fn superseded_fact_loses_to_newest_live_row() {
+        let (store, dir) = crafted("tick-superseded");
+        conv(
+            &store,
+            7,
+            "Re: Mailing list thread",
+            "person@listserv.test",
+            "a human reply routed through the list",
+            1_000,
+        );
+        sniff_automated(&store, 1_000);
+        seed_sender_class_row(&store, 1_000, "business", "superseded");
+        seed_sender_class(&store, 1_000, "person");
+        let outcome = {
+            let mut llm = |_: &FilingRequest| Ok(create_payload("Mailing list thread"));
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed { created, .. } = outcome else {
+            panic!("expected Filed");
+        };
+        assert!(created, "the superseded business fact does not gate");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The gate's machine vocabulary is the classification layer's
+    /// sender vocabulary minus person — a class added there without
+    /// updating the gate silently leans human, so the tie is pinned.
+    #[test]
+    fn machine_classes_are_sender_classes_minus_person() {
+        let mut expected: Vec<&str> = crate::store::facts::layer1::SENDER_CLASSES.to_vec();
+        expected.retain(|class| *class != "person");
+        assert_eq!(MACHINE_SENDER_CLASSES.len(), expected.len());
+        for class in expected {
+            assert!(MACHINE_SENDER_CLASSES.contains(&class));
+        }
+    }
+
+    /// Observations survive a decline: a tags_only decision still
+    /// lands its entity mentions through the verified seam while no
+    /// matter exists.
+    #[test]
+    fn tags_only_decision_still_lands_observations() {
+        let (store, dir) = crafted("tick-tags-observations");
+        conv(
+            &store,
+            9,
+            "Thanks for your help",
+            "friend@freemail.test",
+            "Just a quick note — Marie really appreciated your help last week.",
+            1_000,
+        );
+        store
+            .with_conn(|conn| rebuild_kb(conn, 3_000))
+            .unwrap()
+            .unwrap();
+        let payload = r#"{"action":"none","observations":[{"kind":"name","value":"Marie","evidence_span":"Marie really appreciated"}]}"#;
+        let outcome = {
+            let mut llm = |_: &FilingRequest| Ok(payload.to_string());
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(outcome, FilingOutcome::TagsOnly { conversation_id: 9 });
+        let facts: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM facts WHERE kind = 'entity_mention'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(facts, 1, "the observation landed");
+        assert_eq!(matter_rows(&store), 0);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1199,8 +1444,25 @@ mod tests {
         format!(r#"{{"action":"create","title":"{title}","observations":[]}}"#)
     }
 
+    /// The standard fixture conversation: body-ready with a decided
+    /// extraction row, matching the real drain order (extraction
+    /// settles before filing claims). Tests that need an undecided
+    /// extraction delete the row afterwards.
     fn conv(store: &Store, id: i64, subject: &str, sender: &str, body: &str, date: i64) {
         insert_msg(store, date, date, Some(id), subject, sender, body, date);
+        extraction_done(store, date);
+    }
+
+    fn extraction_undecided(store: &Store, message_id: i64) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "DELETE FROM message_extractions WHERE message_id = ?1",
+                    params![message_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
     }
 
     /// Claim → candidates → file through a lineage candidate: the
@@ -1883,6 +2145,9 @@ mod tests {
             "standalone body",
             900,
         );
+        for message_id in [101i64, 102, -101, -102, 501] {
+            extraction_done(&store, message_id);
+        }
 
         let mut created = 0;
         let mut llm = move |_: &FilingRequest| {

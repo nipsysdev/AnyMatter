@@ -1526,8 +1526,6 @@ matters:
     primary: false
   - email: E017
     primary: false
-  - email: E035
-    primary: false
   - email: E144
     primary: false
   threads:
@@ -1535,7 +1533,6 @@ matters:
   - T006
   - T007
   - T008
-  - T023
   - T132
 - id: M03
   name: Kestrel brand refresh
@@ -1565,7 +1562,7 @@ matters:
   - T024
 - id: M06
   name: Sarah's conference talk
-  summary: Print and digital campaign assets for Northlight Studio, with shifting delivery dates on the print run.
+  summary: Campaign assets for Sarah's conference talk, chasing the print run's shifting delivery dates.
   emails:
   - email: E004
     primary: true
@@ -2023,6 +2020,14 @@ matters:
     primary: false
   threads:
   - T135
+- id: M63
+  name: Website accessibility audit request
+  summary: A standalone website accessibility audit request from a second correspondent; separate work from the portal RFP.
+  emails:
+  - email: E112
+    primary: true
+  threads:
+  - T100
 threads:
 - id: T001
   kind: chain
@@ -4340,7 +4345,7 @@ emails:
     suspicious: false
   method: null
   otp: null
-  notes: 'Note for an automated purchase/payment receipt (class Transactional, sent to the studio owner). The email informs two matters: it also moves the Halcyon rebrand forward — Halcyon rebrand appears only as context the sender already has, never with future dates or outcomes.'
+  notes: An automated studio-invoice receipt; the Halcyon rebrand context is background the sender already has, never a stated tie to any work, so the gold rules it tags-only.
 - id: E034
   thread: T022
   date: 2024-09-11T18:00:37Z

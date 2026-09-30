@@ -67,7 +67,9 @@ pub struct MattersLine {
     pub n_matters: usize,
     /// Gold one-email matters whose email landed in a predicted
     /// gathering larger than itself — the nature-never-merges rule,
-    /// named. `n_singletons` is the at-risk population.
+    /// named. `n_singletons` is the at-risk population; a
+    /// dual-linked singleton (its email also belongs to another gold
+    /// matter) is unmeasurable and excluded from both.
     pub singleton_merges: usize,
     pub n_singletons: usize,
     /// Predicted matters holding emails from two gold matters no
@@ -469,17 +471,20 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
     // Named rulebook counters. A gold singleton is "wrongly merged"
     // when its email's predicted peer set grew beyond itself (the
     // email sits in a gathering with strangers or other works). A
-    // predicted matter "fuses" when it holds emails from two gold
-    // matters whose member sets inside it are disjoint — a dual-linked
-    // email belonging to both gold matters intersects the sets and is
-    // correct filing, not a fusion.
+    // gold singleton whose email is dual-linked into another matter
+    // is unmeasurable — its gold peers already exceed itself, and
+    // per-conversation prediction can never keep it alone — so it
+    // counts in neither numerator nor denominator. A predicted matter
+    // "fuses" when it holds emails from two gold matters whose member
+    // sets inside it are disjoint — a dual-linked email belonging to
+    // both gold matters intersects the sets and is correct filing,
+    // not a fusion.
     let mut singleton_merges = 0usize;
     let mut n_singletons = 0usize;
     for gold_matter in &truth.matters {
         if gold_matter.emails.len() != 1 {
             continue;
         }
-        n_singletons += 1;
         let Some(rfc) = gold_matter
             .emails
             .iter()
@@ -488,6 +493,10 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
         else {
             continue;
         };
+        if gold_peers.get(*rfc).is_some_and(|peers| peers.len() > 1) {
+            continue;
+        }
+        n_singletons += 1;
         if predicted_peers
             .get(*rfc)
             .is_some_and(|peers| peers.len() > 1)
@@ -1583,6 +1592,14 @@ mod tests {
         );
         let line = score(&absorbed, &truth).matters;
         assert_eq!((line.singleton_merges, line.n_singletons), (1, 1));
+
+        // A gold singleton whose email is dual-linked into another
+        // matter can never sit alone under per-conversation
+        // prediction — unmeasurable, out of both counts.
+        let mut dual_truth = truth;
+        dual_truth.matters[0].emails = email_set(&["a", "s"]);
+        let line = score(&kept, &dual_truth).matters;
+        assert_eq!((line.singleton_merges, line.n_singletons), (0, 0));
     }
 
     /// A predicted matter spanning two gold matters fuses — unless a

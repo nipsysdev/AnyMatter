@@ -500,7 +500,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // email-by-email answer key, applied AFTER every pass that reads
     // membership for corpus semantics so threads/emails/notes keep
     // their minted shape and only the gold moves. Other scenarios
-    // mint cast matters as before.
+    // keep the mint's cast matters.
     if name == "northlight-machine" {
         gold::apply(&mut world);
     }
