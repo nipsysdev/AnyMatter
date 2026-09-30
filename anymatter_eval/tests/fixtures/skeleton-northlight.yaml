@@ -1497,8 +1497,6 @@ matters:
     primary: false
   - email: E010
     primary: false
-  - email: E033
-    primary: false
   - email: E111
     primary: false
   - email: E138
@@ -1571,10 +1569,8 @@ matters:
   emails:
   - email: E004
     primary: true
-  - email: E033
-    primary: false
   threads:
-  - T021
+  - T001
 - id: M07
   name: Site vitrine redesign quote
   summary: Inbound quote request from a new correspondent for a brochure-site redesign.

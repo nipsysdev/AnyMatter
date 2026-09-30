@@ -1,11 +1,13 @@
 //! The matter-rulebook gold layer (story #18). The mint's roster-driven
 //! matters are the CAST structure (which threads exist and who is in
 //! them); this table is the ANSWER KEY — the email-by-email rulings
-//! locked with the owner on 2026-09-29, applied as one wholesale replace
-//! at the end of synthesize so a skeleton regen reproduces the
-//! recalibrated key instead of silently reverting to the six-matter
-//! mint. Only world.matters moves: threads, emails, notes, and bodies
-//! keep their minted semantics.
+//! locked with the owner on 2026-09-29 (E033 amended out 2026-09-30:
+//! its M01/M06 tie lives only in the authoring note, not in the email,
+//! so the assertability bar leaves it tags-only), applied as one
+//! wholesale replace at the end of synthesize so a skeleton regen
+//! reproduces the recalibrated key instead of silently reverting to the
+//! six-matter mint. Only world.matters moves: threads, emails, notes,
+//! and bodies keep their minted semantics.
 //!
 //! Rules encoded here (the locked rulebook): matters group by relation
 //! and subject, never by shared nature; machine mail joins a matter only
@@ -20,7 +22,7 @@ use crate::schema::{Matter, MatterEmail, World};
 /// gold matter, in display order.
 const GOLD: &[(&str, &str, &str, &[(&str, bool)], &[&str])] = &[
     ("M01", "Halcyon rebrand", "Refreshing the seasonal menu collateral and window signage for Halcyon Café before the autumn launch.",
-        &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E033", false), ("E111", false), ("E138", false)],
+        &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false)],
         &["T001", "T002", "T003", "T004", "T099", "T126"]),
     ("M02", "Fondation Rivière annual report", "Annual report layout and river cleanup campaign visuals for Fondation Rivière, pending board sign-off.",
         &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E035", false), ("E144", false)],
@@ -29,8 +31,8 @@ const GOLD: &[(&str, &str, &str, &[(&str, bool)], &[&str])] = &[
         &[("E018", true), ("E019", false), ("E020", false), ("E021", false), ("E022", false), ("E023", false), ("E024", false), ("E036", false)],
         &["T009", "T010", "T011", "T012", "T024"]),
     ("M06", "Sarah's conference talk", "Print and digital campaign assets for Northlight Studio, with shifting delivery dates on the print run.",
-        &[("E004", true), ("E033", false)],
-        &["T021"]),
+        &[("E004", true)],
+        &["T001"]),
     ("M07", "Site vitrine redesign quote", "Inbound quote request from a new correspondent for a brochure-site redesign.",
         &[("E089", true)],
         &["T077"]),
