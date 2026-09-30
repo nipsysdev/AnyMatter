@@ -65,6 +65,19 @@ pub struct MattersLine {
     pub email_view: (f64, f64, f64),
     pub matter_view: (f64, f64, f64),
     pub n_matters: usize,
+    /// Gold one-email matters whose email landed in a predicted
+    /// gathering larger than itself — the nature-never-merges rule,
+    /// named. `n_singletons` is the at-risk population.
+    pub singleton_merges: usize,
+    pub n_singletons: usize,
+    /// Predicted matters holding emails from two gold matters no
+    /// single gold email legitimately bridges — the
+    /// assertable-relation rule, named. `n_fusable` counts predicted
+    /// matters holding ≥2 distinct gold-member emails (a
+    /// dual-linked email spanning both matters alone is correct
+    /// filing, never a fusion).
+    pub cross_fusions: usize,
+    pub n_fusable: usize,
 }
 
 /// Gold rows on one in-text surface and how many were caught. A gold
@@ -453,11 +466,81 @@ fn score_matters(predictions: &model::Predictions, truth: &model::Truth) -> Matt
         (p, r, harmonic_f1(p, r))
     };
 
+    // Named rulebook counters. A gold singleton is "wrongly merged"
+    // when its email's predicted peer set grew beyond itself (the
+    // email sits in a gathering with strangers or other works). A
+    // predicted matter "fuses" when it holds emails from two gold
+    // matters whose member sets inside it are disjoint — a dual-linked
+    // email belonging to both gold matters intersects the sets and is
+    // correct filing, not a fusion.
+    let mut singleton_merges = 0usize;
+    let mut n_singletons = 0usize;
+    for gold_matter in &truth.matters {
+        if gold_matter.emails.len() != 1 {
+            continue;
+        }
+        n_singletons += 1;
+        let Some(rfc) = gold_matter
+            .emails
+            .iter()
+            .next()
+            .and_then(|id| rfc_of.get(id.as_str()))
+        else {
+            continue;
+        };
+        if predicted_peers
+            .get(*rfc)
+            .is_some_and(|peers| peers.len() > 1)
+        {
+            singleton_merges += 1;
+        }
+    }
+
+    let mut gold_matters_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for gold_matter in &truth.matters {
+        for id in &gold_matter.emails {
+            if let Some(rfc) = rfc_of.get(id.as_str()) {
+                gold_matters_of
+                    .entry(*rfc)
+                    .or_default()
+                    .push(gold_matter.id.as_str());
+            }
+        }
+    }
+    let mut cross_fusions = 0usize;
+    let mut n_fusable = 0usize;
+    for predicted in predicted_matters {
+        let mut span: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for rfc in &predicted.emails {
+            for gold_id in gold_matters_of.get(rfc.as_str()).into_iter().flatten() {
+                span.entry(*gold_id).or_default().insert(rfc.as_str());
+            }
+        }
+        let distinct: HashSet<&str> = span.values().flatten().copied().collect();
+        if distinct.len() < 2 {
+            continue;
+        }
+        n_fusable += 1;
+        let sides: Vec<&HashSet<&str>> = span.values().collect();
+        'pairs: for i in 0..sides.len() {
+            for j in i + 1..sides.len() {
+                if sides[i].is_disjoint(sides[j]) {
+                    cross_fusions += 1;
+                    break 'pairs;
+                }
+            }
+        }
+    }
+
     MattersLine {
         dash: false,
         email_view,
         matter_view,
         n_matters,
+        singleton_merges,
+        n_singletons,
+        cross_fusions,
+        n_fusable,
     }
 }
 
@@ -1438,6 +1521,152 @@ mod tests {
         close(p, 0.5);
         close(r, 1.0);
         close(f, 2.0 / 3.0);
+    }
+
+    /// The named rulebook counters. A gold one-email matter kept to
+    /// itself is not merged; absorbed into a bigger predicted
+    /// gathering it is — and the at-risk population counts every gold
+    /// singleton, decided or not.
+    #[test]
+    fn matters_singleton_merge_counter() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t1"),
+                truth_email("s", "personal", "t2"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a", "b"]),
+                truth_thread("t2", "singleton", &["s"]),
+            ],
+            vec![
+                model::TruthMatter {
+                    id: "m1".to_string(),
+                    emails: email_set(&["a", "b"]),
+                },
+                model::TruthMatter {
+                    id: "m2".to_string(),
+                    emails: email_set(&["s"]),
+                },
+            ],
+        );
+        let kept = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+                predicted("s", 2, Some("personal")),
+            ],
+            Some(vec![
+                model::PredictedMatter {
+                    key: "x".to_string(),
+                    emails: rfc_set(&["a", "b"]),
+                },
+                model::PredictedMatter {
+                    key: "y".to_string(),
+                    emails: rfc_set(&["s"]),
+                },
+            ]),
+        );
+        let line = score(&kept, &truth).matters;
+        assert_eq!((line.singleton_merges, line.n_singletons), (0, 1));
+
+        let absorbed = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 1, Some("personal")),
+                predicted("s", 2, Some("personal")),
+            ],
+            Some(vec![model::PredictedMatter {
+                key: "x".to_string(),
+                emails: rfc_set(&["a", "b", "s"]),
+            }]),
+        );
+        let line = score(&absorbed, &truth).matters;
+        assert_eq!((line.singleton_merges, line.n_singletons), (1, 1));
+    }
+
+    /// A predicted matter spanning two gold matters fuses — unless a
+    /// single gold email legitimately bridges them (dual membership),
+    /// in which case the span is correct filing. A gathering of
+    /// strangers with no second gold matter is never fusable.
+    #[test]
+    fn matters_cross_fusion_counter() {
+        let truth = truth_fixture(
+            vec![
+                truth_email("a", "personal", "t1"),
+                truth_email("b", "personal", "t2"),
+                truth_email("d", "personal", "t3"),
+                truth_email("n", "personal", "t4"),
+            ],
+            vec![
+                truth_thread("t1", "chain", &["a"]),
+                truth_thread("t2", "chain", &["b"]),
+                truth_thread("t3", "chain", &["d"]),
+                truth_thread("t4", "chain", &["n"]),
+            ],
+            vec![
+                model::TruthMatter {
+                    id: "m1".to_string(),
+                    emails: email_set(&["a", "d"]),
+                },
+                model::TruthMatter {
+                    id: "m2".to_string(),
+                    emails: email_set(&["b"]),
+                },
+            ],
+        );
+        let fused = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 2, Some("personal")),
+                predicted("d", 3, Some("personal")),
+                predicted("n", 4, Some("personal")),
+            ],
+            Some(vec![
+                model::PredictedMatter {
+                    key: "x".to_string(),
+                    emails: rfc_set(&["a", "b"]),
+                },
+                model::PredictedMatter {
+                    key: "y".to_string(),
+                    emails: rfc_set(&["d", "n"]),
+                },
+            ]),
+        );
+        let line = score(&fused, &truth).matters;
+        // x holds m1's a and m2's b with no bridge: fused. y holds
+        // m1's d plus a stranger: not fusable.
+        assert_eq!((line.cross_fusions, line.n_fusable), (1, 1));
+
+        // The dual-linked bridge: gold gives d membership in both
+        // m1 and m2, so a predicted matter of d and b spans m1+m2
+        // through a shared email — correct filing, not a fusion.
+        let mut bridged_truth = truth;
+        bridged_truth.matters[1].emails = email_set(&["b", "d"]);
+        let bridged = predictions(
+            vec![
+                predicted("a", 1, Some("personal")),
+                predicted("b", 2, Some("personal")),
+                predicted("d", 3, Some("personal")),
+                predicted("n", 4, Some("personal")),
+            ],
+            Some(vec![
+                model::PredictedMatter {
+                    key: "x".to_string(),
+                    emails: rfc_set(&["a"]),
+                },
+                model::PredictedMatter {
+                    key: "y".to_string(),
+                    emails: rfc_set(&["b", "d"]),
+                },
+                model::PredictedMatter {
+                    key: "z".to_string(),
+                    emails: rfc_set(&["n"]),
+                },
+            ]),
+        );
+        let line = score(&bridged, &bridged_truth).matters;
+        assert_eq!((line.cross_fusions, line.n_fusable), (0, 1));
     }
 
     /// An email belonging to two gold matters carries the union of

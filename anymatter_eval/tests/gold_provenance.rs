@@ -13,10 +13,9 @@ use anymatter_eval::parse_world;
 /// fails here instead of silently wiping the recalibration.
 #[test]
 fn recalibrated_gold_reproduces_from_roster_json() {
-    let roster: Roster = serde_json::from_str(include_str!(
-        "../scenarios/northlight-machine/roster.json"
-    ))
-    .expect("northlight-machine roster parses");
+    let roster: Roster =
+        serde_json::from_str(include_str!("../scenarios/northlight-machine/roster.json"))
+            .expect("northlight-machine roster parses");
     let skeleton = synthesize(&roster, "northlight-machine").expect("skeleton synthesizes");
 
     let world_yaml = std::fs::read_to_string(
