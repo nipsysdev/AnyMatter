@@ -682,6 +682,28 @@ CREATE VIRTUAL TABLE message_vectors USING vec0(
 );
 "#,
     ),
+    M::up(
+        "
+-- The filing gate's third outcome: machine mail with no stated tie
+-- to existing work, and human subject-less gestures, decide
+-- tags_only instead of being force-filed into a matter. Same law as
+-- the original table (stable message_id key, no FK, per-row
+-- filing_version) — only the state CHECK gains the value. Rows carry
+-- matter_id NULL by construction: no matter was chosen.
+CREATE TABLE message_filings_v22 (
+  message_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','filed','tags_only','terminal_failed')),
+  filing_version INTEGER NOT NULL,
+  fail_reason TEXT,
+  matter_id INTEGER,
+  updated_ms INTEGER NOT NULL
+);
+INSERT INTO message_filings_v22
+  SELECT message_id, state, filing_version, fail_reason, matter_id, updated_ms FROM message_filings;
+DROP TABLE message_filings;
+ALTER TABLE message_filings_v22 RENAME TO message_filings;
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1001,7 +1023,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 21);
+        assert_eq!(user_version(&conn), 22);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2466,7 +2488,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 21);
+        assert_eq!(user_version(&reopened), 22);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);

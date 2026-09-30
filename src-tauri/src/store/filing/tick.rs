@@ -64,7 +64,7 @@ use super::llm::{
     FilingResult,
 };
 use super::ordering::{next_conversation, ConversationCard, SchedulerState};
-use crate::store::facts::layer1::LlmCallError;
+use crate::store::facts::layer1::{LlmCallError, KIND_MESSAGE_META, PREDICATE_SENDER_CLASS};
 use crate::store::facts::{EvidenceSpan, FactSource};
 use crate::store::kb::facts::{record_verified_fact_tx, Polarity, VerifiedFactIn};
 use crate::store::kb::matters::{create_matter_tx, file_matter_tx, KbSource};
@@ -97,6 +97,13 @@ pub(crate) enum FilingOutcome {
         conversation_id: i64,
         matter_id: i64,
         created: bool,
+    },
+    /// The gate declined a matter: machine mail with no stated tie to
+    /// any candidate, or a human subject-less gesture. No matter was
+    /// created or joined; the decision is final for this filing
+    /// version (the rows land in state `tags_only`).
+    TagsOnly {
+        conversation_id: i64,
     },
     TerminalLength,
     TerminalParse,
@@ -273,14 +280,14 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
 }
 
 /// The one predicate: a message is claimable when its body is ready
-/// and no filing row has decided it (filed or terminal_failed) at the
-/// current version. Older decisions and absent rows claim; `pending`
-/// rows are undecided and claim too.
+/// and no filing row has decided it (filed, tags_only, or
+/// terminal_failed) at the current version. Older decisions and
+/// absent rows claim; `pending` rows are undecided and claim too.
 fn unfiled_sql() -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM message_filings mf
                       WHERE mf.message_id = m.message_id
-                        AND ((mf.state = 'filed' AND mf.filing_version >= {FILING_VERSION})
+                        AND ((mf.state IN ('filed','tags_only') AND mf.filing_version >= {FILING_VERSION})
                           OR (mf.state = 'terminal_failed'
                               AND mf.filing_version >= {FILING_VERSION})))"
     )
@@ -343,6 +350,7 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
         (1, starter.date_ms, starter.date_ms)
     };
     let matter_candidates = candidates::candidates(conn, &snapshot).ok()?;
+    let machine = conversation_is_machine(conn, &snapshot.message_ids);
     Some(PromptInputs {
         summary: ConversationSummary {
             subject: starter.subject,
@@ -354,6 +362,7 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
             thread_message_count: count.max(0) as u32,
             thread_first_date: render_date(first_date),
             thread_last_date: render_date(last_date),
+            machine,
         },
         candidates: matter_candidates
             .into_iter()
@@ -463,10 +472,54 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
     )
 }
 
+/// The external half of the filing gate: a conversation is machine
+/// mail when EVERY member message is either sniffed automated by its
+/// headers or carries a machine sender-class fact (business, system,
+/// newsletter — the extraction/seed vocabulary; person and a missing
+/// fact both count as human). Sniff alone misses business-sent
+/// receipts from human-looking addresses; the fact alone is absent
+/// until extraction runs — the two signals union, and any gap leans
+/// human, where the full menu (including none) still applies.
+fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> bool {
+    !message_ids.is_empty()
+        && message_ids.iter().all(|message_id| {
+            let sniff = load_sniff(conn, *message_id);
+            is_automated(&sniff.headers())
+                || sender_class_fact(conn, *message_id)
+                    .is_some_and(|class| MACHINE_SENDER_CLASSES.contains(&class.as_str()))
+        })
+}
+
+const MACHINE_SENDER_CLASSES: [&str; 3] = ["business", "system", "newsletter"];
+
+/// The newest live sender-class fact for one message, if any:
+/// message-scoped facts carry the message id as their subject string,
+/// and superseded rows are history, never the verdict.
+fn sender_class_fact(conn: &Connection, message_id: i64) -> Option<String> {
+    conn.query_row(
+        "SELECT value FROM facts
+          WHERE kind = ?1 AND subject = ?2 AND predicate = ?3 AND status != 'superseded'
+          ORDER BY id DESC LIMIT 1",
+        params![
+            KIND_MESSAGE_META,
+            message_id.to_string(),
+            PREDICATE_SENDER_CLASS
+        ],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
 /// Land one decision: create the matter when the model chose create
-/// (KbSource::Model, the LLM title), file the conversation ONCE, write
-/// the surviving observations through the verified seam (failures drop
+/// (KbSource::Model, the LLM title), file the conversation ONCE,
+/// write the surviving observations through the verified seam (failures drop
 /// and count), stamp every claimable member filed, reset the streak.
+/// A TagsOnly decision creates and joins nothing: observations still
+/// land (a declined thank-you can still name a person), and the
+/// members stamp state `tags_only` — decided, never re-claimed at
+/// this filing version.
 fn write_filed(
     store: &Store,
     model_id: Option<&str>,
@@ -477,24 +530,30 @@ fn write_filed(
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
     let created = matches!(decision, FilingDecision::Create { .. });
+    let tags_only = matches!(decision, FilingDecision::TagsOnly { .. });
     let observations = match &decision {
-        FilingDecision::File { observations, .. } | FilingDecision::Create { observations, .. } => {
-            observations
-        }
+        FilingDecision::File { observations, .. }
+        | FilingDecision::Create { observations, .. }
+        | FilingDecision::TagsOnly { observations } => observations,
     };
     let mut dropped = dropped_prefiltered;
     let mut landed: u32 = 0;
     let conversation_id = claimed.conversation_id;
 
-    let matter_id = match store
-        .with_conn(|conn| -> Result<i64, SyncError> {
-            let tx = conn.unchecked_transaction()?;
-            let matter_id = match &decision {
-                FilingDecision::Create { title, .. } => {
-                    create_matter_tx(&tx, title, "", now_unix_ms, KbSource::Model)?
-                }
-                FilingDecision::File { matter_id, .. } => *matter_id,
-            };
+    let decision_matter_id = match store.with_conn(|conn| -> Result<Option<i64>, SyncError> {
+        let tx = conn.unchecked_transaction()?;
+        let matter_id = match &decision {
+            FilingDecision::Create { title, .. } => Some(create_matter_tx(
+                &tx,
+                title,
+                "",
+                now_unix_ms,
+                KbSource::Model,
+            )?),
+            FilingDecision::File { matter_id, .. } => Some(*matter_id),
+            FilingDecision::TagsOnly { .. } => None,
+        };
+        if let Some(matter_id) = matter_id {
             file_matter_tx(
                 &tx,
                 matter_id,
@@ -502,61 +561,70 @@ fn write_filed(
                 now_unix_ms,
                 KbSource::Model,
             )?;
-            for observation in observations {
-                let input = VerifiedFactIn {
-                    subject_entity_id: None,
-                    subject_address: inputs.summary.from_address.as_deref(),
-                    kind: "entity_mention",
-                    predicate: &observation.kind,
-                    value: &observation.value,
-                    polarity: Polarity::Positive,
-                    verbatim_date: None,
-                    evidence: EvidenceSpan {
-                        message_id: inputs.starter_message_id,
-                        span: observation.evidence_span.clone(),
-                    },
-                    source: FactSource::Model,
-                    model_id,
-                };
-                match record_verified_fact_tx(&tx, &input, inputs.starter_date_ms, now_unix_ms) {
-                    Ok(_) => landed += 1,
-                    Err(_) => dropped += 1,
-                }
+        }
+        for observation in observations {
+            let input = VerifiedFactIn {
+                subject_entity_id: None,
+                subject_address: inputs.summary.from_address.as_deref(),
+                kind: "entity_mention",
+                predicate: &observation.kind,
+                value: &observation.value,
+                polarity: Polarity::Positive,
+                verbatim_date: None,
+                evidence: EvidenceSpan {
+                    message_id: inputs.starter_message_id,
+                    span: observation.evidence_span.clone(),
+                },
+                source: FactSource::Model,
+                model_id,
+            };
+            match record_verified_fact_tx(&tx, &input, inputs.starter_date_ms, now_unix_ms) {
+                Ok(_) => landed += 1,
+                Err(_) => dropped += 1,
             }
-            for message_id in &claimed.message_ids {
-                upsert_filing_row(
-                    &tx,
-                    *message_id,
-                    "filed",
-                    Some(matter_id),
-                    None,
-                    now_unix_ms,
-                )?;
-            }
-            reset_retry_streak(&tx)?;
-            tx.commit()?;
-            Ok(matter_id)
-        })
-        .transpose()?
-    {
-        Some(matter_id) => matter_id,
+        }
+        for message_id in &claimed.message_ids {
+            upsert_filing_row(
+                &tx,
+                *message_id,
+                if tags_only { "tags_only" } else { "filed" },
+                matter_id,
+                None,
+                now_unix_ms,
+            )?;
+        }
+        reset_retry_streak(&tx)?;
+        tx.commit()?;
+        Ok(matter_id)
+    }) {
         // The store closed mid-tick: the closure never ran, nothing
         // landed, and the conversation stays claimable.
         None => return Ok(FilingOutcome::Idle),
+        Some(result) => result?,
     };
 
-    eprintln!(
-        "[anymatter:filing] filed conversation (messages={} created={} observations={} dropped={})",
-        claimed.message_ids.len(),
-        created as u8,
-        landed,
-        dropped
-    );
-    Ok(FilingOutcome::Filed {
-        conversation_id,
-        matter_id,
-        created,
-    })
+    if let Some(matter_id) = decision_matter_id {
+        eprintln!(
+            "[anymatter:filing] filed conversation (messages={} created={} observations={} dropped={})",
+            claimed.message_ids.len(),
+            created as u8,
+            landed,
+            dropped
+        );
+        Ok(FilingOutcome::Filed {
+            conversation_id,
+            matter_id,
+            created,
+        })
+    } else {
+        eprintln!(
+            "[anymatter:filing] conversation tags_only (messages={} observations={} dropped={})",
+            claimed.message_ids.len(),
+            landed,
+            dropped
+        );
+        Ok(FilingOutcome::TagsOnly { conversation_id })
+    }
 }
 
 fn write_terminal(
@@ -741,6 +809,7 @@ fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
 /// accumulated.
 pub(crate) struct FilingCounts {
     pub(crate) filed: u64,
+    pub(crate) tags_only: u64,
     pub(crate) pending: u64,
     pub(crate) failed: u64,
 }
@@ -749,6 +818,7 @@ pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
     store
         .with_conn(|conn| -> Result<Option<FilingCounts>, SyncError> {
             let mut filed = 0u64;
+            let mut tags_only = 0u64;
             let mut failed = 0u64;
             {
                 let decided_sql = format!(
@@ -760,6 +830,7 @@ pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
                 while let Some(row) = rows.next()? {
                     match row.get::<_, String>(0)?.as_str() {
                         "filed" => filed = row.get::<_, i64>(1)?.max(0) as u64,
+                        "tags_only" => tags_only = row.get::<_, i64>(1)?.max(0) as u64,
                         "terminal_failed" => failed = row.get::<_, i64>(1)?.max(0) as u64,
                         _ => {}
                     }
@@ -773,6 +844,7 @@ pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
             let pending: i64 = conn.query_row(&pending_sql, [], |r| r.get(0))?;
             Ok(Some(FilingCounts {
                 filed,
+                tags_only,
                 pending: pending.max(0) as u64,
                 failed,
             }))
@@ -857,6 +929,206 @@ mod tests {
 
     fn tick_with(store: &Store, llm: &mut FilingLlm<'_>) -> FilingOutcome {
         filing_tick(store, Some("test-model"), llm, &|| false, 5_000).unwrap()
+    }
+
+    fn none_payload() -> String {
+        r#"{"action":"none","observations":[]}"#.to_string()
+    }
+
+    fn sniff_automated(store: &Store, message_id: i64) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_sniff_headers (message_id, auto_submitted, from_local)
+                     VALUES (?1, 'auto-generated', 'statements')",
+                    params![message_id],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn seed_sender_class(store: &Store, message_id: i64, class: &str) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                        model_id, extraction_version, evidence, created_at_unix_ms)
+                     VALUES ('message_meta', ?1, 'sender_class', ?2, 'auto_accepted', 'model',
+                             'test-model', 1, '[]', 1)",
+                    params![message_id.to_string(), class],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    fn matter_rows(store: &Store) -> i64 {
+        store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM matters", [], |r| r.get::<_, i64>(0))
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A sniff-automated conversation declines through the machine
+    /// menu: no matter is created or joined, the rows land in
+    /// tags_only, the decision is final at this filing version, and
+    /// the counts surface the bucket.
+    #[test]
+    fn machine_none_decides_tags_only_and_never_reclaims() {
+        let (store, dir) = crafted("tick-tags-only");
+        conv(
+            &store,
+            9,
+            "Meridian Bank bulletin",
+            "statements@meridianbank.test",
+            "issue nine contents",
+            1_000,
+        );
+        sniff_automated(&store, 1_000);
+        let mut system_prompt = String::new();
+        let mut document = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                system_prompt = request.messages[0].1.clone();
+                document = request.messages.last().unwrap().1.clone();
+                Ok(none_payload())
+            };
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(outcome, FilingOutcome::TagsOnly { conversation_id: 9 });
+        assert!(
+            system_prompt.contains("machine-generated"),
+            "sniffed machine mail gets the machine menu"
+        );
+        assert!(document.contains("None — reply with \"none\"."));
+        assert_eq!(
+            filing_row(&store, 1_000),
+            ("tags_only".to_string(), None, None)
+        );
+        assert_eq!(filing_counts(&store).unwrap().tags_only, 1);
+        assert_eq!(matter_rows(&store), 0, "no matter was minted");
+        assert_eq!(
+            tick_with(&store, &mut |_| Ok(none_payload())),
+            FilingOutcome::Idle,
+            "a tags_only decision is decided, never re-claimed"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The external gate: a machine conversation that answers create
+    /// anyway lands as tags_only, not as a minted matter and not as a
+    /// parse failure.
+    #[test]
+    fn machine_create_answer_is_overridden_to_tags_only() {
+        let (store, dir) = crafted("tick-tags-only-override");
+        conv(
+            &store,
+            9,
+            "Payment received",
+            "statements@meridianbank.test",
+            "receipt for the October statement",
+            1_000,
+        );
+        sniff_automated(&store, 1_000);
+        let outcome = {
+            let mut llm = |_: &FilingRequest| Ok(create_payload("October statement"));
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(outcome, FilingOutcome::TagsOnly { conversation_id: 9 });
+        assert_eq!(
+            filing_row(&store, 1_000),
+            ("tags_only".to_string(), None, None)
+        );
+        assert_eq!(matter_rows(&store), 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A business sender-class fact alone selects the machine menu —
+    /// the shape sniff misses: a receipt from a human-looking address
+    /// that extraction already classified.
+    #[test]
+    fn sender_class_fact_alone_selects_the_machine_menu() {
+        let (store, dir) = crafted("tick-tags-only-fact");
+        conv(
+            &store,
+            9,
+            "Order confirmation: catering",
+            "info@cafe.example",
+            "this confirms receipt of your payment for the catering order",
+            1_000,
+        );
+        seed_sender_class(&store, 1_000, "business");
+        let mut system_prompt = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                system_prompt = request.messages[0].1.clone();
+                Ok(none_payload())
+            };
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(outcome, FilingOutcome::TagsOnly { conversation_id: 9 });
+        assert!(
+            system_prompt.contains("machine-generated"),
+            "a business sender-class fact routes to the machine menu"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Any human member keeps the full menu: the conversation files
+    /// into a created matter even when one member sniffed automated.
+    #[test]
+    fn human_member_keeps_the_full_menu() {
+        let (store, dir) = crafted("tick-human-mixed");
+        conv(
+            &store,
+            7,
+            "Studio booking",
+            "manager@venue.test",
+            "booking studio time for a test shoot",
+            2_000,
+        );
+        conv(
+            &store,
+            7,
+            "Re: Studio booking",
+            "noreply@venue.test",
+            "booking confirmed automatically",
+            2_100,
+        );
+        sniff_automated(&store, 2_100);
+        let mut system_prompt = String::new();
+        let outcome = {
+            let mut llm = |request: &FilingRequest| {
+                system_prompt = request.messages[0].1.clone();
+                Ok(create_payload("Test shoot studio booking"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        let FilingOutcome::Filed {
+            created, matter_id, ..
+        } = outcome
+        else {
+            panic!("expected Filed");
+        };
+        assert!(created);
+        assert!(
+            system_prompt.contains("unit of work"),
+            "a human member keeps the human menu"
+        );
+        for message_id in [2_000i64, 2_100] {
+            assert_eq!(
+                filing_row(&store, message_id),
+                ("filed".to_string(), None, Some(matter_id))
+            );
+        }
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn filing_row(store: &Store, message_id: i64) -> (String, Option<String>, Option<i64>) {
@@ -1989,7 +2261,8 @@ mod tests {
         match outcome {
             FilingOutcome::Filed {
                 conversation_id, ..
-            } => Some(conversation_id),
+            }
+            | FilingOutcome::TagsOnly { conversation_id } => Some(conversation_id),
             _ => None,
         }
     }

@@ -1,12 +1,19 @@
-//! Assign-or-create: the one filing LLM call per conversation. The
-//! model sees the conversation starter (subject, from, to, date, body
-//! excerpt at layer1's budget) plus the candidate matters, and answers
-//! with a strict JSON decision — file into one of the listed
-//! candidates, or create a new matter — optionally carrying
-//! name/org/address observations with verbatim evidence spans. Call
-//! mechanics mirror layer1 exactly: shared strict→lenient→repair
-//! ladder, one bounded retry with the fixed notice, injected
-//! transport, no thinking, extraction's temperature.
+//! Assign-or-create-or-leave: the one filing LLM call per
+//! conversation. The model sees the conversation starter (subject,
+//! from, to, date, body excerpt at layer1's budget) plus the
+//! candidate matters, and answers with a strict JSON decision — file
+//! into one of the listed candidates, create a new matter, or none
+//! (tags-only) — optionally carrying name/org/address observations
+//! with verbatim evidence spans. The menu depends on what the
+//! conversation is made of: human-sent mail may file, create, or
+//! decline; machine-sent mail (receipts, statements, newsletters,
+//! notifications, bounces, autoreplies) may only file into work it
+//! clearly serves or decline — it never mints matters, enforced
+//! prompt-side by the machine menu and parse-side by the
+//! create-to-none override. Call mechanics mirror layer1 exactly:
+//! shared strict→lenient→repair ladder, one bounded retry with the
+//! fixed notice, injected transport, no thinking, extraction's
+//! temperature.
 //!
 //! The model NEVER decides entity existence, resolves dates, or
 //! merges persons. A file decision is valid only against the
@@ -44,18 +51,36 @@ const MAX_CANDIDATE_SUBJECTS: usize = 3;
 const MAX_CANDIDATE_PARTICIPANTS: usize = 5;
 const OBSERVATION_KINDS: [&str; 3] = ["name", "org", "address"];
 
-const SYSTEM_PROMPT: &str = "\
-You file one email conversation into a matter. You receive the conversation (subject, sender, recipients, date, first message body) and a list of candidate matters. Reply with a single JSON object of exactly one of these two shapes:
+const SYSTEM_PROMPT_HUMAN: &str = "\
+You file one email conversation into a matter. You receive the conversation (subject, sender, recipients, date, first message body) and a list of candidate matters. Reply with a single JSON object of exactly one of these three shapes:
 
 {\"action\":\"file\",\"matter_id\":123,\"observations\":[{\"kind\":\"name\",\"value\":\"Alice Martin\",\"evidence_span\":\"...\"}]}
 {\"action\":\"create\",\"title\":\"...\",\"observations\":[{\"kind\":\"org\",\"value\":\"...\",\"evidence_span\":\"...\"}]}
+{\"action\":\"none\",\"observations\":[]}
 
 Rules:
+- A matter is a unit of work: a project, an engagement, a purchase, an event someone organizes. Ask what this conversation is FOR, not what it resembles.
 - \"file\": choose ONE matter_id from the candidate list. A candidate marked lineage=yes already contains other messages of this same conversation — prefer it unless it is clearly wrong. Never use a matter_id that is not in the list.
 - A candidate marked vector=yes was found by content similarity only — it is a weak suggestion, never evidence this conversation belongs there.
-- \"create\": use only when no candidate fits. \"title\" is a plain matter name of at most 80 characters (a project, a transaction, a counterpart). No dates in the title.
+- \"create\": use when no candidate fits and the conversation is about a nameable piece of work — its subject names the thing the work is for. \"title\" is a plain matter name of at most 80 characters, named after that work. No dates in the title.
+- \"none\": use only when the conversation has no nameable subject and continues no existing work — a bare social gesture such as a thank-you or an acknowledgement with nothing else in it. When in doubt between \"create\" and \"none\", prefer \"create\": a real subject earns its own matter.
 - \"observations\": up to 10, each of kind \"name\", \"org\", or \"address\" — an entity the given body explicitly states. \"evidence_span\" is a verbatim quote copied exactly from the given body. Use [] when the body states no entity; never invent.
 - Never decide that two names, addresses, or people are the same person. No topic labels beyond the title, no action items, no dates in observations.
+
+Output only the raw JSON object. No markdown fences, no backticks, no commentary.";
+
+const SYSTEM_PROMPT_MACHINE: &str = "\
+You file one email conversation into a matter. The conversation is machine-generated: a receipt, statement, newsletter, notification, confirmation, bounce, or autoreply. You receive the conversation (subject, sender, recipients, date, first message body) and a list of candidate matters. Reply with a single JSON object of exactly one of these two shapes:
+
+{\"action\":\"file\",\"matter_id\":123,\"observations\":[{\"kind\":\"name\",\"value\":\"Alice Martin\",\"evidence_span\":\"...\"}]}
+{\"action\":\"none\",\"observations\":[]}
+
+Rules:
+- This conversation is machine-generated: a receipt, statement, newsletter, notification, confirmation, bounce, or autoreply. Machine mail never starts a matter — \"create\" is not available.
+- \"file\": choose ONE matter_id from the candidate list, only when this email itself clearly serves that matter's work: an order confirmation for the matter's order, an invoice or receipt for the matter's purchase, a shipping notice for the matter's delivery, a booking confirmation for the matter's meeting. The email must name the work or the engagement it belongs to.
+- \"none\": when the email only reports on an account, a subscription, or a delivery failure, or carries no stated tie to any listed matter. Sharing a sender, a topic, or a client name with a matter is not enough — the tie must be stated in this email.
+- \"observations\": up to 10, each of kind \"name\", \"org\", or \"address\" — an entity the given body explicitly states. \"evidence_span\" is a verbatim quote copied exactly from the given body. Use [] when the body states no entity; never invent.
+- Never decide that two names, addresses, or people are the same person. No topic labels, no action items, no dates in observations.
 
 Output only the raw JSON object. No markdown fences, no backticks, no commentary.";
 
@@ -100,10 +125,30 @@ None — reply with \"create\".";
 const FEWSHOT_CREATE_ASSISTANT: &str =
     r#"{"action":"create","title":"Sailboat purchase","observations":[]}"#;
 
-/// Two demonstrations on purpose: filing into a lineage candidate and
-/// creating when no candidate fits — one-sided examples skew the
-/// model toward whichever action the single example showed.
-const FEWSHOTS: [FewShotPair; 2] = [
+const FEWSHOT_NONE_USER: &str = "\
+Subject: Thanks!
+From: marie@studio.example (Marie)
+To: xav@me.example
+Date: 2026-09-03
+Messages in thread: 1
+
+Body:
+Hello,
+Just a quick thank-you for your help last week.
+Marie
+
+Candidate matters:
+id=12 \"Roof repair\"
+  subjects: \"Roof repair quote\"
+  participants: ops@acmeroof.example";
+
+const FEWSHOT_NONE_ASSISTANT: &str = r#"{"action":"none","observations":[]}"#;
+
+/// Human menu demonstrations: filing into a lineage candidate,
+/// creating when no candidate fits, and declining a bare social
+/// gesture that names no work — one-sided examples skew the model
+/// toward whichever action the single example showed.
+const FEWSHOTS_HUMAN: [FewShotPair; 3] = [
     FewShotPair {
         user: FEWSHOT_FILE_USER,
         assistant: FEWSHOT_FILE_ASSISTANT,
@@ -111,6 +156,59 @@ const FEWSHOTS: [FewShotPair; 2] = [
     FewShotPair {
         user: FEWSHOT_CREATE_USER,
         assistant: FEWSHOT_CREATE_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_NONE_USER,
+        assistant: FEWSHOT_NONE_ASSISTANT,
+    },
+];
+
+const FEWSHOT_MACHINE_FILE_USER: &str = "\
+Subject: Confirmation: kickoff session booked
+From: notifications@kestrelrobotics.example
+To: xav@me.example
+Date: 2026-06-01
+Messages in thread: 1
+
+Body:
+This confirms your brand refresh kickoff session with Kestrel Robotics on 6 June 2024. The meeting is booked and no preparation is required beforehand.
+
+Candidate matters:
+id=7 \"Kestrel brand refresh\"
+  subjects: \"Re: Kestrel brand refresh\"
+  participants: design@kestrelrobotics.example";
+
+const FEWSHOT_MACHINE_FILE_ASSISTANT: &str = r#"{"action":"file","matter_id":7,"observations":[]}"#;
+
+const FEWSHOT_MACHINE_NONE_USER: &str = "\
+Subject: Payment received - receipt for October 2024
+From: statements@meridianbank.example
+To: xav@me.example
+Date: 2026-10-31
+Messages in thread: 1
+
+Body:
+We confirm that your payment for the October 2024 statement has been received in full. No further amount is due at this time.
+
+Candidate matters:
+id=7 \"Kestrel brand refresh\"
+  subjects: \"Re: Kestrel brand refresh\"
+  participants: design@kestrelrobotics.example";
+
+const FEWSHOT_MACHINE_NONE_ASSISTANT: &str = r#"{"action":"none","observations":[]}"#;
+
+/// Machine menu demonstrations: a confirmation that itself names the
+/// engagement files into it; an account receipt with no stated tie
+/// declines. The unrelated candidate in the none example teaches the
+/// model to resist same-sender/same-topic filing.
+const FEWSHOTS_MACHINE: [FewShotPair; 2] = [
+    FewShotPair {
+        user: FEWSHOT_MACHINE_FILE_USER,
+        assistant: FEWSHOT_MACHINE_FILE_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_MACHINE_NONE_USER,
+        assistant: FEWSHOT_MACHINE_NONE_ASSISTANT,
     },
 ];
 
@@ -130,6 +228,12 @@ pub(crate) struct ConversationSummary {
     pub(crate) thread_message_count: u32,
     pub(crate) thread_first_date: Option<String>,
     pub(crate) thread_last_date: Option<String>,
+    /// Every member message sniffed automated or carrying a machine
+    /// sender-class fact (business/system/newsletter). Selects the
+    /// machine menu: file-or-none, never create. Computed by the
+    /// tick; the model never sees the flag itself, only the menu it
+    /// implies.
+    pub(crate) machine: bool,
 }
 
 /// One candidate matter for the conversation (lineage first is the
@@ -162,6 +266,13 @@ pub(crate) enum FilingDecision {
     },
     Create {
         title: String,
+        observations: Vec<FilingObservation>,
+    },
+    /// The gate's third outcome: no matter at all — the conversation
+    /// stays grouped by its nature tags instead. Machine mail reaches
+    /// this by declining or by the create-to-none override; human
+    /// mail only by declining a subject-less gesture.
+    TagsOnly {
         observations: Vec<FilingObservation>,
     },
 }
@@ -262,6 +373,7 @@ pub(crate) fn assign_with_retry(
             &last_raw,
             candidates,
             &capped_body(conversation),
+            !conversation.machine,
             &mut dropped_observations,
         ) {
             return FilingResult::Decided(FilingProduct {
@@ -309,8 +421,13 @@ fn build_request(
     retry_notice: Option<&'static str>,
 ) -> FilingRequest {
     let document = build_document(conversation, candidates);
+    let (system, fewshots) = if conversation.machine {
+        (SYSTEM_PROMPT_MACHINE, &FEWSHOTS_MACHINE[..])
+    } else {
+        (SYSTEM_PROMPT_HUMAN, &FEWSHOTS_HUMAN[..])
+    };
     FilingRequest {
-        messages: request_messages(SYSTEM_PROMPT, &FEWSHOTS, &document, retry_notice)
+        messages: request_messages(system, fewshots, &document, retry_notice)
             .into_iter()
             .map(|(role, content)| (role, content.to_string()))
             .collect(),
@@ -320,14 +437,18 @@ fn build_request(
     }
 }
 
-/// Ladder parse plus every hard guarantee: the action must be file or
-/// create, a file decision's matter_id must be one of the candidates,
-/// and a create title must be non-empty within the length bound. `None`
+/// Ladder parse plus every hard guarantee: the action must be file,
+/// create, or none; a file decision's matter_id must be one of the
+/// candidates; a create title must be non-empty within the length
+/// bound. Machine conversations never create: a create answer there
+/// is the external gate — it lands as TagsOnly instead of retrying,
+/// because the same prompt would teach the same answer again. `None`
 /// = the attempt does not count as a decision (drives the retry).
 fn parse_and_canonicalize(
     raw: &str,
     candidates: &[CandidateMatter],
     body: &str,
+    allow_create: bool,
     dropped_observations: &mut u32,
 ) -> Option<(FilingDecision, LadderRung)> {
     let (wire, rung) = parse_model_json::<WireDecision>(raw)?;
@@ -349,19 +470,26 @@ fn parse_and_canonicalize(
             ))
         }
         "create" => {
+            let observations =
+                canonical_observations(wire.observations, body, dropped_observations);
+            if !allow_create {
+                return Some((FilingDecision::TagsOnly { observations }, rung));
+            }
             let title = canonical_title(wire.title.as_deref()?)?;
             Some((
                 FilingDecision::Create {
                     title,
-                    observations: canonical_observations(
-                        wire.observations,
-                        body,
-                        dropped_observations,
-                    ),
+                    observations,
                 },
                 rung,
             ))
         }
+        "none" => Some((
+            FilingDecision::TagsOnly {
+                observations: canonical_observations(wire.observations, body, dropped_observations),
+            },
+            rung,
+        )),
         _ => None,
     }
 }
@@ -514,7 +642,11 @@ fn build_document(conversation: &ConversationSummary, candidates: &[CandidateMat
     doc.push_str(&capped_body(conversation));
     doc.push_str("\n\nCandidate matters:");
     if candidates.is_empty() {
-        doc.push_str("\nNone — reply with \"create\".");
+        doc.push_str(if conversation.machine {
+            "\nNone — reply with \"none\"."
+        } else {
+            "\nNone — reply with \"create\"."
+        });
     } else {
         for candidate in candidates.iter().take(MAX_CANDIDATES) {
             doc.push_str(&format!(
@@ -572,7 +704,23 @@ mod tests {
             thread_message_count: 3,
             thread_first_date: Some("2026-08-28".to_string()),
             thread_last_date: Some("2026-09-01".to_string()),
+            machine: false,
         }
+    }
+
+    fn machine_conversation() -> ConversationSummary {
+        let mut conversation = conversation();
+        conversation.subject = Some("Payment received - receipt for October 2024".to_string());
+        conversation.from_address = Some("statements@meridianbank.example".to_string());
+        conversation.from_name = None;
+        conversation.body_text =
+            "We confirm that your payment for the October 2024 statement has been received in full."
+                .to_string();
+        conversation.thread_message_count = 1;
+        conversation.thread_first_date = Some("2026-09-01".to_string());
+        conversation.thread_last_date = Some("2026-09-01".to_string());
+        conversation.machine = true;
+        conversation
     }
 
     fn candidates() -> Vec<CandidateMatter> {
@@ -662,10 +810,10 @@ mod tests {
             calls += 1;
             let last = request.messages.last().unwrap();
             if calls == 1 {
-                assert_eq!(request.messages.len(), 6, "no retry notice yet");
+                assert_eq!(request.messages.len(), 8, "no retry notice yet");
                 assert_ne!(last.1, RETRY_NOTICE);
             } else {
-                assert_eq!(request.messages.len(), 7, "retry notice appended");
+                assert_eq!(request.messages.len(), 9, "retry notice appended");
                 assert_eq!((last.0, last.1.as_str()), ("user", RETRY_NOTICE));
             }
             Ok(file_payload(999))
@@ -841,10 +989,19 @@ mod tests {
         let roles: Vec<&str> = messages.iter().map(|(role, _)| *role).collect();
         assert_eq!(
             roles,
-            vec!["system", "user", "assistant", "user", "assistant", "user"]
+            vec![
+                "system",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user"
+            ]
         );
-        assert_eq!(messages[0].1, SYSTEM_PROMPT);
-        let document = &messages[5].1;
+        assert_eq!(messages[0].1, SYSTEM_PROMPT_HUMAN);
+        let document = &messages[7].1;
         for marker in [
             "Subject: Roof repair quote",
             "From: ops@acmeroof.example (Acme Roofing)",
@@ -862,15 +1019,103 @@ mod tests {
     }
 
     #[test]
-    fn empty_candidate_list_renders_create_hint() {
-        let mut document = String::new();
+    fn machine_menu_swaps_prompt_and_fewshots_and_hides_create() {
+        let mut seen: Vec<FilingRequest> = Vec::new();
+        let payload = r#"{"action":"none","observations":[]}"#.to_string();
+        let result = assign_with_retry(&machine_conversation(), &candidates(), &mut |request| {
+            seen.push(request.clone());
+            Ok(payload.clone())
+        });
+        assert!(matches!(result, FilingResult::Decided(_)));
+        let messages = &seen[0].messages;
+        assert_eq!(messages[0].1, SYSTEM_PROMPT_MACHINE);
+        // system + 2 machine few-shot pairs + document = 6 messages.
+        assert_eq!(messages.len(), 6);
+        let system = &messages[0].1;
+        assert!(system.contains("\"action\":\"none\""));
+        assert!(!system.contains("{\"action\":\"create\""));
+        for message in messages {
+            assert!(
+                !message.1.contains("{\"action\":\"create\""),
+                "the machine menu teaches no create shape"
+            );
+        }
+    }
+
+    #[test]
+    fn none_action_decides_tags_only() {
+        let payload = r#"{"action":"none","observations":[]}"#;
+        let result = assign_with_retry(&conversation(), &candidates(), &mut |_| {
+            Ok(payload.to_string())
+        });
+        let FilingResult::Decided(product) = result else {
+            panic!("expected Decided");
+        };
+        assert_eq!(
+            product.decision,
+            FilingDecision::TagsOnly {
+                observations: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn machine_create_answer_lands_as_tags_only_not_a_retry() {
+        let payload = r#"{"action":"create","title":"October statement","observations":[]}"#;
+        let mut calls = 0;
+        let result = assign_with_retry(&machine_conversation(), &candidates(), &mut |_| {
+            calls += 1;
+            Ok(payload.to_string())
+        });
+        assert_eq!(calls, 1, "the override is not a parse failure");
+        let FilingResult::Decided(product) = result else {
+            panic!("expected Decided");
+        };
+        assert_eq!(
+            product.decision,
+            FilingDecision::TagsOnly {
+                observations: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn machine_file_into_candidate_stays_a_file() {
+        let result = assign_with_retry(&machine_conversation(), &candidates(), &mut |_| {
+            Ok(file_payload(12))
+        });
+        let FilingResult::Decided(product) = result else {
+            panic!("expected Decided");
+        };
+        assert_eq!(
+            product.decision,
+            FilingDecision::File {
+                matter_id: 12,
+                observations: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn empty_candidate_list_renders_menu_aware_hint() {
         let payload = r#"{"action":"create","title":"Chimney rebuild","observations":[]}"#;
+        let mut document = String::new();
         let result = assign_with_retry(&conversation(), &[], &mut |request| {
-            document = request.messages[5].1.clone();
+            document = request.messages.last().unwrap().1.clone();
             Ok(payload.to_string())
         });
         assert!(matches!(result, FilingResult::Decided(_)));
         assert!(document.contains("None — reply with \"create\"."));
+
+        let payload = r#"{"action":"none","observations":[]}"#.to_string();
+        let mut document = String::new();
+        let result = assign_with_retry(&machine_conversation(), &[], &mut |request| {
+            document = request.messages.last().unwrap().1.clone();
+            Ok(payload.clone())
+        });
+        assert!(matches!(result, FilingResult::Decided(_)));
+        assert!(document.contains("None — reply with \"none\"."));
+        assert!(!document.contains("None — reply with \"create\"."));
     }
 
     #[test]
@@ -879,7 +1124,7 @@ mod tests {
         conv.body_text = "é".repeat(9_000);
         let payload = file_payload(12);
         assign_with_retry(&conv, &candidates(), &mut |request| {
-            let document = &request.messages[5].1;
+            let document = &request.messages[7].1;
             let body_part = document.split_once("Body:\n").unwrap().1;
             let end = body_part.find("\n\nCandidate matters:").unwrap();
             assert_eq!(body_part[..end].chars().count(), BODY_EXCERPT_CAP);
@@ -914,20 +1159,32 @@ mod tests {
     }
 
     #[test]
-    fn prompt_contract_pins_rules_and_both_actions() {
-        assert!(SYSTEM_PROMPT.contains("at most 80 characters"));
-        assert!(SYSTEM_PROMPT.contains("No dates in the title"));
-        assert!(SYSTEM_PROMPT.contains("Never decide that two names"));
-        assert!(SYSTEM_PROMPT.contains("up to 10"));
-        assert!(SYSTEM_PROMPT.contains("verbatim quote"));
-        assert!(SYSTEM_PROMPT.contains("Never use a matter_id that is not in the list"));
-        assert!(SYSTEM_PROMPT.contains("content similarity only"));
-        assert!(SYSTEM_PROMPT.trim_end().ends_with(
-            "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
-        ));
+    fn prompt_contract_pins_rules_and_every_action() {
+        for prompt in [SYSTEM_PROMPT_HUMAN, SYSTEM_PROMPT_MACHINE] {
+            assert!(prompt.contains("up to 10"));
+            assert!(prompt.contains("verbatim quote"));
+            assert!(prompt.contains("Never decide that two names"));
+            assert!(prompt.trim_end().ends_with(
+                "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
+            ));
+        }
+        assert!(SYSTEM_PROMPT_HUMAN.contains("at most 80 characters"));
+        assert!(SYSTEM_PROMPT_HUMAN.contains("No dates in the title"));
+        assert!(SYSTEM_PROMPT_HUMAN.contains("Never use a matter_id that is not in the list"));
+        assert!(SYSTEM_PROMPT_HUMAN.contains("content similarity only"));
+        assert!(SYSTEM_PROMPT_HUMAN.contains("prefer \"create\""));
+        assert!(SYSTEM_PROMPT_MACHINE.contains("never starts a matter"));
+        assert!(SYSTEM_PROMPT_MACHINE.contains("the tie must be stated in this email"));
+
         assert!(FEWSHOT_FILE_ASSISTANT.contains(r#""action":"file""#));
         assert!(FEWSHOT_CREATE_ASSISTANT.contains(r#""action":"create""#));
-        assert!(FEWSHOTS[0].user.contains("lineage=yes"));
-        assert!(FEWSHOTS[1].user.contains("None — reply with"));
+        assert!(FEWSHOT_NONE_ASSISTANT.contains(r#""action":"none""#));
+        assert!(FEWSHOTS_HUMAN[0].user.contains("lineage=yes"));
+        assert!(FEWSHOTS_HUMAN[1].user.contains("None — reply with"));
+        assert!(FEWSHOTS_HUMAN[2].user.contains("Thank"));
+        assert!(FEWSHOT_MACHINE_FILE_ASSISTANT.contains(r#""action":"file""#));
+        assert!(FEWSHOT_MACHINE_NONE_ASSISTANT.contains(r#""action":"none""#));
+        assert!(FEWSHOTS_MACHINE[0].user.contains("Kestrel Robotics"));
+        assert!(FEWSHOTS_MACHINE[1].user.contains("receipt"));
     }
 }

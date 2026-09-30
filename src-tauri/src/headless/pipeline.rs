@@ -69,6 +69,7 @@ pub(crate) type PipelineFilingLlm =
 #[serde(default)]
 pub struct PipelineFilingState {
     pub filed: u64,
+    pub tags_only: u64,
     pub pending: u64,
     pub failed: u64,
 }
@@ -247,7 +248,8 @@ impl PhaseRun {
             }
             PhaseRemaining::Filing { baseline_decided } => filing_counts(store).map(|counts| {
                 (
-                    (counts.filed + counts.failed).saturating_sub(*baseline_decided),
+                    (counts.filed + counts.tags_only + counts.failed)
+                        .saturating_sub(*baseline_decided),
                     counts.pending,
                 )
             }),
@@ -781,6 +783,7 @@ fn drain_filing(
         };
         match outcome {
             FilingOutcome::Filed { .. }
+            | FilingOutcome::TagsOnly { .. }
             | FilingOutcome::TerminalLength
             | FilingOutcome::TerminalParse => transport_streak = 0,
             FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
@@ -788,8 +791,8 @@ fn drain_filing(
                 refresh_filing_counts(store, state);
                 let filing = state.lock().unwrap().filing.clone();
                 eprintln!(
-                    "[anymatter:cli] filing drained (filed={} pending={} failed={})",
-                    filing.filed, filing.pending, filing.failed
+                    "[anymatter:cli] filing drained (filed={} tags_only={} pending={} failed={})",
+                    filing.filed, filing.tags_only, filing.pending, filing.failed
                 );
                 // Filing's phase work is over: embeddings resolution
                 // (which may load a model) and the layer-0 pass run
@@ -826,6 +829,7 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
     if let Some(counts) = filing_counts(store) {
         state.lock().unwrap().filing = PipelineFilingState {
             filed: counts.filed,
+            tags_only: counts.tags_only,
             pending: counts.pending,
             failed: counts.failed,
         };
