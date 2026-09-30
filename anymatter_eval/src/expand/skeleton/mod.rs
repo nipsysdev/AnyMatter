@@ -5,6 +5,7 @@ use std::collections::HashSet;
 mod cast;
 mod enrichment;
 mod filler;
+mod gold;
 mod queries;
 mod service_mail;
 mod stress_threads;
@@ -494,6 +495,15 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // Runs after every enrichment pass — the pair joins no matter,
     // carries no anchors, and mints only its own note slots.
     mint_recent_service_mail(roster, &mut world, &mut mint, &mut slots);
+    // The answer key lands last of all, and only for the scenario it
+    // was ruled over: the rulebook gold is northlight-machine's
+    // email-by-email answer key, applied AFTER every pass that reads
+    // membership for corpus semantics so threads/emails/notes keep
+    // their minted shape and only the gold moves. Other scenarios
+    // mint cast matters as before.
+    if name == "northlight-machine" {
+        gold::apply(&mut world);
+    }
     Ok(Skeleton { world, slots })
 }
 

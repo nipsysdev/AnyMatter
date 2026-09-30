@@ -1475,7 +1475,7 @@ timeline:
 matters:
 - id: M01
   name: Halcyon rebrand
-  summary: '{{k:summary-37}}'
+  summary: Refreshing the seasonal menu collateral and window signage for Halcyon Café before the autumn launch.
   emails:
   - email: E001
     primary: true
@@ -1499,17 +1499,23 @@ matters:
     primary: false
   - email: E033
     primary: false
+  - email: E111
+    primary: false
+  - email: E138
+    primary: false
   threads:
   - T001
   - T002
   - T003
   - T004
+  - T099
+  - T126
 - id: M02
   name: Fondation Rivière annual report
-  summary: '{{k:summary-38}}'
+  summary: Annual report layout and river cleanup campaign visuals for Fondation Rivière, pending board sign-off.
   emails:
   - email: E011
-    primary: false
+    primary: true
   - email: E012
     primary: false
   - email: E013
@@ -1522,17 +1528,23 @@ matters:
     primary: false
   - email: E017
     primary: false
+  - email: E035
+    primary: false
+  - email: E144
+    primary: false
   threads:
   - T005
   - T006
   - T007
   - T008
+  - T023
+  - T132
 - id: M03
   name: Kestrel brand refresh
-  summary: '{{k:summary-39}}'
+  summary: Rebranding and packaging update for Kestrel Robotics' education kit line, with a trade show deadline.
   emails:
   - email: E018
-    primary: false
+    primary: true
   - email: E019
     primary: false
   - email: E020
@@ -1545,64 +1557,476 @@ matters:
     primary: false
   - email: E024
     primary: false
+  - email: E036
+    primary: false
   threads:
   - T009
   - T010
   - T011
   - T012
-- id: M04
-  name: Lumen Health website
-  summary: '{{k:summary-40}}'
-  emails:
-  - email: E025
-    primary: false
-  - email: E026
-    primary: false
-  - email: E027
-    primary: false
-  - email: E028
-    primary: false
-  threads:
-  - T013
-  - T014
-  - T015
-  - T016
-- id: M05
-  name: Studio ops
-  summary: '{{k:summary-41}}'
-  emails:
-  - email: E029
-    primary: false
-  - email: E030
-    primary: false
-  - email: E031
-    primary: false
-  - email: E032
-    primary: false
-  threads:
-  - T017
-  - T018
-  - T019
-  - T020
+  - T024
 - id: M06
   name: Sarah's conference talk
-  summary: '{{k:summary-42}}'
+  summary: Print and digital campaign assets for Northlight Studio, with shifting delivery dates on the print run.
   emails:
-  - email: E033
-    primary: false
-  - email: E034
-    primary: false
-  - email: E035
-    primary: false
-  - email: E036
-    primary: false
   - email: E004
+    primary: true
+  - email: E033
     primary: false
   threads:
   - T021
-  - T022
-  - T023
-  - T024
+- id: M07
+  name: Site vitrine redesign quote
+  summary: Inbound quote request from a new correspondent for a brochure-site redesign.
+  emails:
+  - email: E089
+    primary: true
+  threads:
+  - T077
+- id: M08
+  name: Fondation Rivière graphic charter
+  summary: New-correspondent inquiry about a graphic charter tied to Fondation Rivière; separate from the annual report work.
+  emails:
+  - email: E090
+    primary: true
+  threads:
+  - T078
+- id: M09
+  name: Workshop availability
+  summary: New correspondent asking about studio availability for a workshop.
+  emails:
+  - email: E091
+    primary: true
+  threads:
+  - T079
+- id: M10
+  name: Portfolio review session (31 August 2025)
+  summary: Institution calendar invitation to a fall portfolio review session.
+  emails:
+  - email: E073
+    primary: true
+  threads:
+  - T061
+- id: M11
+  name: Studio visit (16 September 2025)
+  summary: Institution calendar invitation to a studio visit.
+  emails:
+  - email: E074
+    primary: true
+  threads:
+  - T062
+- id: M12
+  name: Branding services inquiry
+  summary: New correspondent asking about branding services, referred by Noor Haddad.
+  emails:
+  - email: E093
+    primary: true
+  threads:
+  - T081
+- id: M13
+  name: Visual identity rates inquiry
+  summary: New correspondent asking for pricing details on visual identity work.
+  emails:
+  - email: E094
+    primary: true
+  threads:
+  - T082
+- id: M14
+  name: Product demo video inquiry
+  summary: Kestrel Robotics correspondent inquiring about a product demo video; separate from the brand refresh.
+  emails:
+  - email: E095
+    primary: true
+  threads:
+  - T083
+- id: M15
+  name: Editorial illustration quote
+  summary: New correspondent requesting a quote for editorial illustrations.
+  emails:
+  - email: E096
+    primary: true
+  threads:
+  - T084
+- id: M16
+  name: Print turnaround inquiry
+  summary: New correspondent asking about turnaround times for a small print job.
+  emails:
+  - email: E097
+    primary: true
+  threads:
+  - T085
+- id: M17
+  name: Website accessibility audit RFP
+  summary: Lumen Health correspondent requesting a proposal for a website accessibility audit.
+  emails:
+  - email: E098
+    primary: true
+  threads:
+  - T086
+- id: M18
+  name: Spring campaign brief availability
+  summary: New correspondent asking about studio availability for a spring campaign brief.
+  emails:
+  - email: E099
+    primary: true
+  threads:
+  - T087
+- id: M19
+  name: Design work quote request
+  summary: New correspondent requesting a quote for design work.
+  emails:
+  - email: E100
+    primary: true
+  threads:
+  - T088
+- id: M20
+  name: Rebrand rollout kickoff breakfast
+  summary: Calendar invitation to a project kickoff breakfast covering the rebrand rollout.
+  emails:
+  - email: E101
+    primary: true
+  threads:
+  - T089
+- id: M21
+  name: Print production timelines inquiry
+  summary: New correspondent inquiring about print production timelines.
+  emails:
+  - email: E102
+    primary: true
+  threads:
+  - T090
+- id: M22
+  name: Photography series collaboration
+  summary: Collaboration proposal from a new correspondent on a photography series.
+  emails:
+  - email: E103
+    primary: true
+  threads:
+  - T091
+- id: M23
+  name: Design asset usage rights
+  summary: Usage-rights clarification request on assets made for Northlight Studio.
+  emails:
+  - email: E104
+    primary: true
+  threads:
+  - T092
+- id: M24
+  name: File handoff list confirmation
+  summary: Request for Devi Rao to confirm a file handoff list.
+  emails:
+  - email: E105
+    primary: true
+  threads:
+  - T093
+- id: M25
+  name: Portfolio review scheduling
+  summary: Standalone email about scheduling a portfolio review session.
+  emails:
+  - email: E106
+    primary: true
+  threads:
+  - T094
+- id: M26
+  name: Outstanding invoice follow-up
+  summary: Chase on a delayed invoice routed through vendor contact Bob Reyes.
+  emails:
+  - email: E107
+    primary: true
+  threads:
+  - T095
+- id: M27
+  name: Paper stock samples delivery
+  summary: Confirmation that paper stock samples shipped from Atelier Presse.
+  emails:
+  - email: E108
+    primary: true
+  threads:
+  - T096
+- id: M28
+  name: Office move contact update
+  summary: Updated contact details after an office move.
+  emails:
+  - email: E109
+    primary: true
+  threads:
+  - T097
+- id: M29
+  name: Spring roadmap client workshop
+  summary: Calendar invitation to a client workshop reviewing the spring roadmap.
+  emails:
+  - email: E110
+    primary: true
+  threads:
+  - T098
+- id: M30
+  name: Portfolio review session (22 January 2026)
+  summary: Portfolio review session invitation, later cancelled by calendar CANCEL.
+  emails:
+  - email: E092
+    primary: true
+  threads:
+  - T080
+- id: M31
+  name: Conference week desk coverage
+  summary: Coordinating desk coverage with studio colleague Bob Reyes during a conference week.
+  emails:
+  - email: E113
+    primary: true
+  threads:
+  - T101
+- id: M32
+  name: Extended licensing terms
+  summary: Negotiating extended licensing terms with vendor contact Olivier Girard.
+  emails:
+  - email: E114
+    primary: true
+  threads:
+  - T102
+- id: M33
+  name: Light stand return
+  summary: Leftover equipment return after the February shoot.
+  emails:
+  - email: E115
+    primary: true
+  threads:
+  - T103
+- id: M34
+  name: Feedback relay from Priya Shah
+  summary: Client feedback passed along by Priya Shah.
+  emails:
+  - email: E116
+    primary: true
+  threads:
+  - T104
+- id: M35
+  name: Fondation Rivière grant reporting
+  summary: Grant reporting format clarification for Fondation Rivière; separate from the annual report work.
+  emails:
+  - email: E117
+    primary: true
+  threads:
+  - T105
+- id: M36
+  name: Stock image subscription renewal
+  summary: Renewing the studio's stock image subscription.
+  emails:
+  - email: E118
+    primary: true
+  threads:
+  - T106
+- id: M37
+  name: Team retro and planning lunch
+  summary: Calendar invitation to a team retro and planning lunch closing out the winter sprint.
+  emails:
+  - email: E119
+    primary: true
+  threads:
+  - T107
+- id: M38
+  name: Revised deliverable dates
+  summary: Confirming revised deliverable dates mentioned by client contact Noor Haddad.
+  emails:
+  - email: E120
+    primary: true
+  threads:
+  - T108
+- id: M39
+  name: Project file archiving
+  summary: Archiving last year's project files.
+  emails:
+  - email: E121
+    primary: true
+  threads:
+  - T109
+- id: M40
+  name: Kestrel billing statements
+  summary: Resolving an inconsistency in the Kestrel Robotics billing statements; separate from the brand refresh.
+  emails:
+  - email: E122
+    primary: true
+  threads:
+  - T110
+- id: M41
+  name: Skills swap session
+  summary: Arranging a skills swap session with studio colleague Tomás Ferreira.
+  emails:
+  - email: E123
+    primary: true
+  threads:
+  - T111
+- id: M42
+  name: Printed program typo fix
+  summary: Typo fix request on printed collateral.
+  emails:
+  - email: E124
+    primary: true
+  threads:
+  - T112
+- id: M43
+  name: Lumen portal HIPAA hosting
+  summary: HIPAA-friendly hosting notes request for the Lumen Health portal project.
+  emails:
+  - email: E125
+    primary: true
+  threads:
+  - T113
+- id: M44
+  name: Missing courier pickup
+  summary: A courier pickup gone missing.
+  emails:
+  - email: E127
+    primary: true
+  threads:
+  - T115
+- id: M45
+  name: Q2 launch alignment meeting
+  summary: Calendar invitation to a stakeholder alignment meeting about the Q2 launch plan.
+  emails:
+  - email: E128
+    primary: true
+  threads:
+  - T116
+- id: M46
+  name: Scope changes from Marc Tremblay
+  summary: Scope changes flagged by client contact Marc Tremblay.
+  emails:
+  - email: E129
+    primary: true
+  threads:
+  - T117
+- id: M47
+  name: Test shoot studio booking
+  summary: Booking studio time for a test shoot.
+  emails:
+  - email: E130
+    primary: true
+  threads:
+  - T118
+- id: M48
+  name: Northlight engagement contract renewal
+  summary: Contract renewal terms for the Northlight Studio engagement.
+  emails:
+  - email: E131
+    primary: true
+  threads:
+  - T119
+- id: M49
+  name: Onboarding handover checklist
+  summary: Reviewing the onboarding handover checklist Devi Rao prepared.
+  emails:
+  - email: E132
+    primary: true
+  threads:
+  - T120
+- id: M50
+  name: Software license refund request
+  summary: Refund request for duplicate software license charges.
+  emails:
+  - email: E133
+    primary: true
+  threads:
+  - T121
+- id: M51
+  name: Delivery date follow-up
+  summary: Chasing delivery dates promised by vendor contact Bob Reyes.
+  emails:
+  - email: E134
+    primary: true
+  threads:
+  - T122
+- id: M52
+  name: Brochure proof approval
+  summary: Approving a proof sent by Atelier Presse for the brochure run.
+  emails:
+  - email: E135
+    primary: true
+  threads:
+  - T123
+- id: M53
+  name: Password vault update
+  summary: Updating the shared password vault.
+  emails:
+  - email: E136
+    primary: true
+  threads:
+  - T124
+- id: M54
+  name: Brand presentation (8 March 2026)
+  summary: Brand presentation invitation, later cancelled by calendar CANCEL.
+  emails:
+  - email: E137
+    primary: true
+  threads:
+  - T125
+- id: M55
+  name: Conference hotel booking change
+  summary: Hotel booking change for an upcoming conference.
+  emails:
+  - email: E139
+    primary: true
+  threads:
+  - T127
+- id: M56
+  name: Schedule conflict resolution
+  summary: Settling a schedule conflict noted by studio colleague Bob Reyes.
+  emails:
+  - email: E140
+    primary: true
+  threads:
+  - T128
+- id: M57
+  name: Revised quote request
+  summary: Request for a revised quote from vendor contact Olivier Girard.
+  emails:
+  - email: E141
+    primary: true
+  threads:
+  - T129
+- id: M58
+  name: Podcast guest invitation
+  summary: Invitation to appear as a podcast guest.
+  emails:
+  - email: E142
+    primary: true
+  threads:
+  - T130
+- id: M59
+  name: Warm intro from Priya Shah
+  summary: Warm introduction relayed by client contact Priya Shah.
+  emails:
+  - email: E143
+    primary: true
+  threads:
+  - T131
+- id: M60
+  name: Projector return
+  summary: Returning a borrowed projector.
+  emails:
+  - email: E145
+    primary: true
+  threads:
+  - T133
+- id: M61
+  name: Style guide finalization
+  summary: Two-message follow-up exchange between studio members finalizing the style guide.
+  emails:
+  - email: E146
+    primary: true
+  - email: E147
+    primary: false
+  threads:
+  - T134
+- id: M62
+  name: Thursday client check-in
+  summary: Two-message follow-up exchange confirming who presents at Thursday's client check-in.
+  emails:
+  - email: E148
+    primary: true
+  - email: E149
+    primary: false
+  threads:
+  - T135
 threads:
 - id: T001
   kind: chain
