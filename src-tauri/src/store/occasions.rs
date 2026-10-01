@@ -1259,11 +1259,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The fold's reach is the FINAL word only — intended outcome,
-    /// verified live: "sal report" vs "sale report" share an
-    /// identical (so fold-colliding) final word, but the head-word
-    /// difference holds the ratio at 10/11 ≈ 0.909 < 0.92 and the
-    /// pair stays two series. The fold never bridges head words.
+    /// The fold's reach is the FINAL word only — "sal report" vs
+    /// "sale report" share an identical (so fold-colliding) final
+    /// word, but the head-word difference holds the ratio at
+    /// 10/11 ≈ 0.909 < 0.92 and the pair stays two series. The
+    /// fold never bridges head words.
     #[test]
     fn fold_reach_stops_at_distinct_head_words() {
         let (conn, dir) = occasion_conn("fold-overreach");
