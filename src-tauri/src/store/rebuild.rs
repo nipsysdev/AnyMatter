@@ -528,7 +528,9 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
-    use crate::store::occasions::{create_occasion_tag, detect_occasions};
+    use crate::store::occasions::{
+        assign_occasion_tag, create_occasion_tag, delete_occasion_tag, detect_occasions,
+    };
     use crate::store::schema;
     use crate::store::sync::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
@@ -613,7 +615,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            24
+            25
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -627,7 +629,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 24);
+        assert_eq!(store.status().schema_version, 25);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -653,7 +655,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                24
+                25
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -1370,6 +1372,85 @@ mod tests {
         assert_eq!(after, before);
         assert_eq!(meta(&conn, META_OCCASIONS_STAMP).as_deref(), Some("99"));
         assert_eq!(count(&conn, "matter_occasion_tags"), 2);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The suppression law through the wipe path: a user-deleted auto
+    /// tag stays deleted — the authored suppression row survives the
+    /// occasions wipe and blocks the re-detect from re-minting.
+    #[test]
+    fn deleted_auto_tag_does_not_resurrect_through_occasions_wipe() {
+        let (conn, dir) = seeded_conn("occasions-suppress-wipe");
+        seed_occasion_matters(&conn);
+        detect_occasions(&conn, 10_000).unwrap();
+        let tag: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        delete_occasion_tag(&conn, tag, 15_000).unwrap();
+        meta_set(&conn, META_OCCASIONS_STAMP, "0").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        assert_eq!(meta(&conn, META_OCCASIONS_STAMP).as_deref(), Some("1"));
+        assert_eq!(count(&conn, "occasion_tags"), 0);
+        assert_eq!(count(&conn, "matter_occasion_tags"), 0);
+        assert_eq!(count(&conn, "occasion_suppressions"), 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The assign seam through the wipe path: the user assignment is
+    /// authored, the auto row it displaced goes with the wipe, the
+    /// tag flips to 'user' instead of deleting, and the re-detect
+    /// re-attaches the remaining matter without ever overwriting the
+    /// user row.
+    #[test]
+    fn assigned_user_pair_survives_occasions_wipe() {
+        let (conn, dir) = seeded_conn("occasions-assign-wipe");
+        seed_occasion_matters(&conn);
+        detect_occasions(&conn, 10_000).unwrap();
+        let tag: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assign_occasion_tag(&conn, 9001, tag).unwrap();
+        meta_set(&conn, META_OCCASIONS_STAMP, "0").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        let origin: String = conn
+            .query_row(
+                "SELECT origin FROM occasion_tags WHERE id = ?1",
+                params![tag],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(origin, "user", "the tag flipped instead of deleting");
+        let assignments: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT matter_entity_id, source FROM matter_occasion_tags
+                       WHERE occasion_tag_id = ?1 ORDER BY matter_entity_id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map(params![tag], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            assignments,
+            vec![(9001, "user".to_string()), (9002, "auto".to_string())],
+            "the user row survived the wipe, the auto row re-derived"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
