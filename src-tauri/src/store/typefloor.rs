@@ -70,10 +70,15 @@ const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
 ///    (list software sets Auto-Submitted on every post — a message
 ///    with a List-Id is the mailing-list rule's truth)
 /// 3. `calendar` — `text/calendar` content type
-/// 4. `verification-code` — [`otp_detected`] across subject or body
-/// 5. `mailing-list` — List-Id present
-/// 6. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
+/// 4. `mailing-list` — List-Id present
+/// 5. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
 ///    Precedence
+/// 6. `verification-code` — [`otp_detected`] within the subject or
+///    the body. Below the list checks on purpose: bulk mail may
+///    legitimately pair code-shaped promo text ("your code
+///    expires" beside SAVE20) with its List-Unsubscribe headers,
+///    while real OTP mail carries no List-Id / List-Unsubscribe /
+///    Precedence-bulk and still lands here.
 ///
 /// `None` is the residue: no deterministic signal, the model stage
 /// owns the verdict.
@@ -112,11 +117,6 @@ pub(crate) fn floor_type(
         if content_type_is(sniff.content_type.as_deref(), "text/calendar") {
             return Some("calendar");
         }
-    }
-    if otp_detected(subject, body) {
-        return Some("verification-code");
-    }
-    if let Some(sniff) = sniff {
         if present(sniff.list_id.as_deref()) {
             return Some("mailing-list");
         }
@@ -134,15 +134,21 @@ pub(crate) fn floor_type(
             return Some("newsletter");
         }
     }
+    if otp_detected(subject, body) {
+        return Some("verification-code");
+    }
     None
 }
 
-/// Fires when a code keyword and a code token both appear in the
-/// subject-or-body pair — either text may carry either half. One
-/// lowercased copy per text for the keyword search (matched as a
-/// delimited phrase, never inside a longer word); the lowercase is
-/// full-Unicode so accented keywords ("VÉRIFICATION") fold too; the
-/// token scan is allocation-free. Hand-rolled, no regex.
+/// Fires when one text on its own — the subject or the body —
+/// carries both a code keyword and a code token; a keyword in one
+/// text plus a token in the other is the household/promo shape
+/// ("The code is on the fridge" over a body with an unrelated
+/// number), not an OTP mail. One lowercased copy of the carrying
+/// text for the keyword search (matched as a delimited phrase,
+/// never inside a longer word); the lowercase is full-Unicode so
+/// accented keywords ("VÉRIFICATION") fold too; the token scan is
+/// allocation-free and runs first. Hand-rolled, no regex.
 pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
     const KEYWORDS: [&str; 19] = [
         "verification code",
@@ -169,16 +175,17 @@ pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
         "sicherheitscode",
         "code expire",
     ];
-    let has_keyword = |text: Option<&str>| {
+    let carries_pair = |text: Option<&str>| {
         text.is_some_and(|t| {
-            let lower = t.to_lowercase();
-            KEYWORDS
-                .iter()
-                .any(|keyword| contains_delimited(&lower, keyword))
+            token_in_text(t) && {
+                let lower = t.to_lowercase();
+                KEYWORDS
+                    .iter()
+                    .any(|keyword| contains_delimited(&lower, keyword))
+            }
         })
     };
-    (has_keyword(subject) || has_keyword(body))
-        && (token_in_text(subject.unwrap_or("")) || token_in_text(body.unwrap_or("")))
+    carries_pair(subject) || carries_pair(body)
 }
 
 /// The phrase appears with non-alphanumeric characters (or the string
@@ -531,7 +538,9 @@ mod tests {
             Some("auto-reply")
         );
 
-        // An OTP shape beats an unsubscribe header.
+        // List truth outranks a code shape: a List-Unsubscribe
+        // header types bulk mail even when the subject carries a
+        // full OTP pair.
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
         assert_eq!(
             floor_type(
@@ -539,7 +548,35 @@ mod tests {
                 Some("842335 — Ledgerly verification code"),
                 None
             ),
-            Some("verification-code")
+            Some("newsletter")
+        );
+
+        // The promo shape the reorder exists for: code-shaped text
+        // ("code expires" + SAVE20) under bulk headers is a
+        // newsletter, not a verification code.
+        let promo = sniff_with(|s| {
+            s.list_unsubscribe = Some("<https://u.example.test>".into());
+            s.precedence = Some("bulk".into());
+        });
+        assert_eq!(
+            floor_type(
+                Some(&promo),
+                Some("This week's best deals"),
+                Some("Your code expires soon! Use SAVE20")
+            ),
+            Some("newsletter")
+        );
+
+        // Cross-text split fires nothing: the keyword lives in the
+        // subject, the number in the body, and no header rule
+        // applies.
+        assert_eq!(
+            floor_type(
+                None,
+                Some("The code is on the fridge"),
+                Some("…house number 4711…")
+            ),
+            None
         );
 
         // Nothing matches: None.
@@ -658,6 +695,12 @@ mod tests {
             Some("Your verification code"),
             Some("Membership renewed for 2024")
         ));
+        // Same-text locality: the keyword in the subject plus the
+        // token in the body is the household shape, not OTP.
+        assert!(!otp_detected(
+            Some("The code is on the fridge"),
+            Some("…house number 4711…")
+        ));
     }
 
     #[test]
@@ -758,7 +801,7 @@ mod tests {
             &conn,
             1002,
             Some("Your verification code"),
-            Some("ETJ7NKSX\nexpires"),
+            Some("ETJ7NKSX\n\nThis code expires in 10 minutes."),
         );
         insert_message(&conn, 1003, Some("Lunch"), Some("See you at noon."));
 
@@ -857,7 +900,7 @@ mod tests {
             &conn,
             1001,
             Some("Your verification code"),
-            Some("code 4182 expires"),
+            Some("This code expires in 10 minutes.\n\n4182"),
         );
 
         assert_eq!(
