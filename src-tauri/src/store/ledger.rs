@@ -87,13 +87,51 @@ pub(crate) struct ClassificationRecord {
 }
 
 /// Append one history row and move the effective pointer for the
-/// given kind in a single transaction. The category must be a member
+/// given kind in a single transaction — the front door for callers
+/// that do not own one; callers mid-transaction call
+/// [`set_classification_tx`] directly. The category must be a member
 /// of the kind's closed vocabulary — for every source, including
 /// User. A write only displaces a pointer holding a row from an
 /// equal-or-weaker source (user > rules > model); weaker writes land
 /// in history and leave the pointer put.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_classification(
+    conn: &Connection,
+    message_id: i64,
+    kind: ClassificationKind,
+    category: &str,
+    source: ClassificationSource,
+    model_id: Option<&str>,
+    prompt_version: Option<&str>,
+    confidence: Option<f64>,
+    now_unix_ms: u64,
+) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    set_classification_tx(
+        &tx,
+        message_id,
+        kind,
+        category,
+        source,
+        model_id,
+        prompt_version,
+        confidence,
+        now_unix_ms,
+    )?;
+    tx.commit()
+}
+
+/// The single guarded-write implementation behind every
+/// classification path: one history row plus the pointer upsert
+/// with the source's precedence guard, inside the caller's
+/// transaction (a `&Transaction` coerces to the `&Connection`
+/// taken here — the typefloor sweep and the ingestion hooks call
+/// this mid-transaction). The category must be a member of the
+/// kind's closed vocabulary; a write only displaces a pointer
+/// holding a row from an equal-or-weaker source (user > rules >
+/// model).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn set_classification_tx(
     conn: &Connection,
     message_id: i64,
     kind: ClassificationKind,
@@ -117,40 +155,37 @@ pub(crate) fn set_classification(
             " WHERE classification_current.source NOT IN ('user','rules')"
         }
     };
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
+    conn.prepare_cached(
         "INSERT INTO classifications
            (message_id, kind, category, source, model_id, prompt_version, confidence, created_at_unix_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            message_id,
-            kind.as_str(),
-            category,
-            source.as_str(),
-            model_id,
-            prompt_version,
-            confidence,
-            now_unix_ms as i64
-        ],
-    )?;
-    tx.execute(
-        &format!(
-            "INSERT INTO classification_current (message_id, kind, category, source, updated_at_unix_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(message_id, kind) DO UPDATE SET
-               category = excluded.category,
-               source = excluded.source,
-               updated_at_unix_ms = excluded.updated_at_unix_ms{pointer_guard}"
-        ),
-        params![
-            message_id,
-            kind.as_str(),
-            category,
-            source.as_str(),
-            now_unix_ms as i64
-        ],
-    )?;
-    tx.commit()
+    )?
+    .execute(params![
+        message_id,
+        kind.as_str(),
+        category,
+        source.as_str(),
+        model_id,
+        prompt_version,
+        confidence,
+        now_unix_ms as i64
+    ])?;
+    conn.prepare_cached(&format!(
+        "INSERT INTO classification_current (message_id, kind, category, source, updated_at_unix_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(message_id, kind) DO UPDATE SET
+           category = excluded.category,
+           source = excluded.source,
+           updated_at_unix_ms = excluded.updated_at_unix_ms{pointer_guard}"
+    ))?
+    .execute(params![
+        message_id,
+        kind.as_str(),
+        category,
+        source.as_str(),
+        now_unix_ms as i64
+    ])?;
+    Ok(())
 }
 
 pub(crate) fn effective_classification(
@@ -536,6 +571,84 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].category, "personal");
         assert_eq!(rows[1].source, "user");
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tx-scoped primitive the typefloor paths call
+    /// mid-transaction: a rules write never displaces a user
+    /// pointer but still lands in history, displaces a model
+    /// pointer, and a later model write in the same transaction
+    /// cannot take it back.
+    #[test]
+    fn tx_scoped_primitive_keeps_source_precedence() {
+        let dir = scratch("tx-primitive-precedence");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+
+        set_classification(&conn, 1001, TYPE, "personal", USER, None, None, None, 1_000).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        set_classification_tx(&tx, 1001, TYPE, "receipt", RULES, None, None, None, 2_000).unwrap();
+        tx.commit().unwrap();
+
+        let effective = effective_classification(&conn, 1001, TYPE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(effective.category, "personal");
+        assert_eq!(effective.source, "user");
+        assert_eq!(effective.updated_at_unix_ms, 1_000);
+        let rows = history(&conn, 1001, TYPE).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].category, "receipt");
+        assert_eq!(rows[1].source, "rules");
+
+        set_classification(
+            &conn,
+            1002,
+            TYPE,
+            "receipt",
+            MODEL,
+            Some("gemma"),
+            None,
+            None,
+            1_000,
+        )
+        .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        set_classification_tx(
+            &tx,
+            1002,
+            TYPE,
+            "newsletter",
+            RULES,
+            None,
+            None,
+            None,
+            2_000,
+        )
+        .unwrap();
+        set_classification_tx(
+            &tx,
+            1002,
+            TYPE,
+            "receipt",
+            MODEL,
+            Some("gemma"),
+            None,
+            None,
+            3_000,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        let effective = effective_classification(&conn, 1002, TYPE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(effective.category, "newsletter");
+        assert_eq!(effective.source, "rules");
+        assert_eq!(effective.updated_at_unix_ms, 2_000);
+        let rows = history(&conn, 1002, TYPE).unwrap();
+        assert_eq!(rows.len(), 3);
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();

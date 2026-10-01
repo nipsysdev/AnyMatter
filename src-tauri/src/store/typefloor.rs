@@ -25,6 +25,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::store::filing::automated::SniffHeaders;
+use crate::store::ledger::{set_classification_tx, ClassificationKind, ClassificationSource};
 use crate::store::now_unix_ms;
 
 /// Version of the type-floor derivation as a set; the stamp law in
@@ -34,22 +35,6 @@ pub(crate) const TYPE_FLOOR_DERIVATION_VERSION: u64 = 1;
 
 const POINTER_PROBE_SQL: &str =
     "SELECT category, source FROM classification_current WHERE message_id = ?1 AND kind = 'type'";
-
-const HISTORY_INSERT_SQL: &str =
-    "INSERT INTO classifications
-        (message_id, kind, category, source, model_id, prompt_version, confidence, created_at_unix_ms)
-     VALUES (?1, 'type', ?2, 'rules', NULL, NULL, NULL, ?3)";
-
-/// The ledger's rules-source pointer write: the upsert displaces
-/// model and stale rules pointers but never a user pointer.
-const POINTER_UPSERT_SQL: &str =
-    "INSERT INTO classification_current (message_id, kind, category, source, updated_at_unix_ms)
-     VALUES (?1, 'type', ?2, 'rules', ?3)
-     ON CONFLICT(message_id, kind) DO UPDATE SET
-       category = excluded.category,
-       source = excluded.source,
-       updated_at_unix_ms = excluded.updated_at_unix_ms
-     WHERE classification_current.source IS NOT 'user'";
 
 const POINTER_DELETE_SQL: &str =
     "DELETE FROM classification_current WHERE message_id = ?1 AND kind = 'type' AND source = 'rules'";
@@ -167,7 +152,7 @@ pub(crate) fn floor_type(
 /// the token scan is allocation-free and runs first. Hand-rolled,
 /// no regex.
 pub(crate) fn otp_pair_in_text(text: Option<&str>) -> bool {
-    const KEYWORDS: [&str; 19] = [
+    const KEYWORDS: [&str; 22] = [
         "verification code",
         "security code",
         "login code",
@@ -176,6 +161,7 @@ pub(crate) fn otp_pair_in_text(text: Option<&str>) -> bool {
         "one time code",
         "passcode",
         "otp",
+        "pin",
         "code expires",
         "request this code",
         // The eval generator phrases OTP bodies as "the code is
@@ -188,6 +174,11 @@ pub(crate) fn otp_pair_in_text(text: Option<&str>) -> bool {
         "code de sécurité",
         "code de securite",
         "code de confirmation",
+        // The possessive code leads of French and German code mail;
+        // English "your code" stays out for the review-your-code
+        // family.
+        "votre code",
+        "ihr code",
         "bestätigungscode",
         "sicherheitscode",
         "code expire",
@@ -329,7 +320,7 @@ fn present(value: Option<&str>) -> bool {
 /// deleted while its history rows stay. Returns the number of
 /// pointers written (inserts and updates — not deletes, not skips).
 pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
-    let now = now_unix_ms() as i64;
+    let now = now_unix_ms();
     let tx = conn.unchecked_transaction()?;
     let mut written = 0u64;
     {
@@ -341,8 +332,6 @@ pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
                LEFT JOIN message_sniff_headers s ON s.message_id = m.message_id",
         )?;
         let mut probe = tx.prepare(POINTER_PROBE_SQL)?;
-        let mut history = tx.prepare(HISTORY_INSERT_SQL)?;
-        let mut upsert = tx.prepare(POINTER_UPSERT_SQL)?;
         let mut delete = tx.prepare(POINTER_DELETE_SQL)?;
         let mut rows = select.query([])?;
         while let Some(row) = rows.next()? {
@@ -373,8 +362,17 @@ pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
             match floor_type(sniff_ref, subject.as_deref(), body.as_deref()) {
                 Some(category) => {
                     if stampable(&pointer, category) {
-                        history.execute(params![message_id, category, now])?;
-                        upsert.execute(params![message_id, category, now])?;
+                        set_classification_tx(
+                            &tx,
+                            message_id,
+                            ClassificationKind::Type,
+                            category,
+                            ClassificationSource::Rules,
+                            None,
+                            None,
+                            None,
+                            now,
+                        )?;
                         written += 1;
                     }
                 }
@@ -412,9 +410,17 @@ pub(crate) fn stamp_type_floor(
     if !stampable(&pointer, category) {
         return Ok(false);
     }
-    let now = now_unix_ms as i64;
-    conn.execute(HISTORY_INSERT_SQL, params![message_id, category, now])?;
-    conn.execute(POINTER_UPSERT_SQL, params![message_id, category, now])?;
+    set_classification_tx(
+        conn,
+        message_id,
+        ClassificationKind::Type,
+        category,
+        ClassificationSource::Rules,
+        None,
+        None,
+        None,
+        now_unix_ms,
+    )?;
     Ok(true)
 }
 
@@ -725,6 +731,17 @@ mod tests {
             None,
             Some("Votre code expire dans 10 minutes.\n\n582914")
         ));
+    }
+
+    /// The possessive French and German code leads and bare "pin" —
+    /// delimited, so "pinning" and "opinion" carry no keyword.
+    #[test]
+    fn otp_votre_ihr_pin_fire_bounded() {
+        assert!(otp_detected(Some("Votre code : 582 914"), None));
+        assert!(otp_detected(Some("Ihr Code: 4471"), None));
+        assert!(otp_detected(Some("Your PIN is 9931"), None));
+        assert!(!otp_detected(Some("pinning hopes on 2026"), None));
+        assert!(!otp_detected(Some("opinion poll 4471"), None));
     }
 
     #[test]
