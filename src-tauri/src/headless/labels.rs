@@ -285,7 +285,7 @@ mod tests {
     use crate::import::testdata::two_message_mbox;
     use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
-    use crate::store::ledger::{set_classification, ClassificationSource};
+    use crate::store::ledger::{set_classification, ClassificationKind, ClassificationSource};
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
 
@@ -310,7 +310,8 @@ mod tests {
                 set_classification(
                     conn,
                     reply_message_id,
-                    "receipts",
+                    ClassificationKind::Type,
+                    "receipt",
                     ClassificationSource::Model,
                     Some("gemma"),
                     Some("v1"),
@@ -386,7 +387,7 @@ mod tests {
         assert_eq!(
             reply.classification,
             Some(ClassificationLabel {
-                category: "receipts".to_string(),
+                category: "receipt".to_string(),
                 source: "model".to_string(),
             })
         );

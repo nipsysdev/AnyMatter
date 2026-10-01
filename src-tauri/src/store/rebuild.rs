@@ -388,7 +388,7 @@ mod tests {
     use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
-    use crate::store::ledger::{self, ClassificationSource};
+    use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
     use crate::store::schema;
     use crate::store::sync::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
@@ -436,7 +436,8 @@ mod tests {
         ledger::set_classification(
             conn,
             1001,
-            "receipts",
+            ClassificationKind::Type,
+            "receipt",
             ClassificationSource::User,
             None,
             None,
@@ -472,7 +473,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            22
+            23
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -486,7 +487,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 22);
+        assert_eq!(store.status().schema_version, 23);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -512,7 +513,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                22
+                23
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);

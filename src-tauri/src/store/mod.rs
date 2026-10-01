@@ -330,7 +330,7 @@ pub(crate) mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::ledger::{self, ClassificationSource};
+    use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
     use crate::store::schema;
     use crate::store::testutil::scratch;
 
@@ -368,7 +368,8 @@ mod tests {
         ledger::set_classification(
             &writer,
             1001,
-            "receipts",
+            ClassificationKind::Type,
+            "receipt",
             ClassificationSource::Model,
             Some("gemma"),
             Some("v1"),
