@@ -35,7 +35,11 @@ pub fn assert_enrichment_axes(world: &World) {
         .count();
     assert!(positive >= 25, "axis 1: {positive} < 25 non-trap mentions");
 
-    // Axis 2: at least two emails inform two matters.
+    // Axis 2: at least one email informs two matters — the
+    // many-to-many shape stays exercised. The gold's dual-member
+    // email is E004 (M01+M06); author-note-only ties do not earn
+    // membership (E033 is tags-only), so one crosslink is the full
+    // population.
     let mut matter_count: HashMap<&str, usize> = HashMap::new();
     for matter in &world.matters {
         for link in &matter.emails {
@@ -43,7 +47,7 @@ pub fn assert_enrichment_axes(world: &World) {
         }
     }
     let crosslinked = matter_count.values().filter(|count| **count >= 2).count();
-    assert!(crosslinked >= 2, "axis 2: {crosslinked} < 2 crosslinks");
+    assert!(crosslinked >= 1, "axis 2: {crosslinked} < 1 crosslinks");
 
     // Axis 3: the spam trio with the phishing tells.
     let spam = emails.iter().filter(|e| e.flags.spam).count();

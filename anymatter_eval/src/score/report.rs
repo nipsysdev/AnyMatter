@@ -237,14 +237,19 @@ fn matters_body(line: &MattersLine) -> String {
     let (ep, er, ef) = line.email_view;
     let (mp, mr, mf) = line.matter_view;
     format!(
-        "email-view P/R/F1 {}/{}/{} · matter-view P/R/F1 {}/{}/{} (n={} matters)",
+        "email-view P/R/F1 {}/{}/{} · matter-view P/R/F1 {}/{}/{} (n={} matters) \
+         · singletons wrongly merged: {} (n={}) · cross-matter fusions: {} (n={})",
         two(ep),
         two(er),
         two(ef),
         two(mp),
         two(mr),
         two(mf),
-        line.n_matters
+        line.n_matters,
+        line.singleton_merges,
+        line.n_singletons,
+        line.cross_fusions,
+        line.n_fusable
     )
 }
 
@@ -411,6 +416,10 @@ mod tests {
                 email_view: (1.0, 1.0, 1.0),
                 matter_view: (1.0, 1.0, 1.0),
                 n_matters: 3,
+                singleton_merges: 0,
+                n_singletons: 2,
+                cross_fusions: 0,
+                n_fusable: 1,
             },
             extraction: ExtractionLine {
                 f1: 1.0,
@@ -519,6 +528,16 @@ mod tests {
         assert!(out.contains(&row_str(
             "Matter Detection:",
             &format!("{EM_DASH} (pipeline emits no matters)")
+        )));
+    }
+
+    #[test]
+    fn matters_scored_row_prints_named_counters() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(out.contains(&row_str(
+            "Matter Detection:",
+            "email-view P/R/F1 1.00/1.00/1.00 · matter-view P/R/F1 1.00/1.00/1.00 (n=3 matters) \
+             · singletons wrongly merged: 0 (n=2) · cross-matter fusions: 0 (n=1)"
         )));
     }
 
