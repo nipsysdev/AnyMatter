@@ -19,8 +19,9 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::mlx::json::{parse_model_json, LadderRung};
 use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
+use crate::store::ledger::{GESTURE_CATEGORIES, TYPE_CATEGORIES};
 
-pub(crate) const EXTRACTION_VERSION: u64 = 1;
+pub(crate) const EXTRACTION_VERSION: u64 = 2;
 
 const EXTRACTION_BODY_CAP: usize = 8_000;
 const MAX_QUOTED_NAME_WORDS: usize = 10;
@@ -39,7 +40,7 @@ pub(crate) const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "n
 const SYSTEM_PROMPT: &str = "\
 You extract structured facts from one email message. Reply with a single JSON object of exactly this shape:
 
-{\"language\": \"en\", \"sender_class\": \"person\", \"salutation_name\": null, \"signature_name\": null, \"topics\": null, \"transaction_kind\": null}
+{\"language\": \"en\", \"sender_class\": \"person\", \"salutation_name\": null, \"signature_name\": null, \"topics\": null, \"transaction_kind\": null, \"type\": null, \"gesture\": null}
 
 Field semantics:
 - language: the ISO 639-1 two-letter code of the language the message body is written in (\"en\", \"fr\", ...). Always answer this field; an empty string is never valid.
@@ -48,6 +49,8 @@ Field semantics:
 - signature_name: the personal name of the human who wrote and signs the message (the From: sender) — given name and/or family name, quoted verbatim from the sign-off, at most 10 consecutive words, WITHOUT courtesy titles or roles (\"Ms. Besty (manager)\" → \"Besty\"). A name that appears only in the greeting line or in an account/identification line is NOT a signature. Teams, brands, companies, agencies, mascots, and sign-off phrases are NOT personal names (\"L'équipe Malt\", \"ChopValue Team\", \"DEPT Agency\", \"Duo the Owl\", \"Bonne route\" → null). When a signature block lists several people, use the one whose name stands nearest the closing phrase. When a human signs with their personal name, extract it decisively; null = no human personal name signs the message; never invent.
 - topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
 - transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
+- type: the kind of message — one of \"newsletter\", \"verification-code\", \"receipt\", \"auto-reply\", \"bounce\", \"notification\", \"mailing-list\", \"calendar\", \"personal\". newsletter = a bulk publication sent to many recipients; verification-code = a login/verification code message; receipt = records a completed transaction (order, shipping, invoice, statement); auto-reply = an automatic human-facing reply (vacation notice, acknowledgement bot); bounce = a delivery failure report; notification = another machine-generated notice (alert, social notification, service message); mailing-list = a message from a group discussion list; calendar = a meeting invite or scheduling message; personal = a human writing to a human — the catch-all when nothing machine-shaped applies. Always answer this field; when nothing machine-shaped applies, answer \"personal\".
+- gesture: null OR one of \"thank-you\", \"congratulations\", \"well-wishes\" — answer only when type is \"personal\" AND the message is a bare social gesture: a short thank-you, congratulations, or good-wishes message with no other substance — nothing to act on, no other topic. A thank-you that also carries substance is NOT a gesture. When unsure, null. null is the default.
 
 Extract only what is explicitly stated in the message; when a field is not explicitly stated, answer null. Never use empty strings.
 
@@ -65,7 +68,7 @@ Best regards,
 Ms. Marie Dupont (Community Manager)
 Sent by The Rust Team";
 
-const FEWSHOT_PERSON_ASSISTANT: &str = r#"{"language":"en","sender_class":"person","salutation_name":"Marie","signature_name":"Marie Dupont","topics":["lunch","conference"],"transaction_kind":null}"#;
+const FEWSHOT_PERSON_ASSISTANT: &str = r#"{"language":"en","sender_class":"person","salutation_name":"Marie","signature_name":"Marie Dupont","topics":["lunch","conference"],"transaction_kind":null,"type":"personal","gesture":null}"#;
 
 const FEWSHOT_NEWSLETTER_USER: &str = "\
 From: team@rust-community.example
@@ -78,7 +81,7 @@ Here are the results of our annual community survey. Thank you to the 9 000 deve
 Best regards,
 The Rust Team";
 
-const FEWSHOT_NEWSLETTER_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["survey","rust community"],"transaction_kind":null}"#;
+const FEWSHOT_NEWSLETTER_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["survey","rust community"],"transaction_kind":null,"type":"newsletter","gesture":null}"#;
 
 /// Two demonstrations on purpose: a personal mail teaching positive
 /// extraction (title stripped, team line ignored) and a newsletter
@@ -117,7 +120,10 @@ pub(crate) struct ExtractionInput {
 /// `topics` may arrive as one bare string instead of an array, and a
 /// literal "null"/"none" string in a nullable slot is an escape
 /// artifact, not a value. `language`/`sender_class` stay required —
-/// empty strings fail validation and drive the retry path.
+/// empty strings fail validation and drive the retry path. `type` and
+/// `gesture` are validated against their closed menus in
+/// canonicalization: an off-menu or missing answer drops to None
+/// without failing the rest of the output.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ExtractionOutput {
     #[serde(default)]
@@ -132,6 +138,10 @@ pub(crate) struct ExtractionOutput {
     pub(crate) topics: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) transaction_kind: Option<String>,
+    #[serde(rename = "type", default)]
+    pub(crate) message_type: Option<String>,
+    #[serde(default)]
+    pub(crate) gesture: Option<String>,
 }
 
 /// String-or-null with the "null"/"none" escape artifact mapped to
@@ -307,8 +317,10 @@ pub(crate) fn extract_with_retry(
 /// Ladder parse plus every hard guarantee: a sender_class outside the
 /// four classes makes the whole output schema-invalid (drives the
 /// retry → terminal path), scalar fields are trimmed, topics clamped,
-/// and quoted names span-verified against the body. `None` = the
-/// attempt does not count as an extraction.
+/// `type`/`gesture` filtered to their closed menus (off-menu answers
+/// drop to None — the rest of the output still lands), and quoted
+/// names span-verified against the body. `None` = the attempt does
+/// not count as an extraction.
 fn parse_and_canonicalize(
     raw: &str,
     input: &ExtractionInput,
@@ -326,6 +338,15 @@ fn parse_and_canonicalize(
         .transaction_kind
         .map(|kind| kind.trim().to_string())
         .filter(|kind| !kind.is_empty());
+    output.message_type = output
+        .message_type
+        .map(|t| t.trim().to_string())
+        .filter(|t| TYPE_CATEGORIES.contains(&t.as_str()));
+    output.gesture = output
+        .gesture
+        .map(|g| g.trim().to_string())
+        .filter(|g| GESTURE_CATEGORIES.contains(&g.as_str()))
+        .filter(|_| output.message_type.as_deref() == Some("personal"));
     output.topics = output
         .topics
         .map(|topics| {
@@ -579,7 +600,7 @@ mod tests {
         }
     }
 
-    const CLEAN_EN: &str = r#"{"language":"en","sender_class":"business","salutation_name":"Marie","signature_name":"Rollo Dupont","topics":["invoice","acme"],"transaction_kind":"bill"}"#;
+    const CLEAN_EN: &str = r#"{"language":"en","sender_class":"business","salutation_name":"Marie","signature_name":"Rollo Dupont","topics":["invoice","acme"],"transaction_kind":"bill","type":"receipt","gesture":"thank-you"}"#;
 
     fn body_with_names() -> String {
         "Hello Marie,\n\nPlease find the invoice attached.\n\nCordialement,\nRollo Dupont"
@@ -613,6 +634,15 @@ mod tests {
             Some(vec!["invoice".to_string(), "acme".to_string()])
         );
         assert_eq!(product.output.transaction_kind.as_deref(), Some("bill"));
+        assert_eq!(
+            product.output.message_type.as_deref(),
+            Some("receipt"),
+            "on-menu type survives canonicalization"
+        );
+        assert_eq!(
+            product.output.gesture, None,
+            "gesture dropped: the validated type is not personal"
+        );
         assert_eq!(product.raw, CLEAN_EN);
     }
 
@@ -853,6 +883,83 @@ mod tests {
         assert_eq!(product.output.transaction_kind, None);
     }
 
+    // ---- type + gesture validation ----
+
+    #[test]
+    fn personal_gesture_survives_validation() {
+        let raw = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+        let body = "Hello,\n\nThanks so much for your help!\n\nBest,\nMarie";
+        let result = extract_with_retry(&input(body), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.message_type.as_deref(), Some("personal"));
+        assert_eq!(product.output.gesture.as_deref(), Some("thank-you"));
+    }
+
+    /// An off-menu type is a dropped field, never a schema failure:
+    /// the output lands on the first attempt with every other fact
+    /// intact and no retry fired.
+    #[test]
+    fn off_menu_type_drops_without_retry_and_rest_still_lands() {
+        let raw = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":["invoice"],"transaction_kind":null,"type":"sports","gesture":"congratulations"}"#;
+        let mut calls = 0;
+        let result = extract_with_retry(&input("Hello,\n\nBody."), &mut |retry| {
+            calls += 1;
+            assert_eq!(retry, None);
+            Ok(raw.to_string())
+        });
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(calls, 1, "type alone never drives the retry path");
+        assert_eq!(product.output.language, "en");
+        assert_eq!(product.output.sender_class, "person");
+        assert_eq!(
+            product.output.topics,
+            Some(vec!["invoice".to_string()]),
+            "topics still land"
+        );
+        assert_eq!(product.output.message_type, None);
+        assert_eq!(
+            product.output.gesture, None,
+            "no validated personal type, so no gesture may ride along"
+        );
+    }
+
+    #[test]
+    fn gesture_defaults_to_none_and_off_menu_drops() {
+        let missing = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal"}"#;
+        let result = extract_with_retry(&input("Bonjour,\n\nMerci !"), &mut |_| {
+            Ok(missing.to_string())
+        });
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.message_type.as_deref(), Some("personal"));
+        assert_eq!(product.output.gesture, None, "absent gesture is None");
+
+        let off_menu = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"high-five"}"#;
+        let result = extract_with_retry(&input("Bonjour,\n\nMerci !"), &mut |_| {
+            Ok(off_menu.to_string())
+        });
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.gesture, None, "off-menu gesture is None");
+    }
+
+    #[test]
+    fn fewshot_assistant_strings_decode_through_extraction_output() {
+        let person: ExtractionOutput = serde_json::from_str(FEWSHOT_PERSON_ASSISTANT).unwrap();
+        assert_eq!(person.message_type.as_deref(), Some("personal"));
+        assert_eq!(person.gesture, None, "substantive lunch mail is no gesture");
+        let newsletter: ExtractionOutput =
+            serde_json::from_str(FEWSHOT_NEWSLETTER_ASSISTANT).unwrap();
+        assert_eq!(newsletter.message_type.as_deref(), Some("newsletter"));
+        assert_eq!(newsletter.gesture, None);
+    }
+
     // ---- facts mapping ----
 
     #[test]
@@ -912,6 +1019,8 @@ mod tests {
             signature_name: None,
             topics: None,
             transaction_kind: None,
+            message_type: None,
+            gesture: None,
         };
         assert_eq!(
             facts_for(1, None, &out).len(),
@@ -952,6 +1061,12 @@ mod tests {
             "transaction_kind",
         ] {
             assert!(SYSTEM_PROMPT.contains(field), "{field} contract missing");
+        }
+        for field in ["\"type\"", "\"gesture\""] {
+            assert!(
+                SYSTEM_PROMPT.contains(field),
+                "{field} shape or contract missing"
+            );
         }
     }
 

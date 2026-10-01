@@ -35,6 +35,7 @@ use super::layer1::{
 use super::{mark_extraction_terminal, record_model_facts_tx, Fact};
 use crate::jobs::JobPhase;
 use crate::mlx::json::LadderRung;
+use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
 use crate::store::sync::SyncError;
 use crate::store::Store;
 
@@ -183,6 +184,8 @@ pub(crate) fn extraction_tick(
                 model_id,
                 &product.raw,
                 &facts,
+                product.output.message_type.as_deref(),
+                product.output.gesture.as_deref(),
                 mail_rowid,
                 now_unix_ms,
             )?;
@@ -417,20 +420,44 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Land the facts and the cursor advance in one transaction: the
-/// cursor never moves past work that did not land, and never lags
-/// behind work that did.
+/// Land the model's classification words, the facts, and the cursor
+/// advance. The ledger API owns its transactions (history + pointer
+/// atomically per write), so the classification words land ahead of
+/// the facts transaction: a crash in between leaves the message
+/// claimable and the next extraction overwrites the model-sourced
+/// pointer — model-after-model is a legal displacement. The
+/// classification ledger is the single source of truth for type and
+/// gesture — no facts rows are minted for them.
+#[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
     message_id: i64,
     model_id: Option<&str>,
     raw: &str,
     facts: &[Fact],
+    message_type: Option<&str>,
+    gesture: Option<&str>,
     next_cursor: i64,
     now_unix_ms: u64,
 ) -> Result<(), SyncError> {
     store
         .with_conn(|conn| {
+            write_model_classification(
+                conn,
+                message_id,
+                ClassificationKind::Type,
+                message_type,
+                model_id,
+                now_unix_ms,
+            )?;
+            write_model_classification(
+                conn,
+                message_id,
+                ClassificationKind::Gesture,
+                gesture,
+                model_id,
+                now_unix_ms,
+            )?;
             let tx = conn.unchecked_transaction()?;
             record_model_facts_tx(
                 &tx,
@@ -448,6 +475,40 @@ fn write_extracted(
         })
         .transpose()?;
     Ok(())
+}
+
+/// The model's classification word lands only when the kind's pointer
+/// is absent or already model-sourced: a user or rules pointer is
+/// certainty the model must neither displace nor spam into history,
+/// so the skip is total — no history row either.
+fn write_model_classification(
+    conn: &Connection,
+    message_id: i64,
+    kind: ClassificationKind,
+    category: Option<&str>,
+    model_id: Option<&str>,
+    now_unix_ms: u64,
+) -> Result<(), SyncError> {
+    let Some(category) = category else {
+        return Ok(());
+    };
+    match ledger::effective_classification(conn, message_id, kind)? {
+        Some(current) if current.source != "model" => Ok(()),
+        _ => {
+            let prompt_version = format!("layer1-v{EXTRACTION_VERSION}");
+            ledger::set_classification(
+                conn,
+                message_id,
+                kind,
+                category,
+                ClassificationSource::Model,
+                model_id,
+                Some(&prompt_version),
+                None,
+                now_unix_ms,
+            )
+        }
+    }
 }
 
 fn write_terminal(
@@ -1079,6 +1140,158 @@ mod tests {
         let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(extraction_claimable_count(&store), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- classification ledger writes from the extraction path ----
+
+    const TYPED_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+
+    fn current_of(
+        store: &Store,
+        message_id: i64,
+        kind: ClassificationKind,
+    ) -> Option<(String, String)> {
+        store
+            .with_conn(|conn| ledger::effective_classification(conn, message_id, kind))
+            .unwrap()
+            .unwrap()
+            .map(|current| (current.category, current.source))
+    }
+
+    fn history_of(
+        store: &Store,
+        message_id: i64,
+        kind: ClassificationKind,
+    ) -> Vec<ledger::ClassificationRecord> {
+        store
+            .with_conn(|conn| ledger::history(conn, message_id, kind))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn prestamp(
+        store: &Store,
+        kind: ClassificationKind,
+        category: &str,
+        source: ClassificationSource,
+    ) {
+        store
+            .with_conn(|conn| {
+                ledger::set_classification(
+                    conn, 101, kind, category, source, None, None, None, 1_000,
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn model_type_and_gesture_writes_land_in_the_ledger() {
+        let (store, dir) = crafted("extract-classify-model");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+        let expected_prompt_version = format!("layer1-v{EXTRACTION_VERSION}");
+        for kind in [ClassificationKind::Type, ClassificationKind::Gesture] {
+            let rows = history_of(&store, 101, kind);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].source, "model");
+            assert_eq!(rows[0].model_id.as_deref(), Some("test-model"));
+            assert_eq!(
+                rows[0].prompt_version.as_deref(),
+                Some(expected_prompt_version.as_str())
+            );
+            assert_eq!(rows[0].confidence, None);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rules_type_pointer_skips_the_model_write_entirely() {
+        let (store, dir) = crafted("extract-classify-rules");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "rules".to_string())),
+            "pointer unchanged"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped model write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn user_type_pointer_skips_the_model_write_entirely() {
+        let (store, dir) = crafted("extract-classify-user");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "personal",
+            ClassificationSource::User,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "user".to_string())),
+            "pointer unchanged even when the model agrees"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped model write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The two pointers are independent: a rules-held type blocks only
+    /// the type write — the gesture pointer is absent, so the model's
+    /// gesture still lands.
+    #[test]
+    fn gesture_write_is_independent_of_the_type_pointer() {
+        let (store, dir) = crafted("extract-classify-gesture-independent");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "rules".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
