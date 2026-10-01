@@ -676,12 +676,14 @@ pub(crate) fn assign_occasion_tag(
     tx.commit()
 }
 
-/// Remove a tag assignment from a matter, whatever its source, and
-/// author a pair suppression keyed by the tag's current normalized
-/// name (fetched in the same transaction) so the detector never
-/// auto-attaches that matter-name pair again — even after a wipe
-/// re-mints the series at a new tag id; assigning the pair back
-/// clears it by the then-current name.
+/// Remove a tag assignment from a matter, whatever its source. The
+/// tag's normalized name is fetched before the pair delete: a pair
+/// can reference a vanished tag, and the delete must still land —
+/// nothing to suppress, the tag no longer exists. When the tag
+/// lives, a pair suppression keyed by its current normalized name
+/// keeps the detector from auto-attaching that matter-name pair
+/// again — even after a wipe re-mints the series at a new tag id;
+/// assigning the pair back clears it by the then-current name.
 pub(crate) fn unassign_occasion_tag(
     conn: &Connection,
     matter_entity_id: i64,
@@ -689,6 +691,13 @@ pub(crate) fn unassign_occasion_tag(
     now_ms: u64,
 ) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
+    let normalized: Option<String> = tx
+        .query_row(
+            "SELECT normalized_name FROM occasion_tags WHERE id = ?1",
+            params![occasion_tag_id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let gone = tx.execute(
         "DELETE FROM matter_occasion_tags
            WHERE matter_entity_id = ?1 AND occasion_tag_id = ?2",
@@ -699,17 +708,8 @@ pub(crate) fn unassign_occasion_tag(
             "occasion assignment not found".to_string(),
         ));
     }
-    let normalized: Option<String> = tx
-        .query_row(
-            "SELECT normalized_name FROM occasion_tags WHERE id = ?1",
-            params![occasion_tag_id],
-            |r| r.get(0),
-        )
-        .optional()?;
     let Some(normalized) = normalized else {
-        return Err(rusqlite::Error::InvalidParameterName(
-            "occasion tag not found".to_string(),
-        ));
+        return tx.commit();
     };
     tx.execute(
         "INSERT OR REPLACE INTO occasion_pair_suppressions
@@ -1387,6 +1387,32 @@ mod tests {
                 (9002, recreated, "auto".to_string()),
             ],
             "the explicit assign re-attaches the renamed tag as user"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A dangling pair — its tag row deleted — still unassigns: the
+    /// name fetch precedes the delete, so the pair row goes and no
+    /// suppression is written.
+    #[test]
+    fn unassign_removes_a_dangling_pair_without_suppression() {
+        let (conn, dir) = occasion_conn("unassign-dangling");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        let tag = create_occasion_tag(&conn, "Merci", 1_000).unwrap();
+        assign_occasion_tag(&conn, 9001, tag).unwrap();
+        conn.execute("DELETE FROM occasion_tags WHERE id = ?1", params![tag])
+            .unwrap();
+        unassign_occasion_tag(&conn, 9001, tag, 10_000).unwrap();
+        assert_eq!(
+            assignment_rows(&conn),
+            Vec::<(i64, i64, String)>::new(),
+            "the dangling pair is gone"
+        );
+        assert_eq!(
+            pair_suppression_rows(&conn),
+            Vec::<(i64, String)>::new(),
+            "the tag is gone — nothing to suppress"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
