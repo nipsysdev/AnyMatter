@@ -41,3 +41,6 @@ golden/
 
 # Agent skill library (machine-local)
 /skills/
+
+# agent session config (machine-local)
+kilo.jsonc
