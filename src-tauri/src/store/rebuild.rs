@@ -29,12 +29,20 @@
 //! survive every wipe; a mirror wipe (`full`) empties the
 //! projection too and stamps both layers in one transaction.
 //!
+//! The occasions layer follows the same wholesale stamp law under
+//! `derivation.occasions`, reconciled after the KB and type floor
+//! (matters must exist before series can be detected): a wipe drops
+//! every auto assignment, flips an auto tag a user assignment still
+//! references to authored ('user') instead of deleting it, deletes
+//! the remaining auto tags, and re-detects.
+//!
 //! PRIVACY: log lines carry scope, layer, and versions only; stored
 //! stamps are hand-editable text and are truncated before logging.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
+use crate::store::occasions::{detect_occasions, OCCASION_DERIVATION_VERSION};
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
 use crate::store::typefloor::{sweep_typefloor, TYPE_FLOOR_DERIVATION_VERSION};
@@ -42,6 +50,7 @@ use crate::store::typefloor::{sweep_typefloor, TYPE_FLOOR_DERIVATION_VERSION};
 pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
 pub(crate) const META_KB_STAMP: &str = "derivation.kb";
 pub(crate) const META_TYPEFLOOR_STAMP: &str = "derivation.typefloor";
+const META_OCCASIONS_STAMP: &str = "derivation.occasions";
 const META_WIPE_LAST_AT: &str = "wipe.last_at";
 const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
 const WIPE_SCOPE_FULL: &str = "full";
@@ -86,6 +95,7 @@ pub(crate) fn reconcile_derivation_versions(
     record_bodies_rederivation_bookkeeping(conn, now_ms)?;
     reconcile_kb_stamp(conn, now_ms)?;
     reconcile_typefloor_stamp(conn, now_ms)?;
+    reconcile_occasions_stamp(conn, now_ms)?;
     Ok(DerivationReconcile::Current)
 }
 
@@ -175,6 +185,74 @@ fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM classification_current
            WHERE kind = 'type' AND source = 'rules')",
+        [],
+        |r| r.get(0),
+    )
+}
+
+/// The occasions layer under the same stamp law, its own stamp:
+/// Seed stamps and detects; Wipe drops every auto assignment, flips
+/// auto tags still referenced by a user assignment to authored
+/// ('user') instead of deleting them, deletes the remaining auto
+/// tags, stamps, and detects again; Keep — current or newer, the
+/// shared downgrade law — serves as-is. Deliberately not wired onto
+/// the mirror-wipe early return above (the typefloor law): matters
+/// re-materialize at identical ids from the ledger, so the next
+/// open's Keep is correct.
+fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
+    let has_data = occasions_have_derived_rows(conn)?;
+    let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
+    match stamp_action(stored.as_deref(), OCCASION_DERIVATION_VERSION, has_data) {
+        StampAction::Seed => {
+            seed_stamp(conn, META_OCCASIONS_STAMP, OCCASION_DERIVATION_VERSION)?;
+            detect_occasions_logged(conn, now_ms)
+        }
+        StampAction::Wipe => {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM matter_occasion_tags WHERE source = 'auto'", [])?;
+            tx.execute(
+                "UPDATE occasion_tags SET origin = 'user'
+                   WHERE origin = 'auto'
+                     AND id IN (SELECT occasion_tag_id FROM matter_occasion_tags)",
+                [],
+            )?;
+            tx.execute("DELETE FROM occasion_tags WHERE origin = 'auto'", [])?;
+            meta_set(
+                &tx,
+                META_OCCASIONS_STAMP,
+                &OCCASION_DERIVATION_VERSION.to_string(),
+            )?;
+            tx.commit()?;
+            eprintln!(
+                "[anymatter:store] derivation wipe (scope=occasions layer=occasions from_version={} to_version={})",
+                display_version(stored.as_deref()),
+                OCCASION_DERIVATION_VERSION
+            );
+            detect_occasions_logged(conn, now_ms)
+        }
+        StampAction::Keep => Ok(()),
+    }
+}
+
+/// The detector's one log line, shared by the reconcile arms and the
+/// post-rebuild hook: counts only, never matter names (matter names
+/// are message-derived PII).
+pub(crate) fn detect_occasions_logged(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
+    let counts = detect_occasions(conn, now_ms)?;
+    eprintln!(
+        "[anymatter:store] occasions detected (minted={} attached={})",
+        counts.minted, counts.attached
+    );
+    Ok(())
+}
+
+/// Existence probe on the occasions layer's own derived rows — the
+/// auto tags and assignments a missing stamp at a later version
+/// would face as data of unknown provenance.
+fn occasions_have_derived_rows(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE origin = 'auto')
+            OR EXISTS(SELECT 1 FROM matter_occasion_tags WHERE source = 'auto')",
         [],
         |r| r.get(0),
     )
@@ -450,6 +528,7 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::body_sync::BODY_CURSOR_KEY;
     use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
+    use crate::store::occasions::{create_occasion_tag, detect_occasions};
     use crate::store::schema;
     use crate::store::sync::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
@@ -534,7 +613,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            23
+            24
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -548,7 +627,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 23);
+        assert_eq!(store.status().schema_version, 24);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -574,7 +653,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                23
+                24
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -1126,6 +1205,171 @@ mod tests {
             )
             .unwrap();
         assert_eq!(members, 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two yearly matters with dated messages via member
+    /// conversations — enough for the occasions detector to mint one
+    /// auto tag.
+    fn seed_occasion_matters(conn: &Connection) {
+        const DAY: i64 = 86_400;
+        const MID_2024: i64 = 1_704_067_200 + 152 * DAY;
+        conn.execute(MAILBOX, []).unwrap();
+        for (entity, name, offset) in [
+            (9001, "Annual report 2024", 0i64),
+            (9002, "Annual report 2025", 365),
+        ] {
+            conn.execute(
+                "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+                 VALUES (?1, 'matter', 1, 1)",
+                params![entity],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO matters (entity_id, name, summary, status)
+                 VALUES (?1, ?2, '', 'active')",
+                params![entity, name],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO matter_members
+                     (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
+                 VALUES (?1, ?1, 'model', 1)",
+                params![entity],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages
+                     (mail_rowid, mailbox_id, message_id, conversation_id, date_received)
+                 VALUES (?1, 1, ?2, ?1, ?3)",
+                params![entity, entity * 10, MID_2024 + offset * DAY],
+            )
+            .unwrap();
+        }
+    }
+
+    /// A missing occasions stamp on a data-bearing store seeds at
+    /// version 1 (version 1 never wipes) and detects.
+    #[test]
+    fn missing_occasions_stamp_seeds_and_detects() {
+        let (conn, dir) = seeded_conn("occasions-seed");
+        seed_occasion_matters(&conn);
+        conn.execute("DELETE FROM meta WHERE k = ?1", [META_OCCASIONS_STAMP])
+            .unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        assert_eq!(meta(&conn, META_OCCASIONS_STAMP).as_deref(), Some("1"));
+        assert_eq!(count(&conn, "occasion_tags"), 1);
+        assert_eq!(count(&conn, "matter_occasion_tags"), 2);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The occasions wipe law: auto assignments go, an auto tag a
+    /// user assignment still references flips to 'user' and
+    /// survives, the remaining auto tags delete, the user tag is
+    /// untouched, and the detector re-derives over the surviving
+    /// vocabulary (the flipped tag re-attaches without a mint; the
+    /// deleted one re-mints).
+    #[test]
+    fn stale_occasions_stamp_wipes_auto_rows_flips_and_rederives() {
+        let (conn, dir) = seeded_conn("occasions-wipe");
+        seed_occasion_matters(&conn);
+        create_occasion_tag(&conn, "Estate transfer", 10_000).unwrap();
+        detect_occasions(&conn, 10_000).unwrap();
+        let annual: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // The user attached the annual tag to one matter: that
+        // assignment is authored and its tag must survive the wipe.
+        conn.execute(
+            "UPDATE matter_occasion_tags SET source = 'user' WHERE matter_entity_id = 9001",
+            [],
+        )
+        .unwrap();
+        meta_set(&conn, META_OCCASIONS_STAMP, "0").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        assert_eq!(meta(&conn, META_OCCASIONS_STAMP).as_deref(), Some("1"));
+        let estate: (String, i64) = conn
+            .query_row(
+                "SELECT origin, created_at_unix_ms FROM occasion_tags
+                  WHERE name = 'Estate transfer'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(estate, ("user".to_string(), 10_000));
+        let annual_after: (String, String) = conn
+            .query_row(
+                "SELECT origin, name FROM occasion_tags WHERE id = ?1",
+                params![annual],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            annual_after,
+            ("user".to_string(), "Annual report".to_string()),
+            "the user-referenced auto tag flipped instead of deleting"
+        );
+        let annual_assignments: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT matter_entity_id, source FROM matter_occasion_tags
+                      WHERE occasion_tag_id = ?1 ORDER BY matter_entity_id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map(params![annual], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            annual_assignments,
+            vec![(9001, "user".to_string()), (9002, "auto".to_string()),],
+            "the user row survived, the auto row re-derived"
+        );
+        // The occasions wipe records no wipe bookkeeping.
+        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A newer occasions stamp is a downgrade: rows stay as they
+    /// are, the stamp is not rewritten, nothing re-detects.
+    #[test]
+    fn newer_occasions_stamp_serves_as_is() {
+        let (conn, dir) = seeded_conn("occasions-downgrade");
+        seed_occasion_matters(&conn);
+        detect_occasions(&conn, 10_000).unwrap();
+        let before: (i64, String) = conn
+            .query_row(
+                "SELECT created_at_unix_ms, origin FROM occasion_tags",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        meta_set(&conn, META_OCCASIONS_STAMP, "99").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        let after: (i64, String) = conn
+            .query_row(
+                "SELECT created_at_unix_ms, origin FROM occasion_tags",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(meta(&conn, META_OCCASIONS_STAMP).as_deref(), Some("99"));
+        assert_eq!(count(&conn, "matter_occasion_tags"), 2);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

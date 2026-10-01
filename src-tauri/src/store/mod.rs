@@ -20,6 +20,11 @@ pub(crate) mod kb;
 // unwired until triage (#13) becomes its first consumer.
 #[allow(dead_code)]
 pub(crate) mod ledger;
+// The occasions detector runs from the rebuild funnel; the
+// user-correction API (list/suggest/create/rename/delete) is
+// store-only until the tags surface wires it.
+#[allow(dead_code)]
+pub(crate) mod occasions;
 pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;

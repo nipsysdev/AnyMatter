@@ -85,6 +85,15 @@ use rusqlite_migration::{Migrations, M};
 /// rules SQL cannot: an alias row carries at least one non-null
 /// provenance column (source_rfc_message_id or source_fact_id), and
 /// an action item's assignee is a person entity.
+///
+/// The occasions layer follows the same mixed law under its own
+/// `derivation.occasions` stamp: `occasion_tags` rows with
+/// origin='user' and `matter_occasion_tags` rows with source='user'
+/// are authored and survive every derivation wipe; origin='auto'
+/// tags and source='auto' assignments are version-stamped detector
+/// output, re-derived over the matters after every KB rebuild. No
+/// FKs — tag ids are data, not references, same as the ledger
+/// tables.
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
@@ -753,6 +762,31 @@ DROP TABLE classification_current;
 ALTER TABLE classification_current_v23 RENAME TO classification_current;
 "#,
     ),
+    M::up(
+        r#"
+-- Occasion tags: the governed vocabulary naming recurring series
+-- across years, attached to matters. MIXED law (see header): rows
+-- with origin/source 'user' are authored and survive every
+-- derivation wipe; 'auto' rows are detector output re-derived under
+-- the derivation.occasions stamp. No FKs, same convention as the
+-- KB-adjacent tables.
+CREATE TABLE occasion_tags (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('user','auto')),
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_occasion_tags_normalized ON occasion_tags(normalized_name);
+
+CREATE TABLE matter_occasion_tags (
+  matter_entity_id INTEGER NOT NULL,
+  occasion_tag_id INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('user','auto')),
+  PRIMARY KEY (matter_entity_id, occasion_tag_id)
+);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -924,6 +958,8 @@ mod tests {
             "action_items",
             "person_sightings",
             "entity_links",
+            "occasion_tags",
+            "matter_occasion_tags",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -1072,7 +1108,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 23);
+        assert_eq!(user_version(&conn), 24);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2537,7 +2573,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 23);
+        assert_eq!(user_version(&reopened), 24);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
@@ -2757,6 +2793,93 @@ mod tests {
         ] {
             assert!(conn.execute(bad, []).is_err(), "rejected: {bad}");
         }
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v24 adds the occasion-tag vocabulary tables: both arrive with
+    /// their columns, the UNIQUE normalized twin rejects a second tag
+    /// of the same normalized form, the composite PK rejects a
+    /// duplicate assignment, and the origin/source CHECKs enforce the
+    /// user/auto vocabulary. No FKs — user rows must survive
+    /// derivation wipes.
+    #[test]
+    fn v24_upgrade_adds_occasion_tag_tables() {
+        let dir = scratch("v24-upgrade-occasions");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 23).unwrap();
+        MIGRATIONS.to_version(&mut conn, 24).unwrap();
+        assert_eq!(user_version(&conn), 24);
+
+        assert_eq!(
+            columns_of(&conn, "occasion_tags"),
+            vec![
+                "id",
+                "name",
+                "normalized_name",
+                "origin",
+                "created_at_unix_ms",
+            ]
+        );
+        assert_eq!(
+            columns_of(&conn, "matter_occasion_tags"),
+            vec!["matter_entity_id", "occasion_tag_id", "source"]
+        );
+        for table in ["occasion_tags", "matter_occasion_tags"] {
+            let fk_count: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM pragma_foreign_key_list('{table}')"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(fk_count, 0, "no FK on {table}");
+        }
+
+        conn.execute(
+            "INSERT INTO occasion_tags (id, name, normalized_name, origin, created_at_unix_ms)
+              VALUES (1, 'Annual report', 'annual report', 'user', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+              VALUES (9001, 1, 'user')",
+            [],
+        )
+        .unwrap();
+        // The normalized twin rejects regardless of display form.
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+                  VALUES ('ANNUEL rapport', 'annual report', 'auto', 2)",
+                [],
+            )
+            .is_err());
+        // Origin/source vocabularies are closed.
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+                  VALUES ('Other', 'other', 'model', 2)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+                  VALUES (9002, 1, 'rules')",
+                [],
+            )
+            .is_err());
+        // One assignment per (matter, tag).
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+                  VALUES (9001, 1, 'auto')",
+                [],
+            )
+            .is_err());
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

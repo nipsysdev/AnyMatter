@@ -1,0 +1,847 @@
+//! Occasion tags: a governed vocabulary naming recurring SERIES
+//! across years ("annual report"), attached to MATTERS — each year's
+//! occurrence is its own matter, the tag gathers the years. The
+//! vocabulary grows only by the deterministic detector below or by
+//! the user; the model never mints a tag.
+//!
+//! DETECTOR LAW: matters group by a year-stripped, normalized stem
+//! of their name; a group qualifies with ≥2 matters spanning ≥2
+//! calendar years whose consecutive representative dates (MAX
+//! received date over member conversations) all gap 300–430 days —
+//! a strictly yearly cadence, so burst shapes (60 days apart) and
+//! biennial shapes (730 days apart) reject the whole group. The
+//! pass is deterministic: ORDER BY in every query, BTreeMap
+//! grouping, and the clock feeds only minted `created_at`.
+//!
+//! NEAR-DUP LAW at mint time: an existing tag with the same
+//! normalized name attaches; else the closest existing normalized
+//! name at Levenshtein ratio ≥ 0.92 attaches (an "annual reports"
+//! tag swallows a freshly detected "annual report"); only otherwise
+//! does the detector mint. User rows are authored and never
+//! re-derived — the occasions wipe law in `store/rebuild` flips an
+//! auto tag that a user assignment still references to 'user'
+//! instead of deleting it.
+//!
+//! PRIVACY: log lines carry counts only — never matter names (they
+//! are message-derived).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::{params, Connection};
+use unicode_normalization::UnicodeNormalization;
+
+/// Version of the occasions derivation as a set; the stamp law in
+/// `store/rebuild` owns the lifecycle (Seed at 1, Wipe on older or
+/// unparseable, Keep on newer — a downgrade serves as-is).
+pub(crate) const OCCASION_DERIVATION_VERSION: u64 = 1;
+
+/// Consecutive-date gap window (days) a series must hold everywhere
+/// to count as yearly: ~10–14 months, strict.
+const MIN_YEAR_GAP_DAYS: i64 = 300;
+const MAX_YEAR_GAP_DAYS: i64 = 430;
+
+/// Levenshtein ratio at which an existing tag counts as the same
+/// series as a freshly detected one.
+const NEAR_DUP_RATIO: f64 = 0.92;
+
+/// Softer ratio the suggestion surface uses: close matches are
+/// offered as alternatives, never as blockers.
+const SUGGESTION_RATIO: f64 = 0.80;
+
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// One governed tag: identity, display name, and who authored it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OccasionTag {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) origin: String,
+}
+
+/// Row counts of one detector pass — counts only, never names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OccasionCounts {
+    pub(crate) minted: u64,
+    pub(crate) attached: u64,
+}
+
+/// The normalization twin every tag name carries: NFKD, combining
+/// marks stripped, lowercased, every non-alphanumeric char mapped to
+/// a space, whitespace runs collapsed, trimmed. Plurals stay
+/// distinct ("tags" != "tag").
+pub(crate) fn normalize_tag_name(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pending_space = true;
+    for c in input.chars().nfkd() {
+        if unicode_normalization::char::is_combining_mark(c) {
+            continue;
+        }
+        if c.is_alphanumeric() {
+            for lc in c.to_lowercase() {
+                out.push(lc);
+            }
+            pending_space = false;
+        } else if !pending_space {
+            out.push(' ');
+            pending_space = true;
+        }
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+/// Remove standalone 4-digit year tokens (19xx/20xx at word
+/// boundaries) from the original name. Runs over maximal
+/// alphanumeric runs, so a run is word-bounded by construction:
+/// "2024" goes, "AR2024" and "20245" stay.
+fn strip_year_tokens(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_alphanumeric() {
+            let start = i;
+            while i < chars.len() && chars[i].is_alphanumeric() {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            let is_year = word.len() == 4
+                && word.chars().all(|c| c.is_ascii_digit())
+                && (word.starts_with("19") || word.starts_with("20"));
+            if !is_year {
+                out.push_str(&word);
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Classic two-row DP over chars; the vocabulary is small and the
+/// ratio needs an exact distance.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+/// Ratio = 1 - distance/max(len_a, len_b) on normalized strings.
+fn similarity(a: &str, b: &str) -> f64 {
+    let max = a.chars().count().max(b.chars().count());
+    if max == 0 {
+        return 1.0;
+    }
+    1.0 - levenshtein(a, b) as f64 / max as f64
+}
+
+/// Calendar year of a unix-seconds timestamp (proleptic Gregorian,
+/// civil-from-days).
+fn calendar_year(secs: i64) -> i64 {
+    let days = secs.div_euclid(SECONDS_PER_DAY);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y + 1
+    } else {
+        y
+    }
+}
+
+struct MatterCandidate {
+    entity_id: i64,
+    name: String,
+    representative_date: i64,
+}
+
+/// Matters with at least one dated message, representative date =
+/// MAX(date_received) over their member conversations (the
+/// MAX-per-conversation rollup shape the briefing reads use).
+fn dated_matters(conn: &Connection) -> rusqlite::Result<Vec<MatterCandidate>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.entity_id, m.name, MAX(msg.date_received) AS representative
+           FROM matters m
+           JOIN matter_members mm ON mm.matter_entity_id = m.entity_id
+           JOIN messages msg ON msg.conversation_id = mm.conversation_id
+          WHERE msg.date_received IS NOT NULL
+          GROUP BY m.entity_id, m.name
+          ORDER BY m.entity_id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(MatterCandidate {
+            entity_id: r.get(0)?,
+            name: r.get(1)?,
+            representative_date: r.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// ≥2 matters across ≥2 distinct calendar years.
+fn qualifies(group: &[MatterCandidate]) -> bool {
+    group.len() >= 2
+        && group
+            .iter()
+            .map(|m| calendar_year(m.representative_date))
+            .collect::<BTreeSet<_>>()
+            .len()
+            >= 2
+}
+
+/// Every consecutive gap (days) must lie in [300, 430] — one
+/// violation rejects the whole group. Input is date-sorted.
+fn gaps_strictly_yearly(sorted: &[MatterCandidate]) -> bool {
+    sorted.windows(2).all(|pair| {
+        let gap_days = pair[1]
+            .representative_date
+            .saturating_sub(pair[0].representative_date)
+            .div_euclid(SECONDS_PER_DAY);
+        (MIN_YEAR_GAP_DAYS..=MAX_YEAR_GAP_DAYS).contains(&gap_days)
+    })
+}
+
+/// The earliest matter's original name with year tokens removed and
+/// separators trimmed; an empty result falls back to the stem key.
+fn display_name_for(earliest_name: &str, stem_key: &str) -> String {
+    let trimmed = strip_year_tokens(earliest_name)
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_string();
+    if trimmed.is_empty() {
+        stem_key.to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Resolve the tag a qualifying group lands on: exact normalized
+/// match attaches, the closest ratio ≥ 0.92 attaches, else mint with
+/// origin='auto'. `existing` (id, normalized_name) stays sorted by
+/// normalized_name; mints append, keeping later groups honest.
+fn resolve_tag(
+    conn: &Connection,
+    existing: &mut Vec<(i64, String)>,
+    display: &str,
+    stem_key: &str,
+    now_ms: u64,
+) -> rusqlite::Result<(i64, bool)> {
+    if let Some((id, _)) = existing
+        .iter()
+        .find(|(_, normalized)| normalized.as_str() == stem_key)
+    {
+        return Ok((*id, false));
+    }
+    let mut best: Option<(f64, i64)> = None;
+    for (id, normalized) in &*existing {
+        let ratio = similarity(normalized, stem_key);
+        if ratio < NEAR_DUP_RATIO {
+            continue;
+        }
+        match best {
+            Some((ahead, _)) if ahead > ratio => {}
+            _ => best = Some((ratio, *id)),
+        }
+    }
+    if let Some((_, id)) = best {
+        return Ok((id, false));
+    }
+    conn.execute(
+        "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+         VALUES (?1, ?2, 'auto', ?3)",
+        params![display, stem_key, now_ms as i64],
+    )?;
+    let id = conn.last_insert_rowid();
+    existing.push((id, stem_key.to_string()));
+    Ok((id, true))
+}
+
+/// Detect yearly series over matters and attach auto tags. Pure
+/// function of the store's rows plus `now_ms`, which feeds only
+/// minted `created_at`. Idempotent: the mint guard reuses existing
+/// tags and assignments land INSERT OR IGNORE.
+pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Result<OccasionCounts> {
+    let mut groups: BTreeMap<String, Vec<MatterCandidate>> = BTreeMap::new();
+    for matter in dated_matters(conn)? {
+        let stem = normalize_tag_name(&strip_year_tokens(&matter.name));
+        if stem.is_empty() {
+            continue;
+        }
+        groups.entry(stem).or_default().push(matter);
+    }
+    let mut existing: Vec<(i64, String)> = {
+        let mut stmt =
+            conn.prepare("SELECT id, normalized_name FROM occasion_tags ORDER BY normalized_name")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let mut counts = OccasionCounts::default();
+    for (stem_key, mut group) in groups {
+        if !qualifies(&group) {
+            continue;
+        }
+        group.sort_by(|a, b| {
+            a.representative_date
+                .cmp(&b.representative_date)
+                .then_with(|| a.entity_id.cmp(&b.entity_id))
+        });
+        if !gaps_strictly_yearly(&group) {
+            continue;
+        }
+        let display = display_name_for(&group[0].name, &stem_key);
+        let (tag_id, minted) = resolve_tag(conn, &mut existing, &display, &stem_key, now_ms)?;
+        counts.minted += u64::from(minted);
+        for matter in &group {
+            let landed = conn.execute(
+                "INSERT OR IGNORE INTO matter_occasion_tags
+                     (matter_entity_id, occasion_tag_id, source)
+                 VALUES (?1, ?2, 'auto')",
+                params![matter.entity_id, tag_id],
+            )?;
+            counts.attached += landed as u64;
+        }
+    }
+    Ok(counts)
+}
+
+// ---- user API (correction seam; store functions only) ----
+
+pub(crate) fn list_occasion_tags(conn: &Connection) -> rusqlite::Result<Vec<OccasionTag>> {
+    let mut stmt =
+        conn.prepare("SELECT id, name, origin FROM occasion_tags ORDER BY normalized_name")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(OccasionTag {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            origin: r.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Existing tags close to `name` (ratio ≥ 0.80 on normalized forms),
+/// excluding the exact normalized match — the surface shows near
+/// matches as suggestions, never blocks on them.
+pub(crate) fn occasion_tag_suggestions(
+    conn: &Connection,
+    name: &str,
+) -> rusqlite::Result<Vec<OccasionTag>> {
+    let target = normalize_tag_name(name);
+    let mut stmt = conn.prepare(
+        "SELECT id, name, normalized_name, origin FROM occasion_tags ORDER BY normalized_name",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            OccasionTag {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                origin: r.get(3)?,
+            },
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (tag, normalized) = row?;
+        if normalized != target && similarity(&normalized, &target) >= SUGGESTION_RATIO {
+            out.push(tag);
+        }
+    }
+    Ok(out)
+}
+
+/// Author a tag. A normalized twin of an existing tag refuses — the
+/// caller surfaces suggestions and the user decides; never auto-merge.
+pub(crate) fn create_occasion_tag(
+    conn: &Connection,
+    name: &str,
+    now_ms: u64,
+) -> rusqlite::Result<i64> {
+    let normalized = normalize_tag_name(name);
+    if normalized.is_empty() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag name is empty".to_string(),
+        ));
+    }
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE normalized_name = ?1)",
+        [&normalized],
+        |r| r.get(0),
+    )?;
+    if exists {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag already exists".to_string(),
+        ));
+    }
+    conn.execute(
+        "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+         VALUES (?1, ?2, 'user', ?3)",
+        params![name.trim(), normalized, now_ms as i64],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Rename a tag: name and normalized twin update together (a twin
+/// clash refuses), and the user investment flips origin to 'user'.
+/// `_now_ms` is accepted for API symmetry; the table records
+/// creation time only.
+pub(crate) fn rename_occasion_tag(
+    conn: &Connection,
+    id: i64,
+    new_name: &str,
+    _now_ms: u64,
+) -> rusqlite::Result<()> {
+    let normalized = normalize_tag_name(new_name);
+    if normalized.is_empty() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag name is empty".to_string(),
+        ));
+    }
+    let clash: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE normalized_name = ?1 AND id != ?2)",
+        params![normalized, id],
+        |r| r.get(0),
+    )?;
+    if clash {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag already exists".to_string(),
+        ));
+    }
+    let updated = conn.execute(
+        "UPDATE occasion_tags SET name = ?2, normalized_name = ?3, origin = 'user'
+          WHERE id = ?1",
+        params![id, new_name.trim(), normalized],
+    )?;
+    if updated == 0 {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag not found".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Delete a tag and every assignment of it.
+pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM matter_occasion_tags WHERE occasion_tag_id = ?1",
+        params![id],
+    )?;
+    let gone = tx.execute("DELETE FROM occasion_tags WHERE id = ?1", params![id])?;
+    tx.commit()?;
+    if gone == 0 {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag not found".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::schema;
+    use crate::store::testutil::scratch;
+
+    const DAY: i64 = 86_400;
+    /// 2024-06-01 — mid-year anchors keep +365d in the next calendar
+    /// year even across leap boundaries.
+    const MID_2024: i64 = 1_704_067_200 + 152 * DAY;
+
+    fn occasion_conn(tag: &str) -> (Connection, std::path::PathBuf) {
+        let dir = scratch(tag);
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        (conn, dir)
+    }
+
+    fn seed_matter(conn: &Connection, entity_id: i64, name: &str, date: i64) {
+        conn.execute(
+            "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+             VALUES (?1, 'matter', 1, 1)",
+            params![entity_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matters (entity_id, name, summary, status)
+             VALUES (?1, ?2, '', 'active')",
+            params![entity_id, name],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_members
+                 (matter_entity_id, conversation_id, provenance, first_seen_unix_ms)
+             VALUES (?1, ?1, 'model', 1)",
+            params![entity_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages
+                 (mail_rowid, mailbox_id, message_id, conversation_id, date_received)
+             VALUES (?1, 1, ?2, ?1, ?3)",
+            params![entity_id, entity_id * 10, date],
+        )
+        .unwrap();
+    }
+
+    fn tag_rows(conn: &Connection) -> Vec<(i64, String, String)> {
+        let mut stmt = conn
+            .prepare("SELECT id, name, origin FROM occasion_tags ORDER BY normalized_name")
+            .unwrap();
+        let mapped = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        mapped.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    fn assignment_rows(conn: &Connection) -> Vec<(i64, i64, String)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT matter_entity_id, occasion_tag_id, source
+                   FROM matter_occasion_tags
+                  ORDER BY matter_entity_id, occasion_tag_id",
+            )
+            .unwrap();
+        let mapped = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        mapped.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    fn tag_id_by_name(conn: &Connection, name: &str) -> i64 {
+        conn.query_row(
+            "SELECT id FROM occasion_tags WHERE name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn normalize_strips_accents_case_punctuation_and_collapses() {
+        let cases = [
+            ("Merci  !", "merci"),
+            ("Mérci!!", "merci"),
+            ("Rapport-annuel", "rapport annuel"),
+            ("  Annual   Report  ", "annual report"),
+            ("Rapport (annuel) 2024", "rapport annuel 2024"),
+            ("", ""),
+            ("!!!", ""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(normalize_tag_name(input), expected, "input {input:?}");
+        }
+        assert_ne!(normalize_tag_name("tags"), normalize_tag_name("tag"));
+    }
+
+    #[test]
+    fn create_refuses_a_normalized_twin() {
+        let (conn, dir) = occasion_conn("twin-refuse");
+        create_occasion_tag(&conn, "Merci", 1_000).unwrap();
+        let fixed = |result: rusqlite::Result<i64>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            fixed(create_occasion_tag(&conn, "mérci!!", 1_100)),
+            "occasion tag already exists"
+        );
+        assert_eq!(
+            fixed(create_occasion_tag(&conn, "   ", 1_200)),
+            "occasion tag name is empty"
+        );
+        assert_eq!(tag_rows(&conn).len(), 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detector_mints_yearly_series_and_is_idempotent() {
+        let (conn, dir) = occasion_conn("detect-yearly");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (1, 2),
+            "one mint, both matters attached"
+        );
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(
+                tag_id_by_name(&conn, "Annual report"),
+                "Annual report".to_string(),
+                "auto".to_string()
+            )],
+            "display name drops the year"
+        );
+        let tag = tag_id_by_name(&conn, "Annual report");
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9001, tag, "auto".to_string()),
+                (9002, tag, "auto".to_string()),
+            ]
+        );
+
+        let again = detect_occasions(&conn, 9_500).unwrap();
+        assert_eq!(
+            (again.minted, again.attached),
+            (0, 0),
+            "second pass writes nothing"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 60 days apart crosses New Year's yet fails the yearly window;
+    /// 730 days apart is biennial; a single 730-day gap rejects the
+    /// whole three-matter group.
+    #[test]
+    fn detector_rejects_non_yearly_gap_shapes() {
+        let (conn, dir) = occasion_conn("detect-gaps");
+        let dec_2024 = 1_704_067_200 + 335 * DAY;
+        seed_matter(&conn, 9101, "Annual report 2024", dec_2024);
+        seed_matter(&conn, 9102, "Annual report 2025", dec_2024 + 60 * DAY);
+        assert_eq!(detect_occasions(&conn, 9_000).unwrap().minted, 0);
+        assert_eq!(tag_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("detect-biennial");
+        let mid_2023 = MID_2024 - 366 * DAY;
+        seed_matter(&conn, 9111, "Annual report 2023", mid_2023);
+        seed_matter(&conn, 9112, "Annual report 2025", mid_2023 + 730 * DAY);
+        assert_eq!(detect_occasions(&conn, 9_000).unwrap().minted, 0);
+        assert_eq!(tag_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("detect-one-bad-gap");
+        seed_matter(&conn, 9121, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9122, "Annual report 2025", MID_2024 + 365 * DAY);
+        seed_matter(
+            &conn,
+            9123,
+            "Annual report 2027",
+            MID_2024 + 365 * DAY + 730 * DAY,
+        );
+        assert_eq!(detect_occasions(&conn, 9_000).unwrap().minted, 0);
+        assert_eq!(tag_rows(&conn).len(), 0);
+        assert_eq!(assignment_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detector_ignores_single_matters_and_distinct_stems() {
+        let (conn, dir) = occasion_conn("detect-no-group");
+        seed_matter(&conn, 9201, "Annual report 2024", MID_2024);
+        assert_eq!(detect_occasions(&conn, 9_000).unwrap().minted, 0);
+
+        seed_matter(&conn, 9202, "Yearly report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 0),
+            "similar names, different stems — no group"
+        );
+        assert_eq!(tag_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mint_guard_attaches_existing_user_tag_without_minting() {
+        let (conn, dir) = occasion_conn("guard-exact");
+        let existing = create_occasion_tag(&conn, "Annual report", 1_000).unwrap();
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!((counts.minted, counts.attached), (0, 2));
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(existing, "Annual report".to_string(), "user".to_string())],
+            "no mint, origin stays user"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// "annual reports" vs "annual report": ratio 13/14 ≈ 0.93 ≥ 0.92
+    /// — the near-dup guard attaches the existing plural tag.
+    #[test]
+    fn mint_guard_attaches_near_dup_plural() {
+        let (conn, dir) = occasion_conn("guard-near-dup");
+        let existing = create_occasion_tag(&conn, "Annual reports", 1_000).unwrap();
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 2),
+            "ratio {:.3} attaches the closest tag",
+            similarity("annual reports", "annual report")
+        );
+        assert_eq!(tag_rows(&conn).len(), 1);
+        assert_eq!(tag_rows(&conn)[0].0, existing);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mint_guard_mints_when_nothing_is_close() {
+        let (conn, dir) = occasion_conn("guard-mint");
+        create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(counts.minted, 1);
+        assert_eq!(tag_rows(&conn).len(), 2);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rename_updates_twin_flips_origin_and_refuses_clashes() {
+        let (conn, dir) = occasion_conn("rename");
+        let tag = create_occasion_tag(&conn, "Rapport annuel", 1_000).unwrap();
+
+        rename_occasion_tag(&conn, tag, "Annual report", 2_000).unwrap();
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(tag, "Annual report".to_string(), "user".to_string())]
+        );
+
+        let other = create_occasion_tag(&conn, "Estate transfer", 2_100).unwrap();
+        let fixed = |result: rusqlite::Result<()>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other_result => panic!("unexpected outcome: {other_result:?}"),
+        };
+        assert_eq!(
+            fixed(rename_occasion_tag(&conn, other, "annual  report!!", 2_200)),
+            "occasion tag already exists",
+            "the twin clashes with the renamed tag"
+        );
+        assert_eq!(
+            fixed(rename_occasion_tag(&conn, tag, "?!", 2_300)),
+            "occasion tag name is empty"
+        );
+        assert_eq!(
+            fixed(rename_occasion_tag(&conn, 4_242, "Whatever", 2_400)),
+            "occasion tag not found"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn suggestions_return_near_matches_excluding_exact() {
+        let (conn, dir) = occasion_conn("suggest");
+        create_occasion_tag(&conn, "Annual reports", 1_000).unwrap();
+        create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+
+        let near = occasion_tag_suggestions(&conn, "Annual report").unwrap();
+        assert_eq!(
+            near,
+            vec![OccasionTag {
+                id: tag_id_by_name(&conn, "Annual reports"),
+                name: "Annual reports".to_string(),
+                origin: "user".to_string(),
+            }],
+            "the plural tag is close enough, the unrelated one is not"
+        );
+        assert_eq!(
+            occasion_tag_suggestions(&conn, "Annual Reports").unwrap(),
+            Vec::<OccasionTag>::new(),
+            "the exact normalized match never suggests itself"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn delete_removes_tag_and_assignments() {
+        let (conn, dir) = occasion_conn("delete");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+        assert_eq!(assignment_rows(&conn).len(), 2);
+
+        delete_occasion_tag(&conn, tag).unwrap();
+        assert_eq!(tag_rows(&conn).len(), 0);
+        assert_eq!(assignment_rows(&conn).len(), 0);
+
+        let fixed = |result: rusqlite::Result<()>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            fixed(delete_occasion_tag(&conn, tag)),
+            "occasion tag not found"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Detector determinism guards: the civil-year math and the gap
+    /// window edges.
+    #[test]
+    fn calendar_year_and_gap_edges() {
+        assert_eq!(calendar_year(0), 1970);
+        assert_eq!(calendar_year(MID_2024), 2024);
+        assert_eq!(calendar_year(MID_2024 + 365 * DAY), 2025);
+        for (gap, qualifies) in [
+            (299, false),
+            (300, true),
+            (365, true),
+            (430, true),
+            (431, false),
+        ] {
+            let (conn, dir) = occasion_conn("gap-edge");
+            // Same-year anchor pair fails the year rule, so shift the
+            // second matter far enough to change year while keeping
+            // the gap under test: anchor at Dec 2, second at +gap.
+            let anchor = 1_704_067_200 + 336 * DAY;
+            seed_matter(&conn, 9301, "Series 2024", anchor);
+            seed_matter(&conn, 9302, "Series 2025", anchor + gap * DAY);
+            let minted = detect_occasions(&conn, 9_000).unwrap().minted;
+            assert_eq!(minted, u64::from(qualifies), "gap {gap} days");
+            drop(conn);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}

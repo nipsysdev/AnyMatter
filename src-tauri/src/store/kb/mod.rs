@@ -119,12 +119,14 @@ pub(crate) struct KbCounts {
 /// one transaction. Wipes every projection table first (the kb wipe
 /// scope, AUTOINCREMENT sequences included, so rebuilds are
 /// byte-identical); the correction ledger and action items are
-/// authored and never touched. The rebuild is clock-free: `now_ms`
-/// is accepted for call-site symmetry but never reaches a row —
-/// every projection timestamp derives from observations (first-seen
-/// dates, bar dates) or ledger event times, and the differing-clock
-/// ratchet pins that.
-pub(crate) fn rebuild_kb(conn: &Connection, _now_ms: u64) -> rusqlite::Result<KbCounts> {
+/// authored and never touched. The projection itself is clock-free:
+/// `now_ms` reaches no projection row — every projection timestamp
+/// derives from observations (first-seen dates, bar dates) or ledger
+/// event times, and the differing-clock ratchet pins that. The one
+/// clock-fed write is the occasions hook at the end: a first-time
+/// tag mint's `created_at`, in the occasions tables the ratchet
+/// does not dump.
+pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbCounts> {
     let tx = conn.unchecked_transaction()?;
     let counts = rebuild_kb_in_txn(&tx)?;
     tx.commit()?;
@@ -138,6 +140,10 @@ pub(crate) fn rebuild_kb(conn: &Connection, _now_ms: u64) -> rusqlite::Result<Kb
         counts.sightings,
         counts.events_replayed
     );
+    // Matters were just rebuilt: re-derive occasion series over the
+    // fresh matter set. Idempotent by construction (mint guard +
+    // INSERT OR IGNORE), so steady-state rebuilds write nothing.
+    crate::store::rebuild::detect_occasions_logged(conn, now_ms)?;
     Ok(counts)
 }
 
