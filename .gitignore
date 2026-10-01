@@ -38,3 +38,6 @@ AGENTS.md
 src-tauri/resources/
 .playwright-mcp/
 golden/
+
+# Agent skill library (machine-local)
+/skills/
