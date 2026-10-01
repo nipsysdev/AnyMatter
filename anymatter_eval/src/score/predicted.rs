@@ -178,6 +178,29 @@ fn is_current_claim(source: &str, status: &str) -> bool {
     source == "model" && matches!(status, "candidate" | "auto_accepted")
 }
 
+fn app_type_to_corpus(category: &str) -> Option<(String, model::Flags)> {
+    let (class, is_mailing_list, is_otp) = match category {
+        "newsletter" => ("newsletter", false, false),
+        "verification-code" => ("transactional", false, true),
+        "receipt" => ("transactional", false, false),
+        "auto-reply" | "bounce" => ("automated", false, false),
+        "notification" => ("notification", false, false),
+        "mailing-list" => ("newsletter", true, false),
+        "calendar" => ("calendar", false, false),
+        "personal" => ("personal", false, false),
+        _ => return None,
+    };
+    Some((
+        class.to_string(),
+        model::Flags {
+            is_mailing_list,
+            is_otp,
+            // The vocabulary has no spam type: gold spam rows surface as flag mismatches, never predictions.
+            spam: false,
+        },
+    ))
+}
+
 /// Adapt one repeat's LabelsDoc and ask records into scoring-side
 /// [`model::Predictions`].
 pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictions, String> {
@@ -256,17 +279,20 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
         // A row without an RFC id cannot join to truth emails.
         .filter_map(|message| {
             message.rfc_message_id.as_deref().map(|raw| {
+                let (class, flags) = match message
+                    .classification
+                    .as_ref()
+                    .and_then(|label| app_type_to_corpus(&label.category))
+                {
+                    Some((class, flags)) => (Some(class), Some(flags)),
+                    None => (None, None),
+                };
                 model::PredictedMessage {
                     rfc_message_id: bare_message_id(raw),
                     // The app encodes "no conversation" as id <= 0.
                     conversation_id: message.conversation_id.unwrap_or(0),
-                    class: message
-                        .classification
-                        .as_ref()
-                        .map(|label| label.category.clone()),
-                    // The pipeline emits no flag predictions yet; pass
-                    // through once LabelsDoc carries a flags field.
-                    flags: None,
+                    class,
+                    flags,
                 }
             })
         })
@@ -502,7 +528,185 @@ mod tests {
         );
         assert_eq!(second.conversation_id, 7);
         assert_eq!(second.class.as_deref(), Some("newsletter"));
-        assert!(second.flags.is_none());
+        assert_eq!(
+            second.flags,
+            Some(model::Flags {
+                is_mailing_list: false,
+                is_otp: false,
+                spam: false
+            })
+        );
+    }
+
+    #[test]
+    fn app_type_vocabulary_maps_to_corpus_classes_and_flags() {
+        let plain = model::Flags {
+            is_mailing_list: false,
+            is_otp: false,
+            spam: false,
+        };
+        let cases = [
+            ("newsletter", "newsletter", plain.clone()),
+            (
+                "verification-code",
+                "transactional",
+                model::Flags {
+                    is_otp: true,
+                    ..plain.clone()
+                },
+            ),
+            ("receipt", "transactional", plain.clone()),
+            ("auto-reply", "automated", plain.clone()),
+            ("bounce", "automated", plain.clone()),
+            ("notification", "notification", plain.clone()),
+            (
+                "mailing-list",
+                "newsletter",
+                model::Flags {
+                    is_mailing_list: true,
+                    ..plain.clone()
+                },
+            ),
+            ("calendar", "calendar", plain.clone()),
+            ("personal", "personal", plain),
+        ];
+        for (category, class, flags) in &cases {
+            let (mapped_class, mapped_flags) =
+                app_type_to_corpus(category).expect("known category maps");
+            assert_eq!(mapped_class, *class, "{category}");
+            assert_eq!(mapped_flags, *flags, "{category}");
+        }
+        assert!(
+            app_type_to_corpus("transactional").is_none(),
+            "corpus-native names are not app categories"
+        );
+        assert!(
+            app_type_to_corpus("future-type").is_none(),
+            "unknown categories stay unclassified"
+        );
+    }
+
+    #[test]
+    fn classified_messages_carry_corpus_classes_and_flags() {
+        let classified = |rfc: &str, message_id: i64, category: &str| {
+            message(
+                rfc,
+                message_id,
+                Some(1),
+                Some(ClassificationLabel {
+                    category: category.to_string(),
+                    source: "model".to_string(),
+                }),
+            )
+        };
+        let mut repeat = RepeatRecord::new(0);
+        repeat.labels = Some(LabelsDoc {
+            messages: vec![
+                classified("receipt@x.example", -1, "receipt"),
+                classified("otp@x.example", -2, "verification-code"),
+                classified("list@x.example", -3, "mailing-list"),
+                classified("person@x.example", -4, "personal"),
+                message("unclassified@x.example", -5, None, None),
+            ],
+            ..LabelsDoc::default()
+        });
+
+        let predictions = predictions_from_repeat(&repeat).unwrap();
+        let by_rfc: BTreeMap<&str, &model::PredictedMessage> = predictions
+            .messages
+            .iter()
+            .map(|message| (message.rfc_message_id.as_str(), message))
+            .collect();
+
+        let receipt = by_rfc["receipt@x.example"];
+        assert_eq!(receipt.class.as_deref(), Some("transactional"));
+        assert_eq!(
+            receipt.flags,
+            Some(model::Flags {
+                is_mailing_list: false,
+                is_otp: false,
+                spam: false
+            })
+        );
+
+        let otp = by_rfc["otp@x.example"];
+        assert_eq!(otp.class.as_deref(), Some("transactional"));
+        assert_eq!(
+            otp.flags,
+            Some(model::Flags {
+                is_mailing_list: false,
+                is_otp: true,
+                spam: false
+            })
+        );
+
+        let list = by_rfc["list@x.example"];
+        assert_eq!(list.class.as_deref(), Some("newsletter"));
+        assert_eq!(
+            list.flags,
+            Some(model::Flags {
+                is_mailing_list: true,
+                is_otp: false,
+                spam: false
+            })
+        );
+
+        let person = by_rfc["person@x.example"];
+        assert_eq!(person.class.as_deref(), Some("personal"));
+        assert_eq!(
+            person.flags,
+            Some(model::Flags {
+                is_mailing_list: false,
+                is_otp: false,
+                spam: false
+            })
+        );
+
+        let unclassified = by_rfc["unclassified@x.example"];
+        assert_eq!(unclassified.class, None);
+        assert_eq!(unclassified.flags, None);
+    }
+
+    #[test]
+    fn all_unclassified_labels_keep_the_classification_dash() {
+        let mut repeat = RepeatRecord::new(0);
+        repeat.labels = Some(LabelsDoc {
+            messages: vec![
+                message("old@x.example", -1, None, None),
+                message(
+                    "unknown@x.example",
+                    -2,
+                    None,
+                    Some(ClassificationLabel {
+                        category: "future-type".to_string(),
+                        source: "model".to_string(),
+                    }),
+                ),
+            ],
+            ..LabelsDoc::default()
+        });
+
+        let predictions = predictions_from_repeat(&repeat).unwrap();
+        assert!(predictions
+            .messages
+            .iter()
+            .all(|message| message.class.is_none()));
+
+        let truth = model::Truth {
+            scenario_id: "northlight-machine".to_string(),
+            world_hash: String::new(),
+            manifest_sha256: String::new(),
+            emails: vec![],
+            threads: vec![],
+            matters: vec![],
+            entities: vec![],
+            queries: vec![],
+        };
+        let card = crate::score::dims::score(&predictions, &truth);
+        assert!(
+            card.classification.dash,
+            "a doc with no mappable classification stays dashed"
+        );
     }
 
     #[test]
