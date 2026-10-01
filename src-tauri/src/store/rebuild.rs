@@ -37,9 +37,11 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
+use crate::store::typefloor::{sweep_typefloor, TYPE_FLOOR_DERIVATION_VERSION};
 
 pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
 pub(crate) const META_KB_STAMP: &str = "derivation.kb";
+pub(crate) const META_TYPEFLOOR_STAMP: &str = "derivation.typefloor";
 const META_WIPE_LAST_AT: &str = "wipe.last_at";
 const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
 const WIPE_SCOPE_FULL: &str = "full";
@@ -83,6 +85,7 @@ pub(crate) fn reconcile_derivation_versions(
     }
     record_bodies_rederivation_bookkeeping(conn, now_ms)?;
     reconcile_kb_stamp(conn, now_ms)?;
+    reconcile_typefloor_stamp(conn, now_ms)?;
     Ok(DerivationReconcile::Current)
 }
 
@@ -117,6 +120,64 @@ fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
         }
         StampAction::Keep => heal_empty_projection(conn, now_ms),
     }
+}
+
+/// The type floor under the same stamp law, its own stamp: Seed
+/// stamps and sweeps; Wipe drops every rules-stamped type pointer
+/// (history rows stay — the ledger is append-only), stamps, and
+/// sweeps; Keep does nothing. Deliberately not wired onto the
+/// mirror-wipe early return above: a full wipe keeps the stamp, the
+/// re-mirror re-stamps each row incrementally at sniff time, and the
+/// next open's Keep is correct.
+fn reconcile_typefloor_stamp(conn: &Connection, _now_ms: u64) -> Result<(), SyncError> {
+    let has_data = typefloor_has_rows(conn)?;
+    let stored = meta_get(conn, META_TYPEFLOOR_STAMP)?;
+    match stamp_action(stored.as_deref(), TYPE_FLOOR_DERIVATION_VERSION, has_data) {
+        StampAction::Seed => {
+            seed_stamp(conn, META_TYPEFLOOR_STAMP, TYPE_FLOOR_DERIVATION_VERSION)?;
+            sweep_typefloor_logged(conn)
+        }
+        StampAction::Wipe => {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM classification_current WHERE kind = 'type' AND source = 'rules'",
+                [],
+            )?;
+            meta_set(
+                &tx,
+                META_TYPEFLOOR_STAMP,
+                &TYPE_FLOOR_DERIVATION_VERSION.to_string(),
+            )?;
+            tx.commit()?;
+            eprintln!(
+                "[anymatter:store] derivation wipe (scope=typefloor layer=typefloor from_version={} to_version={})",
+                display_version(stored.as_deref()),
+                TYPE_FLOOR_DERIVATION_VERSION
+            );
+            sweep_typefloor_logged(conn)
+        }
+        StampAction::Keep => Ok(()),
+    }
+}
+
+/// The sweep's one log line, at the reconcile call site: counts
+/// only, never content (privacy law).
+fn sweep_typefloor_logged(conn: &Connection) -> Result<(), SyncError> {
+    let count = sweep_typefloor(conn)?;
+    eprintln!("[anymatter:store] type floor swept (count={count})");
+    Ok(())
+}
+
+/// Existence probe on the type floor's own derived rows — the rules
+/// pointers a missing stamp at a later version would face as data of
+/// unknown provenance.
+fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM classification_current
+           WHERE kind = 'type' AND source = 'rules')",
+        [],
+        |r| r.get(0),
+    )
 }
 
 /// An empty projection over a non-empty mirror OR correction ledger

@@ -1,0 +1,754 @@
+//! Deterministic type floor: the closed-set type categories a pure
+//! function can prove from captured headers, subject, and body —
+//! everything the rules settle lands before the model stage runs.
+//! The residue goes to the model as-is: `personal` is the model's
+//! catch-all and is never a rules verdict, and `receipt` /
+//! `notification` have no deterministic signal by design.
+//!
+//! Layer lifecycle: a `derivation.typefloor` meta stamp follows the
+//! store's wholesale stamp law (Seed/Wipe/Keep — see
+//! `store/rebuild`), and [`sweep_typefloor`] restamps every message
+//! in one transaction. Both ingestion origins stamp at sniff time
+//! instead of waiting for a sweep — the Apple body pass and the mbox
+//! import write the floor beside their sniff capture, so a fresh
+//! message carries its rules verdict immediately.
+//!
+//! Every write follows the ledger's precedence law (user > rules >
+//! model): a user pointer is never displaced and gets no history
+//! row, an identical rules pointer is left alone so re-derivation
+//! stays idempotent, and a displaced model pointer keeps its history
+//! (history is append-only).
+//!
+//! PRIVACY: log lines carry counts only — never subjects, headers,
+//! bodies, or the categories derived from them.
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::store::filing::automated::SniffHeaders;
+use crate::store::now_unix_ms;
+
+/// Version of the type-floor derivation as a set; the stamp law in
+/// `store/rebuild` owns the lifecycle (Seed at 1, Wipe on older or
+/// unparseable, Keep on newer — a downgrade serves as-is).
+pub(crate) const TYPE_FLOOR_DERIVATION_VERSION: u64 = 1;
+
+const POINTER_PROBE_SQL: &str =
+    "SELECT category, source FROM classification_current WHERE message_id = ?1 AND kind = 'type'";
+
+const HISTORY_INSERT_SQL: &str =
+    "INSERT INTO classifications
+        (message_id, kind, category, source, model_id, prompt_version, confidence, created_at_unix_ms)
+     VALUES (?1, 'type', ?2, 'rules', NULL, NULL, NULL, ?3)";
+
+/// The ledger's rules-source pointer write: the upsert displaces
+/// model and stale rules pointers but never a user pointer.
+const POINTER_UPSERT_SQL: &str =
+    "INSERT INTO classification_current (message_id, kind, category, source, updated_at_unix_ms)
+     VALUES (?1, 'type', ?2, 'rules', ?3)
+     ON CONFLICT(message_id, kind) DO UPDATE SET
+       category = excluded.category,
+       source = excluded.source,
+       updated_at_unix_ms = excluded.updated_at_unix_ms
+     WHERE classification_current.source IS NOT 'user'";
+
+const POINTER_DELETE_SQL: &str =
+    "DELETE FROM classification_current WHERE message_id = ?1 AND kind = 'type' AND source = 'rules'";
+
+/// The floor rules. Pure and exhaustive — first match wins in
+/// exactly this order (the order is the contract):
+///
+/// 1. `bounce` — machine-bounce localpart (`mailer-daemon`,
+///    `postmaster`) or a `multipart/report` content type
+/// 2. `auto-reply` — Auto-Submitted present and not "no", or any
+///    auto-reply X-header
+/// 3. `calendar` — `text/calendar` content type
+/// 4. `verification-code` — [`otp_detected`] across subject or body
+/// 5. `mailing-list` — List-Id present
+/// 6. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
+///    Precedence
+///
+/// `None` is the residue: no deterministic signal, the model stage
+/// owns the verdict.
+pub(crate) fn floor_type(
+    sniff: Option<&SniffHeaders>,
+    subject: Option<&str>,
+    body: Option<&str>,
+) -> Option<&'static str> {
+    if let Some(sniff) = sniff {
+        let bounce_sender = [
+            sniff.return_path_local.as_deref(),
+            sniff.from_local.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|local| {
+            local.eq_ignore_ascii_case("mailer-daemon") || local.eq_ignore_ascii_case("postmaster")
+        });
+        if bounce_sender || content_type_is(sniff.content_type.as_deref(), "multipart/report") {
+            return Some("bounce");
+        }
+        let auto_submitted = sniff
+            .auto_submitted
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if auto_submitted.is_some_and(|value| !value.eq_ignore_ascii_case("no"))
+            || sniff.x_autoreply
+            || sniff.x_autorespond
+            || sniff.x_loop
+        {
+            return Some("auto-reply");
+        }
+        if content_type_is(sniff.content_type.as_deref(), "text/calendar") {
+            return Some("calendar");
+        }
+    }
+    if otp_detected(subject, body) {
+        return Some("verification-code");
+    }
+    if let Some(sniff) = sniff {
+        if present(sniff.list_id.as_deref()) {
+            return Some("mailing-list");
+        }
+        if present(sniff.list_unsubscribe.as_deref())
+            || sniff
+                .precedence
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|value| {
+                    value.eq_ignore_ascii_case("bulk")
+                        || value.eq_ignore_ascii_case("junk")
+                        || value.eq_ignore_ascii_case("list")
+                })
+        {
+            return Some("newsletter");
+        }
+    }
+    None
+}
+
+/// Fires when a code keyword and a code token both appear in the
+/// subject-or-body pair — either text may carry either half. One
+/// lowercased copy per text for the keyword search; the token scan is
+/// allocation-free. Hand-rolled, no regex.
+pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
+    const KEYWORDS: [&str; 11] = [
+        "verification code",
+        "security code",
+        "login code",
+        "sign-in code",
+        "one-time code",
+        "one time code",
+        "passcode",
+        "otp",
+        "code is",
+        "is your code",
+        "your code",
+    ];
+    let has_keyword = |text: Option<&str>| {
+        text.is_some_and(|t| {
+            let lower = t.to_ascii_lowercase();
+            KEYWORDS.iter().any(|keyword| lower.contains(keyword))
+        })
+    };
+    (has_keyword(subject) || has_keyword(body))
+        && (token_in_text(subject.unwrap_or("")) || token_in_text(body.unwrap_or("")))
+}
+
+/// A code token exists in the text: a standalone run of 4-8 ASCII
+/// digits and uppercase letters with at least one digit (never
+/// inside a longer alphanumeric run), or the split shape — two
+/// three-digit runs joined by a single space or hyphen.
+fn token_in_text(text: &str) -> bool {
+    let mut run_start = 0usize;
+    let mut run_len = 0usize;
+    let mut in_run = false;
+    // Split-shape state: whether the previous run was exactly three
+    // digits and the gap to the next run a single join character.
+    let mut prev_three_digits = false;
+    let mut single_join_gap = false;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_alphanumeric() {
+            if !in_run {
+                run_start = idx;
+                run_len = 0;
+                in_run = true;
+            }
+            run_len += 1;
+        } else if in_run {
+            let run = &text[run_start..idx];
+            if standalone_code(run, run_len)
+                || (prev_three_digits && single_join_gap && three_ascii_digits(run, run_len))
+            {
+                return true;
+            }
+            prev_three_digits = three_ascii_digits(run, run_len);
+            single_join_gap = matches!(ch, ' ' | '-');
+            in_run = false;
+        } else {
+            // A second non-alphanumeric: the gap is no longer one
+            // join character.
+            single_join_gap = false;
+        }
+    }
+    if in_run {
+        let run = &text[run_start..];
+        standalone_code(run, run_len)
+            || (prev_three_digits && single_join_gap && three_ascii_digits(run, run_len))
+    } else {
+        false
+    }
+}
+
+fn standalone_code(run: &str, len: usize) -> bool {
+    (4..=8).contains(&len)
+        && run
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        && run.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn three_ascii_digits(run: &str, len: usize) -> bool {
+    len == 3 && run.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A Content-Type value names this MIME type: the value starts with
+/// it case-insensitively and ends there or continues with a
+/// parameter (`;` or whitespace) — a longer subtype must not match.
+fn content_type_is(value: Option<&str>, mime_type: &str) -> bool {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    match strip_prefix_ci(value, mime_type) {
+        Some(rest) => {
+            rest.is_empty() || rest.starts_with(';') || rest.starts_with(char::is_whitespace)
+        }
+        None => false,
+    }
+}
+
+fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    if value.len() < prefix.len() || !value.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    value[..prefix.len()]
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+fn present(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.trim().is_empty())
+}
+
+/// Restamp every message's type floor in ONE transaction with
+/// prepared statements. A computed category lands through the
+/// precedence law (user pointers untouched, identical rules pointers
+/// not rewritten); a rules pointer whose rule stopped firing is
+/// deleted while its history rows stay. Returns the number of
+/// pointers written (inserts and updates — not deletes, not skips).
+pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
+    let now = now_unix_ms() as i64;
+    let tx = conn.unchecked_transaction()?;
+    let mut written = 0u64;
+    {
+        let mut select = tx.prepare(
+            "SELECT m.message_id, m.subject, m.body_text,
+                    s.auto_submitted, s.list_id, s.list_unsubscribe, s.precedence,
+                    s.content_type, s.x_auto_flags, s.return_path_local, s.from_local
+               FROM messages m
+               LEFT JOIN message_sniff_headers s ON s.message_id = m.message_id",
+        )?;
+        let mut probe = tx.prepare(POINTER_PROBE_SQL)?;
+        let mut history = tx.prepare(HISTORY_INSERT_SQL)?;
+        let mut upsert = tx.prepare(POINTER_UPSERT_SQL)?;
+        let mut delete = tx.prepare(POINTER_DELETE_SQL)?;
+        let mut rows = select.query([])?;
+        while let Some(row) = rows.next()? {
+            let message_id: i64 = row.get(0)?;
+            let subject: Option<String> = row.get(1)?;
+            let body: Option<String> = row.get(2)?;
+            let flags: Option<i64> = row.get(8)?;
+            let sniff = SniffHeaders {
+                auto_submitted: row.get(3)?,
+                list_id: row.get(4)?,
+                list_unsubscribe: row.get(5)?,
+                precedence: row.get(6)?,
+                content_type: row.get(7)?,
+                x_autoreply: flags.is_some_and(|f| f & 1 != 0),
+                x_autorespond: flags.is_some_and(|f| f & 2 != 0),
+                x_loop: flags.is_some_and(|f| f & 4 != 0),
+                return_path_local: row.get(9)?,
+                from_local: row.get(10)?,
+            };
+            let sniff_ref = if sniff.is_absent() {
+                None
+            } else {
+                Some(&sniff)
+            };
+            let pointer: Option<(String, String)> = probe
+                .query_row(params![message_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            match floor_type(sniff_ref, subject.as_deref(), body.as_deref()) {
+                Some(category) => {
+                    if stampable(&pointer, category) {
+                        history.execute(params![message_id, category, now])?;
+                        upsert.execute(params![message_id, category, now])?;
+                        written += 1;
+                    }
+                }
+                None => {
+                    if pointer
+                        .as_ref()
+                        .is_some_and(|(_, source)| source == "rules")
+                    {
+                        delete.execute(params![message_id])?;
+                    }
+                }
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(written)
+}
+
+/// Stamp one message's floor category inside the caller's
+/// transaction (both ingestion origins call this beside their sniff
+/// capture; a `&Transaction` coerces to the `&Connection` taken
+/// here). Same precedence law as the sweep; returns true when the
+/// pointer was written.
+pub(crate) fn stamp_type_floor(
+    conn: &Connection,
+    message_id: i64,
+    category: &str,
+    now_unix_ms: u64,
+) -> rusqlite::Result<bool> {
+    let pointer: Option<(String, String)> = conn
+        .query_row(POINTER_PROBE_SQL, params![message_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    if !stampable(&pointer, category) {
+        return Ok(false);
+    }
+    let now = now_unix_ms as i64;
+    conn.execute(HISTORY_INSERT_SQL, params![message_id, category, now])?;
+    conn.execute(POINTER_UPSERT_SQL, params![message_id, category, now])?;
+    Ok(true)
+}
+
+/// The precedence law for a rules write against the pointer the
+/// message holds: user never moves, an identical rules verdict is
+/// already current, everything else (model pointers, stale rules
+/// pointers, no pointer) takes the write.
+fn stampable(pointer: &Option<(String, String)>, category: &str) -> bool {
+    match pointer {
+        Some((existing, source)) => {
+            source != "user" && !(source == "rules" && existing == category)
+        }
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
+    use crate::store::rebuild::{reconcile_derivation_versions, DerivationReconcile};
+    use crate::store::schema;
+    use crate::store::testutil::scratch;
+    use rusqlite::Connection;
+
+    fn sniff_with(tweak: impl FnOnce(&mut SniffHeaders)) -> SniffHeaders {
+        let mut sniff = SniffHeaders::default();
+        tweak(&mut sniff);
+        sniff
+    }
+
+    #[test]
+    fn floor_rules_each_fire_alone() {
+        let bounce_local = sniff_with(|s| s.return_path_local = Some("mailer-daemon".into()));
+        assert_eq!(floor_type(Some(&bounce_local), None, None), Some("bounce"));
+        let bounce_from = sniff_with(|s| s.from_local = Some("Postmaster".into()));
+        assert_eq!(floor_type(Some(&bounce_from), None, None), Some("bounce"));
+        let bounce_report = sniff_with(|s| {
+            s.content_type = Some("Multipart/Report; report-type=delivery-status".into())
+        });
+        assert_eq!(floor_type(Some(&bounce_report), None, None), Some("bounce"));
+
+        let auto = sniff_with(|s| s.auto_submitted = Some("auto-generated".into()));
+        assert_eq!(floor_type(Some(&auto), None, None), Some("auto-reply"));
+        let auto_x_header = sniff_with(|s| {
+            s.auto_submitted = Some("NO".into());
+            s.x_autoreply = true;
+        });
+        assert_eq!(
+            floor_type(Some(&auto_x_header), None, None),
+            Some("auto-reply")
+        );
+
+        let calendar =
+            sniff_with(|s| s.content_type = Some("Text/Calendar; method=REQUEST".into()));
+        assert_eq!(floor_type(Some(&calendar), None, None), Some("calendar"));
+
+        assert_eq!(
+            floor_type(None, Some("Your login code"), Some("The code is 4182")),
+            Some("verification-code")
+        );
+
+        let list = sniff_with(|s| s.list_id = Some("<news.example.test>".into()));
+        assert_eq!(floor_type(Some(&list), None, None), Some("mailing-list"));
+
+        let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
+        assert_eq!(floor_type(Some(&unsub), None, None), Some("newsletter"));
+        for precedence in ["Bulk", "JUNK", "list"] {
+            let bulk = sniff_with(|s| s.precedence = Some(precedence.into()));
+            assert_eq!(
+                floor_type(Some(&bulk), None, None),
+                Some("newsletter"),
+                "precedence {precedence}"
+            );
+        }
+        let first_class = sniff_with(|s| s.precedence = Some("first-class".into()));
+        assert_eq!(floor_type(Some(&first_class), None, None), None);
+
+        assert_eq!(
+            floor_type(None, Some("Lunch tomorrow?"), Some("See you at noon.")),
+            None,
+            "residue goes to the model stage"
+        );
+    }
+
+    #[test]
+    fn floor_precedence_first_match_wins() {
+        // DSN from mailer-daemon carrying a List-Id: bounce wins.
+        let dsn = sniff_with(|s| {
+            s.return_path_local = Some("mailer-daemon".into());
+            s.list_id = Some("<list.example.test>".into());
+        });
+        assert_eq!(floor_type(Some(&dsn), None, None), Some("bounce"));
+
+        // Auto-Submitted beats List-Id.
+        let auto_list = sniff_with(|s| {
+            s.auto_submitted = Some("auto-replied".into());
+            s.list_id = Some("<list.example.test>".into());
+        });
+        assert_eq!(floor_type(Some(&auto_list), None, None), Some("auto-reply"));
+
+        // An OTP shape beats an unsubscribe header.
+        let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
+        assert_eq!(
+            floor_type(
+                Some(&unsub),
+                Some("842335 — Ledgerly verification code"),
+                None
+            ),
+            Some("verification-code")
+        );
+
+        // Nothing matches: None.
+        let quiet = sniff_with(|s| s.precedence = Some("first-class".into()));
+        assert_eq!(
+            floor_type(Some(&quiet), Some("Hello"), Some("Plain words")),
+            None
+        );
+    }
+
+    /// The four corpus shapes the eval's planted OTP emails use.
+    #[test]
+    fn otp_corpus_shapes_fire() {
+        assert!(otp_detected(
+            Some("842335 — Ledgerly verification code"),
+            None
+        ));
+        assert!(otp_detected(
+            Some("Your Northbeam verification code is 255913"),
+            None
+        ));
+        assert!(otp_detected(
+            Some("418 702 is your Cipherholm code"),
+            Some("Your Cipherholm verification code is:\n\n418 702\n"),
+        ));
+        assert!(otp_detected(
+            Some("Your verification code"),
+            Some(
+                "Use this code to complete your Ledgerly sign-in.\n\nETJ7NKSX\n\nThis code expires in 10 minutes."
+            ),
+        ));
+    }
+
+    #[test]
+    fn otp_negatives_do_not_fire() {
+        // Promo code: a token is present but no keyword.
+        assert!(!otp_detected(
+            Some("Summer sale"),
+            Some("Use code SUMMER20 for 20% off")
+        ));
+        // Keyword with no token anywhere.
+        assert!(!otp_detected(
+            Some("Your verification code"),
+            Some("We sent you a message about your account security.")
+        ));
+        // A lone uppercase dictionary word carries no digit.
+        assert!(!otp_detected(
+            Some("Your verification code"),
+            Some("The magic word today is SCAM.")
+        ));
+        // Postal-code-like runs embedded in longer alphanumerics.
+        assert!(!otp_detected(
+            Some("Your verification code"),
+            Some("Parcel at Packstation addr74210 is ready.")
+        ));
+    }
+
+    #[test]
+    fn code_token_shapes() {
+        assert!(token_in_text("842335"));
+        assert!(token_in_text("your code is 4182 today"));
+        assert!(token_in_text("ETJ7NKSX"));
+        assert!(token_in_text("418 702"));
+        assert!(token_in_text("418-702"));
+        assert!(token_in_text("ref 255913."));
+        // Never inside a longer alphanumeric run.
+        assert!(!token_in_text("x842335y"));
+        assert!(!token_in_text("ref842335"));
+        assert!(!token_in_text("842335b"));
+        // Too short, too long, or digit-free.
+        assert!(!token_in_text("842"));
+        assert!(!token_in_text("8423358423"));
+        assert!(!token_in_text("ABCDEFGH"));
+        // The split shape joins exactly two three-digit runs with one
+        // space or hyphen.
+        assert!(!token_in_text("418  702"));
+        assert!(!token_in_text("418 x 702"));
+        assert!(!token_in_text("41 8 702"));
+        assert!(!token_in_text("418.702"));
+        // Non-ASCII boundaries are still boundaries.
+        assert!(token_in_text("code 842335—now"));
+    }
+
+    fn open_store(tag: &str) -> (Connection, std::path::PathBuf) {
+        let dir = scratch(tag);
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+             VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        (conn, dir)
+    }
+
+    fn insert_message(
+        conn: &Connection,
+        message_id: i64,
+        subject: Option<&str>,
+        body: Option<&str>,
+    ) {
+        conn.execute(
+            "INSERT INTO messages
+                (mail_rowid, mailbox_id, message_id, subject, body_text, body_state, body_version)
+             VALUES (?1, 1, ?2, ?3, ?4, 'ready', 1)",
+            params![message_id, message_id, subject, body],
+        )
+        .unwrap();
+    }
+
+    fn type_pointer(conn: &Connection, message_id: i64) -> Option<(String, String)> {
+        conn.query_row(
+            "SELECT category, source FROM classification_current
+              WHERE message_id = ?1 AND kind = 'type'",
+            [message_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    fn history_len(conn: &Connection, message_id: i64) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM classifications WHERE message_id = ?1 AND kind = 'type'",
+            [message_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn meta(conn: &Connection, key: &str) -> Option<String> {
+        conn.query_row("SELECT v FROM meta WHERE k = ?1", [key], |r| r.get(0))
+            .optional()
+            .unwrap()
+    }
+
+    /// The full sweep law: stamps what the rules prove, leaves user
+    /// pointers untouched, displaces model pointers, deletes a rules
+    /// pointer whose rule stopped firing (history stays), and is a
+    /// no-op the second time through.
+    #[test]
+    fn sweep_stamps_skips_displaces_and_heals() {
+        let (conn, dir) = open_store("sweep");
+        insert_message(&conn, 1001, Some("Weekly digest"), Some("Digest words."));
+        sniff_with(|s| s.list_id = Some("<news.example.test>".into()))
+            .write_once(&conn, 1001)
+            .unwrap();
+        insert_message(
+            &conn,
+            1002,
+            Some("Your verification code"),
+            Some("ETJ7NKSX\nexpires"),
+        );
+        insert_message(&conn, 1003, Some("Lunch"), Some("See you at noon."));
+
+        insert_message(&conn, 1004, Some("Digest two"), Some("words"));
+        sniff_with(|s| s.list_id = Some("<news.example.test>".into()))
+            .write_once(&conn, 1004)
+            .unwrap();
+        ledger::set_classification(
+            &conn,
+            1004,
+            ClassificationKind::Type,
+            "personal",
+            ClassificationSource::User,
+            None,
+            None,
+            None,
+            1_000,
+        )
+        .unwrap();
+
+        insert_message(&conn, 1005, Some("Digest three"), Some("words"));
+        sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()))
+            .write_once(&conn, 1005)
+            .unwrap();
+        ledger::set_classification(
+            &conn,
+            1005,
+            ClassificationKind::Type,
+            "receipt",
+            ClassificationSource::Model,
+            Some("gemma"),
+            None,
+            None,
+            1_000,
+        )
+        .unwrap();
+
+        let written = sweep_typefloor(&conn).unwrap();
+        assert_eq!(written, 3, "1001, 1002 stamped; 1005 displaced");
+        assert_eq!(
+            type_pointer(&conn, 1001),
+            Some(("mailing-list".into(), "rules".into()))
+        );
+        assert_eq!(
+            type_pointer(&conn, 1002),
+            Some(("verification-code".into(), "rules".into()))
+        );
+        assert_eq!(type_pointer(&conn, 1003), None);
+        assert_eq!(
+            type_pointer(&conn, 1004),
+            Some(("personal".into(), "user".into())),
+            "user pointer survives unchanged"
+        );
+        assert_eq!(
+            history_len(&conn, 1004),
+            1,
+            "no rules history for a user pointer"
+        );
+        assert_eq!(
+            type_pointer(&conn, 1005),
+            Some(("newsletter".into(), "rules".into())),
+            "rules displace the model pointer"
+        );
+        assert_eq!(history_len(&conn, 1005), 2, "model history row stays");
+
+        // Idempotent: every rules pointer is already current.
+        assert_eq!(sweep_typefloor(&conn).unwrap(), 0);
+
+        // A rule that stops firing after a data change loses its
+        // pointer; history stays append-only.
+        conn.execute(
+            "DELETE FROM message_sniff_headers WHERE message_id = 1001",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            sweep_typefloor(&conn).unwrap(),
+            0,
+            "a delete is not a write"
+        );
+        assert_eq!(type_pointer(&conn, 1001), None);
+        assert_eq!(history_len(&conn, 1001), 1);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The stamp law through the open-time funnel: missing on a
+    /// data-bearing store at version 1 seeds and sweeps, "0" wipes
+    /// the rules pointers and re-sweeps, a newer stamp keeps and
+    /// sweeps nothing.
+    #[test]
+    fn typefloor_stamp_reconcile_seeds_wipes_and_keeps() {
+        let (conn, dir) = open_store("typefloor-stamp");
+        insert_message(
+            &conn,
+            1001,
+            Some("Your verification code"),
+            Some("code 4182 expires"),
+        );
+
+        assert_eq!(
+            reconcile_derivation_versions(&conn, 1_000).unwrap(),
+            DerivationReconcile::Current
+        );
+        assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("1"));
+        assert_eq!(
+            type_pointer(&conn, 1001),
+            Some(("verification-code".into(), "rules".into()))
+        );
+        assert_eq!(history_len(&conn, 1001), 1);
+
+        conn.execute(
+            "UPDATE meta SET v = '0' WHERE k = 'derivation.typefloor'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            reconcile_derivation_versions(&conn, 2_000).unwrap(),
+            DerivationReconcile::Current
+        );
+        assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("1"));
+        assert_eq!(
+            type_pointer(&conn, 1001),
+            Some(("verification-code".into(), "rules".into()))
+        );
+        assert_eq!(
+            history_len(&conn, 1001),
+            2,
+            "the wipe dropped the pointer and the re-sweep re-stamped it"
+        );
+
+        conn.execute(
+            "UPDATE meta SET v = '99' WHERE k = 'derivation.typefloor'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM classification_current WHERE message_id = 1001 AND kind = 'type'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            reconcile_derivation_versions(&conn, 3_000).unwrap(),
+            DerivationReconcile::Current
+        );
+        assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("99"));
+        assert_eq!(
+            type_pointer(&conn, 1001),
+            None,
+            "a newer stamp sweeps nothing"
+        );
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

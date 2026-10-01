@@ -14,14 +14,17 @@ pub(crate) mod filing;
 pub(crate) mod kb;
 
 // The ledger's tables ship in the schema and its precedence guard is
-// test-pinned, but no production writer exists yet — triage (#13) is
-// the first consumer.
+// test-pinned; the type floor writes its rules rows through the same
+// guarded upsert inline inside its own transactions (a nested
+// transaction cannot ride the caller's), so the API itself stays
+// unwired until triage (#13) becomes its first consumer.
 #[allow(dead_code)]
 pub(crate) mod ledger;
 pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
+pub(crate) mod typefloor;
 // The vec0 seam: the embed sweep writes through it and the ask
 // stage's hybrid search reads KNN through it. The standalone
 // one-message upsert wrapper stays test-only (sweeps batch through

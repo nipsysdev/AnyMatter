@@ -31,6 +31,7 @@ use rusqlite::{params, Connection, Transaction};
 use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
+use crate::store::typefloor::{floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
 use parse::{parse_message, ParsedMessage};
@@ -422,6 +423,7 @@ fn write_import(
     threads: &Threads,
 ) -> Result<ImportReport, ImportError> {
     let tx = conn.unchecked_transaction().map_err(store_err)?;
+    let now = now_unix_ms();
     let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;
     let mut plan = plan_threads(messages, threads, &existing.by_mid);
     // Split pairs re-point first: a split's survivor can itself be
@@ -536,6 +538,18 @@ fn write_import(
             // unwritten so the loader's sender fallback stays live.
             if !row.sniff.is_absent() {
                 row.sniff.write_once(&tx, message_id).map_err(store_err)?;
+            }
+            // The type floor rides the same import transaction — the
+            // OTP rule needs no headers, so it runs even when the
+            // sniff capture stayed unwritten.
+            let sniff = if row.sniff.is_absent() {
+                None
+            } else {
+                Some(&row.sniff)
+            };
+            if let Some(category) = floor_type(sniff, row.subject.as_deref(), bodies[i].as_deref())
+            {
+                stamp_type_floor(&tx, message_id, category, now).map_err(store_err)?;
             }
         }
     }
@@ -2020,6 +2034,70 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(rows, 1);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The type floor rides the import transaction: a planted
+    /// mailing-list message and a planted OTP message land rules
+    /// pointers keyed on the import's negative message_id — the OTP
+    /// verdict comes from subject and body alone, no list headers.
+    #[test]
+    fn import_stamps_type_floor() {
+        let (store, dir) = store_with("typefloor");
+        let mbox = "From news.example.test Thu Feb 20 14:04:05 2025\n\
+             From: digests@example.test\n\
+             To: ann@example.test\n\
+             Subject: Weekly digest\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             List-Id: <news.digest.example.test>\n\
+             Content-Type: text/plain; charset=utf-8\n\
+             \n\
+             Digest body words.\n\
+             \n\
+             From no-reply.example.test Thu Feb 20 14:05:05 2025\n\
+             From: no-reply@ledgerly.example.test\n\
+             To: ann@example.test\n\
+             Subject: 842335 — Ledgerly verification code\n\
+             Date: Thu, 20 Feb 2025 14:05:05 +0000\n\
+             \n\
+             Enter this verification code in the application.\n\
+             \n\
+             842335\n";
+        import_mbox_bytes(&store, mbox.as_bytes(), "typefloor", MailboxKind::Archive).unwrap();
+
+        store
+            .with_conn(|conn| {
+                let pointers: Vec<(i64, String, String)> = conn
+                    .prepare(
+                        "SELECT m.mail_rowid, c.category, c.source
+                           FROM classification_current c
+                           JOIN messages m ON m.message_id = c.message_id
+                          WHERE c.kind = 'type'
+                          ORDER BY m.mail_rowid",
+                    )
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    pointers,
+                    vec![
+                        (-2i64, "verification-code".to_string(), "rules".to_string()),
+                        (-1i64, "mailing-list".to_string(), "rules".to_string()),
+                    ]
+                );
+                let gestures: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM classification_current WHERE kind = 'gesture'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(gestures, 0, "the floor stamps the type kind only");
             })
             .unwrap();
 

@@ -18,6 +18,7 @@
 //! missing, or unparseable files are a terminal `unavailable` state,
 //! never retried and never reported with the path.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -28,6 +29,7 @@ use crate::ingest::emlx_path::resolve_message_file;
 use crate::jobs::JobPhase;
 use crate::store::filing::automated::SniffHeaders;
 use crate::store::sync::SyncError;
+use crate::store::typefloor::{floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 
 pub(crate) const BODY_CURSOR_KEY: &str = "body_cursor";
@@ -53,6 +55,7 @@ struct ClaimedRow {
     mail_rowid: i64,
     message_id: i64,
     deleted: i64,
+    subject: Option<String>,
     account_uuid: String,
     mailbox_path: String,
     sibling_body: Option<String>,
@@ -257,7 +260,7 @@ fn claimable(prefix: &str) -> String {
 /// provenance.
 fn claim_sql() -> String {
     format!(
-        "SELECT m.mail_rowid, m.message_id, m.deleted, mb.account_uuid, mb.path,
+        "SELECT m.mail_rowid, m.message_id, m.deleted, m.subject, mb.account_uuid, mb.path,
        (SELECT b.body_text FROM messages b
          WHERE b.message_id = m.message_id AND b.body_state = 'ready'
            AND b.body_version = {BODIES_DERIVATION_VERSION}
@@ -283,9 +286,10 @@ fn claim_batch(conn: &Connection) -> Result<Vec<ClaimedRow>, SyncError> {
                     mail_rowid: row.get(0)?,
                     message_id: row.get(1)?,
                     deleted: row.get(2)?,
-                    account_uuid: row.get(3)?,
-                    mailbox_path: row.get(4)?,
-                    sibling_body: row.get(5)?,
+                    subject: row.get(3)?,
+                    account_uuid: row.get(4)?,
+                    mailbox_path: row.get(5)?,
+                    sibling_body: row.get(6)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -379,6 +383,31 @@ fn write_outcomes(
     let tx = conn.unchecked_transaction()?;
     for (message_id, capture) in sniff_captures {
         capture.write_once(&tx, *message_id)?;
+    }
+    // The type floor rides the same transaction: with the sniff
+    // capture in hand and the cleaned body known, the deterministic
+    // verdict lands before any model pass — also for rows whose body
+    // never cleaned (a DSN's headers prove `bounce` on their own).
+    // Duplicates of one message share a message_id and the same
+    // floor, so each message stamps once.
+    {
+        let now = now_unix_ms();
+        let sniff_by_id: HashMap<i64, &SniffHeaders> =
+            sniff_captures.iter().map(|(id, c)| (*id, c)).collect();
+        let mut stamped: HashSet<i64> = HashSet::new();
+        for (row, outcome) in processed {
+            if !stamped.insert(row.message_id) {
+                continue;
+            }
+            let body = match outcome {
+                BodyOutcome::Ready { text, .. } => Some(text.as_str()),
+                _ => None,
+            };
+            let sniff = sniff_by_id.get(&row.message_id).copied();
+            if let Some(category) = floor_type(sniff, row.subject.as_deref(), body) {
+                stamp_type_floor(&tx, row.message_id, category, now)?;
+            }
+        }
     }
     {
         let mut set_ready = tx.prepare(&format!(
@@ -1154,6 +1183,7 @@ mod tests {
                 mail_rowid: 2,
                 message_id: 102,
                 deleted: 0,
+                subject: None,
                 account_uuid: "acct-uuid".to_string(),
                 mailbox_path: "INBOX".to_string(),
                 sibling_body: None,
@@ -1416,6 +1446,72 @@ mod tests {
         assert!(sniff_row(&h, 1).is_some());
         assert!(sniff_row(&h, 2).is_none(), "row 2 never had a file");
         assert!(sniff_row(&h, 4).is_none(), "deleted rows read no file");
+        cleanup(h);
+    }
+
+    fn type_floor_pointer(h: &Harness, mail_rowid: i64) -> Option<(String, String)> {
+        h.store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT c.category, c.source FROM classification_current c
+                       JOIN messages m ON m.message_id = c.message_id
+                      WHERE m.mail_rowid = ?1 AND c.kind = 'type'",
+                    [mail_rowid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The body pass stamps the deterministic type floor beside the
+    /// sniff capture, in the same transaction as the body advance: a
+    /// planted mailing-list message and a planted OTP message both
+    /// land rules pointers in the same tick.
+    #[test]
+    fn body_pass_stamps_type_floor() {
+        let h = harness("body-typefloor");
+        write_emlx_raw(
+            &h,
+            1,
+            1,
+            "From: Northlight digests <news@digests.example.test>\n\
+             To: ann@example.test\n\
+             Subject: Weekly digest\n\
+             List-Id: <news.digest.example.test>\n\
+             \n\
+             Digest body words.\n",
+        );
+        write_emlx_raw(
+            &h,
+            1,
+            2,
+            "From: Ledgerly <no-reply@ledgerly.example.test>\n\
+             To: ann@example.test\n\
+             Subject: Your verification code\n\
+             \n\
+             Your verification code is:\n\
+             \n\
+             ETJ7NKSX\n\
+             \n\
+             This code expires in 10 minutes.\n",
+        );
+        tick(&h);
+
+        assert_eq!(
+            type_floor_pointer(&h, 1),
+            Some(("mailing-list".to_string(), "rules".to_string()))
+        );
+        assert_eq!(
+            type_floor_pointer(&h, 2),
+            Some(("verification-code".to_string(), "rules".to_string()))
+        );
+        assert_eq!(
+            type_floor_pointer(&h, 3),
+            None,
+            "the sent row carries no floor signal"
+        );
         cleanup(h);
     }
 }
