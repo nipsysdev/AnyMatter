@@ -1323,6 +1323,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The default-value branch of the same precedence path: no type
+    /// in the model output and a rules pointer already holding the
+    /// message — the personal catch-all write is skipped entirely.
+    #[test]
+    fn missing_type_default_skips_write_under_rules_pointer() {
+        let (store, dir) = crafted("extract-classify-default-rules");
+        ready_row(&store, 1, 101, "Thanks so much!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "mailing-list",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("mailing-list".to_string(), "rules".to_string())),
+            "pointer unchanged"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped default write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A non-personal model type never writes a gesture — with a
     /// rules mailing-list pointer already in place, the type stays
     /// rules and the gesture never lands.

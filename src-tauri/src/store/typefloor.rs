@@ -140,10 +140,11 @@ pub(crate) fn floor_type(
 /// Fires when a code keyword and a code token both appear in the
 /// subject-or-body pair — either text may carry either half. One
 /// lowercased copy per text for the keyword search (matched as a
-/// delimited phrase, never inside a longer word); the token scan is
-/// allocation-free. Hand-rolled, no regex.
+/// delimited phrase, never inside a longer word); the lowercase is
+/// full-Unicode so accented keywords ("VÉRIFICATION") fold too; the
+/// token scan is allocation-free. Hand-rolled, no regex.
 pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
-    const KEYWORDS: [&str; 10] = [
+    const KEYWORDS: [&str; 19] = [
         "verification code",
         "security code",
         "login code",
@@ -154,10 +155,23 @@ pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
         "otp",
         "code expires",
         "request this code",
+        // The eval generator phrases OTP bodies as "the code is
+        // {code}", so generated prose may carry no other keyword.
+        // Delimited matching keeps "encode is" out; "your code" /
+        // "is your code" stay out for the review-your-code family.
+        "code is",
+        "code de vérification",
+        "code de verification",
+        "code de sécurité",
+        "code de securite",
+        "code de confirmation",
+        "bestätigungscode",
+        "sicherheitscode",
+        "code expire",
     ];
     let has_keyword = |text: Option<&str>| {
         text.is_some_and(|t| {
-            let lower = t.to_ascii_lowercase();
+            let lower = t.to_lowercase();
             KEYWORDS
                 .iter()
                 .any(|keyword| contains_delimited(&lower, keyword))
@@ -574,6 +588,38 @@ mod tests {
         ));
     }
 
+    /// The eval generator's own OTP phrasing ("the code is {code}")
+    /// and the prose shapes that must stay out of the floor.
+    #[test]
+    fn otp_code_is_phrase_fires_bounded() {
+        assert!(otp_detected(Some("Your code is 493721"), None));
+        assert!(!otp_detected(
+            Some("Spec notes"),
+            Some("encode is a step in the pipeline; see page 4182")
+        ));
+        assert!(!otp_detected(Some("review your code, ticket 4182"), None));
+    }
+
+    /// The owner's French-heavy mailbox: accented keywords fire in
+    /// their lowercase and uppercase real-world forms, and the German
+    /// compounds fire too.
+    #[test]
+    fn otp_french_german_keywords_fire() {
+        assert!(otp_detected(
+            Some("Votre code de vérification : 582 914"),
+            None
+        ));
+        assert!(otp_detected(
+            Some("VOTRE CODE DE VÉRIFICATION : 582 914"),
+            None
+        ));
+        assert!(otp_detected(Some("Bestätigungscode: 4471"), None));
+        assert!(otp_detected(
+            None,
+            Some("Votre code expire dans 10 minutes.\n\n582914")
+        ));
+    }
+
     #[test]
     fn otp_negatives_do_not_fire() {
         // Promo code: a token is present but no keyword.
@@ -601,8 +647,8 @@ mod tests {
             Some("Dinner plans"),
             Some("hotpot recipe, serves 4182 people")
         ));
-        // "code is" is gone and phrases are delimited: "encode is"
-        // hits nothing.
+        // Phrases are delimited: "code is" inside "encode is" hits
+        // nothing.
         assert!(!otp_detected(
             Some("Spec notes"),
             Some("how we encode is documented; see page 4182")
