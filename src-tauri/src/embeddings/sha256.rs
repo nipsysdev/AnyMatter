@@ -57,13 +57,13 @@ impl Sha256 {
                 self.buffered = 0;
             }
         }
-        let mut chunks = data.chunks_exact(64);
-        for block in &mut chunks {
+        let chunks = data.as_chunks::<64>();
+        for block in chunks.0 {
             let mut b = [0u8; 64];
             b.copy_from_slice(block);
             self.compress(&b);
         }
-        let rest = chunks.remainder();
+        let rest = chunks.1;
         if !rest.is_empty() {
             self.buffer[..rest.len()].copy_from_slice(rest);
             self.buffered = rest.len();

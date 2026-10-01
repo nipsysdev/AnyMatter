@@ -247,8 +247,10 @@ fn vector_blob(vector: &[f32]) -> Vec<u8> {
 /// float column is the same little-endian f32 byte stream.
 fn blob_to_vector(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(4)
-        .map(|word| f32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| f32::from_le_bytes(*word))
         .collect()
 }
 
