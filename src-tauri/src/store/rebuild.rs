@@ -1521,4 +1521,74 @@ mod tests {
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// The pair-suppression wipe-survival law: an authored unassign is
+    /// keyed by tag NAME, so a stamp wipe that deletes the auto tag and
+    /// re-mints the series at a NEW id keeps that matter detached while
+    /// the rest of the series re-attaches.
+    #[test]
+    fn unassigned_pair_stays_detached_through_occasions_wipe_remint() {
+        let (conn, dir) = seeded_conn("occasions-pair-wipe-remint");
+        seed_occasion_matters(&conn);
+        detect_occasions(&conn, 10_000).unwrap();
+        // A user tag minted after the detector holds the highest
+        // rowid and survives the wipe, so the re-minted series lands
+        // at a genuinely fresh id.
+        create_occasion_tag(&conn, "Estate transfer", 10_500).unwrap();
+        let old_tag: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        unassign_occasion_tag(&conn, 9001, old_tag, 15_000).unwrap();
+        meta_set(&conn, META_OCCASIONS_STAMP, "0").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        let new_tag: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_ne!(new_tag, old_tag, "the series re-minted at a fresh tag id");
+        let assignments: Vec<(i64, i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT matter_entity_id, occasion_tag_id, source
+                       FROM matter_occasion_tags
+                      ORDER BY matter_entity_id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            assignments,
+            vec![(9002, new_tag, "auto".to_string())],
+            "9001 stays detached by name; 9002 re-attached onto the re-minted tag"
+        );
+        let suppressed: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT matter_entity_id, tag_normalized_name
+                       FROM occasion_pair_suppressions",
+                )
+                .unwrap();
+            let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            suppressed,
+            vec![(9001, "annual report".to_string())],
+            "the authored suppression survived the wipe by name"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

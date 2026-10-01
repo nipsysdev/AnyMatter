@@ -99,8 +99,11 @@ use rusqlite_migration::{Migrations, M};
 /// database files wholesale — no wipe list needed).
 /// `occasion_pair_suppressions` follows the same AUTHORED law: the
 /// unassign markers a user authored keep the detector from
-/// re-attaching a removed pair; assign clears them (the user outranks
-/// a past unassign).
+/// re-attaching a removed pair. Rows key by (matter, tag normalized
+/// name), so an authored unassign survives even a detector re-mint
+/// of the same series at a fresh tag id; assign clears the pair's
+/// row by the tag's current name (the user outranks a past
+/// unassign).
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
@@ -809,16 +812,18 @@ CREATE TABLE occasion_suppressions (
     M::up(
         r#"
 -- Occasion pair suppressions: the authored unassign markers keeping
--- the detector from re-attaching a pair the user removed. AUTHORED
--- law (see header): rows survive every derivation wipe; only
--- store_reset, which deletes the database files wholesale, clears
--- them. Assign deletes a pair's row — a fresh user attach outranks
--- a past unassign.
+-- the detector from re-attaching a pair the user removed. Keyed by
+-- (matter, tag normalized name), not tag id — a derivation wipe
+-- re-mints an auto series at a new id and the authored unassign must
+-- keep holding. AUTHORED law (see header): rows survive every
+-- derivation wipe; only store_reset, which deletes the database
+-- files wholesale, clears them. Assign deletes the pair's row by the
+-- tag's current name — a fresh user attach outranks a past unassign.
 CREATE TABLE occasion_pair_suppressions (
   matter_entity_id INTEGER NOT NULL,
-  occasion_tag_id INTEGER NOT NULL,
+  tag_normalized_name TEXT NOT NULL,
   created_at_unix_ms INTEGER NOT NULL,
-  PRIMARY KEY(matter_entity_id, occasion_tag_id)
+  PRIMARY KEY(matter_entity_id, tag_normalized_name)
 );
 "#,
     ),
@@ -2964,8 +2969,9 @@ mod tests {
     }
 
     /// v26 adds the authored pair-suppression table: it arrives with
-    /// its columns, admits one row per (matter, tag) pair through the
-    /// PRIMARY KEY, and carries no FK (rows survive derivation wipes).
+    /// its columns, admits one row per (matter, tag name) pair
+    /// through the PRIMARY KEY, and carries no FK (rows survive
+    /// derivation wipes).
     #[test]
     fn v26_upgrade_adds_occasion_pair_suppressions() {
         let dir = scratch("v26-upgrade-pair-suppressions");
@@ -2977,7 +2983,11 @@ mod tests {
 
         assert_eq!(
             columns_of(&conn, "occasion_pair_suppressions"),
-            vec!["matter_entity_id", "occasion_tag_id", "created_at_unix_ms",]
+            vec![
+                "matter_entity_id",
+                "tag_normalized_name",
+                "created_at_unix_ms",
+            ]
         );
         let fk_count: i64 = conn
             .query_row(
@@ -2990,16 +3000,25 @@ mod tests {
 
         conn.execute(
             "INSERT INTO occasion_pair_suppressions
-                (matter_entity_id, occasion_tag_id, created_at_unix_ms)
-              VALUES (9001, 1, 1)",
+                (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+              VALUES (9001, 'annual report', 1)",
+            [],
+        )
+        .unwrap();
+        // The same matter under a different tag name is a distinct
+        // pair; the same (matter, name) pair admits one row.
+        conn.execute(
+            "INSERT INTO occasion_pair_suppressions
+                (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+              VALUES (9001, 'estate transfer', 1)",
             [],
         )
         .unwrap();
         assert!(conn
             .execute(
                 "INSERT INTO occasion_pair_suppressions
-                    (matter_entity_id, occasion_tag_id, created_at_unix_ms)
-                   VALUES (9001, 1, 2)",
+                    (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+                   VALUES (9001, 'annual report', 2)",
                 [],
             )
             .is_err());
