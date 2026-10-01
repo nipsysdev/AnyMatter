@@ -141,8 +141,14 @@ pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbC
         counts.events_replayed
     );
     // Matters were just rebuilt: re-derive occasion series over the
-    // fresh matter set. Idempotent by construction (mint guard +
-    // INSERT OR IGNORE), so steady-state rebuilds write nothing.
+    // fresh matter set. The occasions stamp lands FIRST, in its own
+    // committed transaction — the detector owns its single
+    // transaction and cannot share one with the stamp, and a crash
+    // between the two must never leave derived occasion rows
+    // without a stamp (a later open would wipe them as unknown
+    // provenance). Idempotent by construction (mint guard + INSERT
+    // OR IGNORE), so steady-state rebuilds write nothing.
+    crate::store::rebuild::stamp_occasions(conn)?;
     crate::store::rebuild::detect_occasions_logged(conn, now_ms)?;
     Ok(counts)
 }

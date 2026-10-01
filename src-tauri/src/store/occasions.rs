@@ -16,14 +16,18 @@
 //! NEAR-DUP LAW at mint time: an existing tag with the same
 //! normalized name attaches; else the closest existing normalized
 //! name at Levenshtein ratio ≥ 0.92 attaches (an "annual reports"
-//! tag swallows a freshly detected "annual report"); only otherwise
-//! does the detector mint. User rows are authored and never
+//! tag swallows a freshly detected "annual report") — the ratio is
+//! fold-aware, comparing plural-folded forms too so "taxes" and
+//! "tax" are one series; only otherwise does the detector mint. User rows are authored and never
 //! re-derived — the occasions wipe law in `store/rebuild` flips an
 //! auto tag that a user assignment still references to 'user'
 //! instead of deleting it.
 //!
 //! SUPPRESSION LAW: deleting a tag authors a suppression on its
-//! normalized name — an authored row surviving every derivation
+//! normalized name — unless another tag holds an equal or
+//! fold-similar name (ratio ≥ 0.92: the series keeps a home in the
+//! survivor, so deleting a near-duplicate is cleanup, not
+//! rejection) — an authored row surviving every derivation
 //! wipe — and the detector skips a suppressed group entirely (no
 //! mint, no attach). Renaming a tag suppresses the normalized name
 //! it abandons and clears a suppression on the name it takes
@@ -73,6 +77,12 @@ const NEAR_DUP_RATIO: f64 = 0.92;
 /// offered as alternatives, never as blockers.
 const SUGGESTION_RATIO: f64 = 0.80;
 
+/// Cap on a stored tag name's normalized form (chars): the
+/// Levenshtein ratio is O(n·m), so an unbounded name is a compute
+/// hazard, not a vocabulary entry. Over-long detector stems are
+/// skipped, never truncated; user creates and renames refuse.
+const MAX_TAG_NAME_CHARS: usize = 200;
+
 const SECONDS_PER_DAY: i64 = 86_400;
 
 /// One governed tag: identity, display name, and who authored it.
@@ -92,31 +102,93 @@ pub(crate) struct OccasionCounts {
     pub(crate) pruned: u64,
 }
 
-/// The normalization twin every tag name carries: NFKD, combining
-/// marks stripped, lowercased, every non-alphanumeric char mapped to
-/// a space, whitespace runs collapsed, trimmed. Plurals stay
-/// distinct ("tags" != "tag").
+/// The normalization twin every tag name carries. Pipeline order is
+/// load-bearing: NFKD decomposes and combining marks strip (accents
+/// go), NFKC re-composes what remains so compatibility twins
+/// (fullwidth forms) collapse to one shape, a small casefold set
+/// maps the Latin twins lowercasing misses (ſ→s, ß→ss), then
+/// lowercasing finishes, every non-alphanumeric char maps to a
+/// space, whitespace runs collapse, trim. Plurals stay distinct in
+/// the stored twin ("tags" != "tag") — the plural fold is a
+/// comparison device in [`near_similarity`], never part of the key.
 pub(crate) fn normalize_tag_name(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let stripped: String = input
+        .chars()
+        .nfkd()
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+        .collect();
+    let mut out = String::with_capacity(stripped.len());
     let mut pending_space = true;
-    for c in input.chars().nfkd() {
-        if unicode_normalization::char::is_combining_mark(c) {
-            continue;
-        }
-        if c.is_alphanumeric() {
-            for lc in c.to_lowercase() {
+    for c in stripped.chars().nfkc() {
+        for lc in c.to_lowercase() {
+            if let Some(folded) = casefold_delta(lc) {
+                out.push_str(folded);
+                pending_space = false;
+            } else if lc.is_alphanumeric() {
                 out.push(lc);
+                pending_space = false;
+            } else if !pending_space {
+                out.push(' ');
+                pending_space = true;
             }
-            pending_space = false;
-        } else if !pending_space {
-            out.push(' ');
-            pending_space = true;
         }
     }
     while out.ends_with(' ') {
         out.pop();
     }
     out
+}
+
+/// The full case-folding deltas `to_lowercase` misses on the Latin
+/// side — the casefold-only twins that would otherwise stay
+/// distinct ("ſtraße" vs "strasse").
+fn casefold_delta(c: char) -> Option<&'static str> {
+    match c {
+        'ſ' => Some("s"),
+        'ß' => Some("ss"),
+        _ => None,
+    }
+}
+
+/// Plural-folded comparison form of a normalized name: from the
+/// FINAL word only, one trailing 's' or 'x' strips, then one
+/// trailing 'e' — each strip only while the word keeps ≥ 3 chars.
+/// The second strip closes the English -es plurals ("taxes"→"tax",
+/// "boxes"→"box") and the French -e/-es pairs ("taxe" and "taxes"
+/// both fold to "tax"); "reports" folds to "report". The fold feeds
+/// similarity comparisons only — the stored twin stays exact.
+fn plural_fold(normalized: &str) -> String {
+    let (head, word) = normalized.rsplit_once(' ').unwrap_or(("", normalized));
+    let folded = strip_final_char(strip_final_char(word, "sx"), "e");
+    match head {
+        "" => folded.to_string(),
+        _ => format!("{head} {folded}"),
+    }
+}
+
+/// `word` minus one trailing char from `tails`, kept only while the
+/// remainder holds ≥ 3 chars.
+fn strip_final_char<'a>(word: &'a str, tails: &str) -> &'a str {
+    word.strip_suffix(|c: char| tails.contains(c))
+        .filter(|stem| stem.chars().count() >= 3)
+        .unwrap_or(word)
+}
+
+/// Ratio = 1 - distance/max(len_a, len_b) on normalized strings.
+fn similarity(a: &str, b: &str) -> f64 {
+    let max = a.chars().count().max(b.chars().count());
+    if max == 0 {
+        return 1.0;
+    }
+    1.0 - levenshtein(a, b) as f64 / max as f64
+}
+
+/// Fold-aware ratio for the attach bar and the suggestion surface:
+/// the better of the raw and plural-folded ratios, so a detected
+/// stem resolves onto an existing plural twin instead of minting a
+/// visible near-duplicate.
+fn near_similarity(a: &str, b: &str) -> f64 {
+    similarity(a, b).max(similarity(&plural_fold(a), &plural_fold(b)))
 }
 
 /// Remove standalone 4-digit year tokens (19xx/20xx at word
@@ -170,15 +242,6 @@ fn levenshtein(a: &str, b: &str) -> usize {
         std::mem::swap(&mut prev, &mut curr);
     }
     prev[b.len()]
-}
-
-/// Ratio = 1 - distance/max(len_a, len_b) on normalized strings.
-fn similarity(a: &str, b: &str) -> f64 {
-    let max = a.chars().count().max(b.chars().count());
-    if max == 0 {
-        return 1.0;
-    }
-    1.0 - levenshtein(a, b) as f64 / max as f64
 }
 
 /// Calendar year of a unix-seconds timestamp (proleptic Gregorian,
@@ -272,11 +335,11 @@ fn display_name_for(earliest_name: &str, stem_key: &str) -> String {
 }
 
 /// Resolve the tag a qualifying group lands on: exact normalized
-/// match attaches, the closest ratio ≥ 0.92 attaches (ties keep the
-/// first candidate — `existing` iterates in normalized-name order),
-/// else mint with origin='auto'. `existing` (id, normalized_name)
-/// stays sorted by normalized_name — mints land in their sorted
-/// slot, keeping later groups honest.
+/// match attaches, the closest fold-aware ratio ≥ 0.92 attaches
+/// (ties keep the first candidate — `existing` iterates in
+/// normalized-name order), else mint with origin='auto'. `existing`
+/// (id, normalized_name) stays sorted by normalized_name — mints
+/// land in their sorted slot, keeping later groups honest.
 fn resolve_tag(
     conn: &Connection,
     existing: &mut Vec<(i64, String)>,
@@ -292,7 +355,7 @@ fn resolve_tag(
     }
     let mut best: Option<(f64, i64)> = None;
     for (id, normalized) in &*existing {
-        let ratio = similarity(normalized, stem_key);
+        let ratio = near_similarity(normalized, stem_key);
         if ratio < NEAR_DUP_RATIO {
             continue;
         }
@@ -391,13 +454,15 @@ fn reconcile_auto_attachments(
 /// land INSERT OR IGNORE, and stale auto assignments are pruned. A
 /// suppressed normalized name skips its group entirely, and a
 /// suppressed (matter, tag name) pair never lands as auto —
-/// the name key holds across a re-mint at a fresh tag id.
+/// the name key holds across a re-mint at a fresh tag id. A stem
+/// over the name cap skips its group: it cannot be stored, and
+/// truncation would lie.
 pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Result<OccasionCounts> {
     let tx = conn.unchecked_transaction()?;
     let mut groups: BTreeMap<String, Vec<MatterCandidate>> = BTreeMap::new();
     for matter in dated_matters(&tx)? {
         let stem = normalize_tag_name(&strip_year_tokens(&matter.name));
-        if stem.is_empty() {
+        if stem.is_empty() || stem.chars().count() > MAX_TAG_NAME_CHARS {
             continue;
         }
         groups.entry(stem).or_default().push(matter);
@@ -462,9 +527,9 @@ pub(crate) fn list_occasion_tags(conn: &Connection) -> rusqlite::Result<Vec<Occa
     rows.collect()
 }
 
-/// Existing tags close to `name` (ratio ≥ 0.80 on normalized forms),
-/// excluding the exact normalized match — the surface shows near
-/// matches as suggestions, never blocks on them.
+/// Existing tags close to `name` (fold-aware ratio ≥ 0.80 on
+/// normalized forms), excluding the exact normalized match — the
+/// surface shows near matches as suggestions, never blocks on them.
 pub(crate) fn occasion_tag_suggestions(
     conn: &Connection,
     name: &str,
@@ -486,7 +551,7 @@ pub(crate) fn occasion_tag_suggestions(
     let mut out = Vec::new();
     for row in rows {
         let (tag, normalized) = row?;
-        if normalized != target && similarity(&normalized, &target) >= SUGGESTION_RATIO {
+        if normalized != target && near_similarity(&normalized, &target) >= SUGGESTION_RATIO {
             out.push(tag);
         }
     }
@@ -495,8 +560,10 @@ pub(crate) fn occasion_tag_suggestions(
 
 /// Author a tag. A normalized twin of an existing tag refuses — the
 /// caller surfaces suggestions and the user decides; never auto-merge.
-/// Creating clears any suppression on the normalized name: the user
-/// re-creating a deleted name outranks the delete.
+/// A normalized name over the cap refuses outright. Creating clears
+/// any suppression on the normalized name: the user re-creating a
+/// deleted name outranks the delete. The suppression clear, the
+/// existence probe, and the INSERT commit as one transaction.
 pub(crate) fn create_occasion_tag(
     conn: &Connection,
     name: &str,
@@ -508,7 +575,13 @@ pub(crate) fn create_occasion_tag(
             "occasion tag name is empty".to_string(),
         ));
     }
-    let exists: bool = conn.query_row(
+    if normalized.chars().count() > MAX_TAG_NAME_CHARS {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag name is too long".to_string(),
+        ));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE normalized_name = ?1)",
         [&normalized],
         |r| r.get(0),
@@ -518,20 +591,23 @@ pub(crate) fn create_occasion_tag(
             "occasion tag already exists".to_string(),
         ));
     }
-    conn.execute(
+    tx.execute(
         "DELETE FROM occasion_suppressions WHERE normalized_name = ?1",
         [&normalized],
     )?;
-    conn.execute(
+    tx.execute(
         "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
          VALUES (?1, ?2, 'user', ?3)",
         params![name.trim(), normalized, now_ms as i64],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = tx.last_insert_rowid();
+    tx.commit()?;
+    Ok(id)
 }
 
 /// Rename a tag: name and normalized twin update together (a twin
-/// clash refuses), and the user investment flips origin to 'user'
+/// clash refuses, and a normalized name over the cap refuses
+/// outright), and the user investment flips origin to 'user'
 /// for the tag and every assignment it carries, so the prune never
 /// strips a renamed tag's rows. The rename suppresses the normalized
 /// name it abandons (the detector must stop claiming it) and clears
@@ -547,6 +623,11 @@ pub(crate) fn rename_occasion_tag(
     if normalized.is_empty() {
         return Err(rusqlite::Error::InvalidParameterName(
             "occasion tag name is empty".to_string(),
+        ));
+    }
+    if normalized.chars().count() > MAX_TAG_NAME_CHARS {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag name is too long".to_string(),
         ));
     }
     let tx = conn.unchecked_transaction()?;
@@ -596,10 +677,13 @@ pub(crate) fn rename_occasion_tag(
 }
 
 /// Delete a tag and every assignment of it, authoring a suppression
-/// on its normalized name so the detector never re-mints it. The
-/// suppression write is idempotent (OR REPLACE), so a name suppressed
-/// by an earlier delete or rename never blocks this one; re-creating
-/// or renaming onto the name clears the suppression.
+/// on its normalized name so the detector never re-mints it — unless
+/// another tag's name is equal or fold-similar (ratio ≥ 0.92): the
+/// series keeps a home in the survivor, and deleting a near-duplicate
+/// is cleanup, not rejection. The suppression write is idempotent
+/// (OR REPLACE), so a name suppressed by an earlier delete or rename
+/// never blocks this one; re-creating or renaming onto the name
+/// clears the suppression.
 pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     let normalized: Option<String> = tx
@@ -619,11 +703,22 @@ pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> ru
         params![id],
     )?;
     tx.execute("DELETE FROM occasion_tags WHERE id = ?1", params![id])?;
-    tx.execute(
-        "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
-         VALUES (?1, ?2)",
-        params![normalized, now_ms as i64],
-    )?;
+    // The twin probe runs after the delete, so the surviving rows
+    // alone decide whether the series keeps a home.
+    let survivor_holds_the_series = {
+        let mut stmt = tx.prepare("SELECT normalized_name FROM occasion_tags")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    }
+    .iter()
+    .any(|other| near_similarity(other, &normalized) >= NEAR_DUP_RATIO);
+    if !survivor_holds_the_series {
+        tx.execute(
+            "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+             VALUES (?1, ?2)",
+            params![normalized, now_ms as i64],
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -822,6 +917,56 @@ mod tests {
         assert_ne!(normalize_tag_name("tags"), normalize_tag_name("tag"));
     }
 
+    /// The NFKC + casefold pipeline: compatibility twins (fullwidth)
+    /// and casefold-only twins (Kelvin sign, long s, sharp s) collapse
+    /// to one stored twin, accents still strip.
+    #[test]
+    fn normalize_folds_compatibility_and_casefold_twins() {
+        assert_eq!(
+            normalize_tag_name("ＲＡＰＰＯＲＴ"),
+            normalize_tag_name("RAPPORT"),
+            "fullwidth forms fold to the ascii twin"
+        );
+        assert_eq!(
+            normalize_tag_name("\u{212A}ey note"),
+            normalize_tag_name("key note"),
+            "the Kelvin sign lowercases to k"
+        );
+        assert_eq!(
+            normalize_tag_name("ſtraße"),
+            normalize_tag_name("strasse"),
+            "long s and sharp s casefold (ſ→s, ß→ss)"
+        );
+        assert_eq!(normalize_tag_name("Mérci!!"), "merci");
+    }
+
+    /// The plural fold is comparison-only vocabulary: one trailing
+    /// 's'/'x' then one trailing 'e' from the final word, each strip
+    /// gated on the word keeping >= 3 chars.
+    #[test]
+    fn plural_fold_strips_one_tail_per_step() {
+        let cases = [
+            ("taxes", "tax"),
+            ("tax", "tax"),
+            ("taxe", "tax"),
+            ("boxes", "box"),
+            ("reports", "report"),
+            ("annual reports", "annual report"),
+            ("annual report", "annual report"),
+            ("bras", "bra"),
+            ("ax", "ax"),
+            ("bee", "bee"),
+            ("idee", "ide"),
+            ("", ""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(plural_fold(input), expected, "input {input:?}");
+        }
+        assert!(near_similarity("taxes", "tax") >= NEAR_DUP_RATIO);
+        assert!(near_similarity("annual reports", "annual report") >= NEAR_DUP_RATIO);
+        assert!(near_similarity("estate transfer", "annual report") < NEAR_DUP_RATIO);
+    }
+
     #[test]
     fn create_refuses_a_normalized_twin() {
         let (conn, dir) = occasion_conn("twin-refuse");
@@ -839,6 +984,48 @@ mod tests {
             "occasion tag name is empty"
         );
         assert_eq!(tag_rows(&conn).len(), 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The name cap on the NORMALIZED form: 200 chars store, 201
+    /// refuse with a fixed string and nothing written — create and
+    /// rename alike — and the detector skips a group whose stem
+    /// exceeds the cap rather than truncate it.
+    #[test]
+    fn name_cap_rejects_over_long_names_and_skips_stems() {
+        let (conn, dir) = occasion_conn("name-cap");
+        let chars_200 = "a".repeat(200);
+        let chars_201 = "a".repeat(201);
+        let fixed = |result: rusqlite::Result<i64>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            fixed(create_occasion_tag(&conn, &chars_201, 1_000)),
+            "occasion tag name is too long"
+        );
+        assert_eq!(tag_rows(&conn).len(), 0, "nothing written");
+        let capped = create_occasion_tag(&conn, &chars_200, 1_100).unwrap();
+
+        let rename_fixed = |result: rusqlite::Result<()>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            rename_fixed(rename_occasion_tag(&conn, capped, &chars_201, 1_200)),
+            "occasion tag name is too long"
+        );
+
+        let long_stem = format!("{} {}", "b".repeat(210), "series");
+        seed_matter(&conn, 9401, &long_stem, MID_2024);
+        seed_matter(&conn, 9402, &long_stem, MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 0),
+            "an over-long stem cannot be stored — the group skips"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -976,6 +1163,41 @@ mod tests {
         );
         assert_eq!(tag_rows(&conn).len(), 1);
         assert_eq!(tag_rows(&conn)[0].0, existing);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The fold carries the attach bar where the raw ratio cannot:
+    /// ratio("taxes","tax") sits far below 0.92, the plural-folded
+    /// forms match exactly — the detector attaches the existing tag
+    /// instead of minting a visible duplicate, and the suggestion
+    /// surface shares the fold.
+    #[test]
+    fn mint_guard_folds_plurals_before_the_ratio() {
+        let (conn, dir) = occasion_conn("guard-plural-fold");
+        let existing = create_occasion_tag(&conn, "Taxes", 1_000).unwrap();
+        seed_matter(&conn, 9001, "Tax 2024", MID_2024);
+        seed_matter(&conn, 9002, "Tax 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 2),
+            "raw ratio {:.3} — the fold carries the attach",
+            similarity("taxes", "tax")
+        );
+        assert_eq!(tag_rows(&conn).len(), 1);
+        assert_eq!(tag_rows(&conn)[0].0, existing);
+
+        assert_eq!(
+            occasion_tag_suggestions(&conn, "Tax").unwrap(),
+            vec![OccasionTag {
+                id: existing,
+                name: "Taxes".to_string(),
+                origin: "user".to_string(),
+            }],
+            "the suggestion surface shares the fold"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1118,6 +1340,44 @@ mod tests {
             (counts.minted, counts.attached),
             (0, 2),
             "the exact normalized match attaches the re-created tag"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Deleting a near-duplicate is cleanup, not rejection: while a
+    /// fold-similar tag survives, no suppression lands and the
+    /// detector still attaches the stem onto the survivor; once the
+    /// series' last home is gone, the delete suppresses as before.
+    #[test]
+    fn delete_of_a_near_twin_writes_no_suppression() {
+        let (conn, dir) = occasion_conn("delete-twin");
+        let a = create_occasion_tag(&conn, "Annual report", 1_000).unwrap();
+        let b = create_occasion_tag(&conn, "Annual reports", 1_100).unwrap();
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        delete_occasion_tag(&conn, b, 2_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            0,
+            "the twin keeps the series home"
+        );
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 2),
+            "the stem still lands on the surviving twin"
+        );
+        assert_eq!(tag_rows(&conn).len(), 1);
+        assert_eq!(tag_rows(&conn)[0].0, a);
+
+        delete_occasion_tag(&conn, a, 3_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            1,
+            "the series' last home is gone — the stem suppresses"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1638,5 +1898,32 @@ mod tests {
             drop(conn);
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    /// The rebuild hook's stamp-first law: `stamp_occasions` lands
+    /// the derivation stamp in its own committed transaction BEFORE
+    /// the detector runs, so the detect's derived rows never exist
+    /// on an unstamped store a later open would wipe.
+    #[test]
+    fn stamp_first_covers_the_rebuild_hooks_detect() {
+        let (conn, dir) = occasion_conn("stamp-first");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        crate::store::rebuild::stamp_occasions(&conn).unwrap();
+        let stamped: Option<String> = conn
+            .query_row(
+                "SELECT v FROM meta WHERE k = 'derivation.occasions'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(stamped.as_deref(), Some("1"));
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!((counts.minted, counts.attached), (1, 2));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

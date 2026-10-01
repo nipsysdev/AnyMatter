@@ -234,6 +234,24 @@ fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncE
     }
 }
 
+/// Stamp `derivation.occasions` FIRST, in its own committed
+/// transaction, ahead of a detect the caller is about to run. The
+/// detector owns its single transaction and `unchecked_transaction`
+/// cannot nest, so the stamp cannot join the detect's commit;
+/// stamping first closes the crash window from the other side — a
+/// crash before the detect's commit leaves a stamped store (rows
+/// either pre-rebuild or the detector's idempotent output), never
+/// derived rows a later open would treat as unknown provenance and
+/// wipe. A newer stamp stays untouched: the downgrade law serves it
+/// as-is.
+pub(crate) fn stamp_occasions(conn: &Connection) -> Result<(), SyncError> {
+    let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
+    if !is_downgrade(stored.as_deref(), OCCASION_DERIVATION_VERSION) {
+        seed_stamp(conn, META_OCCASIONS_STAMP, OCCASION_DERIVATION_VERSION)?;
+    }
+    Ok(())
+}
+
 /// The detector's one log line, shared by the reconcile arms and the
 /// post-rebuild hook: counts only, never matter names (matter names
 /// are message-derived PII).
