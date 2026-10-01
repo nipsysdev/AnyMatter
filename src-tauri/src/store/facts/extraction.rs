@@ -495,12 +495,10 @@ fn write_extracted(
 /// The model's classification word lands only when the kind's pointer
 /// is absent or already model-sourced: a user or rules pointer is
 /// certainty the model must neither displace nor spam into history,
-/// so the skip is total — no history row either. A type write that
-/// leaves the effective pointer non-personal also retires a stale
-/// model-sourced gesture pointer — a gesture only ever rides a
-/// personal type, so the pointer left by an earlier personal verdict
-/// is dead weight. User-sourced gestures and history rows (the
-/// append-only record) are never touched.
+/// so the skip is total — no history row either. Stale-gesture
+/// retirement is the primitive's law, not this path's: any type
+/// landing outside personal clears the model-sourced gesture pointer
+/// inside [`ledger::set_classification`].
 fn write_model_classification(
     conn: &Connection,
     message_id: i64,
@@ -528,16 +526,6 @@ fn write_model_classification(
                 now_unix_ms,
             )?;
         }
-    }
-    if matches!(kind, ClassificationKind::Type)
-        && !ledger::effective_classification(conn, message_id, ClassificationKind::Type)?
-            .is_some_and(|current| current.category == "personal")
-    {
-        conn.execute(
-            "DELETE FROM classification_current
-              WHERE message_id = ?1 AND kind = 'gesture' AND source = 'model'",
-            params![message_id],
-        )?;
     }
     Ok(())
 }
@@ -1568,6 +1556,87 @@ mod tests {
             current_of(&store, 101, ClassificationKind::Gesture),
             Some(("well-wishes".to_string(), "user".to_string())),
             "a user gesture survives the non-personal revision"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A user-corrected type pointer stands against a later model
+    /// re-extraction: the model write is skipped entirely, so the
+    /// primitive's gesture clear never fires and the user's personal
+    /// verdict keeps its gesture. The same primitive DOES clear a
+    /// model gesture when the user later lands a non-personal type,
+    /// and a user-sourced gesture survives that clear.
+    #[test]
+    fn user_type_correction_skips_the_model_write_and_owns_the_gesture_clear() {
+        let (store, dir) = crafted("extract-classify-user-type-stands");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "personal",
+            ClassificationSource::User,
+        );
+        rewind_decision(&store, 101);
+        let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "user".to_string())),
+            "the user pointer is undisplaced"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            2,
+            "the skipped model write appended no history row"
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string())),
+            "no gesture clear fires — the user's correction stands"
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "receipt",
+            ClassificationSource::User,
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            None,
+            "the primitive's clear retires the stale model gesture"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            1,
+            "gesture history stays append-only through the clear"
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Gesture,
+            "well-wishes",
+            ClassificationSource::User,
+        );
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::User,
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("well-wishes".to_string(), "user".to_string())),
+            "a user gesture survives the primitive's clear"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

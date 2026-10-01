@@ -29,7 +29,10 @@
 //! survivor, so deleting a near-duplicate is cleanup, not
 //! rejection) — an authored row surviving every derivation
 //! wipe — and the detector skips a suppressed group entirely (no
-//! mint, no attach). Renaming a tag suppresses the normalized name
+//! mint, no attach). A no-survivor delete suppresses the whole
+//! fold family — the deleted name, its plural-fold twin, and any
+//! stored name at the attach bar — so deleting both twins of a
+//! near pair cannot resurrect one. Renaming a tag suppresses the normalized name
 //! it abandons and clears a suppression on the name it takes
 //! (rename-onto-a-deleted-name un-suppresses, symmetric with
 //! create); re-creating a name deletes the suppression (the user
@@ -680,10 +683,12 @@ pub(crate) fn rename_occasion_tag(
 /// on its normalized name so the detector never re-mints it — unless
 /// another tag's name is equal or fold-similar (ratio ≥ 0.92): the
 /// series keeps a home in the survivor, and deleting a near-duplicate
-/// is cleanup, not rejection. The suppression write is idempotent
-/// (OR REPLACE), so a name suppressed by an earlier delete or rename
-/// never blocks this one; re-creating or renaming onto the name
-/// clears the suppression.
+/// is cleanup, not rejection. With no survivor the suppression
+/// covers the deleted tag's whole fold family — deleting both twins
+/// of a near pair must not resurrect one on the next detect. The
+/// suppression write is idempotent (OR REPLACE), so a name suppressed
+/// by an earlier delete or rename never blocks this one; re-creating
+/// or renaming onto the name clears the suppression.
 pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     let normalized: Option<String> = tx
@@ -713,14 +718,43 @@ pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> ru
     .iter()
     .any(|other| near_similarity(other, &normalized) >= NEAR_DUP_RATIO);
     if !survivor_holds_the_series {
-        tx.execute(
-            "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
-             VALUES (?1, ?2)",
-            params![normalized, now_ms as i64],
-        )?;
+        for name in suppression_family(&tx, &normalized)? {
+            tx.execute(
+                "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+                 VALUES (?1, ?2)",
+                params![name, now_ms as i64],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
+}
+
+/// The names a no-survivor delete suppresses: the deleted name, its
+/// plural-fold twin, and every stored name at the attach bar —
+/// existing tags and tombstoned deletes alike. The survivor probe
+/// already ran the same ratio over the surviving tags, so no live
+/// tag reaches the bar here; tombstones re-assert idempotently. The
+/// fold twin is the member no scan can find: an earlier delete whose
+/// near-twin survived wrote no suppression, so the twin's name lives
+/// on only as this fold — suppressing it closes the
+/// delete-both-twins resurrect hole.
+fn suppression_family(conn: &Connection, deleted: &str) -> rusqlite::Result<BTreeSet<String>> {
+    let mut family = BTreeSet::from([deleted.to_string(), plural_fold(deleted)]);
+    for sql in [
+        "SELECT normalized_name FROM occasion_tags",
+        "SELECT normalized_name FROM occasion_suppressions",
+    ] {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for name in rows {
+            let name = name?;
+            if near_similarity(&name, deleted) >= NEAR_DUP_RATIO {
+                family.insert(name);
+            }
+        }
+    }
+    Ok(family)
 }
 
 /// Attach a tag to a matter as an authored user row — a user attach
@@ -1030,6 +1064,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The cap counts normalized CHARS, not bytes: 200 multibyte
+    /// 'é' (400 input bytes) normalize to 200 'e' chars and store;
+    /// 201 chars refuse.
+    #[test]
+    fn name_cap_counts_normalized_chars_not_bytes() {
+        let (conn, dir) = occasion_conn("name-cap-multibyte");
+        let exact = "é".repeat(200);
+        let over = "é".repeat(201);
+        assert_eq!(normalize_tag_name(&exact).chars().count(), 200);
+        create_occasion_tag(&conn, &exact, 1_000).unwrap();
+
+        let fixed = |result: rusqlite::Result<i64>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            fixed(create_occasion_tag(&conn, &over, 1_100)),
+            "occasion tag name is too long"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn detector_mints_yearly_series_and_is_idempotent() {
         let (conn, dir) = occasion_conn("detect-yearly");
@@ -1202,6 +1259,43 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The fold's reach is the FINAL word only — intended outcome,
+    /// verified live: "sal report" vs "sale report" share an
+    /// identical (so fold-colliding) final word, but the head-word
+    /// difference holds the ratio at 10/11 ≈ 0.909 < 0.92 and the
+    /// pair stays two series. The fold never bridges head words.
+    #[test]
+    fn fold_reach_stops_at_distinct_head_words() {
+        let (conn, dir) = occasion_conn("fold-overreach");
+        let mid_2023 = MID_2024 - 366 * DAY;
+        seed_matter(&conn, 9501, "Sale report 2023", mid_2023);
+        seed_matter(&conn, 9502, "Sale report 2024", MID_2024);
+        seed_matter(&conn, 9503, "Sal report 2024", MID_2024);
+        seed_matter(&conn, 9504, "Sal report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (2, 4),
+            "near_similarity {:.4} sits under the attach bar — no consolidation",
+            near_similarity("sal report", "sale report")
+        );
+        let sal = tag_id_by_name(&conn, "Sal report");
+        let sale = tag_id_by_name(&conn, "Sale report");
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9501, sale, "auto".to_string()),
+                (9502, sale, "auto".to_string()),
+                (9503, sal, "auto".to_string()),
+                (9504, sal, "auto".to_string()),
+            ],
+            "each series keeps its own tag — no cross-attachment"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn mint_guard_mints_when_nothing_is_close() {
         let (conn, dir) = occasion_conn("guard-mint");
@@ -1306,6 +1400,14 @@ mod tests {
         .unwrap()
     }
 
+    fn suppressed_name_rows(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT normalized_name FROM occasion_suppressions ORDER BY normalized_name")
+            .unwrap();
+        let mapped = stmt.query_map([], |r| r.get(0)).unwrap();
+        mapped.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
     /// The suppression law end to end: a deleted auto tag never
     /// resurrects, and re-creating the name un-suppresses it so the
     /// detector can attach again.
@@ -1379,6 +1481,89 @@ mod tests {
             1,
             "the series' last home is gone — the stem suppresses"
         );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The twin-guard hole: deleting near-twin A (B survives, no
+    /// suppression) then B (no survivor) must suppress the WHOLE fold
+    /// family — B's name and A's — or the next detect resurrects the
+    /// series by re-minting A's name.
+    #[test]
+    fn deleting_both_twins_suppresses_the_whole_fold_family() {
+        let (conn, dir) = occasion_conn("delete-twin-family");
+        let a = create_occasion_tag(&conn, "Annual report", 1_000).unwrap();
+        let b = create_occasion_tag(&conn, "Annual reports", 1_100).unwrap();
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        delete_occasion_tag(&conn, a, 2_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            0,
+            "the surviving twin keeps the series home — no suppression"
+        );
+
+        delete_occasion_tag(&conn, b, 3_000).unwrap();
+        assert_eq!(
+            suppressed_name_rows(&conn),
+            vec!["annual report".to_string(), "annual reports".to_string()],
+            "the last-home delete suppresses the deleted name AND its fold twin"
+        );
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 0),
+            "the family cannot resurrect — no tag minted"
+        );
+        assert_eq!(tag_rows(&conn).len(), 0);
+        assert_eq!(assignment_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// AUTO-origin survivor variant: the detector mints the auto tag,
+    /// the user creates a near-twin, the user deletes the auto one —
+    /// the survivor keeps the series so no suppression lands, and the
+    /// next detect consolidates the attachments onto the survivor
+    /// through the fold.
+    #[test]
+    fn deleting_an_auto_tag_with_a_user_twin_consolidates_onto_the_survivor() {
+        let (conn, dir) = occasion_conn("delete-auto-twin");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let auto_tag = tag_id_by_name(&conn, "Annual report");
+        let survivor = create_occasion_tag(&conn, "Annual reports", 10_000).unwrap();
+
+        delete_occasion_tag(&conn, auto_tag, 11_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            0,
+            "the user twin keeps the series home"
+        );
+        assert_eq!(
+            assignment_rows(&conn).len(),
+            0,
+            "the auto tag's assignments went with it"
+        );
+
+        let counts = detect_occasions(&conn, 12_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 2),
+            "the stem lands on the survivor through the fold — no fresh mint"
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9001, survivor, "auto".to_string()),
+                (9002, survivor, "auto".to_string()),
+            ],
+            "the attachments consolidate onto the survivor"
+        );
+        assert_eq!(suppression_count(&conn), 0, "no suppression rows");
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

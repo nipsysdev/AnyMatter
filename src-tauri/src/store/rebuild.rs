@@ -243,7 +243,8 @@ fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncE
 /// either pre-rebuild or the detector's idempotent output), never
 /// derived rows a later open would treat as unknown provenance and
 /// wipe. A newer stamp stays untouched: the downgrade law serves it
-/// as-is.
+/// as-is. An older or garbage stamp re-seeds here, never wipes —
+/// `reconcile_occasions_stamp` owns the wipe.
 pub(crate) fn stamp_occasions(conn: &Connection) -> Result<(), SyncError> {
     let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
     if !is_downgrade(stored.as_deref(), OCCASION_DERIVATION_VERSION) {

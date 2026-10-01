@@ -9,7 +9,11 @@
 //! GESTURE_CATEGORIES) for every source — there is no freeform mode.
 //! Source precedence is user > rules > model: a write only moves the
 //! pointer when it comes from a source at least as strong as the row
-//! the pointer holds; weaker writes still land in history.
+//! the pointer holds; weaker writes still land in history. A type
+//! write whose effective pointer ends outside "personal" retires the
+//! message's model-sourced gesture pointer in the same transaction —
+//! a gesture only rides a personal type; user gestures and the
+//! append-only history are never touched.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -129,7 +133,12 @@ pub(crate) fn set_classification(
 /// this mid-transaction). The category must be a member of the
 /// kind's closed vocabulary; a write only displaces a pointer
 /// holding a row from an equal-or-weaker source (user > rules >
-/// model).
+/// model). A type write whose effective pointer ends outside
+/// "personal" also retires the message's model-sourced gesture
+/// pointer in the same transaction — a gesture only rides a
+/// personal type, so every path landing a non-personal type
+/// (extraction, rules re-sweep, user correction) clears the stale
+/// pointer here; user gestures and history rows are never touched.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_classification_tx(
     conn: &Connection,
@@ -185,6 +194,16 @@ pub(crate) fn set_classification_tx(
         source.as_str(),
         now_unix_ms as i64
     ])?;
+    if matches!(kind, ClassificationKind::Type)
+        && !effective_classification(conn, message_id, ClassificationKind::Type)?
+            .is_some_and(|current| current.category == "personal")
+    {
+        conn.prepare_cached(
+            "DELETE FROM classification_current
+              WHERE message_id = ?1 AND kind = 'gesture' AND source = 'model'",
+        )?
+        .execute(params![message_id])?;
+    }
     Ok(())
 }
 
