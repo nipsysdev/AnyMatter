@@ -97,6 +97,10 @@ use rusqlite_migration::{Migrations, M};
 /// markers a user authored keep the detector from re-minting a
 /// deleted tag, so only store_reset clears them (it deletes the
 /// database files wholesale — no wipe list needed).
+/// `occasion_pair_suppressions` follows the same AUTHORED law: the
+/// unassign markers a user authored keep the detector from
+/// re-attaching a removed pair; assign clears them (the user outranks
+/// a past unassign).
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
@@ -802,6 +806,22 @@ CREATE TABLE occasion_suppressions (
 );
 "#,
     ),
+    M::up(
+        r#"
+-- Occasion pair suppressions: the authored unassign markers keeping
+-- the detector from re-attaching a pair the user removed. AUTHORED
+-- law (see header): rows survive every derivation wipe; only
+-- store_reset, which deletes the database files wholesale, clears
+-- them. Assign deletes a pair's row — a fresh user attach outranks
+-- a past unassign.
+CREATE TABLE occasion_pair_suppressions (
+  matter_entity_id INTEGER NOT NULL,
+  occasion_tag_id INTEGER NOT NULL,
+  created_at_unix_ms INTEGER NOT NULL,
+  PRIMARY KEY(matter_entity_id, occasion_tag_id)
+);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -976,6 +996,7 @@ mod tests {
             "occasion_tags",
             "matter_occasion_tags",
             "occasion_suppressions",
+            "occasion_pair_suppressions",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -1124,7 +1145,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 25);
+        assert_eq!(user_version(&conn), 26);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2589,7 +2610,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 25);
+        assert_eq!(user_version(&reopened), 26);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
@@ -2934,7 +2955,51 @@ mod tests {
         assert!(conn
             .execute(
                 "INSERT INTO occasion_suppressions (normalized_name, created_at_unix_ms)
-                  VALUES ('annual report', 2)",
+                   VALUES ('annual report', 2)",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v26 adds the authored pair-suppression table: it arrives with
+    /// its columns, admits one row per (matter, tag) pair through the
+    /// PRIMARY KEY, and carries no FK (rows survive derivation wipes).
+    #[test]
+    fn v26_upgrade_adds_occasion_pair_suppressions() {
+        let dir = scratch("v26-upgrade-pair-suppressions");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 25).unwrap();
+        MIGRATIONS.to_version(&mut conn, 26).unwrap();
+        assert_eq!(user_version(&conn), 26);
+
+        assert_eq!(
+            columns_of(&conn, "occasion_pair_suppressions"),
+            vec!["matter_entity_id", "occasion_tag_id", "created_at_unix_ms",]
+        );
+        let fk_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_list('occasion_pair_suppressions')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fk_count, 0, "no FK — rows survive derivation wipes");
+
+        conn.execute(
+            "INSERT INTO occasion_pair_suppressions
+                (matter_entity_id, occasion_tag_id, created_at_unix_ms)
+              VALUES (9001, 1, 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_pair_suppressions
+                    (matter_entity_id, occasion_tag_id, created_at_unix_ms)
+                   VALUES (9001, 1, 2)",
                 [],
             )
             .is_err());

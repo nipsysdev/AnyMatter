@@ -25,14 +25,21 @@
 //! SUPPRESSION LAW: deleting a tag authors a suppression on its
 //! normalized name — an authored row surviving every derivation
 //! wipe — and the detector skips a suppressed group entirely (no
-//! mint, no attach). Renames never suppress; re-creating the name
-//! deletes the suppression (the user outranks the delete).
+//! mint, no attach). Renaming a tag suppresses the normalized name
+//! it abandons and clears a suppression on the name it takes
+//! (rename-onto-a-deleted-name un-suppresses, symmetric with
+//! create); re-creating a name deletes the suppression (the user
+//! outranks the delete). Unassigning a pair authors a pair
+//! suppression the detector honors — the pair is never auto
+//! re-attached — and assigning the pair again clears it (assign
+//! outranks a past unassign).
 //!
 //! RECONCILE LAW: every pass runs in one transaction and lands the
-//! FULL desired auto-attachment set — auto assignments the matters
-//! no longer earn are pruned, desired pairs land INSERT OR IGNORE
-//! (a user row on the pair is never overwritten), and closest-ratio
-//! ties resolve to the first candidate in normalized-name order.
+//! FULL desired auto-attachment set (minus pairs an authored
+//! unassign suppressed) — auto assignments the matters no longer
+//! earn are pruned, desired pairs land INSERT OR IGNORE (a user row
+//! on the pair is never overwritten), and closest-ratio ties
+//! resolve to the first candidate in normalized-name order.
 //!
 //! PRIVACY: log lines carry counts only — never matter names (they
 //! are message-derived).
@@ -75,6 +82,8 @@ pub(crate) struct OccasionTag {
 pub(crate) struct OccasionCounts {
     pub(crate) minted: u64,
     pub(crate) attached: u64,
+    /// Auto assignments the prune removed this pass.
+    pub(crate) pruned: u64,
 }
 
 /// The normalization twin every tag name carries: NFKD, combining
@@ -308,13 +317,23 @@ fn suppressed_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     rows.collect()
 }
 
+/// Suppressed (matter, tag) pairs — authored unassign markers the
+/// detector must honor: a suppressed pair never lands as auto.
+fn suppressed_pairs(conn: &Connection) -> rusqlite::Result<BTreeSet<(i64, i64)>> {
+    let mut stmt =
+        conn.prepare("SELECT matter_entity_id, occasion_tag_id FROM occasion_pair_suppressions")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
 /// Prune auto assignments outside `desired`, then land `desired`
 /// with INSERT OR IGNORE — a user-source row on a pair is never
-/// touched and never overwritten. Returns how many pairs landed.
+/// touched and never overwritten. Returns how many pairs landed and
+/// how many stale auto rows were pruned.
 fn reconcile_auto_attachments(
     tx: &Transaction,
     desired: &BTreeSet<(i64, i64)>,
-) -> rusqlite::Result<u64> {
+) -> rusqlite::Result<(u64, u64)> {
     let mut stale: Vec<(i64, i64)> = Vec::new();
     {
         let mut stmt = tx.prepare(
@@ -330,12 +349,13 @@ fn reconcile_auto_attachments(
             }
         }
     }
+    let mut pruned = 0u64;
     for (matter_entity_id, occasion_tag_id) in &stale {
-        tx.execute(
+        pruned += tx.execute(
             "DELETE FROM matter_occasion_tags
               WHERE matter_entity_id = ?1 AND occasion_tag_id = ?2 AND source = 'auto'",
             params![matter_entity_id, occasion_tag_id],
-        )?;
+        )? as u64;
     }
     let mut attached = 0u64;
     for (matter_entity_id, occasion_tag_id) in desired {
@@ -346,7 +366,7 @@ fn reconcile_auto_attachments(
             params![matter_entity_id, occasion_tag_id],
         )? as u64;
     }
-    Ok(attached)
+    Ok((attached, pruned))
 }
 
 /// Detect yearly series over matters and reconcile the full desired
@@ -354,7 +374,8 @@ fn reconcile_auto_attachments(
 /// store's rows plus `now_ms`, which feeds only minted `created_at`.
 /// Idempotent: the mint guard reuses existing tags, desired pairs
 /// land INSERT OR IGNORE, and stale auto assignments are pruned. A
-/// suppressed normalized name skips its group entirely.
+/// suppressed normalized name skips its group entirely, and a
+/// suppressed pair never lands as auto.
 pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Result<OccasionCounts> {
     let tx = conn.unchecked_transaction()?;
     let mut groups: BTreeMap<String, Vec<MatterCandidate>> = BTreeMap::new();
@@ -366,6 +387,7 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
         groups.entry(stem).or_default().push(matter);
     }
     let suppressed = suppressed_names(&tx)?;
+    let pair_suppressions = suppressed_pairs(&tx)?;
     let mut existing: Vec<(i64, String)> = {
         let mut stmt =
             tx.prepare("SELECT id, normalized_name FROM occasion_tags ORDER BY normalized_name")?;
@@ -394,7 +416,8 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
         counts.minted += u64::from(minted);
         desired.extend(group.iter().map(|matter| (matter.entity_id, tag_id)));
     }
-    counts.attached = reconcile_auto_attachments(&tx, &desired)?;
+    desired.retain(|pair| !pair_suppressions.contains(pair));
+    (counts.attached, counts.pruned) = reconcile_auto_attachments(&tx, &desired)?;
     tx.commit()?;
     Ok(counts)
 }
@@ -483,14 +506,17 @@ pub(crate) fn create_occasion_tag(
 }
 
 /// Rename a tag: name and normalized twin update together (a twin
-/// clash refuses), and the user investment flips origin to 'user'.
-/// `_now_ms` is accepted for API symmetry; the table records
-/// creation time only.
+/// clash refuses), and the user investment flips origin to 'user'
+/// for the tag and every assignment it carries, so the prune never
+/// strips a renamed tag's rows. The rename suppresses the normalized
+/// name it abandons (the detector must stop claiming it) and clears
+/// a suppression on the name it takes (rename-onto-a-deleted-name
+/// un-suppresses, symmetric with create).
 pub(crate) fn rename_occasion_tag(
     conn: &Connection,
     id: i64,
     new_name: &str,
-    _now_ms: u64,
+    now_ms: u64,
 ) -> rusqlite::Result<()> {
     let normalized = normalize_tag_name(new_name);
     if normalized.is_empty() {
@@ -498,7 +524,20 @@ pub(crate) fn rename_occasion_tag(
             "occasion tag name is empty".to_string(),
         ));
     }
-    let clash: bool = conn.query_row(
+    let tx = conn.unchecked_transaction()?;
+    let old_normalized: Option<String> = tx
+        .query_row(
+            "SELECT normalized_name FROM occasion_tags WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old_normalized) = old_normalized else {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion tag not found".to_string(),
+        ));
+    };
+    let clash: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE normalized_name = ?1 AND id != ?2)",
         params![normalized, id],
         |r| r.get(0),
@@ -508,22 +547,34 @@ pub(crate) fn rename_occasion_tag(
             "occasion tag already exists".to_string(),
         ));
     }
-    let updated = conn.execute(
+    tx.execute(
         "UPDATE occasion_tags SET name = ?2, normalized_name = ?3, origin = 'user'
           WHERE id = ?1",
         params![id, new_name.trim(), normalized],
     )?;
-    if updated == 0 {
-        return Err(rusqlite::Error::InvalidParameterName(
-            "occasion tag not found".to_string(),
-        ));
+    tx.execute(
+        "UPDATE matter_occasion_tags SET source = 'user' WHERE occasion_tag_id = ?1",
+        params![id],
+    )?;
+    if old_normalized != normalized {
+        tx.execute(
+            "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+             VALUES (?1, ?2)",
+            params![old_normalized, now_ms as i64],
+        )?;
     }
-    Ok(())
+    tx.execute(
+        "DELETE FROM occasion_suppressions WHERE normalized_name = ?1",
+        [&normalized],
+    )?;
+    tx.commit()
 }
 
 /// Delete a tag and every assignment of it, authoring a suppression
-/// on its normalized name so the detector never re-mints it. Renames
-/// never suppress; re-creating the name clears the suppression.
+/// on its normalized name so the detector never re-mints it. The
+/// suppression write is idempotent (OR REPLACE), so a name suppressed
+/// by an earlier delete or rename never blocks this one; re-creating
+/// or renaming onto the name clears the suppression.
 pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     let normalized: Option<String> = tx
@@ -544,7 +595,7 @@ pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> ru
     )?;
     tx.execute("DELETE FROM occasion_tags WHERE id = ?1", params![id])?;
     tx.execute(
-        "INSERT INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+        "INSERT OR REPLACE INTO occasion_suppressions (normalized_name, created_at_unix_ms)
          VALUES (?1, ?2)",
         params![normalized, now_ms as i64],
     )?;
@@ -553,23 +604,38 @@ pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> ru
 }
 
 /// Attach a tag to a matter as an authored user row — a user attach
-/// outranks the auto source on the pair. Authored rows survive every
-/// derivation wipe.
+/// outranks the auto source on the pair and clears any past unassign
+/// suppression. Authored rows survive every derivation wipe.
 pub(crate) fn assign_occasion_tag(
     conn: &Connection,
     matter_entity_id: i64,
     occasion_tag_id: i64,
 ) -> rusqlite::Result<()> {
-    let exists: bool = conn.query_row(
+    let tag_exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE id = ?1)",
         params![occasion_tag_id],
         |r| r.get(0),
     )?;
-    if !exists {
+    if !tag_exists {
         return Err(rusqlite::Error::InvalidParameterName(
             "occasion tag not found".to_string(),
         ));
     }
+    let matter_exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM matters WHERE entity_id = ?1)",
+        params![matter_entity_id],
+        |r| r.get(0),
+    )?;
+    if !matter_exists {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "occasion matter not found".to_string(),
+        ));
+    }
+    conn.execute(
+        "DELETE FROM occasion_pair_suppressions
+          WHERE matter_entity_id = ?1 AND occasion_tag_id = ?2",
+        params![matter_entity_id, occasion_tag_id],
+    )?;
     conn.execute(
         "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
          VALUES (?1, ?2, 'user')
@@ -579,13 +645,17 @@ pub(crate) fn assign_occasion_tag(
     Ok(())
 }
 
-/// Remove a tag assignment from a matter, whatever its source.
+/// Remove a tag assignment from a matter, whatever its source, and
+/// author a pair suppression so the detector never auto-attaches the
+/// pair again; assigning it back clears the suppression.
 pub(crate) fn unassign_occasion_tag(
     conn: &Connection,
     matter_entity_id: i64,
     occasion_tag_id: i64,
+    now_ms: u64,
 ) -> rusqlite::Result<()> {
-    let gone = conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let gone = tx.execute(
         "DELETE FROM matter_occasion_tags
           WHERE matter_entity_id = ?1 AND occasion_tag_id = ?2",
         params![matter_entity_id, occasion_tag_id],
@@ -595,7 +665,13 @@ pub(crate) fn unassign_occasion_tag(
             "occasion assignment not found".to_string(),
         ));
     }
-    Ok(())
+    tx.execute(
+        "INSERT OR REPLACE INTO occasion_pair_suppressions
+             (matter_entity_id, occasion_tag_id, created_at_unix_ms)
+         VALUES (?1, ?2, ?3)",
+        params![matter_entity_id, occasion_tag_id, now_ms as i64],
+    )?;
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -1001,8 +1077,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Renames never suppress: a renamed tag whose normalized twin
-    /// still matches the stem keeps its attachment through detect.
+    /// A cosmetic rename (same normalized twin) suppresses nothing:
+    /// the renamed tag keeps its attachment through detect.
     #[test]
     fn rename_does_not_suppress_the_renamed_tag() {
         let (conn, dir) = occasion_conn("rename-no-suppress");
@@ -1080,9 +1156,10 @@ mod tests {
     }
 
     /// The correction seam: assign flips a pair to authored 'user'
-    /// (outranking the auto source), unassign removes any source,
-    /// both refuse with fixed strings, and the detector re-attaches
-    /// a desired auto pair without ever overwriting the user row.
+    /// (outranking the auto source), unassign removes any source and
+    /// authors a pair suppression so the detector never resurrects
+    /// the pair as auto (user outranks everything), both refuse with
+    /// fixed strings, and the detector never overwrites the user row.
     #[test]
     fn assign_and_unassign_shape_the_pair_source() {
         let (conn, dir) = occasion_conn("assign-unassign");
@@ -1102,7 +1179,7 @@ mod tests {
         );
         assign_occasion_tag(&conn, 9001, tag).unwrap();
 
-        unassign_occasion_tag(&conn, 9002, tag).unwrap();
+        unassign_occasion_tag(&conn, 9002, tag, 10_000).unwrap();
         assert_eq!(
             assignment_rows(&conn),
             vec![(9001, tag, "user".to_string())]
@@ -1117,20 +1194,236 @@ mod tests {
             "occasion tag not found"
         );
         assert_eq!(
-            fixed(unassign_occasion_tag(&conn, 9002, tag)),
+            fixed(unassign_occasion_tag(&conn, 9002, tag, 10_500)),
             "occasion assignment not found"
         );
 
-        let counts = detect_occasions(&conn, 10_000).unwrap();
-        assert_eq!(counts.attached, 1, "only the desired auto pair lands");
+        let counts = detect_occasions(&conn, 11_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 0),
+            "the suppressed pair is never auto-attached"
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![(9001, tag, "user".to_string())],
+            "the unassigned pair stays unassigned — user outranks the detector"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn pair_suppression_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM occasion_pair_suppressions", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    /// The pair-suppression law: unassign authors a suppression the
+    /// detector honors (a planted auto row for a suppressed pair is
+    /// pruned, never resurrected), and assign clears it — the pair
+    /// lands back as user-source and survives the prune.
+    #[test]
+    fn pair_suppressions_make_unassign_durable_and_assign_outranks() {
+        let (conn, dir) = occasion_conn("pair-suppress");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+
+        unassign_occasion_tag(&conn, 9001, tag, 10_000).unwrap();
+        assert_eq!(pair_suppression_count(&conn), 1);
+
+        conn.execute(
+            "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+              VALUES (9001, ?1, 'auto')",
+            params![tag],
+        )
+        .unwrap();
+        let counts = detect_occasions(&conn, 11_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 1),
+            "the planted row is not in the desired set, so the prune takes it"
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![(9002, tag, "auto".to_string())],
+            "the suppressed pair's row is pruned, the live pair keeps its row"
+        );
+
+        assign_occasion_tag(&conn, 9001, tag).unwrap();
+        assert_eq!(
+            pair_suppression_count(&conn),
+            0,
+            "assign outranks a past unassign"
+        );
         assert_eq!(
             assignment_rows(&conn),
             vec![
                 (9001, tag, "user".to_string()),
                 (9002, tag, "auto".to_string()),
-            ],
-            "the detector never overwrites the user row"
+            ]
         );
+        let counts = detect_occasions(&conn, 12_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 0),
+            "the reassigned pair survives the prune as user-source"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The rename law end to end: the abandoned name is suppressed
+    /// (no duplicate mint beside the renamed tag), the tag's
+    /// assignments flip to user-source, and the prune never strips
+    /// them.
+    #[test]
+    fn rename_suppresses_abandoned_name_and_flips_assignment_sources() {
+        let (conn, dir) = occasion_conn("rename-suppress-old");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+
+        rename_occasion_tag(&conn, tag, "Yearly report", 10_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            1,
+            "the abandoned name is suppressed"
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9001, tag, "user".to_string()),
+                (9002, tag, "user".to_string()),
+            ],
+            "user investment covers the whole tag"
+        );
+
+        let counts = detect_occasions(&conn, 11_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 0),
+            "the abandoned stem never mints; the renamed tag's rows are authored"
+        );
+        assert_eq!(
+            tag_rows(&conn).len(),
+            1,
+            "no duplicate tag minted beside the renamed one"
+        );
+
+        conn.execute(
+            "UPDATE matters SET name = 'Quarterly report 2025' WHERE entity_id = 9002",
+            [],
+        )
+        .unwrap();
+        detect_occasions(&conn, 12_000).unwrap();
+        assert_eq!(
+            assignment_rows(&conn).len(),
+            2,
+            "prune-proof: the renamed tag's rows are user-source"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The undeletable-chain regression: delete-auto-X, create-Y,
+    /// rename-Y-onto-X, delete-X — every step succeeds, with the
+    /// rename clearing X's suppression and claiming the name.
+    #[test]
+    fn rename_onto_deleted_name_keeps_the_tag_deletable() {
+        let (conn, dir) = occasion_conn("rename-onto-deleted");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let x = tag_id_by_name(&conn, "Annual report");
+
+        delete_occasion_tag(&conn, x, 10_000).unwrap();
+        assert_eq!(suppression_count(&conn), 1);
+
+        let y = create_occasion_tag(&conn, "Estate transfer", 11_000).unwrap();
+        rename_occasion_tag(&conn, y, "Annual report", 12_000).unwrap();
+        assert_eq!(
+            suppression_count(&conn),
+            1,
+            "X is un-suppressed; the name Y abandoned takes its place"
+        );
+
+        delete_occasion_tag(&conn, y, 13_000).unwrap();
+        assert_eq!(tag_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Rename back A->B->A: one tag throughout, attachments intact
+    /// and user-source, A un-suppressed (B stays suppressed), and
+    /// the detector resolves A's group onto the surviving tag.
+    #[test]
+    fn rename_back_keeps_one_tag_and_unsuppresses_the_name() {
+        let (conn, dir) = occasion_conn("rename-back");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+
+        rename_occasion_tag(&conn, tag, "Yearly report", 10_000).unwrap();
+        rename_occasion_tag(&conn, tag, "Annual report", 11_000).unwrap();
+
+        assert_eq!(tag_rows(&conn).len(), 1, "one tag across the round trip");
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9001, tag, "user".to_string()),
+                (9002, tag, "user".to_string()),
+            ],
+            "attachments intact across the round trip"
+        );
+        let suppressed: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT normalized_name FROM occasion_suppressions ORDER BY normalized_name",
+                )
+                .unwrap();
+            let mapped = stmt.query_map([], |r| r.get(0)).unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            suppressed,
+            vec!["yearly report".to_string()],
+            "A is un-suppressed; B stays suppressed"
+        );
+
+        let counts = detect_occasions(&conn, 12_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 0),
+            "A's group resolves onto the surviving tag without a mint"
+        );
+        assert_eq!(tag_rows(&conn).len(), 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Assign validates the matter id: an unknown matter refuses with
+    /// a fixed string and writes nothing.
+    #[test]
+    fn assign_validates_the_matter() {
+        let (conn, dir) = occasion_conn("assign-matter");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        let tag = create_occasion_tag(&conn, "Annual report", 1_000).unwrap();
+
+        let fixed = |result: rusqlite::Result<()>| match result {
+            Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        assert_eq!(
+            fixed(assign_occasion_tag(&conn, 4_242_424, tag)),
+            "occasion matter not found"
+        );
+        assert_eq!(assignment_rows(&conn), Vec::<(i64, i64, String)>::new());
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

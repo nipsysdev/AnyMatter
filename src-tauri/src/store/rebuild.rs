@@ -240,8 +240,8 @@ fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncE
 pub(crate) fn detect_occasions_logged(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let counts = detect_occasions(conn, now_ms)?;
     eprintln!(
-        "[anymatter:store] occasions detected (minted={} attached={})",
-        counts.minted, counts.attached
+        "[anymatter:store] occasions detected (minted={} attached={} pruned={})",
+        counts.minted, counts.attached, counts.pruned
     );
     Ok(())
 }
@@ -530,6 +530,7 @@ mod tests {
     use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
     use crate::store::occasions::{
         assign_occasion_tag, create_occasion_tag, delete_occasion_tag, detect_occasions,
+        unassign_occasion_tag,
     };
     use crate::store::schema;
     use crate::store::sync::{sync_tick, sync_with, SyncTick};
@@ -615,7 +616,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            25
+            26
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -629,7 +630,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 25);
+        assert_eq!(store.status().schema_version, 26);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -655,7 +656,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                25
+                26
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
@@ -1450,6 +1451,72 @@ mod tests {
             assignments,
             vec![(9001, "user".to_string()), (9002, "auto".to_string())],
             "the user row survived the wipe, the auto row re-derived"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The pair-suppression law through the wipe path: an unassigned
+    /// pair authors a suppression, assigning the pair back clears it
+    /// and lands a user-source row, and that authored row survives
+    /// the occasions wipe with its tag flipped to 'user'.
+    #[test]
+    fn reassigned_pair_survives_occasions_wipe_with_suppression_cleared() {
+        let (conn, dir) = seeded_conn("occasions-pair-suppress-wipe");
+        seed_occasion_matters(&conn);
+        detect_occasions(&conn, 10_000).unwrap();
+        let tag: i64 = conn
+            .query_row(
+                "SELECT id FROM occasion_tags WHERE normalized_name = 'annual report'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        unassign_occasion_tag(&conn, 9002, tag, 15_000).unwrap();
+        assert_eq!(count(&conn, "occasion_pair_suppressions"), 1);
+
+        assign_occasion_tag(&conn, 9002, tag).unwrap();
+        assert_eq!(
+            count(&conn, "occasion_pair_suppressions"),
+            0,
+            "assign outranks the past unassign"
+        );
+        meta_set(&conn, META_OCCASIONS_STAMP, "0").unwrap();
+
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
+
+        let origin: String = conn
+            .query_row(
+                "SELECT origin FROM occasion_tags WHERE id = ?1",
+                params![tag],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            origin, "user",
+            "the user-referenced tag flipped, not deleted"
+        );
+        let assignments: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT matter_entity_id, source FROM matter_occasion_tags
+                       WHERE occasion_tag_id = ?1 ORDER BY matter_entity_id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map(params![tag], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            assignments,
+            vec![(9001, "auto".to_string()), (9002, "user".to_string())],
+            "the reassigned pair survived the wipe as user-source"
+        );
+        assert_eq!(
+            count(&conn, "occasion_pair_suppressions"),
+            0,
+            "authored unassign markers survive wipes; this one was cleared by assign"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
