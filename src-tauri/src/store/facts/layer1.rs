@@ -40,7 +40,7 @@ pub(crate) const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "n
 const SYSTEM_PROMPT: &str = "\
 You extract structured facts from one email message. Reply with a single JSON object of exactly this shape:
 
-{\"language\": \"en\", \"sender_class\": \"person\", \"salutation_name\": null, \"signature_name\": null, \"topics\": null, \"transaction_kind\": null, \"type\": null, \"gesture\": null}
+{\"language\": \"en\", \"sender_class\": \"person\", \"salutation_name\": null, \"signature_name\": null, \"topics\": null, \"transaction_kind\": null, \"type\": \"personal\", \"gesture\": null}
 
 Field semantics:
 - language: the ISO 639-1 two-letter code of the language the message body is written in (\"en\", \"fr\", ...). Always answer this field; an empty string is never valid.

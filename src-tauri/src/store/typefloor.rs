@@ -54,13 +54,21 @@ const POINTER_UPSERT_SQL: &str =
 const POINTER_DELETE_SQL: &str =
     "DELETE FROM classification_current WHERE message_id = ?1 AND kind = 'type' AND source = 'rules'";
 
+/// The `x_auto_flags` bits that prove an autoreply: X-Autoreply (1)
+/// and X-Autorespond (2) — X-Loop (4) is a mailing-list
+/// loop-prevention header (Majordomo/procmail), never an autoreply
+/// marker.
+const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
+
 /// The floor rules. Pure and exhaustive — first match wins in
 /// exactly this order (the order is the contract):
 ///
 /// 1. `bounce` — machine-bounce localpart (`mailer-daemon`,
 ///    `postmaster`) or a `multipart/report` content type
-/// 2. `auto-reply` — Auto-Submitted present and not "no", or any
-///    auto-reply X-header
+/// 2. `auto-reply` — Auto-Submitted present and not "no", or an
+///    X-Autoreply/X-Autorespond header, and no List-Id present
+///    (list software sets Auto-Submitted on every post — a message
+///    with a List-Id is the mailing-list rule's truth)
 /// 3. `calendar` — `text/calendar` content type
 /// 4. `verification-code` — [`otp_detected`] across subject or body
 /// 5. `mailing-list` — List-Id present
@@ -92,10 +100,12 @@ pub(crate) fn floor_type(
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty());
-        if auto_submitted.is_some_and(|value| !value.eq_ignore_ascii_case("no"))
-            || sniff.x_autoreply
-            || sniff.x_autorespond
-            || sniff.x_loop
+        let x_auto_bits = (sniff.x_autoreply as i64)
+            | ((sniff.x_autorespond as i64) << 1)
+            | ((sniff.x_loop as i64) << 2);
+        if (auto_submitted.is_some_and(|value| !value.eq_ignore_ascii_case("no"))
+            || x_auto_bits & X_AUTO_AUTOREPLY_MASK != 0)
+            && !present(sniff.list_id.as_deref())
         {
             return Some("auto-reply");
         }
@@ -129,10 +139,11 @@ pub(crate) fn floor_type(
 
 /// Fires when a code keyword and a code token both appear in the
 /// subject-or-body pair — either text may carry either half. One
-/// lowercased copy per text for the keyword search; the token scan is
+/// lowercased copy per text for the keyword search (matched as a
+/// delimited phrase, never inside a longer word); the token scan is
 /// allocation-free. Hand-rolled, no regex.
 pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
-    const KEYWORDS: [&str; 11] = [
+    const KEYWORDS: [&str; 10] = [
         "verification code",
         "security code",
         "login code",
@@ -141,18 +152,44 @@ pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
         "one time code",
         "passcode",
         "otp",
-        "code is",
-        "is your code",
-        "your code",
+        "code expires",
+        "request this code",
     ];
     let has_keyword = |text: Option<&str>| {
         text.is_some_and(|t| {
             let lower = t.to_ascii_lowercase();
-            KEYWORDS.iter().any(|keyword| lower.contains(keyword))
+            KEYWORDS
+                .iter()
+                .any(|keyword| contains_delimited(&lower, keyword))
         })
     };
     (has_keyword(subject) || has_keyword(body))
         && (token_in_text(subject.unwrap_or("")) || token_in_text(body.unwrap_or("")))
+}
+
+/// The phrase appears with non-alphanumeric characters (or the string
+/// edge) at both ends — the same bounded-run rule the token scanner
+/// applies, so "hotpot" never carries "otp" and "encode is" never
+/// carries anything.
+fn contains_delimited(lower: &str, keyword: &str) -> bool {
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(keyword) {
+        let start = from + found;
+        let end = start + keyword.len();
+        let bounded_before = lower[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let bounded_after = lower[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if bounded_before && bounded_after {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
 }
 
 /// A code token exists in the text: a standalone run of 4-8 ASCII
@@ -206,6 +243,16 @@ fn standalone_code(run: &str, len: usize) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
         && run.bytes().any(|b| b.is_ascii_digit())
+        && !bare_year(run, len)
+}
+
+/// A bare 4-digit run in 19xx/20xx is a year ("renewed for 2024"),
+/// not a code — the same year shape the occasion stem-stripper
+/// uses. Longer runs containing those digits still pass.
+fn bare_year(run: &str, len: usize) -> bool {
+    len == 4
+        && run.bytes().all(|b| b.is_ascii_digit())
+        && (run.starts_with("19") || run.starts_with("20"))
 }
 
 fn three_ascii_digits(run: &str, len: usize) -> bool {
@@ -336,6 +383,15 @@ pub(crate) fn stamp_type_floor(
     Ok(true)
 }
 
+/// Delete a message's rules-source type pointer when no floor rule
+/// fires — the ingestion hooks' counterpart of the sweep's heal
+/// branch, so a stale rules verdict cannot outlive the pass that
+/// just re-derived the message. History stays append-only; user and
+/// model pointers are untouched.
+pub(crate) fn clear_type_floor(conn: &Connection, message_id: i64) -> rusqlite::Result<usize> {
+    conn.execute(POINTER_DELETE_SQL, params![message_id])
+}
+
 /// The precedence law for a rules write against the pointer the
 /// message holds: user never moves, an identical rules verdict is
 /// already current, everything else (model pointers, stale rules
@@ -385,6 +441,9 @@ mod tests {
             floor_type(Some(&auto_x_header), None, None),
             Some("auto-reply")
         );
+        // X-Loop is list-loop prevention, not an autoreply marker.
+        let x_loop_only = sniff_with(|s| s.x_loop = true);
+        assert_eq!(floor_type(Some(&x_loop_only), None, None), None);
 
         let calendar =
             sniff_with(|s| s.content_type = Some("Text/Calendar; method=REQUEST".into()));
@@ -427,12 +486,36 @@ mod tests {
         });
         assert_eq!(floor_type(Some(&dsn), None, None), Some("bounce"));
 
-        // Auto-Submitted beats List-Id.
+        // A List-Id beats the auto-reply signals: list software sets
+        // Auto-Submitted on every post — the mailing-list rule is the
+        // truth for list mail.
         let auto_list = sniff_with(|s| {
-            s.auto_submitted = Some("auto-replied".into());
+            s.auto_submitted = Some("auto-generated".into());
             s.list_id = Some("<list.example.test>".into());
         });
-        assert_eq!(floor_type(Some(&auto_list), None, None), Some("auto-reply"));
+        assert_eq!(
+            floor_type(Some(&auto_list), None, None),
+            Some("mailing-list")
+        );
+
+        let loop_list = sniff_with(|s| {
+            s.x_loop = true;
+            s.list_id = Some("<list.example.test>".into());
+        });
+        assert_eq!(
+            floor_type(Some(&loop_list), None, None),
+            Some("mailing-list")
+        );
+
+        // X-Autoreply alone, no List-Id: the classic autoreply.
+        let autoreply_alone = sniff_with(|s| {
+            s.auto_submitted = Some("NO".into());
+            s.x_autoreply = true;
+        });
+        assert_eq!(
+            floor_type(Some(&autoreply_alone), None, None),
+            Some("auto-reply")
+        );
 
         // An OTP shape beats an unsubscribe header.
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
@@ -453,7 +536,7 @@ mod tests {
         );
     }
 
-    /// The four corpus shapes the eval's planted OTP emails use.
+    /// The shapes the eval's planted OTP emails and exemplars use.
     #[test]
     fn otp_corpus_shapes_fire() {
         assert!(otp_detected(
@@ -472,6 +555,21 @@ mod tests {
             Some("Your verification code"),
             Some(
                 "Use this code to complete your Ledgerly sign-in.\n\nETJ7NKSX\n\nThis code expires in 10 minutes."
+            ),
+        ));
+        // The code-in-subject bank shape: no keyword phrase in the
+        // subject — the expiry footer proves it.
+        assert!(otp_detected(
+            Some("Banque Rouvigny: 804352 is your code"),
+            Some(
+                "Use this code to complete your Banque Rouvigny sign-in.\n\n804352\n\nThis code expires in 10 minutes."
+            ),
+        ));
+        // Word-bounded "otp" carries the security-product shape.
+        assert!(otp_detected(
+            Some("Your security code"),
+            Some(
+                "Use this code to verify your Boltwright sign-in.\n\n293-741\n\nThis OTP is valid for 15 minutes from the receipt of this email."
             ),
         ));
     }
@@ -497,6 +595,22 @@ mod tests {
         assert!(!otp_detected(
             Some("Your verification code"),
             Some("Parcel at Packstation addr74210 is ready.")
+        ));
+        // "otp" is word-bounded: "hotpot" carries no keyword.
+        assert!(!otp_detected(
+            Some("Dinner plans"),
+            Some("hotpot recipe, serves 4182 people")
+        ));
+        // "code is" is gone and phrases are delimited: "encode is"
+        // hits nothing.
+        assert!(!otp_detected(
+            Some("Spec notes"),
+            Some("how we encode is documented; see page 4182")
+        ));
+        // A bare 19xx/20xx four-digit run is a year, not a code.
+        assert!(!otp_detected(
+            Some("Your verification code"),
+            Some("Membership renewed for 2024")
         ));
     }
 
@@ -524,6 +638,10 @@ mod tests {
         assert!(!token_in_text("418.702"));
         // Non-ASCII boundaries are still boundaries.
         assert!(token_in_text("code 842335—now"));
+        // A bare 19xx/20xx four-digit run is a year, not a code.
+        assert!(!token_in_text("renewed for 2024"));
+        assert!(!token_in_text("the year 1999"));
+        assert!(token_in_text("ref 12024"));
     }
 
     fn open_store(tag: &str) -> (Connection, std::path::PathBuf) {

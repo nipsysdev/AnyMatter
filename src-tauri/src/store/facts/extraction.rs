@@ -427,7 +427,11 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
 /// claimable and the next extraction overwrites the model-sourced
 /// pointer — model-after-model is a legal displacement. The
 /// classification ledger is the single source of truth for type and
-/// gesture — no facts rows are minted for them.
+/// gesture — no facts rows are minted for them. The type write
+/// always lands a pointer (the coverage law: the validated model
+/// type, else the personal catch-all); the gesture write additionally
+/// requires the model's EXPLICIT personal verdict to agree with the
+/// post-decision effective type pointer.
 #[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
@@ -446,18 +450,23 @@ fn write_extracted(
                 conn,
                 message_id,
                 ClassificationKind::Type,
-                message_type,
+                Some(message_type.unwrap_or("personal")),
                 model_id,
                 now_unix_ms,
             )?;
-            write_model_classification(
-                conn,
-                message_id,
-                ClassificationKind::Gesture,
-                gesture,
-                model_id,
-                now_unix_ms,
-            )?;
+            let effective_type_is_personal = message_type == Some("personal")
+                && ledger::effective_classification(conn, message_id, ClassificationKind::Type)?
+                    .is_some_and(|current| current.category == "personal");
+            if effective_type_is_personal {
+                write_model_classification(
+                    conn,
+                    message_id,
+                    ClassificationKind::Gesture,
+                    gesture,
+                    model_id,
+                    now_unix_ms,
+                )?;
+            }
             let tx = conn.unchecked_transaction()?;
             record_model_facts_tx(
                 &tx,
@@ -1268,12 +1277,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The two pointers are independent: a rules-held type blocks only
-    /// the type write — the gesture pointer is absent, so the model's
-    /// gesture still lands.
+    /// A gesture rides only a type pointer that reads personal: a
+    /// rules-held verdict must never carry a model gesture, even when
+    /// the model's own verdict was personal.
     #[test]
-    fn gesture_write_is_independent_of_the_type_pointer() {
-        let (store, dir) = crafted("extract-classify-gesture-independent");
+    fn gesture_blocked_when_effective_type_is_not_personal() {
+        let (store, dir) = crafted("extract-classify-gesture-gate");
         ready_row(&store, 1, 101, "Thanks so much for your help!");
         prestamp(
             &store,
@@ -1288,10 +1297,54 @@ mod tests {
             current_of(&store, 101, ClassificationKind::Type),
             Some(("newsletter".to_string(), "rules".to_string()))
         );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The coverage law: a model output with no type still lands
+    /// exactly one type pointer — personal, model-sourced — and no
+    /// gesture.
+    #[test]
+    fn missing_type_defaults_to_personal_pointer() {
+        let (store, dir) = crafted("extract-classify-default");
+        ready_row(&store, 1, 101, "Thanks so much!");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
         assert_eq!(
-            current_of(&store, 101, ClassificationKind::Gesture),
-            Some(("thank-you".to_string(), "model".to_string()))
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
         );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        let rows = history_of(&store, 101, ClassificationKind::Type);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].category, "personal");
+        assert_eq!(rows[0].source, "model");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A non-personal model type never writes a gesture — with a
+    /// rules mailing-list pointer already in place, the type stays
+    /// rules and the gesture never lands.
+    #[test]
+    fn non_personal_model_type_never_writes_gesture() {
+        let (store, dir) = crafted("extract-classify-nonpersonal");
+        ready_row(&store, 1, 101, "Digest body words.");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "mailing-list",
+            ClassificationSource::Rules,
+        );
+        let typed = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"mailing-list","gesture":"thank-you"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(typed.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("mailing-list".to_string(), "rules".to_string()))
+        );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -29,7 +29,7 @@ use crate::ingest::emlx_path::resolve_message_file;
 use crate::jobs::JobPhase;
 use crate::store::filing::automated::SniffHeaders;
 use crate::store::sync::SyncError;
-use crate::store::typefloor::{floor_type, stamp_type_floor};
+use crate::store::typefloor::{clear_type_floor, floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 
 pub(crate) const BODY_CURSOR_KEY: &str = "body_cursor";
@@ -388,8 +388,10 @@ fn write_outcomes(
     // capture in hand and the cleaned body known, the deterministic
     // verdict lands before any model pass — also for rows whose body
     // never cleaned (a DSN's headers prove `bounce` on their own).
-    // Duplicates of one message share a message_id and the same
-    // floor, so each message stamps once.
+    // A rules pointer whose rule no longer fires is deleted here —
+    // the sweep's heal, at hook time. Duplicates of one message
+    // share a message_id and the same floor, so each message stamps
+    // once.
     {
         let now = now_unix_ms();
         let sniff_by_id: HashMap<i64, &SniffHeaders> =
@@ -404,8 +406,13 @@ fn write_outcomes(
                 _ => None,
             };
             let sniff = sniff_by_id.get(&row.message_id).copied();
-            if let Some(category) = floor_type(sniff, row.subject.as_deref(), body) {
-                stamp_type_floor(&tx, row.message_id, category, now)?;
+            match floor_type(sniff, row.subject.as_deref(), body) {
+                Some(category) => {
+                    stamp_type_floor(&tx, row.message_id, category, now)?;
+                }
+                None => {
+                    clear_type_floor(&tx, row.message_id)?;
+                }
             }
         }
     }
@@ -554,6 +561,16 @@ mod tests {
     /// Same, but with the full raw message bytes (headers included) —
     /// the sniff-capture seam.
     fn write_emlx_raw(h: &Harness, mailbox_rowid: i64, message_rowid: i64, message: &str) {
+        std::fs::create_dir_all(emlx_dir(h, mailbox_rowid)).unwrap();
+        std::fs::write(
+            emlx_dir(h, mailbox_rowid).join(format!("{message_rowid}.emlx")),
+            build_emlx(message.as_bytes(), PLIST),
+        )
+        .unwrap();
+    }
+
+    /// The on-disk Messages dir a row's `.emlx` lives under.
+    fn emlx_dir(h: &Harness, mailbox_rowid: i64) -> PathBuf {
         let (account, path): (String, String) = h
             .store
             .with_conn(|conn| {
@@ -569,13 +586,7 @@ mod tests {
         for seg in path.split('/').filter(|s| !s.is_empty()) {
             mbox.push(format!("{seg}.mbox"));
         }
-        let messages = mbox.join(MAILBOX_ID_DIR).join("Data").join("Messages");
-        std::fs::create_dir_all(&messages).unwrap();
-        std::fs::write(
-            messages.join(format!("{message_rowid}.emlx")),
-            build_emlx(message.as_bytes(), PLIST),
-        )
-        .unwrap();
+        mbox.join(MAILBOX_ID_DIR).join("Data").join("Messages")
     }
 
     /// Grow the mail fixture by one message and mirror it in.
@@ -1512,6 +1523,71 @@ mod tests {
             None,
             "the sent row carries no floor signal"
         );
+        cleanup(h);
+    }
+
+    /// The hook's None branch heals: a rules pointer whose signal
+    /// disappeared does not survive the body pass that re-derived the
+    /// message — history stays append-only.
+    #[test]
+    fn body_pass_clears_stale_rules_pointer() {
+        let h = harness("body-typefloor-clear");
+        write_emlx_raw(
+            &h,
+            1,
+            1,
+            "From: Northlight digests <news@digests.example.test>\n\
+             To: ann@example.test\n\
+             Subject: Weekly digest\n\
+             List-Id: <news.digest.example.test>\n\
+             \n\
+             Digest body words.\n",
+        );
+        tick(&h);
+        assert_eq!(
+            type_floor_pointer(&h, 1),
+            Some(("mailing-list".to_string(), "rules".to_string()))
+        );
+
+        // The file disappears and the row turns claimable again: the
+        // re-derivation reads no file, captures no sniff, and no rule
+        // fires — the stale pointer must go. The first tick only
+        // rotates the cursor past the resting claim floor.
+        std::fs::remove_file(emlx_dir(&h, 1).join("1.emlx")).unwrap();
+        h.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL,
+                           body_version = NULL
+                      WHERE mail_rowid = 1",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        tick(&h);
+        tick(&h);
+
+        assert_eq!(body_state(&h, 1), "unavailable");
+        assert_eq!(
+            type_floor_pointer(&h, 1),
+            None,
+            "the stale rules pointer is gone"
+        );
+        let history: i64 = h
+            .store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM classifications c
+                       JOIN messages m ON m.message_id = c.message_id
+                      WHERE m.mail_rowid = 1 AND c.kind = 'type'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(history, 1, "the append-only history row stays");
         cleanup(h);
     }
 }
