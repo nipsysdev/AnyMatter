@@ -682,6 +682,28 @@ CREATE VIRTUAL TABLE message_vectors USING vec0(
 );
 "#,
     ),
+    M::up(
+        "
+-- The filing gate's third outcome: machine mail with no stated tie
+-- to existing work, and human subject-less gestures, decide
+-- tags_only instead of being force-filed into a matter. Same law as
+-- the original table (stable message_id key, no FK, per-row
+-- filing_version) — only the state CHECK gains the value. Rows carry
+-- matter_id NULL by construction: no matter was chosen.
+CREATE TABLE message_filings_v22 (
+  message_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','filed','tags_only','terminal_failed')),
+  filing_version INTEGER NOT NULL,
+  fail_reason TEXT,
+  matter_id INTEGER,
+  updated_ms INTEGER NOT NULL
+);
+INSERT INTO message_filings_v22
+  SELECT message_id, state, filing_version, fail_reason, matter_id, updated_ms FROM message_filings;
+DROP TABLE message_filings;
+ALTER TABLE message_filings_v22 RENAME TO message_filings;
+",
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1001,7 +1023,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 21);
+        assert_eq!(user_version(&conn), 22);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2466,11 +2488,94 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 21);
+        assert_eq!(user_version(&reopened), 22);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
         drop(reopened);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn v22_upgrade_adds_tags_only_state_and_preserves_rows() {
+        crate::store::vec::ensure_vec0_registered();
+        let dir = scratch("v22-upgrade-tags-only");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 21).unwrap();
+
+        // Pre-gate decisions across every existing state, plus an
+        // older-version row (a decision from before the current
+        // filing_version) — the rebuild must carry all of them over
+        // verbatim.
+        conn.execute(
+            "INSERT INTO message_filings
+                 (message_id, state, filing_version, fail_reason, matter_id, updated_ms)
+             VALUES (10, 'filed', 1, NULL, 77, 100),
+                    (11, 'terminal_failed', 1, 'parse', NULL, 200),
+                    (12, 'pending', 1, NULL, NULL, 300),
+                    (13, 'filed', 0, NULL, 55, 50)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 22).unwrap();
+        assert_eq!(user_version(&conn), 22);
+
+        let rows: Vec<(i64, String, Option<String>, Option<i64>)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT message_id, state, fail_reason, matter_id
+                       FROM message_filings ORDER BY message_id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                (10, "filed".to_string(), None, Some(77)),
+                (
+                    11,
+                    "terminal_failed".to_string(),
+                    Some("parse".to_string()),
+                    None
+                ),
+                (12, "pending".to_string(), None, None),
+                (13, "filed".to_string(), None, Some(55)),
+            ],
+            "the table rebuild preserves every pre-upgrade row, older versions included"
+        );
+
+        // The widened CHECK accepts the gate's new state through the
+        // migrated table, and the primary key survived the rebuild.
+        conn.execute(
+            "INSERT INTO message_filings
+                 (message_id, state, filing_version, fail_reason, matter_id, updated_ms)
+             VALUES (20, 'tags_only', 1, NULL, NULL, 400)",
+            [],
+        )
+        .unwrap();
+        let state: String = conn
+            .query_row(
+                "SELECT state FROM message_filings WHERE message_id = 20",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "tags_only");
+        assert!(conn
+            .execute(
+                "INSERT INTO message_filings
+                     (message_id, state, filing_version, updated_ms)
+                 VALUES (20, 'filed', 1, 500)",
+                [],
+            )
+            .is_err());
+        drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

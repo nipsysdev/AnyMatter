@@ -78,11 +78,14 @@ pub struct SeedDoc {
 }
 
 /// Filing-stage counts; JSON from CLI builds before the stage decodes
-/// with zeros.
+/// with zeros. `tags_only` records gate declines — without it, stored
+/// run records cannot prove how many conversations the gate turned
+/// away.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineFilingDoc {
     pub filed: u64,
+    pub tags_only: u64,
     pub pending: u64,
     pub failed: u64,
 }
@@ -198,6 +201,32 @@ pub struct FactLabel {
     pub created_at_unix_ms: i64,
 }
 
+/// One KB person-book entry, mirrored for evidence preservation (the
+/// resolver's scoring arrives with the person book; records carry the
+/// payload regardless).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersonLabel {
+    pub entity_id: i64,
+    pub person_type: String,
+    pub display_name: String,
+    pub addresses: Vec<String>,
+}
+
+/// One KB matter with its member conversations. `conversation_ids`
+/// match `MessageLabel.conversation_id` for threaded conversations;
+/// unthreaded singletons file under the pipeline's `-|message_id|`
+/// key, which resolves to either id space (imports are negative,
+/// mirrored ids positive).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatterLabel {
+    pub entity_id: i64,
+    pub name: String,
+    pub status: String,
+    pub conversation_ids: Vec<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LabelsDoc {
@@ -206,6 +235,11 @@ pub struct LabelsDoc {
     pub messages: Vec<MessageLabel>,
     pub conversations: Vec<ConversationLabel>,
     pub facts: Vec<FactLabel>,
+    /// Additive KB sections. `None` means the CLI payload predates the
+    /// field (missing evidence, the card's dash); an empty vec is a
+    /// real "the pipeline produced none" result.
+    pub persons: Option<Vec<PersonLabel>>,
+    pub kb_matters: Option<Vec<MatterLabel>>,
 }
 
 /// The typed answer form the CLI attaches to ask envelopes. Only the
@@ -308,7 +342,7 @@ mod tests {
             r#"{"schema_version":1,"versions":{},
                 "running":true,"processed":34,"extracted":34,"terminal_failed":0,"retryable":0,
                 "idle_done":false,"last_error":null,
-                "filing":{"filed":2,"pending":5,"failed":0},
+                "filing":{"filed":2,"tags_only":7,"pending":5,"failed":0},
                 "embeddings":{"embedded":700,"skipped_no_model":false,"elapsed_ms":9000},
                 "phase":"embedding",
                 "progress":{"done":700,"total":812,"rate_per_sec":28.4,"eta_ms":4000}}"#,
@@ -319,6 +353,7 @@ mod tests {
             live.filing,
             PipelineFilingDoc {
                 filed: 2,
+                tags_only: 7,
                 pending: 5,
                 failed: 0
             }
@@ -367,6 +402,41 @@ mod tests {
             doc.facts[0].evidence,
             Some(serde_json::json!([{ "message_id": 1, "span": "Ann" }]))
         );
+    }
+
+    /// kb_matters/persons decode through the mirror so run records
+    /// keep the payload as evidence; payloads predating the fields
+    /// decode with None, not an empty vec.
+    #[test]
+    fn labels_doc_decodes_kb_matters_and_persons_additively() {
+        let doc: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{},
+                "messages":[],
+                "conversations":[],
+                "facts":[],
+                "persons":[{"entity_id":3,"person_type":"person",
+                            "display_name":"Sarah Chen",
+                            "addresses":["sarah@northlightstudio.example"]}],
+                "kb_matters":[{"entity_id":1099511627778,"name":"Halcyon rebrand",
+                               "status":"active","conversation_ids":[7,-5]}]}"#,
+        )
+        .unwrap();
+        let persons = doc.persons.expect("persons decode");
+        assert_eq!(persons.len(), 1);
+        assert_eq!(persons[0].display_name, "Sarah Chen");
+        let matters = doc.kb_matters.expect("kb_matters decode");
+        assert_eq!(matters.len(), 1);
+        assert_eq!(matters[0].entity_id, 1_099_511_627_778);
+        assert_eq!(matters[0].conversation_ids, vec![7, -5]);
+
+        let old: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "messages":[],"conversations":[],"facts":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.persons, None, "absent ≠ empty: evidence is missing");
+        assert_eq!(old.kb_matters, None, "absent ≠ empty: evidence is missing");
     }
 
     #[test]

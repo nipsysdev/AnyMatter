@@ -47,6 +47,11 @@ pub(crate) const TRANSPORT_STREAK_LIMIT: u32 = 10;
 /// front-door ask lock; the drain otherwise runs back-to-back, so
 /// this pause is what keeps the skip from hot-looping.
 const ASK_PRIORITY_SKIP_PAUSE: Duration = Duration::from_millis(200);
+/// How long the filing drain rests when a tick idles but claimable
+/// work remains — a deferred conversation (extraction still
+/// undecided) settles as extraction terminalizes, and the drain must
+/// not declare itself done while its own counts show pending.
+const FILING_DEFER_PAUSE: Duration = Duration::from_millis(500);
 /// How long a graceful stop waits for an in-flight tick before
 /// detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);
@@ -69,6 +74,7 @@ pub(crate) type PipelineFilingLlm =
 #[serde(default)]
 pub struct PipelineFilingState {
     pub filed: u64,
+    pub tags_only: u64,
     pub pending: u64,
     pub failed: u64,
 }
@@ -247,7 +253,8 @@ impl PhaseRun {
             }
             PhaseRemaining::Filing { baseline_decided } => filing_counts(store).map(|counts| {
                 (
-                    (counts.filed + counts.failed).saturating_sub(*baseline_decided),
+                    (counts.filed + counts.tags_only + counts.failed)
+                        .saturating_sub(*baseline_decided),
                     counts.pending,
                 )
             }),
@@ -781,15 +788,26 @@ fn drain_filing(
         };
         match outcome {
             FilingOutcome::Filed { .. }
+            | FilingOutcome::TagsOnly { .. }
             | FilingOutcome::TerminalLength
             | FilingOutcome::TerminalParse => transport_streak = 0,
             FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
             FilingOutcome::Idle => {
+                // Idle covers "nothing claimable" AND "claimable but
+                // deferred": the drain is done only when no claimable
+                // work remains. A deferred conversation sleeps here
+                // and is re-claimed once extraction settles it.
+                if let Some(counts) = filing_counts(store) {
+                    if counts.pending > 0 {
+                        thread::sleep(FILING_DEFER_PAUSE);
+                        continue;
+                    }
+                }
                 refresh_filing_counts(store, state);
                 let filing = state.lock().unwrap().filing.clone();
                 eprintln!(
-                    "[anymatter:cli] filing drained (filed={} pending={} failed={})",
-                    filing.filed, filing.pending, filing.failed
+                    "[anymatter:cli] filing drained (filed={} tags_only={} pending={} failed={})",
+                    filing.filed, filing.tags_only, filing.pending, filing.failed
                 );
                 // Filing's phase work is over: embeddings resolution
                 // (which may load a model) and the layer-0 pass run
@@ -826,6 +844,7 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
     if let Some(counts) = filing_counts(store) {
         state.lock().unwrap().filing = PipelineFilingState {
             filed: counts.filed,
+            tags_only: counts.tags_only,
             pending: counts.pending,
             failed: counts.failed,
         };

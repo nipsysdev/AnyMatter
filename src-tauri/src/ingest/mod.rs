@@ -401,6 +401,7 @@ fn spawn_filing_backfill(app: AppHandle) {
             Ok(Ok(outcome)) => {
                 transport_streak = match outcome {
                     FilingOutcome::Filed { .. }
+                    | FilingOutcome::TagsOnly { .. }
                     | FilingOutcome::TerminalLength
                     | FilingOutcome::TerminalParse => 0,
                     FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {

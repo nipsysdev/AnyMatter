@@ -4,7 +4,7 @@
 //! reads the manifest or computes scores.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use super::model;
@@ -202,6 +202,54 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
         })
         .collect();
 
+    // Matters arrive keyed by conversation; threaded membership
+    // resolves through the messages carrying that conversation.
+    let rfc_by_conversation: BTreeMap<i64, Vec<String>> = labels
+        .messages
+        .iter()
+        .filter(|message| message.conversation_id.unwrap_or(0) > 0)
+        .filter_map(|message| {
+            message
+                .rfc_message_id
+                .as_deref()
+                .map(|raw| (message.conversation_id.unwrap(), bare_message_id(raw)))
+        })
+        .fold(BTreeMap::new(), |mut map, (conversation, rfc)| {
+            map.entry(conversation).or_default().push(rfc);
+            map
+        });
+
+    // kb_matters None (a payload predating the field) keeps the card's
+    // dash — the evidence is missing, not zero. Some scores real
+    // membership, an empty set included. A negative conversation id is
+    // the pipeline's singleton key -|message_id|; imports are negative
+    // (key == message_id) and mirrored ids positive (key == -message_id),
+    // so both lookups are tried.
+    let matters = labels.kb_matters.as_ref().map(|matter_labels| {
+        matter_labels
+            .iter()
+            .map(|matter| {
+                let mut emails: HashSet<String> = HashSet::new();
+                for conversation in &matter.conversation_ids {
+                    if *conversation > 0 {
+                        if let Some(rfcs) = rfc_by_conversation.get(conversation) {
+                            emails.extend(rfcs.iter().cloned());
+                        }
+                    } else if let Some(rfc) = bare_by_message_id
+                        .get(conversation)
+                        .or_else(|| bare_by_message_id.get(&-*conversation))
+                    {
+                        emails.insert(rfc.clone());
+                    }
+                }
+                model::PredictedMatter {
+                    key: matter.entity_id.to_string(),
+                    emails,
+                }
+            })
+            .collect()
+    });
+
     let messages = labels
         .messages
         .iter()
@@ -270,9 +318,9 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
     Ok(model::Predictions {
         messages,
         mentions,
-        // Dash lines: the pipeline emits no matters and no alias
-        // resolutions yet, so the card shows "—" until it does.
-        matters: None,
+        matters,
+        // The person book has no predicted side yet; the resolution
+        // card stays dashed until it does.
         resolutions: None,
         asks,
     })
@@ -281,7 +329,9 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::docs::{ClassificationLabel, FactLabel, LabelsDoc, MessageLabel};
+    use crate::client::docs::{
+        ClassificationLabel, FactLabel, LabelsDoc, MatterLabel, MessageLabel,
+    };
     use crate::record::RUN_RECORD_SCHEMA_VERSION;
 
     fn message(
@@ -495,10 +545,78 @@ mod tests {
     }
 
     #[test]
-    fn matters_and_resolutions_stay_none() {
+    fn labels_without_kb_matters_keep_the_dash() {
+        // sample_repeat's labels predate the field: the evidence is
+        // missing (None), not an empty result.
         let predictions = predictions_from_repeat(&sample_repeat()).unwrap();
         assert!(predictions.matters.is_none());
         assert!(predictions.resolutions.is_none());
+    }
+
+    #[test]
+    fn matter_membership_resolves_conversations_and_singleton_keys() {
+        let mut repeat = sample_repeat();
+        let labels = repeat.labels.as_mut().unwrap();
+        labels.messages.extend([
+            // Unthreaded import singleton: filing key == message_id.
+            message(
+                "e003.northlight-machine@northlightstudio.example",
+                -3,
+                None,
+                None,
+            ),
+            // Unthreaded mirrored singleton: filing key == -message_id.
+            message(
+                "e004.northlight-machine@northlightstudio.example",
+                9,
+                None,
+                None,
+            ),
+        ]);
+        labels.kb_matters = Some(vec![MatterLabel {
+            entity_id: 1_099_511_627_778,
+            name: "Halcyon rebrand".to_string(),
+            status: "active".to_string(),
+            conversation_ids: vec![7, -3, -9],
+        }]);
+
+        let predictions = predictions_from_repeat(&repeat).unwrap();
+        let matters = predictions.matters.expect("matters score for real");
+        assert_eq!(matters.len(), 1);
+        assert_eq!(matters[0].key, "1099511627778");
+        let mut emails: Vec<_> = matters[0].emails.iter().cloned().collect();
+        emails.sort_unstable();
+        assert_eq!(
+            emails,
+            vec![
+                "e001.northlight-machine@northlightstudio.example",
+                "e002.northlight-machine@northlightstudio.example",
+                "e003.northlight-machine@northlightstudio.example",
+                "e004.northlight-machine@northlightstudio.example",
+            ],
+            "conversation 7 files both members; -3 resolves the import \
+             singleton; -9 resolves the mirrored singleton"
+        );
+    }
+
+    #[test]
+    fn matter_without_resolvable_members_scores_an_empty_set() {
+        // A conversation key naming no known message contributes
+        // nothing — the matter stays present with an empty set rather
+        // than vanishing from the scored population.
+        let mut repeat = sample_repeat();
+        let labels = repeat.labels.as_mut().unwrap();
+        labels.kb_matters = Some(vec![MatterLabel {
+            entity_id: 1_099_511_627_780,
+            name: "Ghost matter".to_string(),
+            status: "active".to_string(),
+            conversation_ids: vec![-424_242],
+        }]);
+
+        let predictions = predictions_from_repeat(&repeat).unwrap();
+        let matters = predictions.matters.expect("matters score for real");
+        assert_eq!(matters.len(), 1);
+        assert!(matters[0].emails.is_empty());
     }
 
     #[test]
