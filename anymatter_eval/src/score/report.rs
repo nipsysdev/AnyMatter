@@ -536,10 +536,8 @@ mod tests {
         let out = render(&input(vec![perfect_card()]));
         assert!(out.contains(&row_str(
             "Matter Detection:",
-            &format!(
-                "email-view P/R/F1 1.00/1.00/1.00 · matter-view P/R/F1 1.00/1.00/1.00 (n=3 matters) \
-                 · singletons wrongly merged: 0 (n=2) · cross-matter fusions: 0 (n=1)"
-            )
+            "email-view P/R/F1 1.00/1.00/1.00 · matter-view P/R/F1 1.00/1.00/1.00 (n=3 matters) \
+             · singletons wrongly merged: 0 (n=2) · cross-matter fusions: 0 (n=1)"
         )));
     }
 
