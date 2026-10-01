@@ -65,23 +65,32 @@ const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
 ///
 /// 1. `bounce` — machine-bounce localpart (`mailer-daemon`,
 ///    `postmaster`) or a `multipart/report` content type
-/// 2. `auto-reply` — Auto-Submitted present and not "no", or an
-///    X-Autoreply/X-Autorespond header, and no List-Id present
-///    (list software sets Auto-Submitted on every post — a message
-///    with a List-Id is the mailing-list rule's truth)
+/// 2. `verification-code` — subject pair: a code keyword AND a
+///    code token co-occur in the subject alone
+///    ([`otp_pair_in_text`])
 /// 3. `calendar` — `text/calendar` content type
 /// 4. `mailing-list` — List-Id present
 /// 5. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
 ///    Precedence
-/// 6. `verification-code` — [`otp_detected`] within the subject or
-///    the body. Below the list checks on purpose: bulk mail may
-///    legitimately pair code-shaped promo text ("your code
-///    expires" beside SAVE20) with its List-Unsubscribe headers,
-///    while real OTP mail carries no List-Id / List-Unsubscribe /
-///    Precedence-bulk and still lands here.
+/// 6. `verification-code` — body pair: the keyword and token
+///    co-occur in the body alone
+/// 7. `auto-reply` — Auto-Submitted present and not "no", or an
+///    X-Autoreply/X-Autorespond header, and no List-Id present
+///    (the List-Id gate is redundant behind rule 4 but kept as
+///    defense)
 ///
 /// `None` is the residue: no deterministic signal, the model stage
 /// owns the verdict.
+///
+/// Why this order: a DSN quotes the original subject, so bounce
+/// outranks the subject pair; a subject that IS a code
+/// announcement is decisive even on auto-submitted or
+/// list-bearing mail, so the subject pair sits at 2; promo bodies
+/// carry code-shaped text ("your code expires" beside SAVE20), so
+/// the body pair sits below the list rules; corpus and ESP OTP
+/// mail carries Auto-Submitted, so the body pair sits above
+/// auto-reply; auto-reply is the residual machine-header type —
+/// last.
 pub(crate) fn floor_type(
     sniff: Option<&SniffHeaders>,
     subject: Option<&str>,
@@ -100,20 +109,11 @@ pub(crate) fn floor_type(
         if bounce_sender || content_type_is(sniff.content_type.as_deref(), "multipart/report") {
             return Some("bounce");
         }
-        let auto_submitted = sniff
-            .auto_submitted
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        let x_auto_bits = (sniff.x_autoreply as i64)
-            | ((sniff.x_autorespond as i64) << 1)
-            | ((sniff.x_loop as i64) << 2);
-        if (auto_submitted.is_some_and(|value| !value.eq_ignore_ascii_case("no"))
-            || x_auto_bits & X_AUTO_AUTOREPLY_MASK != 0)
-            && !present(sniff.list_id.as_deref())
-        {
-            return Some("auto-reply");
-        }
+    }
+    if otp_pair_in_text(subject) {
+        return Some("verification-code");
+    }
+    if let Some(sniff) = sniff {
         if content_type_is(sniff.content_type.as_deref(), "text/calendar") {
             return Some("calendar");
         }
@@ -134,22 +134,39 @@ pub(crate) fn floor_type(
             return Some("newsletter");
         }
     }
-    if otp_detected(subject, body) {
+    if otp_pair_in_text(body) {
         return Some("verification-code");
+    }
+    if let Some(sniff) = sniff {
+        let auto_submitted = sniff
+            .auto_submitted
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let x_auto_bits = (sniff.x_autoreply as i64)
+            | ((sniff.x_autorespond as i64) << 1)
+            | ((sniff.x_loop as i64) << 2);
+        if (auto_submitted.is_some_and(|value| !value.eq_ignore_ascii_case("no"))
+            || x_auto_bits & X_AUTO_AUTOREPLY_MASK != 0)
+            && !present(sniff.list_id.as_deref())
+        {
+            return Some("auto-reply");
+        }
     }
     None
 }
 
-/// Fires when one text on its own — the subject or the body —
-/// carries both a code keyword and a code token; a keyword in one
-/// text plus a token in the other is the household/promo shape
-/// ("The code is on the fridge" over a body with an unrelated
-/// number), not an OTP mail. One lowercased copy of the carrying
-/// text for the keyword search (matched as a delimited phrase,
-/// never inside a longer word); the lowercase is full-Unicode so
-/// accented keywords ("VÉRIFICATION") fold too; the token scan is
-/// allocation-free and runs first. Hand-rolled, no regex.
-pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
+/// One text on its own carries both a code keyword and a code
+/// token — the shared shape of the two verification-code rules. A
+/// keyword in one text plus a token in the other is the
+/// household/promo shape ("The code is on the fridge" over a body
+/// with an unrelated number), not an OTP mail. One lowercased copy
+/// of the carrying text for the keyword search (matched as a
+/// delimited phrase, never inside a longer word); the lowercase is
+/// full-Unicode so accented keywords ("VÉRIFICATION") fold too;
+/// the token scan is allocation-free and runs first. Hand-rolled,
+/// no regex.
+pub(crate) fn otp_pair_in_text(text: Option<&str>) -> bool {
     const KEYWORDS: [&str; 19] = [
         "verification code",
         "security code",
@@ -175,17 +192,14 @@ pub(crate) fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
         "sicherheitscode",
         "code expire",
     ];
-    let carries_pair = |text: Option<&str>| {
-        text.is_some_and(|t| {
-            token_in_text(t) && {
-                let lower = t.to_lowercase();
-                KEYWORDS
-                    .iter()
-                    .any(|keyword| contains_delimited(&lower, keyword))
-            }
-        })
-    };
-    carries_pair(subject) || carries_pair(body)
+    text.is_some_and(|t| {
+        token_in_text(t) && {
+            let lower = t.to_lowercase();
+            KEYWORDS
+                .iter()
+                .any(|keyword| contains_delimited(&lower, keyword))
+        }
+    })
 }
 
 /// The phrase appears with non-alphanumeric characters (or the string
@@ -435,6 +449,12 @@ mod tests {
     use crate::store::testutil::scratch;
     use rusqlite::Connection;
 
+    /// The either-text probe: rule 2's subject scan OR rule 6's
+    /// body scan.
+    fn otp_detected(subject: Option<&str>, body: Option<&str>) -> bool {
+        otp_pair_in_text(subject) || otp_pair_in_text(body)
+    }
+
     fn sniff_with(tweak: impl FnOnce(&mut SniffHeaders)) -> SniffHeaders {
         let mut sniff = SniffHeaders::default();
         tweak(&mut sniff);
@@ -474,6 +494,11 @@ mod tests {
             floor_type(None, Some("Your login code"), Some("The code is 4182")),
             Some("verification-code")
         );
+        assert_eq!(
+            floor_type(None, Some("842335 — Ledgerly verification code"), None),
+            Some("verification-code"),
+            "a subject pair fires with no body at all"
+        );
 
         let list = sniff_with(|s| s.list_id = Some("<news.example.test>".into()));
         assert_eq!(floor_type(Some(&list), None, None), Some("mailing-list"));
@@ -500,16 +525,39 @@ mod tests {
 
     #[test]
     fn floor_precedence_first_match_wins() {
-        // DSN from mailer-daemon carrying a List-Id: bounce wins.
+        // A DSN from mailer-daemon quoting an OTP subject: bounce
+        // wins at 1 — the delivery report is about the code mail,
+        // not the code mail itself.
         let dsn = sniff_with(|s| {
             s.return_path_local = Some("mailer-daemon".into());
             s.list_id = Some("<list.example.test>".into());
         });
-        assert_eq!(floor_type(Some(&dsn), None, None), Some("bounce"));
+        assert_eq!(
+            floor_type(
+                Some(&dsn),
+                Some("842335 — Ledgerly verification code"),
+                None
+            ),
+            Some("bounce")
+        );
 
-        // A List-Id beats the auto-reply signals: list software sets
-        // Auto-Submitted on every post — the mailing-list rule is the
-        // truth for list mail.
+        // A List-Id loses to a subject code pair: position 2 wins
+        // over 4 — a subject that IS a code announcement is
+        // decisive even on list-bearing mail.
+        let list_code = sniff_with(|s| s.list_id = Some("<list.example.test>".into()));
+        assert_eq!(
+            floor_type(
+                Some(&list_code),
+                Some("842335 — Ledgerly verification code"),
+                None
+            ),
+            Some("verification-code")
+        );
+
+        // A List-Id beats the auto-reply signals: list software
+        // sets Auto-Submitted on every post — the mailing-list rule
+        // at 4 is the truth for list mail (and rule 7's List-Id
+        // gate would catch it anyway).
         let auto_list = sniff_with(|s| {
             s.auto_submitted = Some("auto-generated".into());
             s.list_id = Some("<list.example.test>".into());
@@ -528,7 +576,8 @@ mod tests {
             Some("mailing-list")
         );
 
-        // X-Autoreply alone, no List-Id: the classic autoreply.
+        // X-Autoreply alone, no List-Id: the classic autoreply —
+        // rule 7 fires with nothing before it.
         let autoreply_alone = sniff_with(|s| {
             s.auto_submitted = Some("NO".into());
             s.x_autoreply = true;
@@ -538,9 +587,9 @@ mod tests {
             Some("auto-reply")
         );
 
-        // List truth outranks a code shape: a List-Unsubscribe
-        // header types bulk mail even when the subject carries a
-        // full OTP pair.
+        // The ESP 2FA shape: a List-Unsubscribe header on
+        // transactional mail loses to a subject code pair —
+        // position 2 beats 5.
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
         assert_eq!(
             floor_type(
@@ -548,12 +597,12 @@ mod tests {
                 Some("842335 — Ledgerly verification code"),
                 None
             ),
-            Some("newsletter")
+            Some("verification-code")
         );
 
-        // The promo shape the reorder exists for: code-shaped text
-        // ("code expires" + SAVE20) under bulk headers is a
-        // newsletter, not a verification code.
+        // The promo shape: code-shaped body text ("code expires" +
+        // SAVE20) under bulk headers stays a newsletter — position
+        // 5 beats a body-only pair at 6.
         let promo = sniff_with(|s| {
             s.list_unsubscribe = Some("<https://u.example.test>".into());
             s.precedence = Some("bulk".into());
@@ -565,6 +614,27 @@ mod tests {
                 Some("Your code expires soon! Use SAVE20")
             ),
             Some("newsletter")
+        );
+
+        // Auto-Submitted with no list headers and only a body pair —
+        // position 6 beats 7, so OTP mail still types
+        // verification-code.
+        let auto_body = sniff_with(|s| s.auto_submitted = Some("auto-generated".into()));
+        assert_eq!(
+            floor_type(
+                Some(&auto_body),
+                Some("Your verification code"),
+                Some("This code expires in 10 minutes.\n\n4182")
+            ),
+            Some("verification-code")
+        );
+
+        // Auto-Submitted alone, no pair anywhere: the residual
+        // machine-header type.
+        let auto_alone = sniff_with(|s| s.auto_submitted = Some("auto-generated".into()));
+        assert_eq!(
+            floor_type(Some(&auto_alone), None, None),
+            Some("auto-reply")
         );
 
         // Cross-text split fires nothing: the keyword lives in the
