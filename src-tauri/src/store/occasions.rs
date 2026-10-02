@@ -16,12 +16,17 @@
 //! IDENTITY LAW: a series' identity is its MEMBER MATTERS — the
 //! occurrences attached to a tag — and the tag NAME is a label.
 //! The attach step resolves a qualifying group by membership
-//! FIRST: a tag any of whose member matters (any source — user
-//! assignments count as membership) carries the group's
-//! year-stripped stem, equal or fold-similar at the ratio bar
-//! below, claims the group — most matching members, lowest tag id
-//! on ties — with no mint, whatever the tag is now named. Renaming
-//! a tag therefore cannot break its series.
+//! FIRST, at a QUORUM: a tag any of whose member matters (any
+//! source — user assignments count as membership) carries the
+//! group's year-stripped stem, equal or fold-similar at the
+//! ratio bar below, claims the group only when ≥2 members match
+//! or the matching members are a strict majority of the tag's
+//! total members — a sole-member tag whose member matches IS the
+//! series, while one stray match in a big tag is a misfiling
+//! that must not drag the group onto it. Most matching members
+//! wins, lowest tag id on ties — with no mint, whatever the tag
+//! is now named. Renaming a tag therefore cannot break its
+//! series.
 //!
 //! NAME PATH (only when no membership claims the stem): an
 //! existing tag with the same normalized name attaches; else the
@@ -40,7 +45,10 @@
 //! survivor, so deleting a near-duplicate is cleanup, not
 //! rejection) — an authored row surviving every derivation
 //! wipe — and a suppressed stem blocks the detector's MINT and its
-//! name path: suppression guards names, not members, so a renamed
+//! name path — the read side is fold-symmetric: the stem itself
+//! or its plural-fold twin blocks, so a family the delete
+//! suppressed can never re-mint through the other fold door.
+//! Suppression guards names, not members, so a renamed
 //! tag's membership still claims the stem (the abandoned-name
 //! tombstone narrows to blocking re-minting under that name). A
 //! no-survivor delete suppresses the whole
@@ -127,8 +135,10 @@ pub(crate) struct OccasionCounts {
 /// go), NFKC re-composes what remains so compatibility twins
 /// (fullwidth forms) collapse to one shape, a small casefold set
 /// maps the Latin twins lowercasing misses (ſ→s, ß→ss), then
-/// lowercasing finishes, every non-alphanumeric char maps to a
-/// space, whitespace runs collapse, trim. Plurals stay distinct in
+/// lowercasing finishes — with combining marks stripped once more,
+/// because lowercasing re-emits them for chars like İ ("i" plus a
+/// combining dot) — every non-alphanumeric char maps to a space,
+/// whitespace runs collapse, trim. Plurals stay distinct in
 /// the stored twin ("tags" != "tag") — the plural fold is a
 /// comparison device in [`near_similarity`], never part of the key.
 pub(crate) fn normalize_tag_name(input: &str) -> String {
@@ -141,6 +151,9 @@ pub(crate) fn normalize_tag_name(input: &str) -> String {
     let mut pending_space = true;
     for c in stripped.chars().nfkc() {
         for lc in c.to_lowercase() {
+            if unicode_normalization::char::is_combining_mark(lc) {
+                continue;
+            }
             if let Some(folded) = casefold_delta(lc) {
                 out.push_str(folded);
                 pending_space = false;
@@ -170,15 +183,24 @@ fn casefold_delta(c: char) -> Option<&'static str> {
     }
 }
 
+/// Words the fold never touches: their folded form is an
+/// unrelated word's singular ("news" → "new"), so folding would
+/// bridge two distinct series.
+const PLURAL_FOLD_STOPLIST: [&str; 1] = ["news"];
+
 /// Plural-folded comparison form of a normalized name: from the
 /// FINAL word only, one trailing 's' or 'x' strips, then one
 /// trailing 'e' — each strip only while the word keeps ≥ 3 chars.
 /// The second strip closes the English -es plurals ("taxes"→"tax",
 /// "boxes"→"box") and the French -e/-es pairs ("taxe" and "taxes"
-/// both fold to "tax"); "reports" folds to "report". The fold feeds
+/// both fold to "tax"); "reports" folds to "report". A final word
+/// on the stoplist folds to itself. The fold feeds
 /// similarity comparisons only — the stored twin stays exact.
 fn plural_fold(normalized: &str) -> String {
     let (head, word) = normalized.rsplit_once(' ').unwrap_or(("", normalized));
+    if PLURAL_FOLD_STOPLIST.contains(&word) {
+        return normalized.to_string();
+    }
     let folded = strip_final_char(strip_final_char(word, "sx"), "e");
     match head {
         "" => folded.to_string(),
@@ -460,9 +482,13 @@ fn member_stems_by_tag(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, Vec<
 
 /// The membership winner for a qualifying stem: the tag whose
 /// member stems claim it most (equal, or fold-similar at the
-/// attach bar — an exact stem rides at ratio 1.0); ties resolve to
-/// the lowest tag id. `members` iterates in ascending tag-id
-/// order, so an earlier equal candidate sticks.
+/// attach bar — an exact stem rides at ratio 1.0), ties resolve
+/// to the lowest tag id — but a tag claims only at QUORUM: ≥2
+/// matching members, or a strict majority of the tag's total
+/// members (a sole-member tag whose member matches IS the series;
+/// one stray match in a big tag is a misfiling, not a claim — the
+/// group falls through to the name path). `members` iterates in
+/// ascending tag-id order, so an earlier equal candidate sticks.
 fn member_match_tag(members: &BTreeMap<i64, Vec<String>>, stem: &str) -> Option<i64> {
     let mut best: Option<(usize, i64)> = None;
     for (tag_id, stems) in members {
@@ -470,7 +496,8 @@ fn member_match_tag(members: &BTreeMap<i64, Vec<String>>, stem: &str) -> Option<
             .iter()
             .filter(|s| near_similarity(s, stem) >= NEAR_DUP_RATIO)
             .count();
-        if matching == 0 {
+        let total = stems.len();
+        if matching < 2 && matching * 2 <= total {
             continue;
         }
         match best {
@@ -530,10 +557,12 @@ fn reconcile_auto_attachments(
 /// Idempotent: the mint guard reuses existing tags, desired pairs
 /// land INSERT OR IGNORE, and stale auto assignments are pruned. A
 /// qualifying group resolves by MEMBERSHIP first — the tag whose
-/// member matters' stems claim the stem (most matching members,
-/// lowest tag id on ties) attaches with no mint, whatever the tag
-/// is now named. A suppressed normalized name blocks only the mint
-/// and name paths, never the membership path; a suppressed
+/// member matters' stems claim the stem at quorum (≥2 matching
+/// members or a strict majority; most matching members, lowest tag
+/// id on ties) attaches with no mint, whatever the tag is now
+/// named. A suppressed normalized name — itself or its
+/// plural-fold twin — blocks only the mint and name paths, never
+/// the membership path; a suppressed
 /// (matter, tag name) pair never lands as auto — the name key
 /// holds across a re-mint at a fresh tag id. A stem over the name
 /// cap skips its group: it cannot be stored, and truncation would
@@ -575,7 +604,7 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
             desired.extend(group.iter().map(|matter| (matter.entity_id, tag_id)));
             continue;
         }
-        if suppressed.contains(&stem_key) {
+        if suppressed.contains(&stem_key) || suppressed.contains(&plural_fold(&stem_key)) {
             continue;
         }
         let display = display_name_for(&group[0].name, &stem_key);
@@ -615,12 +644,18 @@ pub(crate) fn list_occasion_tags(conn: &Connection) -> rusqlite::Result<Vec<Occa
 
 /// Existing tags close to `name` (fold-aware ratio ≥ 0.80 on
 /// normalized forms), excluding the exact normalized match — the
-/// surface shows near matches as suggestions, never blocks on them.
+/// surface shows near matches as suggestions, never blocks on
+/// them. A normalized input over the name cap returns empty: the
+/// Levenshtein ratio stays bounded, and nothing sane can be
+/// suggested against a novel over-long name.
 pub(crate) fn occasion_tag_suggestions(
     conn: &Connection,
     name: &str,
 ) -> rusqlite::Result<Vec<OccasionTag>> {
     let target = normalize_tag_name(name);
+    if target.chars().count() > MAX_TAG_NAME_CHARS {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn.prepare(
         "SELECT id, name, normalized_name, origin FROM occasion_tags ORDER BY normalized_name",
     )?;
@@ -1066,6 +1101,15 @@ mod tests {
         assert_eq!(normalize_tag_name("Mérci!!"), "merci");
     }
 
+    /// Lowercasing re-emits combining marks (İ → "i" + combining
+    /// dot above); the pipeline strips marks after lowercasing too,
+    /// so the mark never reaches the twin — not even as a stray
+    /// space.
+    #[test]
+    fn normalize_strips_marks_reemitted_by_lowercase() {
+        assert_eq!(normalize_tag_name("İstanbul rapport"), "istanbul rapport");
+    }
+
     /// The plural fold is comparison-only vocabulary: one trailing
     /// 's'/'x' then one trailing 'e' from the final word, each strip
     /// gated on the word keeping >= 3 chars.
@@ -1091,6 +1135,17 @@ mod tests {
         assert!(near_similarity("taxes", "tax") >= NEAR_DUP_RATIO);
         assert!(near_similarity("annual reports", "annual report") >= NEAR_DUP_RATIO);
         assert!(near_similarity("estate transfer", "annual report") < NEAR_DUP_RATIO);
+    }
+
+    /// The stoplist holds "news" apart from "new": folding would
+    /// collide two unrelated words, so the pair stays below the
+    /// attach bar with no fold bridge.
+    #[test]
+    fn plural_fold_stoplist_holds_news_apart_from_new() {
+        assert_eq!(plural_fold("news"), "news");
+        assert_eq!(plural_fold("news report"), "news report");
+        assert!(near_similarity("news report", "new report") < NEAR_DUP_RATIO);
+        assert!(near_similarity("news", "new") < NEAR_DUP_RATIO);
     }
 
     #[test]
@@ -1460,6 +1515,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The suggestion door is capped: a normalized input over
+    /// MAX_TAG_NAME_CHARS returns an empty vec — no unbounded
+    /// Levenshtein against a novel over-long name, and no error —
+    /// while in-cap input keeps its suggestions.
+    #[test]
+    fn suggestions_capped_at_the_name_cap() {
+        let (conn, dir) = occasion_conn("suggest-cap");
+        create_occasion_tag(&conn, "Annual reports", 1_000).unwrap();
+        let over_long = format!("{} series", "a".repeat(210));
+        assert_eq!(
+            occasion_tag_suggestions(&conn, &over_long).unwrap(),
+            Vec::<OccasionTag>::new()
+        );
+        assert_eq!(
+            occasion_tag_suggestions(&conn, "Annual report")
+                .unwrap()
+                .len(),
+            1,
+            "the door stays open for in-cap input"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn delete_removes_tag_and_assignments() {
         let (conn, dir) = occasion_conn("delete");
@@ -1611,6 +1690,51 @@ mod tests {
         );
         assert_eq!(tag_rows(&conn).len(), 0);
         assert_eq!(assignment_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The suppression read is fold-symmetric: a no-survivor delete
+    /// of a fold-stable name ("tax" is its own fold twin)
+    /// suppresses the literal stem only, yet a qualifying group
+    /// under the family's plural ("taxes") must not re-mint —
+    /// the suppressed check tests the stem OR its plural fold.
+    /// "note"/"notes" exercises the same door on a stem whose fold
+    /// differs from itself.
+    #[test]
+    fn suppression_covers_the_stems_plural_fold_twin() {
+        let (conn, dir) = occasion_conn("suppress-fold-twin");
+        let tax = create_occasion_tag(&conn, "Tax", 1_000).unwrap();
+        delete_occasion_tag(&conn, tax, 2_000).unwrap();
+        assert_eq!(
+            suppressed_name_rows(&conn),
+            vec!["tax".to_string()],
+            "fold-stable name — the family is the literal stem alone"
+        );
+        seed_matter(&conn, 9601, "Taxes 2024", MID_2024);
+        seed_matter(&conn, 9602, "Taxes 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 0),
+            "plural_fold(taxes) = tax is suppressed — no re-mint through the fold"
+        );
+        assert_eq!(tag_rows(&conn).len(), 0);
+        assert_eq!(assignment_rows(&conn).len(), 0);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("suppress-fold-twin-note");
+        let note = create_occasion_tag(&conn, "Note", 1_000).unwrap();
+        delete_occasion_tag(&conn, note, 2_000).unwrap();
+        seed_matter(&conn, 9611, "Notes 2024", MID_2024);
+        seed_matter(&conn, 9612, "Notes 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (0, 0),
+            "plural_fold(notes) = note is suppressed — the symmetric direction"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2262,6 +2386,86 @@ mod tests {
                 (9212, second, "user".to_string()),
             ],
             "a forced tie keeps the lowest tag id"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The membership quorum: a tag claims a group only with ≥2
+    /// matching members or a strict majority of its total members.
+    /// One stray matching member in a 10-member tag is a misfiling
+    /// — the group falls through to the name path and mints; two
+    /// matching members claim; a sole-member tag whose member
+    /// matches IS the series and claims by majority.
+    #[test]
+    fn membership_claims_only_at_a_quorum() {
+        let (conn, dir) = occasion_conn("quorum-stray");
+        let big = create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        seed_matter(&conn, 9701, "Annual report 2024", MID_2024);
+        assign_occasion_tag(&conn, 9701, big).unwrap();
+        for i in 0..9 {
+            let entity = 9710 + i;
+            seed_matter(&conn, entity, &format!("Filler {i} 2024"), MID_2024);
+            assign_occasion_tag(&conn, entity, big).unwrap();
+        }
+        seed_matter(&conn, 9702, "Annual report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (1, 2),
+            "1 matching member of 10 — no quorum, the name path mints its own tag"
+        );
+        let series = tag_id_by_name(&conn, "Annual report");
+        assert_ne!(series, big);
+        let rows = assignment_rows(&conn);
+        assert!(rows.contains(&(9702, series, "auto".to_string())));
+        assert!(!rows
+            .iter()
+            .any(|(matter, tag, _)| *tag == big && *matter == 9702));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("quorum-two-of-ten");
+        let big = create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        let mid_2023 = MID_2024 - 366 * DAY;
+        seed_matter(&conn, 9721, "Annual report 2023", mid_2023);
+        seed_matter(&conn, 9722, "Annual report 2024", MID_2024);
+        assign_occasion_tag(&conn, 9721, big).unwrap();
+        assign_occasion_tag(&conn, 9722, big).unwrap();
+        for i in 0..8 {
+            let entity = 9730 + i;
+            seed_matter(&conn, entity, &format!("Filler {i} 2024"), MID_2024);
+            assign_occasion_tag(&conn, entity, big).unwrap();
+        }
+        seed_matter(&conn, 9723, "Annual report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 1, 0),
+            "2 matching members of 10 — quorum met, the tag claims without a mint"
+        );
+        let mut expected: Vec<(i64, i64, String)> = vec![
+            (9721, big, "user".to_string()),
+            (9722, big, "user".to_string()),
+            (9723, big, "auto".to_string()),
+        ];
+        for i in 0..8 {
+            expected.push((9730 + i, big, "user".to_string()));
+        }
+        assert_eq!(assignment_rows(&conn), expected);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("quorum-sole-member");
+        let sole = create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        seed_matter(&conn, 9751, "Annual report 2024", MID_2024);
+        assign_occasion_tag(&conn, 9751, sole).unwrap();
+        seed_matter(&conn, 9752, "Annual report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 1, 0),
+            "a sole member IS a strict majority — the tag claims its series"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
