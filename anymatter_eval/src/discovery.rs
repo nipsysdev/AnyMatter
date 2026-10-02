@@ -156,6 +156,7 @@ mod tests {
 
     #[test]
     fn exact_case_sensitive_id_wins() {
+        let _guard = CWD_LOCK.lock().unwrap();
         let scenarios = [entry("Alpha", "/a"), entry("alpine", "/b")];
         assert_eq!(
             resolve_selection("Alpha", &scenarios),
@@ -251,6 +252,7 @@ mod tests {
 
     #[test]
     fn zero_matches_reports_nothing() {
+        let _guard = CWD_LOCK.lock().unwrap();
         assert_eq!(
             resolve_selection("atlantis", &[entry("northlight-machine", "/n")]),
             Selection::NoMatches
