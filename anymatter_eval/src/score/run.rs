@@ -584,10 +584,11 @@ mod tests {
         }
     }
 
-    /// A run record whose one ok repeat is exactly the oracle's perfect
-    /// predictions, serialized through the record types: messages with
-    /// bracketed RFC ids and classifications, salutation-name facts for
-    /// the mentions, ok ask records for the answers.
+    /// A run record whose one ok repeat mirrors the oracle's perfect
+    /// predictions, serialized through the record types the way the app
+    /// writes them: classes go out as app-vocabulary categories (the
+    /// adapter's inverse), so the scored record is as perfect as the
+    /// vocabulary allows — gold spam flags can never round-trip.
     fn record_for(truth: &model::Truth) -> RunRecord {
         let predictions = oracle::truth_as_predictions(truth);
         let internal_of_rfc: std::collections::HashMap<&str, i64> = predictions
@@ -604,9 +605,15 @@ mod tests {
                 rfc_message_id: Some(format!("<{}>", message.rfc_message_id)),
                 message_id: internal_of_rfc[message.rfc_message_id.as_str()],
                 conversation_id: Some(message.conversation_id),
-                classification: message.class.clone().map(|category| ClassificationLabel {
-                    category,
-                    source: "model".to_string(),
+                classification: message.class.as_ref().map(|class| {
+                    let flags = message
+                        .flags
+                        .as_ref()
+                        .expect("oracle predictions carry flags");
+                    ClassificationLabel {
+                        category: app_category_for(class, flags),
+                        source: "model".to_string(),
+                    }
                 }),
                 ..MessageLabel::default()
             })
@@ -677,6 +684,23 @@ mod tests {
             },
             repeats: vec![repeat],
         }
+    }
+
+    /// The app-vocabulary category that adapts back to a corpus class +
+    /// flag pair (spam is unreachable by design and ignored here).
+    fn app_category_for(class: &str, flags: &model::Flags) -> String {
+        match (class, flags.is_mailing_list, flags.is_otp) {
+            ("personal", _, _) => "personal",
+            ("newsletter", true, _) => "mailing-list",
+            ("newsletter", false, _) => "newsletter",
+            ("transactional", _, true) => "verification-code",
+            ("transactional", _, false) => "receipt",
+            ("automated", _, _) => "auto-reply",
+            ("notification", _, _) => "notification",
+            ("calendar", _, _) => "calendar",
+            _ => panic!("fixture class {class} has no app category"),
+        }
+        .to_string()
     }
 
     fn write_record(dir: &Path, record: &RunRecord, name: &str) -> PathBuf {

@@ -35,6 +35,7 @@ use super::layer1::{
 use super::{mark_extraction_terminal, record_model_facts_tx, Fact};
 use crate::jobs::JobPhase;
 use crate::mlx::json::LadderRung;
+use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
 use crate::store::sync::SyncError;
 use crate::store::Store;
 
@@ -150,6 +151,7 @@ pub(crate) fn extraction_tick(
         recipients: claimed.recipient.clone(),
         subject: claimed.subject,
         body_text: claimed.body_text,
+        attachment_count: 0,
     };
     match extract_with_retry(&input, &mut |retry| llm(&input, retry)) {
         ExtractionResult::Fatal(LlmCallError::Retryable) => {
@@ -183,6 +185,8 @@ pub(crate) fn extraction_tick(
                 model_id,
                 &product.raw,
                 &facts,
+                product.output.message_type.as_deref(),
+                product.output.gesture.as_deref(),
                 mail_rowid,
                 now_unix_ms,
             )?;
@@ -417,20 +421,57 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Land the facts and the cursor advance in one transaction: the
-/// cursor never moves past work that did not land, and never lags
-/// behind work that did.
+/// Land the model's classification words, the facts, and the cursor
+/// advance. The ledger API owns its transactions (history + pointer
+/// atomically per write), so the classification words land ahead of
+/// the facts transaction: a crash in between leaves the message
+/// claimable and the next extraction overwrites the model-sourced
+/// pointer — model-after-model is a legal displacement. The
+/// classification ledger is the single source of truth for type and
+/// gesture — no facts rows are minted for them. The type write
+/// always lands a pointer (the coverage law: the validated model
+/// type, else the personal catch-all); the gesture write additionally
+/// requires the model's EXPLICIT personal verdict to agree with the
+/// post-decision effective type pointer, and a personal verdict that
+/// claims no gesture retires a stale model-sourced gesture pointer.
+#[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
     message_id: i64,
     model_id: Option<&str>,
     raw: &str,
     facts: &[Fact],
+    message_type: Option<&str>,
+    gesture: Option<&str>,
     next_cursor: i64,
     now_unix_ms: u64,
 ) -> Result<(), SyncError> {
     store
         .with_conn(|conn| {
+            write_model_classification(
+                conn,
+                message_id,
+                ClassificationKind::Type,
+                message_type.unwrap_or("personal"),
+                model_id,
+                now_unix_ms,
+            )?;
+            let effective_type_is_personal = message_type == Some("personal")
+                && ledger::effective_classification(conn, message_id, ClassificationKind::Type)?
+                    .is_some_and(|current| current.category == "personal");
+            if effective_type_is_personal {
+                match gesture {
+                    Some(word) => write_model_classification(
+                        conn,
+                        message_id,
+                        ClassificationKind::Gesture,
+                        word,
+                        model_id,
+                        now_unix_ms,
+                    )?,
+                    None => retire_model_gesture_pointer(conn, message_id)?,
+                }
+            }
             let tx = conn.unchecked_transaction()?;
             record_model_facts_tx(
                 &tx,
@@ -447,6 +488,52 @@ fn write_extracted(
             tx.commit()
         })
         .transpose()?;
+    Ok(())
+}
+
+/// The model's classification word lands only when the kind's pointer
+/// is absent or already model-sourced: a user or rules pointer is
+/// certainty the model must neither displace nor spam into history,
+/// so the skip is total — no history row either.
+fn write_model_classification(
+    conn: &Connection,
+    message_id: i64,
+    kind: ClassificationKind,
+    category: &str,
+    model_id: Option<&str>,
+    now_unix_ms: u64,
+) -> Result<(), SyncError> {
+    match ledger::effective_classification(conn, message_id, kind)? {
+        Some(current) if current.source != "model" => {}
+        _ => {
+            let prompt_version = format!("layer1-v{EXTRACTION_VERSION}");
+            ledger::set_classification(
+                conn,
+                message_id,
+                kind,
+                category,
+                ClassificationSource::Model,
+                model_id,
+                Some(&prompt_version),
+                None,
+                now_unix_ms,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The no-claim half of the gesture lifecycle: a model gesture
+/// pointer survives only while the effective type is personal AND the
+/// latest extraction claimed one, so a personal re-extraction that
+/// claims no gesture deletes the stale model-sourced pointer. User
+/// and rules pointers are spared; history stays append-only.
+fn retire_model_gesture_pointer(conn: &Connection, message_id: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "DELETE FROM classification_current
+          WHERE message_id = ?1 AND kind = 'gesture' AND source = 'model'",
+        params![message_id],
+    )?;
     Ok(())
 }
 
@@ -555,6 +642,46 @@ mod tests {
                         ?5, 'ready', 1)",
                     params![rowid, message_id, recipients, to_names, body],
                 )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    /// A body-ready row whose subject is exactly the argument.
+    fn ready_row_with_subject(
+        store: &Store,
+        rowid: i64,
+        message_id: i64,
+        body: &str,
+        subject: Option<&str>,
+    ) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO messages
+                       (mail_rowid, mailbox_id, message_id, sender, subject,
+                        body_text, body_state, body_version)
+                     VALUES (?1, 1, ?2, 'someone@example.test', ?3, ?4, 'ready', 1)",
+                    params![rowid, message_id, subject, body],
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Make an already-decided message claimable again by rewinding
+    /// its decision row's version and the rotation cursor (which the
+    /// first extraction advanced past this row) — the same re-claim
+    /// path a version bump takes in production.
+    fn rewind_decision(store: &Store, message_id: i64) {
+        store
+            .with_conn(|conn| -> Result<(), SyncError> {
+                conn.execute(
+                    "UPDATE message_extractions SET extraction_version = 0
+                      WHERE message_id = ?1",
+                    [message_id],
+                )?;
+                state_set(conn, EXTRACTION_CURSOR_KEY, 0)
             })
             .unwrap()
             .unwrap();
@@ -1079,6 +1206,563 @@ mod tests {
         let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(extraction_claimable_count(&store), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- classification ledger writes from the extraction path ----
+
+    const TYPED_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+    const TYPED_NO_GESTURE_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal"}"#;
+
+    fn current_of(
+        store: &Store,
+        message_id: i64,
+        kind: ClassificationKind,
+    ) -> Option<(String, String)> {
+        store
+            .with_conn(|conn| ledger::effective_classification(conn, message_id, kind))
+            .unwrap()
+            .unwrap()
+            .map(|current| (current.category, current.source))
+    }
+
+    fn history_of(
+        store: &Store,
+        message_id: i64,
+        kind: ClassificationKind,
+    ) -> Vec<ledger::ClassificationRecord> {
+        store
+            .with_conn(|conn| ledger::history(conn, message_id, kind))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn prestamp(
+        store: &Store,
+        kind: ClassificationKind,
+        category: &str,
+        source: ClassificationSource,
+    ) {
+        store
+            .with_conn(|conn| {
+                ledger::set_classification(
+                    conn, 101, kind, category, source, None, None, None, 1_000,
+                )
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn model_type_and_gesture_writes_land_in_the_ledger() {
+        let (store, dir) = crafted("extract-classify-model");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+        let expected_prompt_version = format!("layer1-v{EXTRACTION_VERSION}");
+        for kind in [ClassificationKind::Type, ClassificationKind::Gesture] {
+            let rows = history_of(&store, 101, kind);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].source, "model");
+            assert_eq!(rows[0].model_id.as_deref(), Some("test-model"));
+            assert_eq!(
+                rows[0].prompt_version.as_deref(),
+                Some(expected_prompt_version.as_str())
+            );
+            assert_eq!(rows[0].confidence, None);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rules_type_pointer_skips_the_model_write_entirely() {
+        let (store, dir) = crafted("extract-classify-rules");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "rules".to_string())),
+            "pointer unchanged"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped model write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn user_type_pointer_skips_the_model_write_entirely() {
+        let (store, dir) = crafted("extract-classify-user");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "personal",
+            ClassificationSource::User,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "user".to_string())),
+            "pointer unchanged even when the model agrees"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped model write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A gesture rides only a type pointer that reads personal: a
+    /// rules-held verdict must never carry a model gesture, even when
+    /// the model's own verdict was personal.
+    #[test]
+    fn gesture_blocked_when_effective_type_is_not_personal() {
+        let (store, dir) = crafted("extract-classify-gesture-gate");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much for your help!", None);
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "rules".to_string()))
+        );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The coverage law: a model output with no type still lands
+    /// exactly one type pointer — personal, model-sourced — and no
+    /// gesture.
+    #[test]
+    fn missing_type_defaults_to_personal_pointer() {
+        let (store, dir) = crafted("extract-classify-default");
+        ready_row(&store, 1, 101, "Thanks so much!");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        let rows = history_of(&store, 101, ClassificationKind::Type);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].category, "personal");
+        assert_eq!(rows[0].source, "model");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The default-value branch of the same precedence path: no type
+    /// in the model output and a rules pointer already holding the
+    /// message — the personal catch-all write is skipped entirely.
+    #[test]
+    fn missing_type_default_skips_write_under_rules_pointer() {
+        let (store, dir) = crafted("extract-classify-default-rules");
+        ready_row(&store, 1, 101, "Thanks so much!");
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "mailing-list",
+            ClassificationSource::Rules,
+        );
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("mailing-list".to_string(), "rules".to_string())),
+            "pointer unchanged"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            1,
+            "the skipped default write appended no history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A non-personal model type never writes a gesture — with a
+    /// rules mailing-list pointer already in place, the type stays
+    /// rules and the gesture never lands.
+    #[test]
+    fn non_personal_model_type_never_writes_gesture() {
+        let (store, dir) = crafted("extract-classify-nonpersonal");
+        ready_row_with_subject(&store, 1, 101, "Digest body words.", None);
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "mailing-list",
+            ClassificationSource::Rules,
+        );
+        let typed = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"mailing-list","gesture":"thank-you"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(typed.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("mailing-list".to_string(), "rules".to_string()))
+        );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The owner's canonical gesture case: a thread reply whose
+    /// subject names real matter but whose body adds nothing but the
+    /// gesture — type personal and the gesture both land.
+    #[test]
+    fn gesture_written_when_subject_present() {
+        let (store, dir) = crafted("extract-classify-gesture-subject");
+        ready_row_with_subject(&store, 1, 101, "Merci !", Some("RE: contrat de location"));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            1,
+            "the gesture write landed exactly one history row"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gesture_lands_when_subject_absent() {
+        let (store, dir) = crafted("extract-classify-gesture-nosubject");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much for your help!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A personal verdict with no gesture word in the model output
+    /// lands the type pointer and nothing on the gesture axis.
+    #[test]
+    fn personal_without_gesture_writes_no_gesture_pointer() {
+        let (store, dir) = crafted("extract-classify-gesture-none");
+        ready_row(&store, 1, 101, "Thanks so much for your help!");
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            0
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A type revision out of the personal band retires the old
+    /// model-sourced gesture pointer; the append-only history keeps
+    /// every row.
+    #[test]
+    fn type_revision_clears_stale_model_gesture_pointer() {
+        let (store, dir) = crafted("extract-classify-gesture-stale-clear");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+
+        rewind_decision(&store, 101);
+        let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "model".to_string())),
+            "the type pointer moved with the revised verdict"
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            None,
+            "the stale model gesture pointer is gone"
+        );
+        let rows = history_of(&store, 101, ClassificationKind::Gesture);
+        assert_eq!(rows.len(), 1, "gesture history rows stay append-only");
+        assert_eq!(rows[0].category, "thank-you");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The stale-clear never touches a user-sourced gesture pointer.
+    #[test]
+    fn type_revision_spares_user_sourced_gesture_pointer() {
+        let (store, dir) = crafted("extract-classify-gesture-stale-user");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        prestamp(
+            &store,
+            ClassificationKind::Gesture,
+            "well-wishes",
+            ClassificationSource::User,
+        );
+
+        rewind_decision(&store, 101);
+        let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("newsletter".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("well-wishes".to_string(), "user".to_string())),
+            "a user gesture survives the non-personal revision"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A user-corrected type pointer stands against a later model
+    /// re-extraction: the model write is skipped entirely, so the
+    /// primitive's gesture clear never fires and the user's personal
+    /// verdict keeps its gesture. The same primitive DOES clear a
+    /// model gesture when the user later lands a non-personal type,
+    /// and a user-sourced gesture survives that clear.
+    #[test]
+    fn user_type_correction_skips_the_model_write_and_owns_the_gesture_clear() {
+        let (store, dir) = crafted("extract-classify-user-type-stands");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "personal",
+            ClassificationSource::User,
+        );
+        rewind_decision(&store, 101);
+        let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "user".to_string())),
+            "the user pointer is undisplaced"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Type).len(),
+            2,
+            "the skipped model write appended no history row"
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string())),
+            "no gesture clear fires — the user's correction stands"
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "receipt",
+            ClassificationSource::User,
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            None,
+            "the primitive's clear retires the stale model gesture"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            1,
+            "gesture history stays append-only through the clear"
+        );
+
+        prestamp(
+            &store,
+            ClassificationKind::Gesture,
+            "well-wishes",
+            ClassificationSource::User,
+        );
+        prestamp(
+            &store,
+            ClassificationKind::Type,
+            "newsletter",
+            ClassificationSource::User,
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("well-wishes".to_string(), "user".to_string())),
+            "a user gesture survives the primitive's clear"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Personal across re-extraction: a new gesture word displaces the
+    /// old pointer and both rows land in history.
+    #[test]
+    fn personal_re_extraction_updates_gesture_pointer_normally() {
+        let (store, dir) = crafted("extract-classify-gesture-refresh");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        rewind_decision(&store, 101);
+        let congrats = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"congratulations"}"#;
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(congrats.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("congratulations".to_string(), "model".to_string()))
+        );
+        let rows = history_of(&store, 101, ClassificationKind::Gesture);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.category.as_str())
+                .collect::<Vec<_>>(),
+            vec!["thank-you", "congratulations"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The no-claim half of the lifecycle: a personal re-extraction
+    /// that claims no gesture deletes the stale model-sourced pointer
+    /// while history stays append-only.
+    #[test]
+    fn personal_re_extraction_without_gesture_clears_stale_model_gesture() {
+        let (store, dir) = crafted("extract-classify-gesture-null-clear");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            None,
+            "the personal+no-gesture re-extraction retired the stale model pointer"
+        );
+        let rows = history_of(&store, 101, ClassificationKind::Gesture);
+        assert_eq!(rows.len(), 1, "gesture history rows stay append-only");
+        assert_eq!(rows[0].category, "thank-you");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The no-claim clear never touches a user-sourced gesture
+    /// pointer.
+    #[test]
+    fn personal_re_extraction_without_gesture_spares_user_gesture() {
+        let (store, dir) = crafted("extract-classify-gesture-null-user");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        prestamp(
+            &store,
+            ClassificationKind::Gesture,
+            "well-wishes",
+            ClassificationSource::User,
+        );
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("well-wishes".to_string(), "user".to_string())),
+            "a user gesture survives the personal no-claim re-extraction"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Round trip through the clear: after a no-gesture re-extraction
+    /// removed the pointer, a later thank-you extraction writes it
+    /// fresh.
+    #[test]
+    fn gesture_pointer_written_fresh_after_null_re_extraction() {
+        let (store, dir) = crafted("extract-classify-gesture-fresh");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string())),
+            "the pointer is written fresh"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            1
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
