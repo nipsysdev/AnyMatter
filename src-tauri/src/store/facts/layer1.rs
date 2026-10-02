@@ -47,10 +47,10 @@ Field semantics:
 - sender_class: the kind of sender — one of \"person\", \"business\", \"system\", \"newsletter\". A named individual writing their own mail is \"person\" even from a company address; \"business\" is corporate machine-sent mail (receipts, notifications, no-reply senders). Always answer this field; an empty string is never valid.
 - salutation_name: the personal name of the person the greeting addresses (the To: recipient) — given name and/or family name, quoted verbatim from the greeting line, at most 10 consecutive words, WITHOUT courtesy titles (\"Ms Besty\" → \"Besty\"). This includes a company greeting its recipient by their account name (\"Bonjour Alex Salinas,\" → \"Alex Salinas\"). The greeting word itself is not a name (\"Bonjour,\" alone → null). The value must read as a person's name, never a description or collective phrase (\"les jeunes mariés\", \"Chère cliente\", \"Hello everyone\" → null). When the greeting DOES name a person, extract that name decisively; abstain only when it names no one. null = the greeting names no specific person; never invent.
 - signature_name: the personal name of the human who wrote and signs the message (the From: sender) — given name and/or family name, quoted verbatim from the sign-off, at most 10 consecutive words, WITHOUT courtesy titles or roles (\"Ms. Besty (manager)\" → \"Besty\"). A name that appears only in the greeting line or in an account/identification line is NOT a signature. Teams, brands, companies, agencies, mascots, and sign-off phrases are NOT personal names (\"L'équipe Malt\", \"ChopValue Team\", \"DEPT Agency\", \"Duo the Owl\", \"Bonne route\" → null). When a signature block lists several people, use the one whose name stands nearest the closing phrase. When a human signs with their personal name, extract it decisively; null = no human personal name signs the message; never invent.
-- topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
+- topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent. The Subject line may seed topics when the body itself states none (a thread reply's subject names what the thread is about).
 - transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
 - type: the kind of message — one of \"newsletter\", \"verification-code\", \"receipt\", \"auto-reply\", \"bounce\", \"notification\", \"mailing-list\", \"calendar\", \"personal\". newsletter = a bulk publication sent to many recipients; verification-code = a login/verification code message; receipt = records a completed transaction (order, shipping, invoice, statement); auto-reply = an automatic human-facing reply (vacation notice, acknowledgement bot); bounce = a delivery failure report; notification = another machine-generated notice (alert, social notification, service message); mailing-list = a message from a group discussion list; calendar = a meeting invite or scheduling message; personal = a human writing to a human — the catch-all when nothing machine-shaped applies. Always answer this field; when nothing machine-shaped applies, answer \"personal\".
-- gesture: null OR one of \"thank-you\", \"congratulations\", \"well-wishes\" — answer only when type is \"personal\" AND the message is gesture-only content: a short reply that adds nothing but the gesture — pure thanks, congratulations, or good-wishes; no substance, no question, no task, nothing to act on. The Subject line does NOT matter: a \"RE: ...\" thread reply whose body is only \"Merci !\" is a thank-you gesture; it still gets type \"personal\" and still belongs to its matter thread. A message that also carries substance is NOT a gesture. When unsure, null. null is the default.
+- gesture: null OR one of \"thank-you\", \"congratulations\", \"well-wishes\" — answer only when type is \"personal\" AND the message is gesture-only content: a short reply that adds nothing but the gesture — pure thanks, congratulations, or good-wishes; no substance, no question, no task, nothing to act on. The Subject line does NOT matter: a \"RE: ...\" thread reply whose body is only \"Merci !\" is a thank-you gesture; it still gets type \"personal\" and still belongs to its matter thread. A message that also carries substance is NOT a gesture. An attachment (document, photo, file) counts as substance — a message carrying one is never a bare gesture. When unsure, null. null is the default.
 
 Extract only what is explicitly stated in the message; when a field is not explicitly stated, answer null. Never use empty strings.
 
@@ -92,7 +92,7 @@ Merci !
 Bien cordialement,
 Léa Martin";
 
-const FEWSHOT_GESTURE_ASSISTANT: &str = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Léa Martin","topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+const FEWSHOT_GESTURE_ASSISTANT: &str = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Léa Martin","topics":["contrat de location"],"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
 
 const FEWSHOT_GESTURE_SUBSTANCE_USER: &str = "\
 From: lea@martin.example
@@ -108,10 +108,10 @@ const FEWSHOT_GESTURE_SUBSTANCE_ASSISTANT: &str = r#"{"language":"fr","sender_cl
 /// Four demonstrations on purpose: a personal mail teaching positive
 /// extraction (title stripped, team line ignored), a newsletter
 /// teaching abstention on both sides, a thread reply teaching the
-/// gesture (gesture-only content under a substantive subject), and
-/// its counterweight — thanks plus a real ask is substance, not a
-/// gesture. One-sided examples skew the model toward whatever the
-/// single example showed.
+/// gesture (gesture-only content under a substantive subject, its
+/// topic seeded from that subject), and its counterweight — thanks
+/// plus a real ask is substance, not a gesture. One-sided examples
+/// skew the model toward whatever the single example showed.
 const FEWSHOTS: [FewShotPair; 4] = [
     FewShotPair {
         user: FEWSHOT_PERSON_USER,
@@ -137,8 +137,8 @@ pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON o
 
 /// The message handed to the model: sender address line, the first
 /// recipient address (the person greeted, when anyone is), subject
-/// line, then the body capped to `EXTRACTION_BODY_CAP` chars
-/// (truncation is char-boundary safe).
+/// line, an attachment-count line, then the body capped to
+/// `EXTRACTION_BODY_CAP` chars (truncation is char-boundary safe).
 pub(crate) struct ExtractionInput {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) message_id: i64,
@@ -146,6 +146,11 @@ pub(crate) struct ExtractionInput {
     pub(crate) recipients: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) body_text: String,
+    /// Substance signal for the gesture rule — the attachment COUNT
+    /// only, never names (PII law: attachment names are
+    /// message-derived). The mirror records no attachment signal
+    /// today, so the claim path passes 0.
+    pub(crate) attachment_count: u32,
 }
 
 /// The model's fact sheet. Decoding is deliberately tolerant of small
@@ -305,6 +310,8 @@ fn document(input: &ExtractionInput) -> String {
     }
     doc.push_str("\nSubject: ");
     doc.push_str(input.subject.as_deref().unwrap_or("(none)"));
+    doc.push_str("\nAttachments: ");
+    doc.push_str(&input.attachment_count.to_string());
     doc.push_str("\n\n");
     doc.extend(input.body_text.chars().take(EXTRACTION_BODY_CAP));
     doc
@@ -630,6 +637,7 @@ mod tests {
             recipients: Some("marie@corp.example".to_string()),
             subject: Some("Le dossier".to_string()),
             body_text: body.to_string(),
+            attachment_count: 0,
         }
     }
 
@@ -995,6 +1003,11 @@ mod tests {
         assert_eq!(gesture.message_type.as_deref(), Some("personal"));
         assert_eq!(gesture.gesture.as_deref(), Some("thank-you"));
         assert_eq!(
+            gesture.topics,
+            Some(vec!["contrat de location".to_string()]),
+            "the gesture fewshot seeds its topic from the RE: subject"
+        );
+        assert_eq!(
             gesture.salutation_name, None,
             "\"Merci !\" names no greeted person"
         );
@@ -1004,7 +1017,8 @@ mod tests {
 
     /// The gesture fewshot validates end to end: fed back through the
     /// real canonicalization path over its own body, the gesture
-    /// survives (personal type) and the sign-off name span-verifies.
+    /// survives (personal type), the subject-seeded topic lands, and
+    /// the sign-off name span-verifies.
     #[test]
     fn gesture_fewshot_validates_through_canonicalization() {
         let input = ExtractionInput {
@@ -1013,6 +1027,7 @@ mod tests {
             recipients: None,
             subject: Some("RE: Contrat de location — signature".to_string()),
             body_text: "Merci !\n\nBien cordialement,\nLéa Martin".to_string(),
+            attachment_count: 0,
         };
         let result = extract_with_retry(&input, &mut |_| Ok(FEWSHOT_GESTURE_ASSISTANT.to_string()));
         let ExtractionResult::Extracted(product) = result else {
@@ -1020,6 +1035,10 @@ mod tests {
         };
         assert_eq!(product.output.message_type.as_deref(), Some("personal"));
         assert_eq!(product.output.gesture.as_deref(), Some("thank-you"));
+        assert_eq!(
+            product.output.topics,
+            Some(vec!["contrat de location".to_string()])
+        );
         assert_eq!(product.output.salutation_name, None);
         assert_eq!(product.output.signature_name.as_deref(), Some("Léa Martin"));
         assert_eq!(product.fabrication_attempts, 0);
@@ -1121,6 +1140,10 @@ mod tests {
                 && gesture.contains("\"gesture\":\"thank-you\""),
             "the thread-reply example teaches the gesture case"
         );
+        assert!(
+            gesture.contains(r#""topics":["contrat de location"]"#),
+            "the thread-reply example files into its matter via the subject-seeded topic"
+        );
         assert!(FEWSHOTS[2]
             .user
             .contains("Subject: RE: Contrat de location — signature"));
@@ -1128,6 +1151,15 @@ mod tests {
         assert!(
             SYSTEM_PROMPT.contains("The Subject line does NOT matter"),
             "the gesture criterion teaches subject irrelevance"
+        );
+        assert!(
+            SYSTEM_PROMPT
+                .contains("The Subject line may seed topics when the body itself states none"),
+            "the topics criterion teaches subject seeding"
+        );
+        assert!(
+            SYSTEM_PROMPT.contains("An attachment (document, photo, file) counts as substance"),
+            "the gesture criterion teaches attachment substance"
         );
         assert!(SYSTEM_PROMPT.trim_end().ends_with(
             "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
@@ -1177,7 +1209,7 @@ mod tests {
         assert_eq!(retry[10].0, "user");
         assert_eq!(retry[10].1, RETRY_NOTICE);
         assert!(doc.starts_with(
-            "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
+            "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\nAttachments: 0\n\nBonjour Marie"
         ));
         assert_eq!(system, SYSTEM_PROMPT);
         assert_eq!(fewshots.len(), FEWSHOTS.len());
@@ -1194,6 +1226,20 @@ mod tests {
         let (_, _, doc, _) = extraction_messages(&inp, None);
         let body_part = doc.split_once("\n\n").unwrap().1;
         assert_eq!(body_part.chars().count(), 8_000);
+    }
+
+    /// The document always carries the attachment-count line (count
+    /// only, never names) so the prompt's attachment-substance rule
+    /// has its signal.
+    #[test]
+    fn document_renders_attachment_count_line() {
+        let mut with_attachments = input("Bonjour.");
+        with_attachments.attachment_count = 2;
+        let (_, _, doc, _) = extraction_messages(&with_attachments, None);
+        assert!(doc.contains("\nAttachments: 2\n\nBonjour."));
+
+        let (_, _, doc, _) = extraction_messages(&input("Bonjour."), None);
+        assert!(doc.contains("\nAttachments: 0\n\nBonjour."));
     }
 
     // ---- telemetry ----

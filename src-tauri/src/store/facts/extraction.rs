@@ -151,6 +151,7 @@ pub(crate) fn extraction_tick(
         recipients: claimed.recipient.clone(),
         subject: claimed.subject,
         body_text: claimed.body_text,
+        attachment_count: 0,
     };
     match extract_with_retry(&input, &mut |retry| llm(&input, retry)) {
         ExtractionResult::Fatal(LlmCallError::Retryable) => {
@@ -431,7 +432,8 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
 /// always lands a pointer (the coverage law: the validated model
 /// type, else the personal catch-all); the gesture write additionally
 /// requires the model's EXPLICIT personal verdict to agree with the
-/// post-decision effective type pointer.
+/// post-decision effective type pointer, and a personal verdict that
+/// claims no gesture retires a stale model-sourced gesture pointer.
 #[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
@@ -450,7 +452,7 @@ fn write_extracted(
                 conn,
                 message_id,
                 ClassificationKind::Type,
-                Some(message_type.unwrap_or("personal")),
+                message_type.unwrap_or("personal"),
                 model_id,
                 now_unix_ms,
             )?;
@@ -458,14 +460,17 @@ fn write_extracted(
                 && ledger::effective_classification(conn, message_id, ClassificationKind::Type)?
                     .is_some_and(|current| current.category == "personal");
             if effective_type_is_personal {
-                write_model_classification(
-                    conn,
-                    message_id,
-                    ClassificationKind::Gesture,
-                    gesture,
-                    model_id,
-                    now_unix_ms,
-                )?;
+                match gesture {
+                    Some(word) => write_model_classification(
+                        conn,
+                        message_id,
+                        ClassificationKind::Gesture,
+                        word,
+                        model_id,
+                        now_unix_ms,
+                    )?,
+                    None => retire_model_gesture_pointer(conn, message_id)?,
+                }
             }
             let tx = conn.unchecked_transaction()?;
             record_model_facts_tx(
@@ -489,21 +494,15 @@ fn write_extracted(
 /// The model's classification word lands only when the kind's pointer
 /// is absent or already model-sourced: a user or rules pointer is
 /// certainty the model must neither displace nor spam into history,
-/// so the skip is total — no history row either. Stale-gesture
-/// retirement is the primitive's law, not this path's: any type
-/// landing outside personal clears the model-sourced gesture pointer
-/// inside [`ledger::set_classification`].
+/// so the skip is total — no history row either.
 fn write_model_classification(
     conn: &Connection,
     message_id: i64,
     kind: ClassificationKind,
-    category: Option<&str>,
+    category: &str,
     model_id: Option<&str>,
     now_unix_ms: u64,
 ) -> Result<(), SyncError> {
-    let Some(category) = category else {
-        return Ok(());
-    };
     match ledger::effective_classification(conn, message_id, kind)? {
         Some(current) if current.source != "model" => {}
         _ => {
@@ -521,6 +520,20 @@ fn write_model_classification(
             )?;
         }
     }
+    Ok(())
+}
+
+/// The no-claim half of the gesture lifecycle: a model gesture
+/// pointer survives only while the effective type is personal AND the
+/// latest extraction claimed one, so a personal re-extraction that
+/// claims no gesture deletes the stale model-sourced pointer. User
+/// and rules pointers are spared; history stays append-only.
+fn retire_model_gesture_pointer(conn: &Connection, message_id: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "DELETE FROM classification_current
+          WHERE message_id = ?1 AND kind = 'gesture' AND source = 'model'",
+        params![message_id],
+    )?;
     Ok(())
 }
 
@@ -1199,6 +1212,7 @@ mod tests {
     // ---- classification ledger writes from the extraction path ----
 
     const TYPED_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+    const TYPED_NO_GESTURE_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal"}"#;
 
     fn current_of(
         store: &Store,
@@ -1471,8 +1485,7 @@ mod tests {
     fn personal_without_gesture_writes_no_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-none");
         ready_row(&store, 1, 101, "Thanks so much for your help!");
-        let typed_no_gesture = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(typed_no_gesture.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1662,6 +1675,93 @@ mod tests {
                 .map(|row| row.category.as_str())
                 .collect::<Vec<_>>(),
             vec!["thank-you", "congratulations"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The no-claim half of the lifecycle: a personal re-extraction
+    /// that claims no gesture deletes the stale model-sourced pointer
+    /// while history stays append-only.
+    #[test]
+    fn personal_re_extraction_without_gesture_clears_stale_model_gesture() {
+        let (store, dir) = crafted("extract-classify-gesture-null-clear");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string()))
+        );
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Type),
+            Some(("personal".to_string(), "model".to_string()))
+        );
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            None,
+            "the personal+no-gesture re-extraction retired the stale model pointer"
+        );
+        let rows = history_of(&store, 101, ClassificationKind::Gesture);
+        assert_eq!(rows.len(), 1, "gesture history rows stay append-only");
+        assert_eq!(rows[0].category, "thank-you");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The no-claim clear never touches a user-sourced gesture
+    /// pointer.
+    #[test]
+    fn personal_re_extraction_without_gesture_spares_user_gesture() {
+        let (store, dir) = crafted("extract-classify-gesture-null-user");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        prestamp(
+            &store,
+            ClassificationKind::Gesture,
+            "well-wishes",
+            ClassificationSource::User,
+        );
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("well-wishes".to_string(), "user".to_string())),
+            "a user gesture survives the personal no-claim re-extraction"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Round trip through the clear: after a no-gesture re-extraction
+    /// removed the pointer, a later thank-you extraction writes it
+    /// fresh.
+    #[test]
+    fn gesture_pointer_written_fresh_after_null_re_extraction() {
+        let (store, dir) = crafted("extract-classify-gesture-fresh");
+        ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
+
+        rewind_decision(&store, 101);
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        assert_eq!(outcome, TickOutcome::Extracted);
+
+        assert_eq!(
+            current_of(&store, 101, ClassificationKind::Gesture),
+            Some(("thank-you".to_string(), "model".to_string())),
+            "the pointer is written fresh"
+        );
+        assert_eq!(
+            history_of(&store, 101, ClassificationKind::Gesture).len(),
+            1
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
