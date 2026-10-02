@@ -46,7 +46,11 @@
 //! no-survivor delete suppresses the whole
 //! fold family — the deleted name, its plural-fold twin, and any
 //! stored name at the attach bar — so deleting both twins of a
-//! near pair cannot resurrect one. Renaming a tag suppresses the normalized name
+//! near pair cannot resurrect one through the MINT or NAME path;
+//! membership remains the exception (a different tag holding a
+//! matching member still claims the series — identity lives in
+//! members, and only deleting that tag's members ends the claim).
+//! Renaming a tag suppresses the normalized name
 //! it abandons and clears a suppression on the name it takes
 //! (rename-onto-a-deleted-name un-suppresses, symmetric with
 //! create); re-creating a name deletes the suppression (the user
@@ -56,10 +60,9 @@
 //! the series at a fresh tag id — and the detector never
 //! auto-attaches a suppressed (matter, name) pair. Assigning
 //! the pair again clears it by the tag's current name (assign
-//! outranks a past unassign); a rename after an unassign
-//! leaves the old-name suppression in place — the detach was
-//! about that series name — and such stale name-keyed rows
-//! are harmless (only assign and store_reset clear rows).
+//! outranks a past unassign); a rename re-keys the pair rows to
+//! the new name — the detach is about the tag object, not the
+//! label it wore, so it follows the rename.
 //!
 //! RECONCILE LAW: every pass runs in one transaction and lands the
 //! FULL desired auto-attachment set (minus pairs an authored
@@ -446,7 +449,9 @@ fn member_stems_by_tag(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, Vec<
     for row in rows {
         let (tag_id, matter_name) = row?;
         let stem = name_stem(&matter_name);
-        if !stem.is_empty() {
+        // Match-only input: skip over-long stems so a pathological
+        // matter name cannot feed unbounded similarity pairs.
+        if !stem.is_empty() && stem.chars().count() <= MAX_TAG_NAME_CHARS {
             out.entry(tag_id).or_default().push(stem);
         }
     }
@@ -744,9 +749,11 @@ pub(crate) fn rename_occasion_tag(
         params![id],
     )?;
     // A pair suppression names the tag it detached from; a rename is
-    // the same tag object under a new label, so the detaches follow it.
+    // the same tag object under a new label, so the detaches follow
+    // it. OR REPLACE: a deleted tag can leave ghost rows keyed by
+    // the name being taken, and the live detach outranks them.
     tx.execute(
-        "UPDATE occasion_pair_suppressions SET tag_normalized_name = ?2
+        "UPDATE OR REPLACE occasion_pair_suppressions SET tag_normalized_name = ?2
           WHERE tag_normalized_name = ?1",
         params![old_normalized, normalized],
     )?;
@@ -1862,18 +1869,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Rename after an unassign: the suppression keeps the name the
-    /// detach was authored against (the old one). Membership still
-    /// claims the renamed tag's stem, and because the pair
-    /// suppression keys the abandoned NAME (not the tag), the
-    /// detached matter re-attaches as auto — the suppression bites
     /// A user's detach survives a rename: the pair suppression
     /// follows the tag object to its new name, so a later detect
     /// member-matches the group onto the renamed tag WITHOUT
     /// re-attaching the detached matter. An explicit assign
     /// re-attaches as user and clears the re-keyed suppression.
     #[test]
-    fn rename_after_unassign_keeps_old_name_suppression() {
+    fn rename_rekeys_the_detach_to_the_new_name() {
         let (conn, dir) = occasion_conn("pair-rename");
         seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
         seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
@@ -1920,6 +1922,44 @@ mod tests {
                 (9002, tag, "user".to_string()),
             ],
             "the explicit assign re-attaches the matter as user"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A ghost pair row — keyed by a name whose tag was deleted —
+    /// must not wedge a rename onto that name: the re-key replaces
+    /// the ghost, keeping the live detach.
+    #[test]
+    fn rename_replaces_a_ghost_pair_row_on_the_taken_name() {
+        let (conn, dir) = occasion_conn("pair-rekey-ghost");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+
+        let doomed = create_occasion_tag(&conn, "Merci", 10_000).unwrap();
+        assign_occasion_tag(&conn, 9002, doomed).unwrap();
+        unassign_occasion_tag(&conn, 9002, doomed, 11_000).unwrap();
+        conn.execute("DELETE FROM occasion_tags WHERE id = ?1", params![doomed])
+            .unwrap();
+        unassign_occasion_tag(&conn, 9002, tag, 11_500).unwrap();
+        let mut rows = pair_suppression_rows(&conn);
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                (9002, "annual report".to_string()),
+                (9002, "merci".to_string()),
+            ],
+            "a live detach and a ghost row keyed by the name being taken"
+        );
+
+        rename_occasion_tag(&conn, tag, "Merci", 12_000).unwrap();
+        assert_eq!(
+            pair_suppression_rows(&conn),
+            vec![(9002, "merci".to_string())],
+            "the re-key replaces the ghost with the live detach — the rename does not wedge"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
