@@ -783,8 +783,13 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
 fn bad_cli_path_fails_cleanly() {
     let dir = scratch_dir("badcli");
     let runs = dir.join("runs");
+    // The env makes the model plan external so the run reaches the
+    // --cli check: on machines without a repo sidecar (CI checkouts)
+    // the missing-sidecar fail-fast would fire first instead.
     let outcome = finish_eval(
-        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None).args(["--repeats", "1"]),
+        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None)
+            .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"))
+            .args(["--repeats", "1"]),
     );
     assert_eq!(outcome.output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
