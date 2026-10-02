@@ -186,7 +186,15 @@ mod tests {
         let local = root.join("northlight-machine");
         std::fs::create_dir_all(&local).unwrap();
         std::fs::write(local.join("manifest_eval.db"), b"db").unwrap();
-        let cwd = std::env::current_dir().unwrap();
+        // A failing assert before the restore would strand every
+        // other test in the temp dir, so restoration rides Drop.
+        struct RestoreCwd(std::path::PathBuf);
+        impl Drop for RestoreCwd {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+        let _restore = RestoreCwd(std::env::current_dir().unwrap());
         std::env::set_current_dir(&root).unwrap();
         let scenarios = [entry(
             "northlight-machine",
@@ -197,12 +205,13 @@ mod tests {
             Selection::ExactDir(PathBuf::from("northlight-machine")),
             "a cwd directory with its own manifest is the legacy local form"
         );
-        std::env::set_current_dir(cwd).unwrap();
+        drop(_restore);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn unique_substring_matches_case_insensitively() {
+        let _guard = CWD_LOCK.lock().unwrap();
         let scenarios = [entry("northlight-machine", "/n"), entry("harbor", "/h")];
         assert_eq!(
             resolve_selection("north", &scenarios),
@@ -216,6 +225,7 @@ mod tests {
 
     #[test]
     fn case_insensitive_exact_id_matches_without_case_twin() {
+        let _guard = CWD_LOCK.lock().unwrap();
         let scenarios = [entry("Northlight-Machine", "/n")];
         assert_eq!(
             resolve_selection("northlight-machine", &scenarios),
@@ -225,6 +235,7 @@ mod tests {
 
     #[test]
     fn ambiguous_substring_lists_all_matches() {
+        let _guard = CWD_LOCK.lock().unwrap();
         let scenarios = [
             entry("northlight-machine", "/n"),
             entry("northern-harbor", "/h"),

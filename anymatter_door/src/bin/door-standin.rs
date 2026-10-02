@@ -19,7 +19,14 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(pgid) = value_of(&args, "--pgid").and_then(|v| v.parse::<i32>().ok()) {
+    if let Some(pgid) = value_of(&args, "--pgid") {
+        let pgid: i32 = match pgid.parse() {
+            Ok(pgid) => pgid,
+            Err(_) => {
+                eprintln!("door-standin: --pgid needs a number, got {pgid:?}");
+                std::process::exit(2);
+            }
+        };
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         anymatter_door::lifecycle::kill_group(pgid);
         return;

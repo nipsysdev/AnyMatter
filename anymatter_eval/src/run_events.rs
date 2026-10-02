@@ -72,10 +72,10 @@ pub enum RunEvent {
         record_path: Option<String>,
         report_path: Option<String>,
         /// "ok" (card written, oracle self-test passed) | "skipped"
-        /// (no scoreable repeats) | "failed" (scoring errored OR the
-        /// oracle self-test failed; retry command on stderr) | "off"
-        /// (--no-score). Lines from an emitter older than the field
-        /// decode with "" — treat it as an unknown outcome.
+        /// (no scoreable repeats) | "failed" (scoring errored — retry
+        /// command on stderr — or the oracle self-test failed) |
+        /// "off" (--no-score). Lines from an emitter older than the
+        /// field decode with "" — treat it as an unknown outcome.
         #[serde(default)]
         score: String,
         exit: u8,
