@@ -234,6 +234,7 @@ async fn repeat_phases<W: Write>(
     let session = CliSession::spawn(
         &spec.cli_path,
         &db_path,
+        spec.model_base_url.as_deref(),
         stderr_tail,
         spec.timeouts.handshake,
     )

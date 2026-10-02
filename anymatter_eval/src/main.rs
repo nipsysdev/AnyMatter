@@ -213,38 +213,66 @@ fn resolve_scenario_arg(
     }
 }
 
-/// Resolve the app binary: explicit --cli, then the standard target
-/// candidates, then a one-time automatic build. None means the
-/// failure (and the fix) was already printed and the command must
-/// stop with exit code 1.
-fn resolve_cli_arg(parsed: &RunArgs) -> Option<(PathBuf, &'static str)> {
-    let candidates = anymatter_eval::setup_cli::candidate_binaries(&repo_root());
-    match anymatter_eval::setup_cli::resolve_cli_binary(
+/// Resolve the app binary: an explicit --cli wins, then the standard
+/// target candidates, then a one-time automatic build. On the door
+/// route the watchdog binary is checked alongside: when it is missing
+/// the same build runs (both binaries come from one manifest). None
+/// means the failure (and the fix) was already printed and the command
+/// must stop with exit code 1.
+fn resolve_cli_arg(
+    parsed: &RunArgs,
+    plan: &anymatter_eval::model_door::ModelPlan,
+) -> Option<(PathBuf, &'static str)> {
+    let repo = repo_root();
+    let candidates = anymatter_eval::setup_cli::candidate_binaries(&repo);
+    let resolution = anymatter_eval::setup_cli::resolve_cli_binary(
         parsed.cli_path.as_deref().map(Path::new),
         &candidates,
-    ) {
-        anymatter_eval::setup_cli::CliResolution::Explicit(path) => Some((path, "custom")),
-        anymatter_eval::setup_cli::CliResolution::Candidate(path) => Some((
-            path.clone(),
-            anymatter_eval::setup_cli::channel_label(&path),
-        )),
-        anymatter_eval::setup_cli::CliResolution::None => {
-            eprintln!("{}", anymatter_eval::setup_cli::BUILD_PREAMBLE);
-            match anymatter_eval::setup_cli::build_cli_binary(&repo_root()) {
-                Ok(path) => Some((path, "debug")),
-                Err(anymatter_eval::setup_cli::BuildError::CargoNotFound) => {
-                    eprintln!(
-                        "error: cargo was not found — install Rust via rustup (https://rustup.rs) so anymatter-cli can be built"
-                    );
-                    eprintln!("or build anymatter-cli manually and pass --cli <path>");
-                    None
-                }
-                Err(anymatter_eval::setup_cli::BuildError::Failed(detail)) => {
-                    eprintln!("error: {detail}");
-                    eprintln!("or build anymatter-cli manually and pass --cli <path>");
-                    None
-                }
+    );
+    let watchdog_missing = plan.is_door()
+        && !anymatter_eval::setup_cli::watchdog_binaries(&repo)
+            .iter()
+            .any(|path| path.is_file());
+    match resolution {
+        anymatter_eval::setup_cli::CliResolution::Explicit(path) => {
+            if watchdog_missing && !build_app_binaries(&repo) {
+                return None;
             }
+            Some((path, "custom"))
+        }
+        anymatter_eval::setup_cli::CliResolution::Candidate(path) => {
+            if watchdog_missing && !build_app_binaries(&repo) {
+                return None;
+            }
+            let label = anymatter_eval::setup_cli::channel_label(&path);
+            Some((path, label))
+        }
+        anymatter_eval::setup_cli::CliResolution::None => {
+            if !build_app_binaries(&repo) {
+                return None;
+            }
+            Some((anymatter_eval::setup_cli::debug_binary(&repo), "debug"))
+        }
+    }
+}
+
+/// Print the preamble and build both app binaries; false means the
+/// failure (and the fix) was already printed.
+fn build_app_binaries(repo: &Path) -> bool {
+    eprintln!("{}", anymatter_eval::setup_cli::BUILD_PREAMBLE);
+    match anymatter_eval::setup_cli::build_cli_binary(repo) {
+        Ok(_) => true,
+        Err(anymatter_eval::setup_cli::BuildError::CargoNotFound) => {
+            eprintln!(
+                "error: cargo was not found — install Rust via rustup (https://rustup.rs) so anymatter-cli can be built"
+            );
+            eprintln!("or build anymatter-cli manually and pass --cli <path>");
+            false
+        }
+        Err(anymatter_eval::setup_cli::BuildError::Failed(detail)) => {
+            eprintln!("error: {detail}");
+            eprintln!("or build anymatter-cli manually and pass --cli <path>");
+            false
         }
     }
 }
@@ -264,7 +292,8 @@ async fn run_command(args: &[String]) -> ExitCode {
     let Some((scenario, inbox_id)) = resolve_scenario_arg(&parsed, &scenarios, &root) else {
         return ExitCode::from(2);
     };
-    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed) else {
+    let plan = anymatter_eval::model_door::ModelPlan::resolve(&repo_root());
+    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed, &plan) else {
         return ExitCode::from(1);
     };
     let manifest_path = parsed
@@ -311,10 +340,34 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(path) = plan.missing_repo_sidecar() {
+        eprintln!(
+            "error: {}",
+            anymatter_eval::model_door::missing_sidecar_error(path)
+        );
+        return ExitCode::from(1);
+    }
     eprintln!(
         "inbox: {inbox_id} · app binary: {cli_channel}, built {}",
         anymatter_eval::setup_cli::built_label(&cli_abs)
     );
+    let mut model_session = if plan.is_door() {
+        eprintln!("model: starting (a cold first boot can take a few minutes)…");
+        match anymatter_eval::model_door::acquire(plan) {
+            Ok(session) => {
+                eprintln!("model: {}", session.describe());
+                session
+            }
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        eprintln!("model: external endpoint");
+        anymatter_eval::model_door::acquire(plan)
+            .expect("the external route makes no door calls and cannot fail")
+    };
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
     let mode = anymatter_eval::client::ModelMode::from_parent_env();
@@ -338,6 +391,7 @@ async fn run_command(args: &[String]) -> ExitCode {
             })
             .collect(),
         seeds,
+        model_base_url: model_session.child_base_url(),
         timeouts,
     };
     let out = anymatter_eval::client::ProgressOut::stdout();
@@ -362,24 +416,26 @@ async fn run_command(args: &[String]) -> ExitCode {
             cli_absolute_path: cli_abs.to_string_lossy().into_owned(),
             repeats,
             model_mode: mode.as_str().to_string(),
+            model_acquisition: model_session.acquisition().as_str().to_string(),
             timeout_secs: timeouts.secs_map(),
             git_short_hash: git.short_hash,
             dirty: git.dirty,
         },
         repeats: repeat_records,
     };
+    let mut exit = ExitCode::SUCCESS;
     match anymatter_eval::record::write_record(&runs_dir, &record) {
         Ok(path) => out.line(&format!("run record: {}", path.display())),
         Err(err) => {
             eprintln!("error: {err}");
-            return ExitCode::FAILURE;
+            exit = ExitCode::FAILURE;
         }
     }
-    if record.any_repeat_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    if !record.any_repeat_ok() {
+        exit = ExitCode::FAILURE;
     }
+    model_session.release();
+    exit
 }
 
 const SCORE_USAGE: &str = "score <run-record.json> --manifest <PATH> \

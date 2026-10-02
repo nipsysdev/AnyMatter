@@ -9,37 +9,15 @@ use super::{set_phase, MlxPhase};
 // Re-exported at the historical module path for existing importers; the
 // names without in-crate users are kept for path stability.
 #[allow(unused_imports)]
-pub use anymatter_door::runtime::{FrontDoor, ASK_LOCK, CLAIMS_LOCK, SPAWN_LOCK, WELL_KNOWN_PORT};
+pub use anymatter_door::runtime::{
+    runtime_config, FrontDoor, Runtime, ASK_LOCK, CLAIMS_LOCK, DEFAULT_MODEL, SPAWN_LOCK,
+    WELL_KNOWN_PORT,
+};
 
-pub(crate) const DEFAULT_MODEL: &str = "mlx-community/Qwen3.5-4B-4bit";
 // Bundled SwiftLM sidecar artifact (staged by scripts/build-swift.sh). The
 // `mlx.metallib` ships in the same resource dir and is located by the binary
 // via CWD — see `frontdoor`.
 const SIDECAR_RESOURCE: &str = "resources/swiftlm";
-
-pub(crate) enum Runtime {
-    External {
-        base_url: String,
-    },
-    /// Spawn a SwiftLM sidecar: the bundled binary in prod, or the binary at
-    /// `sidecar` when overridden via ANYMATTER_MLX_SIDECAR (dev).
-    Sidecar {
-        model: String,
-        sidecar: Option<PathBuf>,
-    },
-}
-
-pub(crate) fn runtime_config() -> Runtime {
-    if let Ok(base) = std::env::var("ANYMATTER_MLX_BASE_URL") {
-        let base = base.trim().trim_end_matches('/').to_string();
-        return Runtime::External { base_url: base };
-    }
-    let model = std::env::var("ANYMATTER_MLX_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.to_string());
-    let sidecar = std::env::var("ANYMATTER_MLX_SIDECAR")
-        .ok()
-        .map(PathBuf::from);
-    Runtime::Sidecar { model, sidecar }
-}
 
 pub(super) fn resolve_sidecar(app: &AppHandle, cfg: &Runtime) -> Option<(PathBuf, String)> {
     let Runtime::Sidecar { model, sidecar } = cfg else {

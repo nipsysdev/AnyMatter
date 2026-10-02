@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use anymatter_door::runtime::CLAIMS_LOCK;
 use anymatter_eval::client::MODEL_ENV_KEYS;
 
 /// Hard ceiling for one eval invocation — the phase timeouts bound the
@@ -290,6 +291,38 @@ fn total_phase_ms(repeat: &Value) -> u64 {
         .as_object()
         .map(|phases| phases.values().filter_map(Value::as_u64).sum())
         .unwrap_or(0)
+}
+
+// ---- door plumbing ----
+
+/// An ephemeral port with nothing listening: bind :0 and close.
+fn unused_port() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    port
+}
+
+/// True when an exclusive, non-blocking flock on the door's claims
+/// lock can be taken — the outside-world view of "no claim is held"
+/// once the eval process has exited. The lock FILE may legitimately
+/// exist; only the held state matters.
+fn claims_lock_is_free(state_dir: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(state_dir.join(CLAIMS_LOCK))
+    else {
+        return true;
+    };
+    let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if ok {
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    }
+    ok
 }
 
 // ---- tests ----
@@ -578,41 +611,86 @@ fn unknown_inbox_name_lists_available_inboxes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The just-works form end to end: a bare scenario id and no --cli.
-/// The app binary auto-resolves from the repo's target dir, the
-/// opening line names the inbox and binary, and the model-less run
-/// fails at the readiness gate exactly like an explicit --cli run.
+/// The just-works form end to end through the door: a bare scenario
+/// id, no --cli, no BASE_URL. The engine adopts the healthy fake on
+/// the door port ("borrowed (already running)"), hands the endpoint
+/// to every CLI child (external-mode, no locks), and the run completes
+/// like the happy path — ending with the claim released.
 #[test]
-fn inbox_id_with_auto_resolved_cli_reaches_readiness() {
-    let dir = scratch_dir("idauto");
+fn door_route_adopts_the_running_sidecar_end_to_end() {
+    cli_bin(); // assert the auto-resolvable debug binary exists
+    let dir = scratch_dir("dooradopt");
     let runs = dir.join("runs");
+    let state = dir.join("door-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let port = spawn_fake_swiftlm();
     let mut cmd = Command::new(eval_bin());
     cmd.arg("run")
         .arg("northlight-machine")
         .arg("--repeats")
         .arg("1")
         .arg("--timeout-readiness-secs")
-        .arg("2");
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180")
+        .arg("--timeout-repeat-secs")
+        .arg("300");
     for key in MODEL_ENV_KEYS {
         cmd.env_remove(key);
     }
+    cmd.env("ANYMATTER_MLX_STATE_DIR", &state)
+        .env("ANYMATTER_MLX_PORT", port.to_string())
+        .env("ANYMATTER_MLX_MODEL", "fake-model")
+        .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"));
     cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
     let outcome = finish_eval(&mut cmd);
-    assert_eq!(outcome.output.status.code(), Some(1));
+    assert_success(&outcome);
+
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
         stderr.contains("inbox: northlight-machine · app binary:"),
         "opening line on stderr: {stderr}"
     );
     assert!(
-        stderr.contains("built "),
-        "opening line carries the binary build age: {stderr}"
+        stderr.contains("model: borrowed (already running)"),
+        "adoption line on stderr: {stderr}"
     );
+
     let (_, record) = single_record(&runs);
-    assert_eq!(record["config"]["model_mode"], json!("none"));
+    assert_eq!(record["config"]["model_acquisition"], json!("door-adopted"));
+    assert_eq!(record["config"]["model_mode"], json!("sidecar"));
     assert!(
         !record["config"]["cli_path"].as_str().unwrap().is_empty(),
         "the auto-resolved binary is recorded like an explicit one"
+    );
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 1);
+    let repeat = &repeats[0];
+    assert_eq!(repeat["status"], json!("ok"));
+    assert_eq!(repeat["ingest"]["messages"], json!(141));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(10));
+    assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
+    assert_eq!(
+        repeat["health"]["model"]["base_url"],
+        json!(format!("http://127.0.0.1:{port}")),
+        "children ran external-mode against the adopted endpoint"
+    );
+    let asks = repeat["asks"].as_array().unwrap();
+    assert!(!asks.is_empty());
+    for ask in asks {
+        assert_eq!(ask["status"], json!("ok"));
+    }
+    let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
+    assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
+
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "repeat temp dirs cleaned up"
+    );
+    assert!(
+        claims_lock_is_free(&state),
+        "the engine releases its claim at run end"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -641,37 +719,44 @@ fn bad_cli_path_fails_cleanly() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// No BASE_URL means the door route: with the door pointed at a fresh
+/// state dir, an ephemeral port, and a sidecar binary that does not
+/// exist, acquisition fails fast with the plain-language spawn error
+/// and exits 1 — and the failed acquire leaves no claim held.
 #[test]
-fn model_less_run_times_out_at_readiness() {
-    let dir = scratch_dir("modelless");
+fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
+    let dir = scratch_dir("doorfail");
     let runs = dir.join("runs");
-    // No model env at all: eval_run already strips the three model
-    // vars, and none is set back.
-    let outcome = finish_eval(eval_run(&cli_bin(), &runs, None).args([
-        "--repeats",
-        "1",
-        "--timeout-readiness-secs",
-        "2",
-    ]));
+    let state = dir.join("door-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let mut cmd = eval_run(&cli_bin(), &runs, None);
+    cmd.args(["--repeats", "1"])
+        .env("ANYMATTER_MLX_STATE_DIR", &state)
+        .env("ANYMATTER_MLX_PORT", unused_port().to_string())
+        .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"));
+    let outcome = finish_eval(&mut cmd);
     assert_eq!(outcome.output.status.code(), Some(1));
-
-    let (_, record) = single_record(&runs);
-    assert_eq!(record["config"]["model_mode"], json!("none"));
-    let repeats = record["repeats"].as_array().unwrap();
-    assert_eq!(repeats.len(), 1);
-    let repeat = &repeats[0];
-    assert_eq!(repeat["status"], json!("failed"));
-    let error = repeat["error"].as_str().unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
-        error.contains("never became ready"),
-        "error names the readiness failure: {error}"
+        stderr.contains("failed to spawn"),
+        "plain door failure on stderr: {stderr}"
     );
-    let tail = repeat["stderr_tail"].as_str().unwrap_or_default();
     assert!(
-        tail.contains("[anymatter:cli]"),
-        "fixed-code CLI stderr captured in the tail: {tail}"
+        stderr.contains("ANYMATTER_MLX_SIDECAR"),
+        "fix hint on stderr: {stderr}"
     );
-    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    assert!(
+        !runs.exists(),
+        "no record is written when acquisition fails"
+    );
+    assert!(
+        claims_lock_is_free(&state),
+        "the failed acquire must not leave a claim held"
+    );
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "no repeat temp dirs survive a failed acquisition"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

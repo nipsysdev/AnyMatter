@@ -37,6 +37,10 @@ pub struct RepeatSpec {
     /// Sender-class seeds derived from the manifest, landed via the
     /// CLI's seed_sender_facts tool after the pipeline drain.
     pub seeds: Vec<SenderClassSeed>,
+    /// The engine's resolved model endpoint (the door's base URL when
+    /// the engine holds the door); None leaves the children on the
+    /// inherited env, which is today's external behavior.
+    pub model_base_url: Option<String>,
     pub timeouts: Timeouts,
 }
 
@@ -96,17 +100,33 @@ fn env_set(key: &str) -> bool {
 }
 
 /// Deterministic child env: PATH + HOME + the model vars + the clock
-/// pin only, so a repeat never depends on ambient environment.
-pub fn apply_child_env(cmd: &mut tokio::process::Command) {
+/// pin only, so a repeat never depends on ambient environment. A
+/// resolved endpoint (`Some`) replaces the model-var forwarding: the
+/// child gets exactly that base URL (plus the model-id hints) and no
+/// sidecar var, so a child of a door-holding engine runs external-mode
+/// and takes no locks — the door contract.
+pub fn apply_child_env(cmd: &mut tokio::process::Command, resolved_base_url: Option<&str>) {
     cmd.env_clear();
     for key in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
     }
-    for key in MODEL_ENV_KEYS {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
+    match resolved_base_url {
+        Some(base_url) => {
+            cmd.env(MODEL_ENV_KEYS[0], base_url);
+            for key in [MODEL_ENV_KEYS[2], MODEL_ENV_KEYS[3]] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+        }
+        None => {
+            for key in MODEL_ENV_KEYS {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
         }
     }
     if let Some(value) = std::env::var_os(FIXED_NOW_ENV) {
@@ -182,7 +202,7 @@ mod tests {
     #[test]
     fn child_env_carries_only_path_home_model_vars_and_the_clock_pin() {
         let mut cmd = tokio::process::Command::new("unused");
-        apply_child_env(&mut cmd);
+        apply_child_env(&mut cmd, None);
         let keys: Vec<&str> = cmd
             .as_std()
             .get_envs()
@@ -198,6 +218,31 @@ mod tests {
         assert!(
             keys.len() <= 2 + MODEL_ENV_KEYS.len() + 1,
             "no ambient env leaks: {keys:?}"
+        );
+    }
+
+    /// The resolved endpoint wins over every ambient model var: the
+    /// child gets exactly that base URL and never a sidecar binary,
+    /// whatever the parent process carries.
+    #[test]
+    fn resolved_endpoint_replaces_model_vars_and_never_forwards_a_sidecar() {
+        let mut cmd = tokio::process::Command::new("unused");
+        apply_child_env(&mut cmd, Some("http://127.0.0.1:47611"));
+        let std_cmd = cmd.as_std();
+        let value_of = |needle: &str| {
+            std_cmd.get_envs().find_map(|(key, value)| {
+                (key == std::ffi::OsStr::new(needle)).then(|| value.map(|v| v.to_str().unwrap()))
+            })
+        };
+        assert_eq!(
+            value_of("ANYMATTER_MLX_BASE_URL"),
+            Some(Some("http://127.0.0.1:47611")),
+            "the resolved endpoint is the child's base URL"
+        );
+        assert_eq!(
+            value_of("ANYMATTER_MLX_SIDECAR"),
+            None,
+            "no sidecar forward: children of a door holder take no locks"
         );
     }
 

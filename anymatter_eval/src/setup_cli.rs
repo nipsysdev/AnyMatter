@@ -22,7 +22,7 @@ pub enum BuildError {
 }
 
 pub const BUILD_PREAMBLE: &str =
-    "app binary not found — building anymatter-cli first (first run only; can take a few minutes)";
+    "building the app binaries first (first run only; can take a few minutes)";
 
 pub fn debug_binary(repo_root: &Path) -> PathBuf {
     repo_root.join("src-tauri/target/debug/anymatter-cli")
@@ -34,6 +34,15 @@ pub fn release_binary(repo_root: &Path) -> PathBuf {
 
 pub fn candidate_binaries(repo_root: &Path) -> Vec<PathBuf> {
     vec![debug_binary(repo_root), release_binary(repo_root)]
+}
+
+/// The sidecar watchdog's target-dir candidates, in the same
+/// debug-before-release order as the CLI binary.
+pub fn watchdog_binaries(repo_root: &Path) -> Vec<PathBuf> {
+    vec![
+        repo_root.join("src-tauri/target/debug/sidecar-watchdog"),
+        repo_root.join("src-tauri/target/release/sidecar-watchdog"),
+    ]
 }
 
 pub fn resolve_cli_binary(explicit: Option<&Path>, candidates: &[PathBuf]) -> CliResolution {
@@ -56,10 +65,11 @@ pub fn channel_label(path: &Path) -> &'static str {
     }
 }
 
-/// Build anymatter-cli with cargo, inheriting stdio so the user sees
-/// the real compile output. Returns the fresh debug binary path. Not
-/// unit-tested: spawning cargo is slower and more fragile than the
-/// resolution logic it guards.
+/// Build the app binaries the eval drives — anymatter-cli and the
+/// sidecar watchdog, from one manifest — inheriting stdio so the user
+/// sees the real compile output. Returns the fresh debug binary path.
+/// Not unit-tested: spawning cargo is slower and more fragile than
+/// the resolution logic it guards.
 pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
     let manifest = repo_root.join("src-tauri/Cargo.toml");
     let status = Command::new("cargo")
@@ -68,6 +78,8 @@ pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
         .arg(&manifest)
         .arg("--bin")
         .arg("anymatter-cli")
+        .arg("--bin")
+        .arg("sidecar-watchdog")
         .status()
         .map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => BuildError::CargoNotFound,
@@ -77,7 +89,7 @@ pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
         Ok(debug_binary(repo_root))
     } else {
         Err(BuildError::Failed(format!(
-            "building anymatter-cli did not succeed: {status}"
+            "building the app binaries did not succeed: {status}"
         )))
     }
 }
@@ -166,6 +178,18 @@ mod tests {
         assert_eq!(
             channel_label(Path::new("/repo/src-tauri/target/release/anymatter-cli")),
             "release"
+        );
+    }
+
+    #[test]
+    fn watchdog_candidates_run_debug_before_release() {
+        let candidates = watchdog_binaries(Path::new("/repo"));
+        assert_eq!(
+            candidates,
+            vec![
+                PathBuf::from("/repo/src-tauri/target/debug/sidecar-watchdog"),
+                PathBuf::from("/repo/src-tauri/target/release/sidecar-watchdog"),
+            ]
         );
     }
 

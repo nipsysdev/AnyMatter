@@ -678,6 +678,7 @@ mod tests {
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
                 repeats: 1,
                 model_mode: "base-url".to_string(),
+                model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::new(),
                 git_short_hash: "abc1234".to_string(),
                 dirty: false,

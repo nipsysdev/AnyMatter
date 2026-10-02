@@ -6,19 +6,24 @@
 use crate::client::docs::{
     AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const RUN_RECORD_SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunConfigRecord {
     pub cli_path: String,
     pub cli_absolute_path: String,
     pub repeats: usize,
     pub model_mode: String,
+    /// Additive: how the engine obtained the model endpoint
+    /// ("external" | "door-spawned" | "door-adopted"). Records from
+    /// before the field decode with "".
+    #[serde(default)]
+    pub model_acquisition: String,
     pub timeout_secs: BTreeMap<String, u64>,
     pub git_short_hash: String,
     pub dirty: bool,
@@ -263,6 +268,7 @@ mod tests {
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
                 repeats: 2,
                 model_mode: "base-url".to_string(),
+                model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::from([("ask".to_string(), 150)]),
                 git_short_hash: "abc1234".to_string(),
                 dirty: true,
@@ -349,6 +355,26 @@ mod tests {
             ..sample_record()
         };
         assert!(!all_failed.any_repeat_ok());
+    }
+
+    /// The additive acquisition law: a stored config from before the
+    /// field decodes (empty), a config with it round-trips verbatim.
+    #[test]
+    fn model_acquisition_round_trips_and_defaults_on_old_records() {
+        let old: RunConfigRecord = serde_json::from_str(
+            r#"{"cli_path":"anymatter-cli","cli_absolute_path":"/bin/anymatter-cli",
+                "repeats":1,"model_mode":"base-url",
+                "timeout_secs":{"ask":150},"git_short_hash":"abc1234","dirty":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.model_acquisition, "",
+            "old records decode with no acquisition"
+        );
+        let json = serde_json::to_string(&sample_record().config).unwrap();
+        assert!(json.contains(r#""model_acquisition":"external""#), "{json}");
+        let back: RunConfigRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.model_acquisition, "external");
     }
 
     #[test]
