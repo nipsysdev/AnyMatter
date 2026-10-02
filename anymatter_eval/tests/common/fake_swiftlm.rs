@@ -30,13 +30,20 @@ const ONELINER_REPLY: &str = r#"{"relevant": true, "line": "writes about the lof
 /// fake no longer models the real prompt set, and answering garbage
 /// would be worse than dying loudly.
 pub fn spawn_fake_swiftlm() -> u16 {
+    spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(30))
+}
+
+/// Same server with an explicit per-read timeout, so a test can
+/// exercise the stalled-client path without sleeping past the
+/// production timeout.
+pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || loop {
         let Ok((mut stream, _)) = listener.accept() else {
             return;
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_read_timeout(Some(read_timeout));
         let Ok(sock) = stream.try_clone() else {
             continue;
         };
@@ -64,7 +71,15 @@ pub fn spawn_fake_swiftlm() -> u16 {
         }
         let mut body = vec![0u8; content_length];
         if content_length > 0 {
-            let _ = reader.read_exact(&mut body);
+            // A read that errors here means the client promised a
+            // body and stalled (scheduler starvation under load, not
+            // a protocol mismatch). Close the connection and keep
+            // serving: handing the zero-filled buffer to the
+            // discriminator would panic the accept thread and take
+            // the whole fake endpoint down for the rest of the test.
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
         }
         let response = if is_health {
             HEALTH_OK.to_string()

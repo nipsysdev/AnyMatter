@@ -6,21 +6,25 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use common::fake_swiftlm::spawn_fake_swiftlm;
+use common::fake_swiftlm::{spawn_fake_swiftlm, spawn_fake_swiftlm_with_read_timeout};
 use serde_json::{json, Value};
 
 use anymatter_door::runtime::CLAIMS_LOCK;
 use anymatter_eval::client::MODEL_ENV_KEYS;
 
-/// Hard ceiling for one eval invocation — the phase timeouts bound the
-/// child already; this catches a pathological hang in the harness.
-const EVAL_CAP: Duration = Duration::from_secs(300);
+/// Hard ceiling for one eval invocation. The phase timeouts bound the
+/// child already; this catches a pathological hang in the harness. It
+/// must exceed the child's OWN worst case plus setup and scoring —
+/// with the tests' --timeout-repeat-secs 300 the child can legitimately
+/// run past 300s under load, so the ceiling carries real headroom
+/// instead of equaling one phase budget.
+const EVAL_CAP: Duration = Duration::from_secs(600);
 
 fn scenario_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/northlight-machine")
@@ -479,6 +483,39 @@ fn json_events_stream_is_machine_readable() {
     assert_eq!(run_end["exit"], json!(0));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A client that promises a body then stalls past the fake server's
+/// read timeout is a load artifact (scheduler starvation), not a
+/// protocol mismatch: the server must close THAT connection and keep
+/// serving — the accept-loop thread dying (the pre-fix behavior: the
+/// empty body tripped the discriminator panic) takes the whole model
+/// endpoint down for the rest of the test, which is exactly the
+/// under-load failure shape #138 chased.
+#[test]
+fn fake_server_survives_a_client_that_stalls_mid_request() {
+    let port = spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(1));
+    let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    staller
+        .write_all(
+            b"POST /v1/chat/completions HTTP/1.1\r\nHost: fake\r\nContent-Length: 100\r\n\r\n",
+        )
+        .unwrap();
+    staller.flush().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    drop(staller);
+
+    let mut probe = std::net::TcpStream::connect(("127.0.0.1", port))
+        .expect("the server thread survived the stalled client");
+    probe
+        .write_all(b"GET /health HTTP/1.1\r\nHost: fake\r\n\r\n")
+        .unwrap();
+    let mut reply = String::new();
+    probe.read_to_string(&mut reply).unwrap();
+    assert!(
+        reply.contains("\"status\":\"ok\""),
+        "the server still answers after a stalled client:\n{reply}"
+    );
 }
 
 /// A scenario directory without sent.mbox is legacy-shaped, not
