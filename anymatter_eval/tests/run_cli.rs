@@ -332,7 +332,7 @@ fn happy_path_single_repeat() {
     // by contract that downgrades to a warning: the run stays green,
     // the record is complete, no card or report is produced, and the
     // retry command is named. The card itself is proven by the
-    // real-model run at story verification time.
+    // real-model run.
     let stdout = String::from_utf8_lossy(&outcome.output.stdout);
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(

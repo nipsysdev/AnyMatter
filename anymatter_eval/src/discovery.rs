@@ -56,10 +56,14 @@ pub fn resolve_selection(arg: &str, scenarios: &[ScenarioEntry]) -> Selection {
     if arg.contains('/') || arg.contains('\\') {
         return Selection::ExactDir(PathBuf::from(arg));
     }
-    // An exact scenario id outranks a same-named directory in the
-    // caller's working directory: the discovered scenario is what the
-    // user asked for, and the cwd shadow would die on manifest
-    // resolution.
+    // A working-directory directory that is itself a complete
+    // scenario (manifest present) is the legacy local-invocation
+    // form and wins over the id — anything less (an empty or decoy
+    // dir that merely shares the id) would shadow the discovered
+    // scenario.
+    if Path::new(arg).is_dir() && Path::new(arg).join("manifest_eval.db").is_file() {
+        return Selection::ExactDir(PathBuf::from(arg));
+    }
     if let Some(entry) = scenarios.iter().find(|entry| entry.id == arg) {
         return Selection::Matched(entry.clone());
     }
@@ -82,6 +86,11 @@ pub fn resolve_selection(arg: &str, scenarios: &[ScenarioEntry]) -> Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// resolve_selection's directory check reads the process-wide
+    /// working directory, so every test that depends on (or changes)
+    /// it runs under this lock.
+    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// A temp scenarios tree: each named subdir gets a
     /// manifest_eval.db, plus a decoy dir without one.
@@ -138,6 +147,7 @@ mod tests {
 
     #[test]
     fn existing_directory_name_passes_through() {
+        let _guard = CWD_LOCK.lock().unwrap();
         // Test binaries run from the package root, where `src` always
         // exists — no separator needed for the directory form.
         let selection = resolve_selection("src", &[]);
@@ -154,17 +164,41 @@ mod tests {
     }
 
     /// An exact scenario id outranks a same-named directory in the
-    /// caller's working directory: the discovered scenario is what
-    /// the user asked for, not the cwd shadow.
+    /// caller's working directory unless that directory is itself a
+    /// complete scenario — the discovered scenario is what the user
+    /// asked for, not a decoy cwd shadow.
     #[test]
     fn exact_id_wins_over_a_same_named_working_directory() {
+        let _guard = CWD_LOCK.lock().unwrap();
         // Test binaries run from the package root, where `src` always
-        // exists as a directory.
+        // exists as a directory but carries no manifest.
         let scenarios = [entry("src", "/discovered/src")];
         assert_eq!(
             resolve_selection("src", &scenarios),
             Selection::Matched(entry("src", "/discovered/src"))
         );
+    }
+
+    #[test]
+    fn complete_local_scenario_dir_wins_over_the_same_named_id() {
+        let _guard = CWD_LOCK.lock().unwrap();
+        let root = scenario_tree("localshadow", &[]);
+        let local = root.join("northlight-machine");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("manifest_eval.db"), b"db").unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&root).unwrap();
+        let scenarios = [entry(
+            "northlight-machine",
+            "/discovered/northlight-machine",
+        )];
+        assert_eq!(
+            resolve_selection("northlight-machine", &scenarios),
+            Selection::ExactDir(PathBuf::from("northlight-machine")),
+            "a cwd directory with its own manifest is the legacy local form"
+        );
+        std::env::set_current_dir(cwd).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

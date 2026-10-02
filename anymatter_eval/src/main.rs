@@ -691,7 +691,10 @@ fn score_completed_run(
             if !outcome.oracle_pass {
                 eprintln!("warning: oracle self-test FAILED — the scorer itself is broken");
             }
-            (Some(outcome.report_path), "ok")
+            // A failed oracle self-test invalidates the card: the
+            // event consumer must not treat this score as sound.
+            let outcome_word = if outcome.oracle_pass { "ok" } else { "failed" };
+            (Some(outcome.report_path), outcome_word)
         }
         Err(anymatter_eval::score::run::ScoreError::NoScoreableRepeats) => {
             eprintln!("score: skipped — no scoreable repeats in this run");

@@ -1,9 +1,10 @@
 //! Compiled stand-in for the sidecar and its watchdog in tests,
 //! parsing the same flags the front door passes. With `--pgid` it is
-//! the watchdog: drain the lifeline pipe and exit when it closes.
-//! Otherwise it is the sidecar: serve SwiftLM-shaped /health replies
-//! until killed, self-exiting after five minutes as a leak guard for
-//! a test that died before its cleanup.
+//! the watchdog: drain the lifeline pipe, then kill the watched
+//! process group — the real teardown contract. Otherwise it is the
+//! sidecar: serve SwiftLM-shaped /health replies until killed,
+//! self-exiting after five minutes as a leak guard for a test that
+//! died before its cleanup.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -18,8 +19,9 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if value_of(&args, "--pgid").is_some() {
+    if let Some(pgid) = value_of(&args, "--pgid").and_then(|v| v.parse::<i32>().ok()) {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        anymatter_door::lifecycle::kill_group(pgid);
         return;
     }
     let port: u16 = value_of(&args, "--port")

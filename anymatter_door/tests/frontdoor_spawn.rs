@@ -39,11 +39,13 @@ fn spawn_route_arms_the_watchdog_and_confirms_health() {
     assert_eq!(endpoint.model_id, "standin-model");
     assert_eq!(endpoint.base_url, format!("http://127.0.0.1:{port}"));
 
+    // Teardown rides the real contract alone: release closes the
+    // lifeline, the watchdog stand-in reclaims the sidecar's process
+    // group, and the port frees — no manual kill from this test.
+    let child = endpoint.child.take();
     endpoint.release();
-    if let Some(mut child) = endpoint.child.take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    drop(endpoint);
+    drop(child);
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -52,7 +54,7 @@ fn spawn_route_arms_the_watchdog_and_confirms_health() {
         }
         assert!(
             Instant::now() < deadline,
-            "the stand-in's port is still occupied after teardown"
+            "the watchdog did not reclaim the sidecar group after the lifeline closed"
         );
         std::thread::sleep(Duration::from_millis(100));
     }

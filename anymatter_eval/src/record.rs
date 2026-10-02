@@ -219,7 +219,8 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
     let mut counter = 1u32;
     while path.exists() {
         counter += 1;
-        path = runs_dir.join(base.replace(".json", &format!("-{counter}.json")));
+        let stem = base.strip_suffix(".json").unwrap_or(base.as_str());
+        path = runs_dir.join(format!("{stem}-{counter}.json"));
     }
     let json = serde_json::to_string_pretty(record)
         .map_err(|err| format!("cannot serialize the run record: {err}"))?;
