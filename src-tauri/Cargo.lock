@@ -81,6 +81,7 @@ name = "anymatter"
 version = "0.1.0"
 dependencies = [
  "accessibility-sys",
+ "anymatter_door",
  "block2",
  "core-foundation",
  "core-graphics",
@@ -107,6 +108,15 @@ dependencies = [
  "unicode-normalization",
  "ureq 2.12.1",
  "window-vibrancy 0.8.0",
+]
+
+[[package]]
+name = "anymatter_door"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "ureq 2.12.1",
 ]
 
 [[package]]

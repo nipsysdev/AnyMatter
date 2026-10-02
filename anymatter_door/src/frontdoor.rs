@@ -26,7 +26,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(300);
 const HEALTH_POLL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FrontDoorError {
+pub enum FrontDoorError {
     PortOccupied,
     SpawnFailed,
     Unhealthy,
@@ -34,7 +34,7 @@ pub(crate) enum FrontDoorError {
 }
 
 impl FrontDoorError {
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             FrontDoorError::PortOccupied => "front-door port is occupied by a non-sidecar listener",
             FrontDoorError::SpawnFailed => "front-door sidecar failed to spawn",
@@ -49,12 +49,12 @@ impl FrontDoorError {
 /// reaper trusts. A claim whose file cannot be opened degrades to absent:
 /// the watchdog reads an unopenable claims file as Unverifiable, never
 /// Free, so a degraded claim cannot cause a wrongful reap.
-pub(crate) struct ClaimGuard {
+pub struct ClaimGuard {
     file: Option<File>,
 }
 
 impl ClaimGuard {
-    pub(crate) fn acquire(door: &FrontDoor) -> Self {
+    pub fn acquire(door: &FrontDoor) -> Self {
         let Some(file) = open_lock(door, CLAIMS_LOCK) else {
             return Self { file: None };
         };
@@ -116,7 +116,7 @@ fn open_lock(door: &FrontDoor, name: &str) -> Option<File> {
         .ok()
 }
 
-pub(crate) struct AcquiredEndpoint {
+pub struct AcquiredEndpoint {
     pub base_url: String,
     pub model_id: String,
     pub claim: ClaimGuard,
@@ -130,7 +130,7 @@ pub(crate) struct AcquiredEndpoint {
 impl AcquiredEndpoint {
     /// Deliberate hand-off: tell the watchdog we are done ('R', then EOF).
     /// Teardown still waits for every other claim to clear.
-    pub(crate) fn release(&mut self) {
+    pub fn release(&mut self) {
         if let Some(fd) = self.lifeline.take() {
             let mut pipe_end = File::from(fd);
             let _ = pipe_end.write_all(b"R");
@@ -167,10 +167,11 @@ fn probe_port(door: &FrontDoor) -> PortState {
     }
 }
 
-pub(crate) fn acquire(
+pub fn acquire(
     door: &FrontDoor,
     sidecar_bin: &Path,
     model: &str,
+    watchdog_bin: Option<&Path>,
 ) -> Result<AcquiredEndpoint, FrontDoorError> {
     let claim = ClaimGuard::acquire(door);
     let _spawn = SpawnGuard::acquire(door);
@@ -187,7 +188,7 @@ pub(crate) fn acquire(
         // Displacing a foreign-model server lands with the resolver wiring.
         PortState::Healthy(_) => Err(FrontDoorError::ModelMismatchInUse),
         PortState::Occupied => Err(FrontDoorError::PortOccupied),
-        PortState::Free => spawn_and_arm(door, sidecar_bin, model, claim),
+        PortState::Free => spawn_and_arm(door, sidecar_bin, model, claim, watchdog_bin),
     }
 }
 
@@ -196,6 +197,7 @@ fn spawn_and_arm(
     sidecar_bin: &Path,
     model: &str,
     claim: ClaimGuard,
+    watchdog_bin: Option<&Path>,
 ) -> Result<AcquiredEndpoint, FrontDoorError> {
     let mut child = match spawn_sidecar(door, sidecar_bin, model) {
         Ok(child) => child,
@@ -218,7 +220,7 @@ fn spawn_and_arm(
     // The microsecond window between sidecar spawn and an armed watchdog is
     // accepted: a healthy leftover on the door port is spared by the sweep
     // and adopted by the next consumer.
-    let mut wd = watchdog_command();
+    let mut wd = watchdog_command(watchdog_bin);
     wd.arg("--pgid")
         .arg(child.id().to_string())
         .arg("--claims")
@@ -302,8 +304,12 @@ fn spawn_sidecar(door: &FrontDoor, sidecar_bin: &Path, model: &str) -> std::io::
 }
 
 /// The watchdog binary ships beside the running executable (cargo target
-/// dir in dev, app bundle in prod); fall back to a PATH lookup.
-fn watchdog_command() -> Command {
+/// dir in dev, app bundle in prod); fall back to a PATH lookup. An explicit
+/// `watchdog_bin` overrides both.
+fn watchdog_command(watchdog_bin: Option<&Path>) -> Command {
+    if let Some(bin) = watchdog_bin {
+        return Command::new(bin);
+    }
     let sibling = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("sidecar-watchdog")));
@@ -326,7 +332,7 @@ fn teardown(child: &mut Child, error: FrontDoorError) -> FrontDoorError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mlx::tests::{spawn_fake_server, HEALTH_OK_TEST_MODEL, TEST_MODEL};
+    use crate::tests::{spawn_fake_server, HEALTH_OK_TEST_MODEL, TEST_MODEL};
     use std::io::Read;
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
@@ -446,7 +452,7 @@ mod tests {
             port,
             state_dir: dir.clone(),
         };
-        let ep = acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL)
+        let ep = acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL, None)
             .expect("a healthy matching server is adopted");
         assert!(!ep.spawned);
         assert!(ep.child.is_none());
@@ -471,7 +477,12 @@ mod tests {
             port,
             state_dir: dir.clone(),
         };
-        let result = acquire(&door, Path::new("/nonexistent-sidecar"), "other-model");
+        let result = acquire(
+            &door,
+            Path::new("/nonexistent-sidecar"),
+            "other-model",
+            None,
+        );
         assert!(matches!(result, Err(FrontDoorError::ModelMismatchInUse)));
         assert!(
             try_exclusive(&door.lock_path(CLAIMS_LOCK)),
@@ -499,7 +510,7 @@ mod tests {
             port,
             state_dir: dir.clone(),
         };
-        let result = acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL);
+        let result = acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL, None);
         assert!(matches!(result, Err(FrontDoorError::PortOccupied)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -520,7 +531,7 @@ mod tests {
             port: free_port,
             state_dir: dir.clone(),
         };
-        let result = acquire(&door, &dir.join("no-such-sidecar"), TEST_MODEL);
+        let result = acquire(&door, &dir.join("no-such-sidecar"), TEST_MODEL, None);
         assert!(matches!(result, Err(FrontDoorError::SpawnFailed)));
         assert!(
             try_exclusive(&door.lock_path(CLAIMS_LOCK)),

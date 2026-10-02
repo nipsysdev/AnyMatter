@@ -1488,7 +1488,7 @@ fn frontdoor_spawn_wrap_adopt_and_survive_inner(cleanup: &std::sync::Mutex<Front
     // into the cleanup leash immediately so every later exit path —
     // including an assertion panic — can kill the group explicitly.
     let mut endpoint =
-        frontdoor::acquire(&door, &bin, &model).expect("front-door acquire reaches healthy");
+        frontdoor::acquire(&door, &bin, &model, None).expect("front-door acquire reaches healthy");
     cleanup.lock().unwrap().child = endpoint.child.take();
     assert!(endpoint.spawned, "a free port must spawn, not adopt");
     assert_eq!(endpoint.base_url, door.base_url());
@@ -1502,7 +1502,7 @@ fn frontdoor_spawn_wrap_adopt_and_survive_inner(cleanup: &std::sync::Mutex<Front
     // the occupied healthy port is adopted — quickly, with the same
     // base URL, and no child or lifeline of its own.
     let adopted_at = Instant::now();
-    let second = frontdoor::acquire(&door, &bin, &model)
+    let second = frontdoor::acquire(&door, &bin, &model, None)
         .expect("a second acquire must adopt the healthy instance");
     assert!(
         adopted_at.elapsed() < Duration::from_secs(10),

@@ -243,7 +243,7 @@ impl EndpointSlot {
     /// rides inside the returned guard, whose drop chains teardown.
     fn resolve_sidecar(&self, model: &str, sidecar: &Path) {
         let door = FrontDoor::from_env();
-        match frontdoor::acquire(&door, sidecar, model) {
+        match frontdoor::acquire(&door, sidecar, model, None) {
             Ok(endpoint) => {
                 self.store_ready(ModelEndpoint::Spawned {
                     base_url: endpoint.base_url.clone(),
