@@ -55,10 +55,16 @@ pub fn resolve_cli_binary(explicit: Option<&Path>, candidates: &[PathBuf]) -> Cl
     }
 }
 
-/// "release" when the path sits under a release target directory;
-/// "debug" otherwise (also where the automatic build lands).
+/// "release" when the binary sits directly inside a release target
+/// directory; "debug" otherwise (also where the automatic build
+/// lands). Matching only the immediate parent keeps unrelated
+/// release-named components from claiming the channel.
 pub fn channel_label(path: &Path) -> &'static str {
-    if path.components().any(|part| part.as_os_str() == "release") {
+    let parent_is_release = path
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .is_some_and(|name| name == "release");
+    if parent_is_release {
         "release"
     } else {
         "debug"
@@ -66,10 +72,12 @@ pub fn channel_label(path: &Path) -> &'static str {
 }
 
 /// Build the app binaries the eval drives — anymatter-cli and the
-/// sidecar watchdog, from one manifest — inheriting stdio so the user
-/// sees the real compile output. Returns the fresh debug binary path.
-/// Not unit-tested: spawning cargo is slower and more fragile than
-/// the resolution logic it guards.
+/// sidecar watchdog, from one manifest. The compile log stays on
+/// stderr for the user; stdout is discarded so a chatty build script
+/// can never pollute a stream the caller may have reserved for JSON
+/// events. Returns the fresh debug binary path. Not unit-tested:
+/// spawning cargo is slower and more fragile than the resolution
+/// logic it guards.
 pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
     let manifest = repo_root.join("src-tauri/Cargo.toml");
     let status = Command::new("cargo")
@@ -80,6 +88,7 @@ pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
         .arg("anymatter-cli")
         .arg("--bin")
         .arg("sidecar-watchdog")
+        .stdout(std::process::Stdio::null())
         .status()
         .map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => BuildError::CargoNotFound,
@@ -178,6 +187,11 @@ mod tests {
         assert_eq!(
             channel_label(Path::new("/repo/src-tauri/target/release/anymatter-cli")),
             "release"
+        );
+        assert_eq!(
+            channel_label(Path::new("/repo/release-notes/anymatter-cli")),
+            "debug",
+            "only the immediate parent names the channel"
         );
     }
 

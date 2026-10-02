@@ -62,12 +62,19 @@ pub fn compare_command(
         let manifest_truth = truth::load_truth(&manifest_path)
             .map_err(|err| JsonCmdError::data(format!("cannot read manifest truth: {err}")))?;
         // Deliberately NOT fingerprint-gated: compare's job is to show
-        // the numbers and flag the mismatch, not to refuse.
+        // the numbers and flag the mismatch, not to refuse. The
+        // scorer's French-language hard gate is enforced the same
+        // way — a wrong French tag is a known regression, so the
+        // numbers stay but the pair is marked not_honest.
         let mut first = None;
+        let mut lang_pin_failed = false;
         for repeat in record.repeats.iter().filter(|repeat| repeat.is_ok()) {
             let Ok(predictions) = predicted::predictions_from_repeat(repeat) else {
                 continue;
             };
+            if dims::french_lang_pin_failure(&predictions.asks).is_some() {
+                lang_pin_failed = true;
+            }
             let (verdicts, _) = dims::ask_verdicts(&predictions, &manifest_truth);
             let card = dims::score(&predictions, &manifest_truth);
             first = Some((card, verdicts));
@@ -84,16 +91,24 @@ pub fn compare_command(
             card,
             verdicts,
             vintage_matches_manifest,
+            lang_pin_failed,
         })
     };
 
     let a = side(&ref_a)?;
     let b = side(&ref_b)?;
+    if a.record.scenario_id != b.record.scenario_id {
+        return Err(JsonCmdError::data(format!(
+            "cannot compare runs of different scenarios ({} vs {}) — the questions differ",
+            a.record.scenario_id, b.record.scenario_id
+        )));
+    }
 
     let vintage_mismatch = a.record.world_hash != b.record.world_hash
         || a.record.manifest_sha256 != b.record.manifest_sha256
         || !a.vintage_matches_manifest
         || !b.vintage_matches_manifest;
+    let not_honest = (vintage_mismatch || a.lang_pin_failed || b.lang_pin_failed).then_some(true);
 
     let dimensions: Vec<CompareDimensionDoc> = score_report::dimensions()
         .iter()
@@ -167,8 +182,9 @@ pub fn compare_command(
                 manifest_sha256: b.record.manifest_sha256.clone(),
             },
         },
+        basis: "first-ok-repeat".to_string(),
         vintage_mismatch,
-        not_honest: vintage_mismatch.then_some(true),
+        not_honest,
         dimensions,
         questions_moved,
     })
@@ -180,6 +196,7 @@ struct CompareSide {
     card: dims::Card,
     verdicts: Vec<dims::AskVerdict>,
     vintage_matches_manifest: bool,
+    lang_pin_failed: bool,
 }
 
 #[cfg(test)]

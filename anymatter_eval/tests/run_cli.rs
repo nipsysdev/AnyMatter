@@ -332,7 +332,7 @@ fn happy_path_single_repeat() {
     // by contract that downgrades to a warning: the run stays green,
     // the record is complete, no card or report is produced, and the
     // retry command is named. The card itself is proven by the
-    // real-model run in the story's final verification.
+    // real-model run at story verification time.
     let stdout = String::from_utf8_lossy(&outcome.output.stdout);
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
@@ -480,6 +480,11 @@ fn json_events_stream_is_machine_readable() {
         run_end["report_path"].is_null(),
         "the fake model cannot pass scoring, so no report: {run_end}"
     );
+    assert_eq!(
+        run_end["score"],
+        json!("failed"),
+        "the scoring outcome distinguishes a failed score from an off opt-out: {run_end}"
+    );
     assert_eq!(run_end["exit"], json!(0));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -490,8 +495,9 @@ fn json_events_stream_is_machine_readable() {
 /// protocol mismatch: the server must close THAT connection and keep
 /// serving — the accept-loop thread dying (the pre-fix behavior: the
 /// empty body tripped the discriminator panic) takes the whole model
-/// endpoint down for the rest of the test, which is exactly the
-/// under-load failure shape #138 chased.
+/// endpoint down for the rest of the test, which is the under-load
+/// failure shape the harness hardening targets. The mid-header
+/// variant exercises the header loop's truncated-request path.
 #[test]
 fn fake_server_survives_a_client_that_stalls_mid_request() {
     let port = spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(1));
@@ -502,8 +508,14 @@ fn fake_server_survives_a_client_that_stalls_mid_request() {
         )
         .unwrap();
     staller.flush().unwrap();
+    let mut header_staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    header_staller
+        .write_all(b"POST /v1/chat/completions HTTP/1.1\r\nHost: fak")
+        .unwrap();
+    header_staller.flush().unwrap();
     std::thread::sleep(Duration::from_secs(2));
     drop(staller);
+    drop(header_staller);
 
     let mut probe = std::net::TcpStream::connect(("127.0.0.1", port))
         .expect("the server thread survived the stalled client");
@@ -829,6 +841,43 @@ fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
         leftover_eval_dirs(outcome.child_pid).is_empty(),
         "no repeat temp dirs survive a failed acquisition"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An external endpoint that never answers still produces a complete
+/// record: the repeat fails at readiness with the named error, the
+/// CLI's stderr tail is captured for the record, and the run exits 1.
+#[test]
+fn dead_external_endpoint_times_out_at_readiness() {
+    let dir = scratch_dir("deadendpoint");
+    let runs = dir.join("runs");
+    let outcome = finish_eval(
+        eval_run(
+            &cli_bin(),
+            &runs,
+            Some(&format!("http://127.0.0.1:{}", unused_port())),
+        )
+        .args(["--repeats", "1", "--timeout-readiness-secs", "2"]),
+    );
+    assert_eq!(outcome.output.status.code(), Some(1));
+
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["config"]["model_mode"], json!("base-url"));
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 1);
+    let repeat = &repeats[0];
+    assert_eq!(repeat["status"], json!("failed"));
+    let error = repeat["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("never became ready"),
+        "error names the readiness failure: {error}"
+    );
+    let tail = repeat["stderr_tail"].as_str().unwrap_or_default();
+    assert!(
+        tail.contains("[anymatter:cli]"),
+        "fixed-code CLI stderr captured in the tail: {tail}"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -112,10 +112,10 @@ pub fn trend_command(
     let mut skipped = Vec::new();
     for (run_id, path, created) in graded.into_iter().rev() {
         match score_against(&path, &manifest_truth) {
-            Ok(scores) => points.push(TrendPointDoc {
+            Ok((scores, world_hash)) => points.push(TrendPointDoc {
                 run_id,
                 created,
-                world_hash: manifest_truth.world_hash.clone(),
+                world_hash,
                 scores,
             }),
             Err(reason) => skipped.push(TrendSkippedDoc { run_id, reason }),
@@ -126,6 +126,7 @@ pub fn trend_command(
         schema_version: JSONCMD_SCHEMA_VERSION,
         scenario: scenario_id,
         last: args.last as u64,
+        basis: "mean-of-ok-repeats".to_string(),
         points,
         skipped,
     })
@@ -133,11 +134,13 @@ pub fn trend_command(
 
 /// Re-score one record against the loaded truth (fingerprint-checked)
 /// and reduce it to dimension-key → mean primary over its scored
-/// repeats. Err carries the stable reason code for `skipped`.
+/// repeats, returning the record's own world_hash alongside (the
+/// point's vintage must be what the run recorded, not what the
+/// manifest says). Err carries the stable reason code for `skipped`.
 fn score_against(
     path: &Path,
     manifest_truth: &model::Truth,
-) -> Result<BTreeMap<String, f64>, String> {
+) -> Result<(BTreeMap<String, f64>, String), String> {
     let record = predicted::load_run(path).map_err(|_| "unreadable-record".to_string())?;
     if record.world_hash != manifest_truth.world_hash
         || record.manifest_sha256 != manifest_truth.manifest_sha256
@@ -165,10 +168,12 @@ fn score_against(
     if scored == 0 {
         return Err("no-scoreable-repeats".to_string());
     }
-    Ok(sums
-        .into_iter()
-        .map(|(key, (sum, count))| (key, sum / count as f64))
-        .collect())
+    Ok((
+        sums.into_iter()
+            .map(|(key, (sum, count))| (key, sum / count as f64))
+            .collect(),
+        record.world_hash.clone(),
+    ))
 }
 
 #[cfg(test)]

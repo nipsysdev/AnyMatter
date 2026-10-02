@@ -1,8 +1,9 @@
 //! Output documents for the JSON subcommands. Same additive law as
 //! the run record and the client docs: `#[serde(default)]` on every
 //! struct so a doc with unknown future fields or missing additive
-//! fields still decodes. Field order is struct order (serde), and all
-//! maps are BTreeMaps so key order is stable.
+//! fields still decodes. Serialized JSON keeps struct declaration
+//! order (decode tests pin the field set via to_value); all maps are
+//! BTreeMaps so key order is stable.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -95,6 +96,15 @@ pub struct ReportRunDoc {
     /// "<git-short-hash>[-dirty]".
     pub git_hash: String,
     pub model_mode: String,
+    /// Additive: how the engine obtained the model endpoint
+    /// ("external" | "door-spawned" | "door-adopted"); records from
+    /// before the field decode with "".
+    #[serde(default)]
+    pub model_acquisition: String,
+    /// Record duration_ms; null when the record predates the field
+    /// and its repeats' phases cannot be summed.
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
     pub repeats_scored: u64,
     pub repeats_skipped: u64,
 }
@@ -181,6 +191,9 @@ pub struct TrendDoc {
     pub scenario: String,
     /// The effective window size after the default/max-20 cap.
     pub last: u64,
+    /// Names the reducer behind every point's scores, so a consumer
+    /// never has to guess: "mean-of-ok-repeats".
+    pub basis: String,
     /// Oldest → newest (chronological; newest last) so charting
     /// x-axes read left to right.
     pub points: Vec<TrendPointDoc>,
@@ -217,13 +230,16 @@ pub struct TrendSkippedDoc {
 pub struct CompareDoc {
     pub schema_version: u32,
     pub vintages: CompareVintagesDoc,
+    /// Names the reducer behind every dimension's numbers, so a
+    /// consumer never has to guess: "first-ok-repeat".
+    pub basis: String,
     /// True when the two runs' recorded vintages differ from each
     /// other, or when either differs from the manifest it was just
     /// scored against.
     pub vintage_mismatch: bool,
-    /// Present (true) only when vintage_mismatch: marks the numbers
-    /// as structurally meaningless — corpus remints change the
-    /// questions, not just the answers.
+    /// Present (true) when vintage_mismatch OR either side failed the
+    /// scorer's French-language hard gate: the numbers stay visible
+    /// but are structurally meaningless or known-regressed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_honest: Option<bool>,
     pub dimensions: Vec<CompareDimensionDoc>,
@@ -379,6 +395,8 @@ mod tests {
                 manifest_sha256: "a".repeat(64),
                 git_hash: "abc1234-dirty".into(),
                 model_mode: "base-url".into(),
+                model_acquisition: "door-adopted".into(),
+                duration_ms: Some(1_264_000),
                 repeats_scored: 3,
                 repeats_skipped: 0,
             },
@@ -437,9 +455,11 @@ mod tests {
             json["run"].as_object().unwrap().keys().collect::<Vec<_>>(),
             vec![
                 "created",
+                "duration_ms",
                 "git_hash",
                 "id",
                 "manifest_sha256",
+                "model_acquisition",
                 "model_mode",
                 "repeats_scored",
                 "repeats_skipped",
@@ -498,6 +518,7 @@ mod tests {
             schema_version: 1,
             scenario: "north".into(),
             last: 20,
+            basis: "mean-of-ok-repeats".into(),
             points: vec![TrendPointDoc {
                 run_id: "north-1".into(),
                 created: "2026-10-02T00:00:00Z".into(),
@@ -538,6 +559,7 @@ mod tests {
                     manifest_sha256: "m2".into(),
                 },
             },
+            basis: "first-ok-repeat".into(),
             vintage_mismatch: true,
             not_honest: Some(true),
             dimensions: vec![CompareDimensionDoc {
@@ -559,6 +581,7 @@ mod tests {
         assert_eq!(
             json.as_object().unwrap().keys().collect::<Vec<_>>(),
             vec![
+                "basis",
                 "dimensions",
                 "not_honest",
                 "questions_moved",

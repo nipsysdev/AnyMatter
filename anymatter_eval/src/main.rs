@@ -152,11 +152,7 @@ fn json_scenarios_command(args: &[String]) -> ExitCode {
 }
 
 fn json_runs_command(args: &[String]) -> ExitCode {
-    let runs_dir = anymatter_eval::record::runs_dir(
-        anymatter_eval::record::GitInfo::discover(None)
-            .repo_root
-            .as_deref(),
-    );
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
     json_command(
         args,
         anymatter_eval::jsoncmd::RUNS_USAGE,
@@ -170,11 +166,7 @@ fn json_runs_command(args: &[String]) -> ExitCode {
 }
 
 fn json_report_command(args: &[String]) -> ExitCode {
-    let runs_dir = anymatter_eval::record::runs_dir(
-        anymatter_eval::record::GitInfo::discover(None)
-            .repo_root
-            .as_deref(),
-    );
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
     let root = eval_root();
     json_command(
         args,
@@ -185,11 +177,7 @@ fn json_report_command(args: &[String]) -> ExitCode {
 }
 
 fn json_trend_command(args: &[String]) -> ExitCode {
-    let runs_dir = anymatter_eval::record::runs_dir(
-        anymatter_eval::record::GitInfo::discover(None)
-            .repo_root
-            .as_deref(),
-    );
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
     let root = eval_root();
     json_command(
         args,
@@ -200,11 +188,7 @@ fn json_trend_command(args: &[String]) -> ExitCode {
 }
 
 fn json_compare_command(args: &[String]) -> ExitCode {
-    let runs_dir = anymatter_eval::record::runs_dir(
-        anymatter_eval::record::GitInfo::discover(None)
-            .repo_root
-            .as_deref(),
-    );
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
     let root = eval_root();
     json_command(
         args,
@@ -407,7 +391,15 @@ fn resolve_cli_arg(
             if watchdog_missing && !build_app_binaries(&repo) {
                 return None;
             }
-            let label = anymatter_eval::setup_cli::channel_label(&path);
+            // A watchdog-triggered build refreshed the debug binary;
+            // scoring the stale candidate (the only-release case)
+            // would pin fresh numbers to old code.
+            let (path, label) = if watchdog_missing {
+                (anymatter_eval::setup_cli::debug_binary(&repo), "debug")
+            } else {
+                let label = anymatter_eval::setup_cli::channel_label(&path);
+                (path, label)
+            };
             Some((path, label))
         }
         anymatter_eval::setup_cli::CliResolution::None => {
@@ -457,9 +449,6 @@ async fn run_command(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let plan = anymatter_eval::model_door::ModelPlan::resolve(&repo_root());
-    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed, &plan) else {
-        return ExitCode::from(1);
-    };
     let manifest_path = parsed
         .manifest_path
         .as_deref()
@@ -470,15 +459,28 @@ async fn run_command(args: &[String]) -> ExitCode {
         .as_deref()
         .map(PathBuf::from)
         .unwrap_or_else(|| scenario.join("corpus.mbox"));
-    for (label, path) in [
-        ("--cli", cli_path.clone()),
-        ("manifest", manifest_path.clone()),
-        ("corpus", corpus_path.clone()),
-    ] {
+    // Cheap fail-fast checks before any expensive work: a typo'd
+    // --manifest or a missing repo sidecar must not pay for an
+    // automatic app-binary build first.
+    for (label, path) in [("manifest", &manifest_path), ("corpus", &corpus_path)] {
         if !path.is_file() {
             eprintln!("error: {label} path is not a file: {}", path.display());
             return ExitCode::FAILURE;
         }
+    }
+    if let Some(path) = plan.missing_repo_sidecar() {
+        eprintln!(
+            "error: {}",
+            anymatter_eval::model_door::missing_sidecar_error(path)
+        );
+        return ExitCode::from(1);
+    }
+    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed, &plan) else {
+        return ExitCode::from(1);
+    };
+    if !cli_path.is_file() {
+        eprintln!("error: --cli path is not a file: {}", cli_path.display());
+        return ExitCode::FAILURE;
     }
     let expected = match anymatter_eval::expected::read(&manifest_path) {
         Ok(expected) => expected,
@@ -504,13 +506,14 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(path) = plan.missing_repo_sidecar() {
-        eprintln!(
-            "error: {}",
-            anymatter_eval::model_door::missing_sidecar_error(path)
-        );
-        return ExitCode::from(1);
-    }
+    // The recorded mode reflects the resolved reality, not the parent
+    // env: a door-acquired run served by the sidecar must not record
+    // "none" while a live endpoint answered every ask.
+    let mode = if plan.is_door() {
+        anymatter_eval::client::ModelMode::Sidecar
+    } else {
+        anymatter_eval::client::ModelMode::from_parent_env()
+    };
     let cli_built = anymatter_eval::setup_cli::built_label(&cli_abs);
     eprintln!("inbox: {inbox_id} · app binary: {cli_channel}, built {cli_built}");
     let mut model_session = if plan.is_door() {
@@ -532,7 +535,6 @@ async fn run_command(args: &[String]) -> ExitCode {
     };
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
-    let mode = anymatter_eval::client::ModelMode::from_parent_env();
     let mut timeouts = anymatter_eval::client::Timeouts::default();
     for (phase, secs) in &parsed.timeout_secs {
         timeouts = timeouts
@@ -639,20 +641,21 @@ async fn run_command(args: &[String]) -> ExitCode {
         exit = 1;
     }
     model_session.release();
-    let report_path = if !parsed.no_score {
-        match record_path.as_deref() {
-            Some(record_path) => {
-                score_completed_run(record_path, &manifest_path, parsed.json_events)
-            }
-            None => None,
+    let mut score_outcome = "off";
+    let mut report_path = None;
+    if !parsed.no_score {
+        if let Some(record_path) = record_path.as_deref() {
+            let (path, outcome) =
+                score_completed_run(record_path, &manifest_path, parsed.json_events);
+            report_path = path;
+            score_outcome = outcome;
         }
-    } else {
-        None
-    };
+    }
     out.emit(anymatter_eval::run_events::RunEvent::RunEnd {
         schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
         record_path: record_path.as_ref().map(|path| path.display().to_string()),
         report_path: report_path.as_ref().map(|path| path.display().to_string()),
+        score: score_outcome.to_string(),
         exit,
     });
     ExitCode::from(exit)
@@ -664,12 +667,13 @@ async fn run_command(args: &[String]) -> ExitCode {
 /// fail the run: the record on disk is already complete, so a failure
 /// downgrades to a warning naming the retry command. Under
 /// --json-events the card prints to stderr, keeping stdout
-/// JSON-lines-only. Returns the report path when one was written.
+/// JSON-lines-only. Returns the report path (when one was written)
+/// and the outcome word for the run_end event.
 fn score_completed_run(
     record_path: &Path,
     manifest_path: &Path,
     card_to_stderr: bool,
-) -> Option<PathBuf> {
+) -> (Option<PathBuf>, &'static str) {
     let options = anymatter_eval::score::run::ScoreOptions {
         draws: DEFAULT_DRAWS,
         compare: None,
@@ -687,11 +691,11 @@ fn score_completed_run(
             if !outcome.oracle_pass {
                 eprintln!("warning: oracle self-test FAILED — the scorer itself is broken");
             }
-            Some(outcome.report_path)
+            (Some(outcome.report_path), "ok")
         }
         Err(anymatter_eval::score::run::ScoreError::NoScoreableRepeats) => {
             eprintln!("score: skipped — no scoreable repeats in this run");
-            None
+            (None, "skipped")
         }
         Err(err) => {
             eprintln!("warning: scoring after the run failed: {err}");
@@ -702,7 +706,7 @@ fn score_completed_run(
                 record_path.display(),
                 manifest_path.display()
             );
-            None
+            (None, "failed")
         }
     }
 }

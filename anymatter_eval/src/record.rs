@@ -207,12 +207,20 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
     std::fs::create_dir_all(runs_dir)
         .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
     let stamp = utc_stamp(chrono::Utc::now());
-    let path = runs_dir.join(record_filename(
+    let base = record_filename(
         &record.scenario_id,
         &stamp,
         &record.config.git_short_hash,
         record.config.dirty,
-    ));
+    );
+    // Same-second reruns of one scenario would silently overwrite the
+    // earlier record; a counter suffix keeps every run on disk.
+    let mut path = runs_dir.join(&base);
+    let mut counter = 1u32;
+    while path.exists() {
+        counter += 1;
+        path = runs_dir.join(base.replace(".json", &format!("-{counter}.json")));
+    }
     let json = serde_json::to_string_pretty(record)
         .map_err(|err| format!("cannot serialize the run record: {err}"))?;
     let temp = path.with_file_name(format!(
@@ -412,6 +420,24 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written["schema_version"], serde_json::json!(1));
         assert_eq!(written["repeats"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two records written within the same second never overwrite
+    /// each other: the second lands beside the first with a counter
+    /// suffix.
+    #[test]
+    fn same_second_records_do_not_overwrite() {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-record-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = write_record(&dir, &sample_record()).unwrap();
+        let second = write_record(&dir, &sample_record()).unwrap();
+        assert_ne!(first, second, "the collision gets a distinct name");
+        assert!(first.is_file() && second.is_file(), "both records survive");
+        let third = write_record(&dir, &sample_record()).unwrap();
+        assert_ne!(third, first);
+        assert_ne!(third, second);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -54,10 +54,20 @@ pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
         }
         let is_health = request_line.starts_with("GET /health");
         let mut content_length = 0usize;
+        let mut truncated = false;
         loop {
             let mut header = String::new();
             match reader.read_line(&mut header) {
-                Ok(0) => break,
+                // Headers must end on the blank line. Anything else —
+                // a read timeout (client stalled mid-request under
+                // load) or an early EOF — is a truncated request:
+                // close the connection and keep serving rather than
+                // feeding the discriminator an empty body it would
+                // rightly reject.
+                Ok(0) => {
+                    truncated = true;
+                    break;
+                }
                 Ok(_) if header.trim_end().is_empty() => break,
                 Ok(_) => {
                     if let Some((name, value)) = header.split_once(':') {
@@ -66,8 +76,14 @@ pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
                         }
                     }
                 }
-                Err(_) => break,
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
             }
+        }
+        if truncated {
+            continue;
         }
         let mut body = vec![0u8; content_length];
         if content_length > 0 {

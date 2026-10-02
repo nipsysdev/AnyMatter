@@ -37,7 +37,9 @@ pub enum RunEvent {
         manifest_sha256: String,
     },
     /// A throttled progress sample from inside a repeat. Pipeline
-    /// samples carry the CLI's raw phase name and its progress doc
+    /// samples carry the CLI's raw phase name (JSON-escaped by serde;
+    /// unknown future phases pass through by design, unlike the human
+    /// line which renders them as a fixed token) and its progress doc
     /// fields verbatim; ask samples carry `phase: "ask"` with the
     /// done/total ask counts and no rate or eta.
     Progress {
@@ -63,11 +65,17 @@ pub enum RunEvent {
         phases_ms: BTreeMap<String, u64>,
     },
     /// The final event: where the record (and report, when scoring
-    /// produced one) landed, and the process's exit code.
+    /// produced one) landed, the scoring outcome, and the process's
+    /// exit code.
     RunEnd {
         schema_version: u32,
         record_path: Option<String>,
         report_path: Option<String>,
+        /// "ok" (card written) | "skipped" (no scoreable repeats) |
+        /// "failed" (scoring errored; retry command on stderr) |
+        /// "off" (--no-score).
+        #[serde(default)]
+        score: String,
         exit: u8,
     },
 }
@@ -105,7 +113,9 @@ impl RunEventLog {
 
     pub fn emit(&self, event: &RunEvent) {
         let Some(sink) = &self.sink else { return };
-        let Ok(mut sink) = sink.lock() else { return };
+        // Poison recovery matches ProgressOut's: a panicking writer
+        // must not silence run_end for the rest of the run.
+        let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = serde_json::to_writer(&mut *sink, event);
         let _ = sink.write_all(b"\n");
         let _ = sink.flush();
@@ -249,6 +259,7 @@ mod tests {
             schema_version: RUN_EVENT_SCHEMA_VERSION,
             record_path: Some("/runs/northlight-machine-x.json".to_string()),
             report_path: Some("/runs/northlight-machine-x.report.txt".to_string()),
+            score: "ok".to_string(),
             exit: 0,
         };
         let json = serde_json::to_string(&graded).unwrap();
@@ -256,13 +267,14 @@ mod tests {
             json,
             "{\"event\":\"run_end\",\"schema_version\":1,\
              \"record_path\":\"/runs/northlight-machine-x.json\",\
-             \"report_path\":\"/runs/northlight-machine-x.report.txt\",\"exit\":0}"
+             \"report_path\":\"/runs/northlight-machine-x.report.txt\",\
+             \"score\":\"ok\",\"exit\":0}"
         );
         assert_eq!(serde_json::from_str::<RunEvent>(&json).unwrap(), graded);
 
         let ungraded: RunEvent = serde_json::from_str(
             "{\"event\":\"run_end\",\"schema_version\":1,\"record_path\":null,\
-              \"report_path\":null,\"exit\":1}",
+              \"report_path\":null,\"score\":\"failed\",\"exit\":1}",
         )
         .unwrap();
         assert_eq!(
@@ -271,7 +283,26 @@ mod tests {
                 schema_version: 1,
                 record_path: None,
                 report_path: None,
+                score: "failed".to_string(),
                 exit: 1,
+            }
+        );
+
+        // A line from an emitter older than the score field decodes
+        // with the empty default instead of breaking the consumer.
+        let old_shape: RunEvent = serde_json::from_str(
+            "{\"event\":\"run_end\",\"schema_version\":1,\"record_path\":null,\
+              \"report_path\":null,\"exit\":2}",
+        )
+        .unwrap();
+        assert_eq!(
+            old_shape,
+            RunEvent::RunEnd {
+                schema_version: 1,
+                record_path: None,
+                report_path: None,
+                score: String::new(),
+                exit: 2,
             }
         );
     }
@@ -306,6 +337,7 @@ mod tests {
             schema_version: RUN_EVENT_SCHEMA_VERSION,
             record_path: None,
             report_path: None,
+            score: "off".to_string(),
             exit: 2,
         });
         let (log, buffer) = RunEventLog::to_buffer();
@@ -313,6 +345,7 @@ mod tests {
             schema_version: RUN_EVENT_SCHEMA_VERSION,
             record_path: None,
             report_path: None,
+            score: "off".to_string(),
             exit: 2,
         });
         log.emit(&RunEvent::Progress {

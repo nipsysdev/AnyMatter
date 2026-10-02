@@ -156,6 +156,8 @@ pub fn report_command(
                 if run.config.dirty { "-dirty" } else { "" }
             ),
             model_mode: run.config.model_mode.clone(),
+            model_acquisition: run.config.model_acquisition.clone(),
+            duration_ms: super::runs::effective_duration_ms(run),
             repeats_scored: scored.repeats.len() as u64,
             repeats_skipped: scored.skipped_repeats as u64,
         },

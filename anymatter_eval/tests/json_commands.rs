@@ -2,7 +2,7 @@
 //! fake-server run: `run` writes a record, `score` grades it, then
 //! `runs`, `report`, `trend`, and `compare` read the artifacts back
 //! as JSON. This test drives real binaries and is therefore opt-in
-//! (`--ignored`), the same policy as run_cli.rs.
+//! (`--ignored`).
 
 mod common;
 

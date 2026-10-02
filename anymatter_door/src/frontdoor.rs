@@ -3,10 +3,6 @@
 //! spawn the sidecar under a watchdog whose stdin lifeline ties teardown to
 //! the claims flock.
 
-// The resolver wiring that calls into this module lands separately; until
-// then nothing references it from the lib build.
-#![allow(dead_code)]
-
 use std::fs::File;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};

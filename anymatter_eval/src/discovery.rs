@@ -53,11 +53,18 @@ pub fn discover_scenarios(root: &Path) -> Vec<ScenarioEntry> {
 }
 
 pub fn resolve_selection(arg: &str, scenarios: &[ScenarioEntry]) -> Selection {
-    if arg.contains('/') || arg.contains('\\') || Path::new(arg).is_dir() {
+    if arg.contains('/') || arg.contains('\\') {
         return Selection::ExactDir(PathBuf::from(arg));
     }
+    // An exact scenario id outranks a same-named directory in the
+    // caller's working directory: the discovered scenario is what the
+    // user asked for, and the cwd shadow would die on manifest
+    // resolution.
     if let Some(entry) = scenarios.iter().find(|entry| entry.id == arg) {
         return Selection::Matched(entry.clone());
+    }
+    if Path::new(arg).is_dir() {
+        return Selection::ExactDir(PathBuf::from(arg));
     }
     let needle = arg.to_lowercase();
     let matches: Vec<ScenarioEntry> = scenarios
@@ -143,6 +150,20 @@ mod tests {
         assert_eq!(
             resolve_selection("Alpha", &scenarios),
             Selection::Matched(entry("Alpha", "/a"))
+        );
+    }
+
+    /// An exact scenario id outranks a same-named directory in the
+    /// caller's working directory: the discovered scenario is what
+    /// the user asked for, not the cwd shadow.
+    #[test]
+    fn exact_id_wins_over_a_same_named_working_directory() {
+        // Test binaries run from the package root, where `src` always
+        // exists as a directory.
+        let scenarios = [entry("src", "/discovered/src")];
+        assert_eq!(
+            resolve_selection("src", &scenarios),
+            Selection::Matched(entry("src", "/discovered/src"))
         );
     }
 
