@@ -929,6 +929,24 @@ mod tests {
             Some("votre code 3.50 rembourse — clé 4471")
         ));
         assert!(!otp_detected(None, Some("Votre code\n582 914")));
+        assert!(otp_detected(
+            None,
+            Some("Votre code d'accès :\nÉtape 2 — votre clé :\n582 914")
+        ));
+    }
+
+    /// The subject strong set is the body strong set minus exactly
+    /// "pin" — a keyword added to the body set must not silently
+    /// drift the subject set.
+    #[test]
+    fn strong_subject_set_is_the_body_set_minus_pin() {
+        let body_only: Vec<&str> = STRONG_KEYWORDS
+            .iter()
+            .copied()
+            .filter(|k| !STRONG_SUBJECT_KEYWORDS.contains(k))
+            .collect();
+        assert_eq!(body_only, vec!["pin"]);
+        assert!(STRONG_SUBJECT_KEYWORDS.len() == STRONG_KEYWORDS.len() - 1);
     }
 
     /// "pin" is body-scan only: a promo subject ("PIN your style —
