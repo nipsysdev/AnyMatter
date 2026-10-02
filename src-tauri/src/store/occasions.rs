@@ -13,12 +13,23 @@
 //! pass is deterministic: ORDER BY in every query, BTreeMap
 //! grouping, and the clock feeds only minted `created_at`.
 //!
-//! NEAR-DUP LAW at mint time: an existing tag with the same
-//! normalized name attaches; else the closest existing normalized
-//! name at Levenshtein ratio ≥ 0.92 attaches (an "annual reports"
-//! tag swallows a freshly detected "annual report") — the ratio is
-//! fold-aware, comparing plural-folded forms too so "taxes" and
-//! "tax" are one series; only otherwise does the detector mint. User rows are authored and never
+//! IDENTITY LAW: a series' identity is its MEMBER MATTERS — the
+//! occurrences attached to a tag — and the tag NAME is a label.
+//! The attach step resolves a qualifying group by membership
+//! FIRST: a tag any of whose member matters (any source — user
+//! assignments count as membership) carries the group's
+//! year-stripped stem, equal or fold-similar at the ratio bar
+//! below, claims the group — most matching members, lowest tag id
+//! on ties — with no mint, whatever the tag is now named. Renaming
+//! a tag therefore cannot break its series.
+//!
+//! NAME PATH (only when no membership claims the stem): an
+//! existing tag with the same normalized name attaches; else the
+//! closest existing normalized name at Levenshtein ratio ≥ 0.92
+//! attaches (an "annual reports" tag swallows a freshly detected
+//! "annual report") — the ratio is fold-aware, comparing
+//! plural-folded forms too so "taxes" and "tax" are one series;
+//! only otherwise does the detector mint. User rows are authored and never
 //! re-derived — the occasions wipe law in `store/rebuild` flips an
 //! auto tag that a user assignment still references to 'user'
 //! instead of deleting it.
@@ -28,8 +39,11 @@
 //! fold-similar name (ratio ≥ 0.92: the series keeps a home in the
 //! survivor, so deleting a near-duplicate is cleanup, not
 //! rejection) — an authored row surviving every derivation
-//! wipe — and the detector skips a suppressed group entirely (no
-//! mint, no attach). A no-survivor delete suppresses the whole
+//! wipe — and a suppressed stem blocks the detector's MINT and its
+//! name path: suppression guards names, not members, so a renamed
+//! tag's membership still claims the stem (the abandoned-name
+//! tombstone narrows to blocking re-minting under that name). A
+//! no-survivor delete suppresses the whole
 //! fold family — the deleted name, its plural-fold twin, and any
 //! stored name at the attach bar — so deleting both twins of a
 //! near pair cannot resurrect one. Renaming a tag suppresses the normalized name
@@ -223,6 +237,12 @@ fn strip_year_tokens(name: &str) -> String {
     out
 }
 
+/// The year-stripped, normalized stem a matter's name groups and
+/// member-matches by.
+fn name_stem(name: &str) -> String {
+    normalize_tag_name(&strip_year_tokens(name))
+}
+
 /// Classic two-row DP over chars; the vocabulary is small and the
 /// ratio needs an exact distance.
 fn levenshtein(a: &str, b: &str) -> usize {
@@ -337,12 +357,14 @@ fn display_name_for(earliest_name: &str, stem_key: &str) -> String {
     }
 }
 
-/// Resolve the tag a qualifying group lands on: exact normalized
-/// match attaches, the closest fold-aware ratio ≥ 0.92 attaches
-/// (ties keep the first candidate — `existing` iterates in
-/// normalized-name order), else mint with origin='auto'. `existing`
-/// (id, normalized_name) stays sorted by normalized_name — mints
-/// land in their sorted slot, keeping later groups honest.
+/// Resolve the tag a qualifying group lands on by NAME — the
+/// secondary path, run only when no tag's membership claims the
+/// stem: exact normalized match attaches, the closest fold-aware
+/// ratio ≥ 0.92 attaches (ties keep the first candidate —
+/// `existing` iterates in normalized-name order), else mint with
+/// origin='auto'. `existing` (id, normalized_name) stays sorted by
+/// normalized_name — mints land in their sorted slot, keeping
+/// later groups honest.
 fn resolve_tag(
     conn: &Connection,
     existing: &mut Vec<(i64, String)>,
@@ -407,6 +429,53 @@ fn suppressed_pairs(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, BTreeSe
     Ok(out)
 }
 
+/// Member matters' year-stripped stems per live tag — the
+/// membership the attach step resolves by. Any source counts: a
+/// user-assigned matter is as much a member as an auto-attached
+/// one, and the matter's CURRENT name feeds the stem.
+fn member_stems_by_tag(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT mot.occasion_tag_id, m.name
+           FROM matter_occasion_tags mot
+           JOIN occasion_tags t ON t.id = mot.occasion_tag_id
+           JOIN matters m ON m.entity_id = mot.matter_entity_id
+          ORDER BY mot.occasion_tag_id",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for row in rows {
+        let (tag_id, matter_name) = row?;
+        let stem = name_stem(&matter_name);
+        if !stem.is_empty() {
+            out.entry(tag_id).or_default().push(stem);
+        }
+    }
+    Ok(out)
+}
+
+/// The membership winner for a qualifying stem: the tag whose
+/// member stems claim it most (equal, or fold-similar at the
+/// attach bar — an exact stem rides at ratio 1.0); ties resolve to
+/// the lowest tag id. `members` iterates in ascending tag-id
+/// order, so an earlier equal candidate sticks.
+fn member_match_tag(members: &BTreeMap<i64, Vec<String>>, stem: &str) -> Option<i64> {
+    let mut best: Option<(usize, i64)> = None;
+    for (tag_id, stems) in members {
+        let matching = stems
+            .iter()
+            .filter(|s| near_similarity(s, stem) >= NEAR_DUP_RATIO)
+            .count();
+        if matching == 0 {
+            continue;
+        }
+        match best {
+            Some((count, _)) if count >= matching => {}
+            _ => best = Some((matching, *tag_id)),
+        }
+    }
+    best.map(|(_, tag_id)| tag_id)
+}
+
 /// Prune auto assignments outside `desired`, then land `desired`
 /// with INSERT OR IGNORE — a user-source row on a pair is never
 /// touched and never overwritten. Returns how many pairs landed and
@@ -455,16 +524,20 @@ fn reconcile_auto_attachments(
 /// store's rows plus `now_ms`, which feeds only minted `created_at`.
 /// Idempotent: the mint guard reuses existing tags, desired pairs
 /// land INSERT OR IGNORE, and stale auto assignments are pruned. A
-/// suppressed normalized name skips its group entirely, and a
-/// suppressed (matter, tag name) pair never lands as auto —
-/// the name key holds across a re-mint at a fresh tag id. A stem
-/// over the name cap skips its group: it cannot be stored, and
-/// truncation would lie.
+/// qualifying group resolves by MEMBERSHIP first — the tag whose
+/// member matters' stems claim the stem (most matching members,
+/// lowest tag id on ties) attaches with no mint, whatever the tag
+/// is now named. A suppressed normalized name blocks only the mint
+/// and name paths, never the membership path; a suppressed
+/// (matter, tag name) pair never lands as auto — the name key
+/// holds across a re-mint at a fresh tag id. A stem over the name
+/// cap skips its group: it cannot be stored, and truncation would
+/// lie.
 pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Result<OccasionCounts> {
     let tx = conn.unchecked_transaction()?;
     let mut groups: BTreeMap<String, Vec<MatterCandidate>> = BTreeMap::new();
     for matter in dated_matters(&tx)? {
-        let stem = normalize_tag_name(&strip_year_tokens(&matter.name));
+        let stem = name_stem(&matter.name);
         if stem.is_empty() || stem.chars().count() > MAX_TAG_NAME_CHARS {
             continue;
         }
@@ -472,6 +545,7 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
     }
     let suppressed = suppressed_names(&tx)?;
     let pair_suppressions = suppressed_pairs(&tx)?;
+    let member_stems = member_stems_by_tag(&tx)?;
     let mut existing: Vec<(i64, String)> = {
         let mut stmt =
             tx.prepare("SELECT id, normalized_name FROM occasion_tags ORDER BY normalized_name")?;
@@ -481,9 +555,6 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
     let mut counts = OccasionCounts::default();
     let mut desired: BTreeSet<(i64, i64)> = BTreeSet::new();
     for (stem_key, mut group) in groups {
-        if suppressed.contains(&stem_key) {
-            continue;
-        }
         if !qualifies(&group) {
             continue;
         }
@@ -493,6 +564,13 @@ pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Resu
                 .then_with(|| a.entity_id.cmp(&b.entity_id))
         });
         if !gaps_strictly_yearly(&group) {
+            continue;
+        }
+        if let Some(tag_id) = member_match_tag(&member_stems, &stem_key) {
+            desired.extend(group.iter().map(|matter| (matter.entity_id, tag_id)));
+            continue;
+        }
+        if suppressed.contains(&stem_key) {
             continue;
         }
         let display = display_name_for(&group[0].name, &stem_key);
@@ -664,6 +742,13 @@ pub(crate) fn rename_occasion_tag(
     tx.execute(
         "UPDATE matter_occasion_tags SET source = 'user' WHERE occasion_tag_id = ?1",
         params![id],
+    )?;
+    // A pair suppression names the tag it detached from; a rename is
+    // the same tag object under a new label, so the detaches follow it.
+    tx.execute(
+        "UPDATE occasion_pair_suppressions SET tag_normalized_name = ?2
+          WHERE tag_normalized_name = ?1",
+        params![old_normalized, normalized],
     )?;
     if old_normalized != normalized {
         tx.execute(
@@ -1778,10 +1863,15 @@ mod tests {
     }
 
     /// Rename after an unassign: the suppression keeps the name the
-    /// detach was authored against (the old one), the detector honors
-    /// it for that matter when the old stem earns a fresh tag, and an
-    /// explicit assign to the renamed tag re-attaches as user — the
-    /// stale old-name row stays behind, harmless.
+    /// detach was authored against (the old one). Membership still
+    /// claims the renamed tag's stem, and because the pair
+    /// suppression keys the abandoned NAME (not the tag), the
+    /// detached matter re-attaches as auto — the suppression bites
+    /// A user's detach survives a rename: the pair suppression
+    /// follows the tag object to its new name, so a later detect
+    /// member-matches the group onto the renamed tag WITHOUT
+    /// re-attaching the detached matter. An explicit assign
+    /// re-attaches as user and clears the re-keyed suppression.
     #[test]
     fn rename_after_unassign_keeps_old_name_suppression() {
         let (conn, dir) = occasion_conn("pair-rename");
@@ -1794,44 +1884,42 @@ mod tests {
         rename_occasion_tag(&conn, tag, "Yearly report", 11_000).unwrap();
         assert_eq!(
             pair_suppression_rows(&conn),
-            vec![(9001, "annual report".to_string())],
-            "the suppression keeps the name the detach was authored against"
+            vec![(9001, "yearly report".to_string())],
+            "the detach follows the tag object to its renamed label"
         );
 
         // Re-creating the abandoned name clears the rename's NAME
-        // tombstone (the user outranks it) — the pair suppression
-        // must still hold for matter 9001 while 9002 attaches afresh.
+        // tombstone (the user outranks it), yet membership outranks
+        // the name path: the renamed tag's surviving member (9002)
+        // claims the stem — no mint, the re-created name twin keeps
+        // no detector rows, and the detached matter (9001) stays
+        // detached.
         let recreated = create_occasion_tag(&conn, "Annual report", 12_000).unwrap();
         assert_ne!(recreated, tag);
         let counts = detect_occasions(&conn, 13_000).unwrap();
         assert_eq!(
             (counts.minted, counts.attached, counts.pruned),
-            (0, 1, 0),
-            "only the un-suppressed matter lands on the re-created tag"
+            (0, 0, 0),
+            "membership pulls the group onto the renamed tag — no mint, no resurrect of the detach"
         );
         assert_eq!(
             assignment_rows(&conn),
-            vec![
-                (9002, tag, "user".to_string()),
-                (9002, recreated, "auto".to_string()),
-            ],
-            "the old stem re-attaches 9002 but stays detached for 9001"
+            vec![(9002, tag, "user".to_string())],
+            "the renamed tag claims the stem; the detached matter stays out"
         );
 
         assign_occasion_tag(&conn, 9001, tag).unwrap();
-        assert_eq!(
-            pair_suppression_rows(&conn),
-            vec![(9001, "annual report".to_string())],
-            "assign clears by the renamed tag's current name; the stale old-name row is harmless"
+        assert!(
+            pair_suppression_rows(&conn).is_empty(),
+            "assign clears the re-keyed suppression by the current name"
         );
         assert_eq!(
             assignment_rows(&conn),
             vec![
                 (9001, tag, "user".to_string()),
                 (9002, tag, "user".to_string()),
-                (9002, recreated, "auto".to_string()),
             ],
-            "the explicit assign re-attaches the renamed tag as user"
+            "the explicit assign re-attaches the matter as user"
         );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1990,6 +2078,178 @@ mod tests {
             "A's group resolves onto the surviving tag without a mint"
         );
         assert_eq!(tag_rows(&conn).len(), 1);
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The identity law end to end: rename "annual report" →
+    /// "yearly summary" (assignments flip user, tombstone on the
+    /// abandoned name), then a next-year "Annual report 2027" matter
+    /// — the group attaches to the RENAMED tag by membership (the
+    /// member stems still say "annual report"), no tag minted, the
+    /// tombstone row surviving. The renamed name sits far below the
+    /// attach bar, so only membership can carry the attach.
+    #[test]
+    fn renamed_tag_gathers_next_year_by_membership() {
+        let (conn, dir) = occasion_conn("rename-member-match");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        seed_matter(&conn, 9003, "Annual report 2026", MID_2024 + 730 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+
+        rename_occasion_tag(&conn, tag, "Yearly summary", 10_000).unwrap();
+        assert_eq!(
+            suppressed_name_rows(&conn),
+            vec!["annual report".to_string()],
+            "the abandoned name is tombstoned"
+        );
+        assert!(
+            near_similarity("yearly summary", "annual report") < NEAR_DUP_RATIO,
+            "the rename test must not pass via name similarity"
+        );
+
+        seed_matter(&conn, 9004, "Annual report 2027", MID_2024 + 1_095 * DAY);
+        let counts = detect_occasions(&conn, 11_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 1, 0),
+            "membership attaches the 2027 matter to the renamed tag — no mint"
+        );
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(tag, "Yearly summary".to_string(), "user".to_string())],
+            "no new tag minted beside the renamed one"
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9001, tag, "user".to_string()),
+                (9002, tag, "user".to_string()),
+                (9003, tag, "user".to_string()),
+                (9004, tag, "auto".to_string()),
+            ],
+            "the next-year matter attaches to the renamed tag as auto"
+        );
+        assert_eq!(
+            suppressed_name_rows(&conn),
+            vec!["annual report".to_string()],
+            "the abandoned-name tombstone stays"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// User-assigned membership counts: a manually attached matter's
+    /// stem lets its tag claim a NEW group under an unrelated name —
+    /// the tag never resembles the stem, only its member does.
+    #[test]
+    fn user_assigned_member_claims_a_new_group_for_its_tag() {
+        let (conn, dir) = occasion_conn("member-user-claim");
+        seed_matter(&conn, 9101, "Annual report 2024", MID_2024);
+        let tag = create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        assign_occasion_tag(&conn, 9101, tag).unwrap();
+        seed_matter(&conn, 9102, "Annual report 2025", MID_2024 + 365 * DAY);
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 1, 0),
+            "the member's stem claims the group — no mint under the tag's own name"
+        );
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(tag, "Estate transfer".to_string(), "user".to_string())]
+        );
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9101, tag, "user".to_string()),
+                (9102, tag, "auto".to_string()),
+            ]
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Membership ranking: most matching members wins even against a
+    /// lower tag id, and a forced tie resolves to the lowest id —
+    /// deterministic either way.
+    #[test]
+    fn member_match_ranks_most_members_then_lowest_id() {
+        let (conn, dir) = occasion_conn("member-rank-count");
+        seed_matter(&conn, 9201, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9202, "Annual report 2025", MID_2024 + 365 * DAY);
+        seed_matter(&conn, 9203, "Annual report 2026", MID_2024 + 730 * DAY);
+        let low = create_occasion_tag(&conn, "Alpha series", 1_000).unwrap();
+        let high = create_occasion_tag(&conn, "Beta series", 1_100).unwrap();
+        assert!(low < high);
+        assign_occasion_tag(&conn, 9201, low).unwrap();
+        assign_occasion_tag(&conn, 9202, high).unwrap();
+        assign_occasion_tag(&conn, 9203, high).unwrap();
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!((counts.minted, counts.attached, counts.pruned), (0, 1, 0));
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9201, low, "user".to_string()),
+                (9201, high, "auto".to_string()),
+                (9202, high, "user".to_string()),
+                (9203, high, "user".to_string()),
+            ],
+            "two matching members beat the lower-id tag's one"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (conn, dir) = occasion_conn("member-rank-tie");
+        seed_matter(&conn, 9211, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9212, "Annual report 2025", MID_2024 + 365 * DAY);
+        let first = create_occasion_tag(&conn, "Alpha series", 1_000).unwrap();
+        let second = create_occasion_tag(&conn, "Beta series", 1_100).unwrap();
+        assert!(first < second);
+        assign_occasion_tag(&conn, 9211, first).unwrap();
+        assign_occasion_tag(&conn, 9212, second).unwrap();
+
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!((counts.minted, counts.attached, counts.pruned), (0, 1, 0));
+        assert_eq!(
+            assignment_rows(&conn),
+            vec![
+                (9211, first, "user".to_string()),
+                (9212, first, "auto".to_string()),
+                (9212, second, "user".to_string()),
+            ],
+            "a forced tie keeps the lowest tag id"
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Delete stays terminal end to end: the delete removes the tag
+    /// AND its assignments, so no membership remains to claim the
+    /// stem and the name tombstone blocks the mint — a next-year
+    /// group with the same stem does not resurrect the series.
+    #[test]
+    fn deleted_tag_with_next_year_group_does_not_resurrect() {
+        let (conn, dir) = occasion_conn("delete-next-year");
+        seed_matter(&conn, 9001, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9002, "Annual report 2025", MID_2024 + 365 * DAY);
+        detect_occasions(&conn, 9_000).unwrap();
+        let tag = tag_id_by_name(&conn, "Annual report");
+        delete_occasion_tag(&conn, tag, 10_000).unwrap();
+
+        seed_matter(&conn, 9003, "Annual report 2026", MID_2024 + 730 * DAY);
+        let counts = detect_occasions(&conn, 11_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (0, 0, 0),
+            "no members to claim the stem, the name suppressed — nothing lands"
+        );
+        assert_eq!(tag_rows(&conn).len(), 0);
+        assert_eq!(assignment_rows(&conn).len(), 0);
+        assert_eq!(suppression_count(&conn), 1);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

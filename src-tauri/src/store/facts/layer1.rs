@@ -21,7 +21,7 @@ use crate::mlx::json::{parse_model_json, LadderRung};
 use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
 use crate::store::ledger::{GESTURE_CATEGORIES, TYPE_CATEGORIES};
 
-pub(crate) const EXTRACTION_VERSION: u64 = 2;
+pub(crate) const EXTRACTION_VERSION: u64 = 3;
 
 const EXTRACTION_BODY_CAP: usize = 8_000;
 const MAX_QUOTED_NAME_WORDS: usize = 10;
@@ -50,7 +50,7 @@ Field semantics:
 - topics: up to three short free-form labels for what the message is about; null = the message does not explicitly state it; never invent.
 - transaction_kind: the transaction this very message records — one of \"purchase\", \"bill\", \"booking\", \"shipping\", \"reservation\", \"subscription\", \"none\". Only a completed transaction (receipt, invoice, booking confirmation, delivery, refund) counts; marketing, promotion, or pre-order announcements are \"none\". An invoice or a payment reminder IS a \"bill\" — answer it decisively. null = uncertain; prefer null over guessing.
 - type: the kind of message — one of \"newsletter\", \"verification-code\", \"receipt\", \"auto-reply\", \"bounce\", \"notification\", \"mailing-list\", \"calendar\", \"personal\". newsletter = a bulk publication sent to many recipients; verification-code = a login/verification code message; receipt = records a completed transaction (order, shipping, invoice, statement); auto-reply = an automatic human-facing reply (vacation notice, acknowledgement bot); bounce = a delivery failure report; notification = another machine-generated notice (alert, social notification, service message); mailing-list = a message from a group discussion list; calendar = a meeting invite or scheduling message; personal = a human writing to a human — the catch-all when nothing machine-shaped applies. Always answer this field; when nothing machine-shaped applies, answer \"personal\".
-- gesture: null OR one of \"thank-you\", \"congratulations\", \"well-wishes\" — answer only when type is \"personal\" AND the message is a bare social gesture: a short thank-you, congratulations, or good-wishes message with no other substance — nothing to act on, no other topic. A thank-you that also carries substance is NOT a gesture. When unsure, null. null is the default.
+- gesture: null OR one of \"thank-you\", \"congratulations\", \"well-wishes\" — answer only when type is \"personal\" AND the message is gesture-only content: a short reply that adds nothing but the gesture — pure thanks, congratulations, or good-wishes; no substance, no question, no task, nothing to act on. The Subject line does NOT matter: a \"RE: ...\" thread reply whose body is only \"Merci !\" is a thank-you gesture; it still gets type \"personal\" and still belongs to its matter thread. A message that also carries substance is NOT a gesture. When unsure, null. null is the default.
 
 Extract only what is explicitly stated in the message; when a field is not explicitly stated, answer null. Never use empty strings.
 
@@ -83,11 +83,36 @@ The Rust Team";
 
 const FEWSHOT_NEWSLETTER_ASSISTANT: &str = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":["survey","rust community"],"transaction_kind":null,"type":"newsletter","gesture":null}"#;
 
-/// Two demonstrations on purpose: a personal mail teaching positive
-/// extraction (title stripped, team line ignored) and a newsletter
-/// teaching abstention on both sides. One-sided examples skew the
-/// model toward whatever the single example showed.
-const FEWSHOTS: [FewShotPair; 2] = [
+const FEWSHOT_GESTURE_USER: &str = "\
+From: lea@martin.example
+Subject: RE: Contrat de location — signature
+
+Merci !
+
+Bien cordialement,
+Léa Martin";
+
+const FEWSHOT_GESTURE_ASSISTANT: &str = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Léa Martin","topics":null,"transaction_kind":null,"type":"personal","gesture":"thank-you"}"#;
+
+const FEWSHOT_GESTURE_SUBSTANCE_USER: &str = "\
+From: lea@martin.example
+Subject: RE: Contrat de location — signature
+
+Merci ! Est-ce que tu peux renvoyer la version corrigée avant vendredi ?
+
+Bien cordialement,
+Léa Martin";
+
+const FEWSHOT_GESTURE_SUBSTANCE_ASSISTANT: &str = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Léa Martin","topics":["contrat de location"],"transaction_kind":null,"type":"personal","gesture":null}"#;
+
+/// Four demonstrations on purpose: a personal mail teaching positive
+/// extraction (title stripped, team line ignored), a newsletter
+/// teaching abstention on both sides, a thread reply teaching the
+/// gesture (gesture-only content under a substantive subject), and
+/// its counterweight — thanks plus a real ask is substance, not a
+/// gesture. One-sided examples skew the model toward whatever the
+/// single example showed.
+const FEWSHOTS: [FewShotPair; 4] = [
     FewShotPair {
         user: FEWSHOT_PERSON_USER,
         assistant: FEWSHOT_PERSON_ASSISTANT,
@@ -95,6 +120,14 @@ const FEWSHOTS: [FewShotPair; 2] = [
     FewShotPair {
         user: FEWSHOT_NEWSLETTER_USER,
         assistant: FEWSHOT_NEWSLETTER_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_GESTURE_USER,
+        assistant: FEWSHOT_GESTURE_ASSISTANT,
+    },
+    FewShotPair {
+        user: FEWSHOT_GESTURE_SUBSTANCE_USER,
+        assistant: FEWSHOT_GESTURE_SUBSTANCE_ASSISTANT,
     },
 ];
 
@@ -958,6 +991,38 @@ mod tests {
             serde_json::from_str(FEWSHOT_NEWSLETTER_ASSISTANT).unwrap();
         assert_eq!(newsletter.message_type.as_deref(), Some("newsletter"));
         assert_eq!(newsletter.gesture, None);
+        let gesture: ExtractionOutput = serde_json::from_str(FEWSHOT_GESTURE_ASSISTANT).unwrap();
+        assert_eq!(gesture.message_type.as_deref(), Some("personal"));
+        assert_eq!(gesture.gesture.as_deref(), Some("thank-you"));
+        assert_eq!(
+            gesture.salutation_name, None,
+            "\"Merci !\" names no greeted person"
+        );
+        assert_eq!(gesture.signature_name.as_deref(), Some("Léa Martin"));
+        assert_eq!(gesture.language, "fr");
+    }
+
+    /// The gesture fewshot validates end to end: fed back through the
+    /// real canonicalization path over its own body, the gesture
+    /// survives (personal type) and the sign-off name span-verifies.
+    #[test]
+    fn gesture_fewshot_validates_through_canonicalization() {
+        let input = ExtractionInput {
+            message_id: 1002,
+            sender: Some("lea@martin.example".to_string()),
+            recipients: None,
+            subject: Some("RE: Contrat de location — signature".to_string()),
+            body_text: "Merci !\n\nBien cordialement,\nLéa Martin".to_string(),
+        };
+        let result = extract_with_retry(&input, &mut |_| Ok(FEWSHOT_GESTURE_ASSISTANT.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.message_type.as_deref(), Some("personal"));
+        assert_eq!(product.output.gesture.as_deref(), Some("thank-you"));
+        assert_eq!(product.output.salutation_name, None);
+        assert_eq!(product.output.signature_name.as_deref(), Some("Léa Martin"));
+        assert_eq!(product.fabrication_attempts, 0);
     }
 
     // ---- facts mapping ----
@@ -1037,9 +1102,10 @@ mod tests {
     // ---- prompt contract ----
 
     #[test]
-    fn fewshots_demonstrate_both_extraction_and_abstention() {
+    fn fewshots_demonstrate_extraction_abstention_and_gesture() {
         let person = &FEWSHOTS[0].assistant;
         let newsletter = &FEWSHOTS[1].assistant;
+        let gesture = &FEWSHOTS[2].assistant;
         assert!(
             person.contains("\"salutation_name\":\"Marie\"")
                 && person.contains("\"signature_name\":\"Marie Dupont\""),
@@ -1050,7 +1116,19 @@ mod tests {
                 && newsletter.contains("\"signature_name\":null"),
             "the newsletter example demonstrates abstention"
         );
+        assert!(
+            gesture.contains("\"type\":\"personal\"")
+                && gesture.contains("\"gesture\":\"thank-you\""),
+            "the thread-reply example teaches the gesture case"
+        );
+        assert!(FEWSHOTS[2]
+            .user
+            .contains("Subject: RE: Contrat de location — signature"));
         assert!(SYSTEM_PROMPT.contains("never invent"));
+        assert!(
+            SYSTEM_PROMPT.contains("The Subject line does NOT matter"),
+            "the gesture criterion teaches subject irrelevance"
+        );
         assert!(SYSTEM_PROMPT.trim_end().ends_with(
             "Output only the raw JSON object. No markdown fences, no backticks, no commentary."
         ));
@@ -1078,15 +1156,26 @@ mod tests {
         let first = request_messages(system, fewshots, &doc, None);
         assert_eq!(
             first.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
-            vec!["system", "user", "assistant", "user", "assistant", "user"]
+            vec![
+                "system",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user"
+            ]
         );
-        assert_eq!(first[5].1, doc.as_str(), "document is the last message");
+        assert_eq!(first[9].1, doc.as_str(), "document is the last message");
 
         let (system, fewshots, doc, extra) = extraction_messages(&inp, Some(RETRY_NOTICE));
         let retry = request_messages(system, fewshots, &doc, extra.as_deref());
-        assert_eq!(retry.len(), 7);
-        assert_eq!(retry[6].0, "user");
-        assert_eq!(retry[6].1, RETRY_NOTICE);
+        assert_eq!(retry.len(), 11);
+        assert_eq!(retry[10].0, "user");
+        assert_eq!(retry[10].1, RETRY_NOTICE);
         assert!(doc.starts_with(
             "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
         ));
