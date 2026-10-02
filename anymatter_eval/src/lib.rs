@@ -1,5 +1,6 @@
 pub mod census;
 pub mod client;
+pub mod discovery;
 pub mod expand;
 pub mod expected;
 pub mod format;
@@ -13,6 +14,7 @@ pub mod record;
 pub mod render;
 pub mod schema;
 pub mod score;
+pub mod setup_cli;
 
 use schema::World;
 

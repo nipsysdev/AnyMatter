@@ -58,9 +58,10 @@ fn main() -> ExitCode {
     }
 }
 
-const RUN_USAGE: &str = "run <scenario-dir> --cli <PATH> [--manifest <PATH>] [--corpus <PATH>] \
+const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
                          [--repeats N (default 3)] [--timeout-<phase>-secs N] \
-                         (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat)";
+                         (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
+                         (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
 /// The locked run contract: three repeats per invocation unless told
 /// otherwise.
@@ -143,6 +144,111 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
     Ok(parsed)
 }
 
+/// The scenarios/ tree next to the eval crate: discovery's root. The
+/// compile-time crate location keeps the lookup independent of the
+/// caller's working directory.
+fn eval_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn repo_root() -> PathBuf {
+    eval_root()
+        .parent()
+        .expect("the crate directory always has a parent repo")
+        .to_path_buf()
+}
+
+fn list_inboxes(scenarios: &[anymatter_eval::discovery::ScenarioEntry], root: &Path) {
+    if scenarios.is_empty() {
+        eprintln!(
+            "no inboxes found — looked in {}",
+            root.join("scenarios").display()
+        );
+        return;
+    }
+    let ids: Vec<&str> = scenarios.iter().map(|s| s.id.as_str()).collect();
+    let hint = if ids.len() == 1 {
+        format!("`run {}`", ids[0])
+    } else {
+        "`run <inbox>`".to_string()
+    };
+    eprintln!("available inboxes: {} — try {hint}", ids.join(", "));
+}
+
+/// Pick the scenario directory from the positional argument. None
+/// means the reason was already printed and the command must stop
+/// with exit code 2 before running anything.
+fn resolve_scenario_arg(
+    parsed: &RunArgs,
+    scenarios: &[anymatter_eval::discovery::ScenarioEntry],
+    root: &Path,
+) -> Option<(PathBuf, String)> {
+    let Some(arg) = parsed.scenario_dir.as_deref() else {
+        list_inboxes(scenarios, root);
+        return None;
+    };
+    match anymatter_eval::discovery::resolve_selection(arg, scenarios) {
+        anymatter_eval::discovery::Selection::ExactDir(dir) => {
+            let id = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| arg.to_string());
+            Some((dir, id))
+        }
+        anymatter_eval::discovery::Selection::Matched(entry) => Some((entry.dir, entry.id)),
+        anymatter_eval::discovery::Selection::NoMatches => {
+            eprintln!("error: no inbox matches '{arg}'");
+            list_inboxes(scenarios, root);
+            None
+        }
+        anymatter_eval::discovery::Selection::Ambiguous(matches) => {
+            let ids: Vec<&str> = matches.iter().map(|entry| entry.id.as_str()).collect();
+            eprintln!("error: '{arg}' matches several inboxes: {}", ids.join(", "));
+            eprintln!(
+                "use the exact name from: {} — try `run <inbox>`",
+                ids.join(", ")
+            );
+            None
+        }
+    }
+}
+
+/// Resolve the app binary: explicit --cli, then the standard target
+/// candidates, then a one-time automatic build. None means the
+/// failure (and the fix) was already printed and the command must
+/// stop with exit code 1.
+fn resolve_cli_arg(parsed: &RunArgs) -> Option<(PathBuf, &'static str)> {
+    let candidates = anymatter_eval::setup_cli::candidate_binaries(&repo_root());
+    match anymatter_eval::setup_cli::resolve_cli_binary(
+        parsed.cli_path.as_deref().map(Path::new),
+        &candidates,
+    ) {
+        anymatter_eval::setup_cli::CliResolution::Explicit(path) => Some((path, "custom")),
+        anymatter_eval::setup_cli::CliResolution::Candidate(path) => Some((
+            path.clone(),
+            anymatter_eval::setup_cli::channel_label(&path),
+        )),
+        anymatter_eval::setup_cli::CliResolution::None => {
+            eprintln!("{}", anymatter_eval::setup_cli::BUILD_PREAMBLE);
+            match anymatter_eval::setup_cli::build_cli_binary(&repo_root()) {
+                Ok(path) => Some((path, "debug")),
+                Err(anymatter_eval::setup_cli::BuildError::CargoNotFound) => {
+                    eprintln!(
+                        "error: cargo was not found — install Rust via rustup (https://rustup.rs) so anymatter-cli can be built"
+                    );
+                    eprintln!("or build anymatter-cli manually and pass --cli <path>");
+                    None
+                }
+                Err(anymatter_eval::setup_cli::BuildError::Failed(detail)) => {
+                    eprintln!("error: {detail}");
+                    eprintln!("or build anymatter-cli manually and pass --cli <path>");
+                    None
+                }
+            }
+        }
+    }
+}
+
 #[tokio::main]
 async fn run_command(args: &[String]) -> ExitCode {
     let parsed = match parse_run_args(args) {
@@ -153,11 +259,14 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (Some(scenario_dir), Some(cli_path)) = (&parsed.scenario_dir, &parsed.cli_path) else {
-        eprintln!("usage: anymatter_eval {RUN_USAGE}");
+    let root = eval_root();
+    let scenarios = anymatter_eval::discovery::discover_scenarios(&root);
+    let Some((scenario, inbox_id)) = resolve_scenario_arg(&parsed, &scenarios, &root) else {
         return ExitCode::from(2);
     };
-    let scenario = Path::new(scenario_dir);
+    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed) else {
+        return ExitCode::from(1);
+    };
     let manifest_path = parsed
         .manifest_path
         .as_deref()
@@ -169,7 +278,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         .map(PathBuf::from)
         .unwrap_or_else(|| scenario.join("corpus.mbox"));
     for (label, path) in [
-        ("--cli", Path::new(cli_path).to_path_buf()),
+        ("--cli", cli_path.clone()),
         ("manifest", manifest_path.clone()),
         ("corpus", corpus_path.clone()),
     ] {
@@ -195,13 +304,17 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cli_abs = match std::fs::canonicalize(cli_path) {
+    let cli_abs = match std::fs::canonicalize(&cli_path) {
         Ok(path) => path,
         Err(err) => {
-            eprintln!("error: cannot resolve {cli_path}: {err}");
+            eprintln!("error: cannot resolve {}: {err}", cli_path.display());
             return ExitCode::FAILURE;
         }
     };
+    eprintln!(
+        "inbox: {inbox_id} · app binary: {cli_channel}, built {}",
+        anymatter_eval::setup_cli::built_label(&cli_abs)
+    );
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
     let mode = anymatter_eval::client::ModelMode::from_parent_env();
@@ -245,7 +358,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         manifest_sha256: expected.manifest_sha256.clone(),
         created_utc: chrono::Utc::now().to_rfc3339(),
         config: anymatter_eval::record::RunConfigRecord {
-            cli_path: cli_path.clone(),
+            cli_path: cli_path.to_string_lossy().into_owned(),
             cli_absolute_path: cli_abs.to_string_lossy().into_owned(),
             repeats,
             model_mode: mode.as_str().to_string(),
@@ -958,7 +1071,7 @@ mod tests {
     }
 
     #[test]
-    fn run_args_require_cli() {
+    fn run_args_cli_flag_optional_but_needs_value() {
         let parsed = parse_run_args(&arg_vec(&["scenarios/northlight-machine"])).unwrap();
         assert!(parsed.cli_path.is_none());
         let err = parse_run_args(&arg_vec(&["--cli"])).unwrap_err();

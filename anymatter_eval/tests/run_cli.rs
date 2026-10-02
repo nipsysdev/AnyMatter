@@ -531,18 +531,89 @@ fn determinism_self_test_two_repeats() {
 }
 
 #[test]
-fn missing_cli_flag_is_usage_error() {
-    let dir = scratch_dir("usage");
+fn missing_scenario_lists_available_inboxes() {
+    let dir = scratch_dir("nolist");
     let mut cmd = Command::new(eval_bin());
-    cmd.arg("run").arg(scenario_dir());
+    cmd.arg("run");
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", dir.join("runs"));
     let outcome = finish_eval(&mut cmd);
     assert_eq!(outcome.output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
-        stderr.contains("usage: anymatter_eval run"),
-        "usage on stderr: {stderr}"
+        stderr.contains("available inboxes: northlight-machine"),
+        "listing on stderr: {stderr}"
     );
-    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    assert!(
+        stderr.contains("try `run northlight-machine`"),
+        "hint on stderr: {stderr}"
+    );
+    assert!(
+        !dir.join("runs").exists(),
+        "no record is written when nothing ran"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unknown_inbox_name_lists_available_inboxes() {
+    let dir = scratch_dir("unknown");
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run").arg("no-such-inbox");
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", dir.join("runs"));
+    let outcome = finish_eval(&mut cmd);
+    assert_eq!(outcome.output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("no inbox matches 'no-such-inbox'"),
+        "failure names the argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("available inboxes: northlight-machine"),
+        "listing on stderr: {stderr}"
+    );
+    assert!(
+        !dir.join("runs").exists(),
+        "no record is written when nothing ran"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The just-works form end to end: a bare scenario id and no --cli.
+/// The app binary auto-resolves from the repo's target dir, the
+/// opening line names the inbox and binary, and the model-less run
+/// fails at the readiness gate exactly like an explicit --cli run.
+#[test]
+fn inbox_id_with_auto_resolved_cli_reaches_readiness() {
+    let dir = scratch_dir("idauto");
+    let runs = dir.join("runs");
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg("northlight-machine")
+        .arg("--repeats")
+        .arg("1")
+        .arg("--timeout-readiness-secs")
+        .arg("2");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+    let outcome = finish_eval(&mut cmd);
+    assert_eq!(outcome.output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("inbox: northlight-machine · app binary:"),
+        "opening line on stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("built "),
+        "opening line carries the binary build age: {stderr}"
+    );
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["config"]["model_mode"], json!("none"));
+    assert!(
+        !record["config"]["cli_path"].as_str().unwrap().is_empty(),
+        "the auto-resolved binary is recorded like an explicit one"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
