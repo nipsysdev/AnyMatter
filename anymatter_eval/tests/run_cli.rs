@@ -352,6 +352,135 @@ fn happy_path_single_repeat() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--json-events` reserves stdout for one JSON object per line: the
+/// human stream (opening line, progress, card) moves to stderr, every
+/// stdout line decodes as a schema-1 event from the known envelope,
+/// run_start opens with the resolved config, one repeat_done closes
+/// per repeat with its durations, and run_end is the last event with
+/// the record path and the exit code. Progress samples are checked
+/// only when present: the fake model's drain can finish inside the
+/// first throttle window, and the throttle contract is pinned by the
+/// runner's unit tests instead.
+#[test]
+fn json_events_stream_is_machine_readable() {
+    let dir = scratch_dir("events");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--json-events",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        !stdout.contains("eval run:"),
+        "stdout carries no human lines:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("inbox: northlight-machine"),
+        "the human opening line moved to stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("eval run:"),
+        "the human run line moved to stderr:\n{stderr}"
+    );
+
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(!lines.is_empty(), "at least run_start and run_end");
+    let mut events: Vec<(String, Value)> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let value: Value = serde_json::from_str(line)
+            .unwrap_or_else(|err| panic!("stdout line is not one JSON object: {line}\n{err}"));
+        assert_eq!(value["schema_version"], json!(1), "line: {line}");
+        let name = value["event"]
+            .as_str()
+            .unwrap_or_else(|| panic!("event tag missing: {line}"))
+            .to_string();
+        assert!(
+            ["run_start", "progress", "repeat_done", "run_end"].contains(&name.as_str()),
+            "unknown event name {name}: {line}"
+        );
+        events.push((name, value));
+    }
+    assert_eq!(events.first().unwrap().0, "run_start");
+    assert_eq!(
+        events.last().unwrap().0,
+        "run_end",
+        "run_end closes the stream"
+    );
+
+    let run_start = &events[0].1;
+    assert_eq!(run_start["scenario"], json!("northlight-machine"));
+    assert_eq!(run_start["repeats"], json!(1));
+    assert!(
+        run_start["cli_path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("anymatter-cli")),
+        "resolved binary path rides run_start: {run_start}"
+    );
+    assert_eq!(run_start["model_acquisition"], json!("external"));
+    assert_eq!(run_start["model_mode"], json!("base-url"));
+    assert!(
+        run_start["world_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()),
+        "identity hashes ride run_start"
+    );
+
+    for (name, event) in &events {
+        if name != "progress" {
+            continue;
+        }
+        assert_eq!(event["repeat"], json!(0));
+        assert!(
+            event["phase"].as_str().is_some_and(|phase| [
+                "extracting",
+                "filing",
+                "embedding",
+                "ask"
+            ]
+            .contains(&phase)),
+            "progress phase from the known vocabulary: {event}"
+        );
+    }
+
+    let repeat_dones: Vec<&Value> = events
+        .iter()
+        .filter(|(name, _)| name == "repeat_done")
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(repeat_dones.len(), 1, "one repeat_done per repeat");
+    assert_eq!(repeat_dones[0]["repeat"], json!(0));
+    assert_eq!(repeat_dones[0]["status"], json!("ok"));
+    assert!(
+        repeat_dones[0]["phases_ms"]
+            .as_object()
+            .is_some_and(|phases| !phases.is_empty()),
+        "phase durations ride repeat_done"
+    );
+
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    let run_end = events.last().unwrap().1.clone();
+    assert_eq!(
+        run_end["record_path"].as_str(),
+        Some(record_path.display().to_string()).as_deref(),
+        "run_end names the record path: {run_end}"
+    );
+    assert!(
+        run_end["report_path"].is_null(),
+        "the fake model cannot pass scoring, so no report: {run_end}"
+    );
+    assert_eq!(run_end["exit"], json!(0));
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A scenario directory without sent.mbox is legacy-shaped, not
 /// broken: the run stays green, the corpus ingest covers the archive,
 /// and the repeat records the skip as a note.

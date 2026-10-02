@@ -5,6 +5,7 @@ use anymatter_eval::lint::{self, Severity};
 use anymatter_eval::schema::World;
 use anymatter_eval::{census, expand, parse_world};
 use std::collections::BTreeMap;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -214,9 +215,10 @@ fn json_compare_command(args: &[String]) -> ExitCode {
 }
 
 const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
-                         [--repeats N (default 3)] [--no-score] [--timeout-<phase>-secs N] \
-                         (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
-                         (inbox: a scenario id like northlight-machine, or a scenario directory path)";
+                          [--repeats N (default 3)] [--no-score] [--json-events] \
+                          [--timeout-<phase>-secs N] \
+                          (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
+                          (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
 /// The locked run contract: three repeats per invocation unless told
 /// otherwise.
@@ -234,6 +236,7 @@ struct RunArgs {
     corpus_path: Option<String>,
     repeats: Option<usize>,
     no_score: bool,
+    json_events: bool,
     timeout_secs: BTreeMap<String, u64>,
 }
 
@@ -245,6 +248,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         corpus_path: None,
         repeats: None,
         no_score: false,
+        json_events: false,
         timeout_secs: BTreeMap::new(),
     };
     let mut args = args.iter();
@@ -276,6 +280,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                 )
             }
             "--no-score" => parsed.no_score = true,
+            "--json-events" => parsed.json_events = true,
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
                 if !anymatter_eval::client::PHASES.contains(&phase) {
@@ -506,10 +511,8 @@ async fn run_command(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    eprintln!(
-        "inbox: {inbox_id} · app binary: {cli_channel}, built {}",
-        anymatter_eval::setup_cli::built_label(&cli_abs)
-    );
+    let cli_built = anymatter_eval::setup_cli::built_label(&cli_abs);
+    eprintln!("inbox: {inbox_id} · app binary: {cli_channel}, built {cli_built}");
     let mut model_session = if plan.is_door() {
         eprintln!("model: starting (a cold first boot can take a few minutes)…");
         match anymatter_eval::model_door::acquire(plan) {
@@ -537,6 +540,42 @@ async fn run_command(args: &[String]) -> ExitCode {
             .expect("phase names validated at parse time");
     }
     let repeats = resolve_repeats(&parsed);
+    // Under --json-events stdout belongs to the event stream: every
+    // human line (progress, audit, card) moves to stderr and prints
+    // plain — no in-place rewrites in a captured pipe.
+    let event_log = if parsed.json_events {
+        anymatter_eval::run_events::RunEventLog::stdout()
+    } else {
+        anymatter_eval::run_events::RunEventLog::disabled()
+    };
+    let out: anymatter_eval::client::ProgressOut<Box<dyn std::io::Write + Send>> =
+        if parsed.json_events {
+            anymatter_eval::client::ProgressOut::new(
+                Box::new(std::io::stderr()) as Box<dyn std::io::Write + Send>,
+                false,
+            )
+            .with_events(event_log.clone())
+        } else {
+            let stdout = std::io::stdout();
+            let interactive = stdout.is_terminal();
+            anymatter_eval::client::ProgressOut::new(
+                Box::new(stdout) as Box<dyn std::io::Write + Send>,
+                interactive,
+            )
+        };
+    out.emit(anymatter_eval::run_events::RunEvent::RunStart {
+        schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
+        scenario: inbox_id.clone(),
+        repeats,
+        cli_path: cli_abs.to_string_lossy().into_owned(),
+        cli_channel: cli_channel.to_string(),
+        cli_built: cli_built.clone(),
+        model_mode: mode.as_str().to_string(),
+        model_acquisition: model_session.acquisition().as_str().to_string(),
+        manifest_path: manifest_path.display().to_string(),
+        world_hash: expected.world_hash.clone(),
+        manifest_sha256: expected.manifest_sha256.clone(),
+    });
     let seeds = anymatter_eval::client::seed_payload(&expected.scenario_id, &expected.emails);
     let spec = anymatter_eval::client::RepeatSpec {
         cli_path: cli_abs.clone(),
@@ -553,7 +592,6 @@ async fn run_command(args: &[String]) -> ExitCode {
         model_base_url: model_session.child_base_url(),
         timeouts,
     };
-    let out = anymatter_eval::client::ProgressOut::stdout();
     out.line(&format!(
         "eval run: scenario {} ({} queries, {} sender-class seeds), {} repeats, model mode {}, cli {}",
         expected.scenario_id,
@@ -583,7 +621,9 @@ async fn run_command(args: &[String]) -> ExitCode {
         },
         repeats: repeat_records,
     };
-    let mut exit = ExitCode::SUCCESS;
+    // ExitCode cannot be read back once built, so the numeric value
+    // rides alongside for the run_end event.
+    let mut exit: u8 = 0;
     let mut record_path = None;
     match anymatter_eval::record::write_record(&runs_dir, &record) {
         Ok(path) => {
@@ -592,27 +632,44 @@ async fn run_command(args: &[String]) -> ExitCode {
         }
         Err(err) => {
             eprintln!("error: {err}");
-            exit = ExitCode::FAILURE;
+            exit = 1;
         }
     }
     if !record.any_repeat_ok() {
-        exit = ExitCode::FAILURE;
+        exit = 1;
     }
     model_session.release();
-    if !parsed.no_score {
-        if let Some(record_path) = record_path.as_deref() {
-            score_completed_run(record_path, &manifest_path);
+    let report_path = if !parsed.no_score {
+        match record_path.as_deref() {
+            Some(record_path) => {
+                score_completed_run(record_path, &manifest_path, parsed.json_events)
+            }
+            None => None,
         }
-    }
-    exit
+    } else {
+        None
+    };
+    out.emit(anymatter_eval::run_events::RunEvent::RunEnd {
+        schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
+        record_path: record_path.as_ref().map(|path| path.display().to_string()),
+        report_path: report_path.as_ref().map(|path| path.display().to_string()),
+        exit,
+    });
+    ExitCode::from(exit)
 }
 
 /// Score a just-written run record in-process — the same entry the
 /// standalone `score` command drives — so a completed run ends with
-/// the card on stdout and `.report.txt` beside the record. Scoring
-/// can never fail the run: the record on disk is already complete, so
-/// a failure downgrades to a warning naming the retry command.
-fn score_completed_run(record_path: &Path, manifest_path: &Path) {
+/// the card and `.report.txt` beside the record. Scoring can never
+/// fail the run: the record on disk is already complete, so a failure
+/// downgrades to a warning naming the retry command. Under
+/// --json-events the card prints to stderr, keeping stdout
+/// JSON-lines-only. Returns the report path when one was written.
+fn score_completed_run(
+    record_path: &Path,
+    manifest_path: &Path,
+    card_to_stderr: bool,
+) -> Option<PathBuf> {
     let options = anymatter_eval::score::run::ScoreOptions {
         draws: DEFAULT_DRAWS,
         compare: None,
@@ -620,14 +677,21 @@ fn score_completed_run(record_path: &Path, manifest_path: &Path) {
     };
     match anymatter_eval::score::run::score_run(record_path, manifest_path, &options) {
         Ok(outcome) => {
-            println!("{}", outcome.report);
-            println!("report: {}", outcome.report_path.display());
+            if card_to_stderr {
+                eprintln!("{}", outcome.report);
+                eprintln!("report: {}", outcome.report_path.display());
+            } else {
+                println!("{}", outcome.report);
+                println!("report: {}", outcome.report_path.display());
+            }
             if !outcome.oracle_pass {
                 eprintln!("warning: oracle self-test FAILED — the scorer itself is broken");
             }
+            Some(outcome.report_path)
         }
         Err(anymatter_eval::score::run::ScoreError::NoScoreableRepeats) => {
             eprintln!("score: skipped — no scoreable repeats in this run");
+            None
         }
         Err(err) => {
             eprintln!("warning: scoring after the run failed: {err}");
@@ -638,6 +702,7 @@ fn score_completed_run(record_path: &Path, manifest_path: &Path) {
                 record_path.display(),
                 manifest_path.display()
             );
+            None
         }
     }
 }
@@ -1390,8 +1455,21 @@ mod tests {
     }
 
     #[test]
+    fn run_args_parse_the_json_events_opt_in() {
+        let parsed =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--json-events"])).unwrap();
+        assert!(
+            parsed.json_events,
+            "--json-events opts into the event stream"
+        );
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert!(!parsed.json_events, "the event stream stays off by default");
+    }
+
+    #[test]
     fn run_usage_advertises_the_no_score_flag() {
         assert!(RUN_USAGE.contains("--no-score"));
+        assert!(RUN_USAGE.contains("--json-events"));
     }
 
     #[test]

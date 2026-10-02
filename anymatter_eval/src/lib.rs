@@ -14,6 +14,7 @@ pub mod model_door;
 pub mod realify;
 pub mod record;
 pub mod render;
+pub mod run_events;
 pub mod schema;
 pub mod score;
 pub mod setup_cli;
