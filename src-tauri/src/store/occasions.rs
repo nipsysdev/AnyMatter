@@ -1739,6 +1739,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Suppression precision: a suppressed fold family blocks only
+    /// itself — an unrelated qualifying stem still mints while the
+    /// family stays dead.
+    #[test]
+    fn suppression_blocks_only_its_family() {
+        let (conn, dir) = occasion_conn("suppress-precision");
+        let tax = create_occasion_tag(&conn, "Tax", 1_000).unwrap();
+        delete_occasion_tag(&conn, tax, 2_000).unwrap();
+        assert_eq!(suppressed_name_rows(&conn), vec!["tax".to_string()]);
+
+        seed_matter(&conn, 9801, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9802, "Annual report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached),
+            (1, 2),
+            "the fold-symmetric suppression blocks the tax family, nothing else"
+        );
+        assert_eq!(
+            tag_rows(&conn),
+            vec![(
+                tag_id_by_name(&conn, "Annual report"),
+                "Annual report".to_string(),
+                "auto".to_string()
+            )]
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// AUTO-origin survivor variant: the detector mints the auto tag,
     /// the user creates a near-twin, the user deletes the auto one —
     /// the survivor keeps the series so no suppression lands, and the
@@ -2467,6 +2497,32 @@ mod tests {
             (0, 1, 0),
             "a sole member IS a strict majority — the tag claims its series"
         );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The exact half: 1 matching member of exactly 2 total —
+        // matching*2 == total fails the strict-majority arm at the
+        // `<=` boundary, and 1 < 2 fails the count arm, so the tag
+        // claims nothing and the name path mints.
+        let (conn, dir) = occasion_conn("quorum-one-of-two");
+        let pair = create_occasion_tag(&conn, "Estate transfer", 1_000).unwrap();
+        seed_matter(&conn, 9761, "Annual report 2024", MID_2024);
+        seed_matter(&conn, 9762, "Filler 2024", MID_2024);
+        assign_occasion_tag(&conn, 9761, pair).unwrap();
+        assign_occasion_tag(&conn, 9762, pair).unwrap();
+        seed_matter(&conn, 9763, "Annual report 2025", MID_2024 + 365 * DAY);
+        let counts = detect_occasions(&conn, 9_000).unwrap();
+        assert_eq!(
+            (counts.minted, counts.attached, counts.pruned),
+            (1, 2, 0),
+            "1 of exactly 2 is no quorum — the group mints its own tag"
+        );
+        let series = tag_id_by_name(&conn, "Annual report");
+        assert_ne!(series, pair);
+        let rows = assignment_rows(&conn);
+        assert!(!rows
+            .iter()
+            .any(|(matter, tag, _)| *tag == pair && *matter == 9763));
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }

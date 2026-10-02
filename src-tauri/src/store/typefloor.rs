@@ -56,7 +56,9 @@ const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
 /// 3. `calendar` — `text/calendar` content type
 /// 4. `mailing-list` — List-Id present
 /// 5. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
-///    Precedence
+///    Precedence, and the subject carries no STRONG subject-scan
+///    phrase (a subject announcing a code is never a promo — the
+///    mail falls through to the body pair at rule 6)
 /// 6. `verification-code` — body pair: the keyword and token
 ///    co-occur in the body alone ([`otp_body_pair`]) — the
 ///    soft/expiry shapes count only here, and the possessive weak
@@ -75,7 +77,11 @@ const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
 /// list-bearing mail, so the subject pair sits at 2 — and only
 /// the strong announcement phrases carry it, because promo
 /// subjects bear soft code shapes ("Votre code SAVE20 expire
-/// bientôt") under their unsubscribe headers; promo bodies
+/// bientôt") and pin shapes ("PIN your style — SAVE20") under
+/// their unsubscribe headers; the same phrase presence skips the
+/// newsletter rule, so an ESP 2FA mail under List-Unsubscribe
+/// falls through to the body pair instead of typing newsletter
+/// stickily; promo bodies
 /// carry code-shaped text ("your code expires" beside SAVE20), so
 /// the body pair sits below the list rules; corpus and ESP OTP
 /// mail carries Auto-Submitted, so the body pair sits above
@@ -110,16 +116,17 @@ pub(crate) fn floor_type(
         if present(sniff.list_id.as_deref()) {
             return Some("mailing-list");
         }
-        if present(sniff.list_unsubscribe.as_deref())
-            || sniff
-                .precedence
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|value| {
-                    value.eq_ignore_ascii_case("bulk")
-                        || value.eq_ignore_ascii_case("junk")
-                        || value.eq_ignore_ascii_case("list")
-                })
+        let bulk_precedence = sniff
+            .precedence
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|value| {
+                value.eq_ignore_ascii_case("bulk")
+                    || value.eq_ignore_ascii_case("junk")
+                    || value.eq_ignore_ascii_case("list")
+            });
+        if (present(sniff.list_unsubscribe.as_deref()) || bulk_precedence)
+            && !carries_strong_subject_phrase(subject)
         {
             return Some("newsletter");
         }
@@ -146,9 +153,10 @@ pub(crate) fn floor_type(
     None
 }
 
-/// The strong code-announcement phrases: identity-shaped enough to
-/// carry the subject scan (rule 2) and exempt from the weak leads'
-/// sentence rule.
+/// The strong code-announcement phrases of the body scan (rule 6):
+/// identity-shaped enough to fire without the weak leads' sentence
+/// rule. "pin" lives here — a body "Your PIN is 9931" is a code
+/// mail.
 const STRONG_KEYWORDS: [&str; 16] = [
     "verification code",
     "security code",
@@ -159,6 +167,28 @@ const STRONG_KEYWORDS: [&str; 16] = [
     "passcode",
     "otp",
     "pin",
+    "bestätigungscode",
+    "sicherheitscode",
+    "code de vérification",
+    "code de verification",
+    "code de sécurité",
+    "code de securite",
+    "code de confirmation",
+];
+
+/// The subject scan's strong set: the body set minus "pin" — a
+/// promo subject ("PIN your style — SAVE20" under List-Unsubscribe)
+/// is exactly the mail the strong-only subject narrowing exists to
+/// keep out of rule 2.
+const STRONG_SUBJECT_KEYWORDS: [&str; 15] = [
+    "verification code",
+    "security code",
+    "login code",
+    "sign-in code",
+    "one-time code",
+    "one time code",
+    "passcode",
+    "otp",
     "bestätigungscode",
     "sicherheitscode",
     "code de vérification",
@@ -201,9 +231,22 @@ fn keyword_token_pair(text: Option<&str>, keywords: &[&str]) -> bool {
 }
 
 /// Rule 2's scan: a strong phrase and a token in the subject
-/// alone. Soft and weak shapes never carry it.
+/// alone. Soft and weak shapes never carry it, and neither does
+/// "pin".
 fn otp_subject_pair(subject: Option<&str>) -> bool {
-    keyword_token_pair(subject, &STRONG_KEYWORDS)
+    keyword_token_pair(subject, &STRONG_SUBJECT_KEYWORDS)
+}
+
+/// The subject names a code — a strong subject-scan phrase, token
+/// or not: never a promo, so rule 5's newsletter verdict steps
+/// aside and the body pair at rule 6 decides.
+fn carries_strong_subject_phrase(subject: Option<&str>) -> bool {
+    subject.is_some_and(|s| {
+        let lower = s.to_lowercase();
+        STRONG_SUBJECT_KEYWORDS
+            .iter()
+            .any(|keyword| contains_delimited(&lower, keyword))
+    })
 }
 
 /// Rule 6's scan: any keyword and a token in the body alone — a
@@ -215,16 +258,56 @@ fn otp_body_pair(body: Option<&str>) -> bool {
         || weak_pair_shares_sentence(body)
 }
 
-/// The weak leads fire only inside one sentence with the token:
-/// the splitter breaks on `.?!;` and newlines and trims, so
-/// "Votre code : 582 914" fires while "votre code postal sera
-/// envoyé. Le dossier porte le numéro 4471." does not.
+/// The weak leads fire only inside one matching unit with the
+/// token: the splitter breaks on `.?!;` and newlines and trims — a
+/// '.' between two digits is a decimal, never a sentence end — and
+/// a sentence ending in ':' takes the following sentence into its
+/// unit, so the French HTML-OTP shape "Votre code :\n582 914"
+/// fires while "votre code postal sera envoyé. Le dossier porte le
+/// numéro 4471." does not.
 fn weak_pair_shares_sentence(body: Option<&str>) -> bool {
     body.is_some_and(|t| {
-        t.split(['.', '?', '!', ';', '\n'])
-            .map(str::trim)
-            .any(|sentence| keyword_token_pair(Some(sentence), &WEAK_KEYWORDS))
+        weak_pair_sentences(t)
+            .iter()
+            .any(|sentence| keyword_token_pair(Some(sentence.as_str()), &WEAK_KEYWORDS))
     })
+}
+
+/// The weak-pair matching units: raw sentence parts (decimal dots
+/// protected), trimmed, empties dropped, each colon-ended part
+/// joined with the part after it. The join chains — a label stack
+/// ("Label:\nSous-label:\n582 914") feeds one unit.
+fn weak_pair_sentences(text: &str) -> Vec<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let decimal_dot = ch == '.'
+            && idx > 0
+            && bytes[idx - 1].is_ascii_digit()
+            && bytes.get(idx + 1).is_some_and(|b| b.is_ascii_digit());
+        if !decimal_dot && matches!(ch, '.' | '?' | '!' | ';' | '\n') {
+            parts.push(&text[start..idx]);
+            start = idx + ch.len_utf8();
+        }
+    }
+    parts.push(&text[start..]);
+    let mut sentences: Vec<String> = Vec::new();
+    for part in parts
+        .iter()
+        .copied()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        match sentences.last_mut() {
+            Some(prev) if prev.ends_with(':') => {
+                prev.push(' ');
+                prev.push_str(part);
+            }
+            _ => sentences.push(part.to_string()),
+        }
+    }
+    sentences
 }
 
 /// The phrase appears with non-alphanumeric characters (or the string
@@ -787,12 +870,19 @@ mod tests {
 
     /// The possessive French and German code leads and bare "pin" —
     /// delimited, so "pinning" and "opinion" carry no keyword. The
-    /// weak leads live in the body scan only.
+    /// weak leads and "pin" live in the body scan only.
     #[test]
     fn otp_votre_ihr_pin_fire_bounded() {
         assert!(otp_detected(None, Some("Votre code : 582 914")));
         assert!(otp_detected(None, Some("Ihr Code: 4471")));
-        assert!(otp_detected(Some("Your PIN is 9931"), None));
+        assert!(
+            otp_detected(None, Some("Your PIN is 9931")),
+            "the body scan keeps pin"
+        );
+        assert!(
+            !otp_detected(Some("Your PIN is 9931"), None),
+            "pin left the subject scan"
+        );
         assert!(!otp_detected(Some("pinning hopes on 2026"), None));
         assert!(!otp_detected(Some("opinion poll 4471"), None));
     }
@@ -822,6 +912,67 @@ mod tests {
         ));
         assert!(otp_detected(None, Some("the code is 493721")));
         assert!(!otp_detected(None, Some("Votre code\n582 914")));
+    }
+
+    /// The weak-pair splitter's edges: a colon-ended label joins
+    /// the sentence after it (the French HTML-OTP shape puts the
+    /// code on its own line), a decimal's dot is not a sentence
+    /// end, and the other breaks still split.
+    #[test]
+    fn otp_weak_pair_splitter_edges() {
+        assert!(otp_detected(None, Some("Votre code :\n582 914")));
+        assert!(otp_detected(None, Some("Votre code : \n582 914")));
+        assert!(!otp_detected(None, Some("Voici votre code. Tapez 4471.")));
+        assert!(!otp_detected(None, Some("votre code; ref 4471")));
+        assert!(otp_detected(
+            None,
+            Some("votre code 3.50 rembourse — clé 4471")
+        ));
+        assert!(!otp_detected(None, Some("Votre code\n582 914")));
+    }
+
+    /// "pin" is body-scan only: a promo subject ("PIN your style —
+    /// SAVE20" under List-Unsubscribe) types newsletter instead of
+    /// verification-code — the exact class the strong-only subject
+    /// narrowing excludes.
+    #[test]
+    fn pin_leaves_the_subject_scan() {
+        let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
+        assert_eq!(
+            floor_type(Some(&unsub), Some("PIN your style — SAVE20"), None),
+            Some("newsletter")
+        );
+        assert_eq!(
+            floor_type(None, None, Some("Your PIN is 9931")),
+            Some("verification-code"),
+            "the body pair still fires a PIN code with no headers at all"
+        );
+    }
+
+    /// The newsletter rule skips code-announcement subjects: an ESP
+    /// 2FA mail under List-Unsubscribe whose subject carries a
+    /// strong phrase (token in the body) falls through rule 5 to
+    /// the body pair at rule 6 instead of typing newsletter
+    /// stickily; a plain promo keeps its newsletter verdict.
+    #[test]
+    fn newsletter_rule_skips_code_announcement_subjects() {
+        let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
+        assert_eq!(
+            floor_type(
+                Some(&unsub),
+                Some("Your verification code"),
+                Some("Your verification code is 4182")
+            ),
+            Some("verification-code")
+        );
+        assert_eq!(
+            floor_type(
+                Some(&unsub),
+                Some("This week's best deals"),
+                Some("Member prices inside")
+            ),
+            Some("newsletter")
+        );
     }
 
     /// The subject scan takes only the strong announcement phrases:

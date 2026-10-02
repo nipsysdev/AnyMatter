@@ -137,8 +137,9 @@ pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON o
 
 /// The message handed to the model: sender address line, the first
 /// recipient address (the person greeted, when anyone is), subject
-/// line, an attachment-count line, then the body capped to
-/// `EXTRACTION_BODY_CAP` chars (truncation is char-boundary safe).
+/// line, an attachment-count line when the message carries
+/// attachments, then the body capped to `EXTRACTION_BODY_CAP` chars
+/// (truncation is char-boundary safe).
 pub(crate) struct ExtractionInput {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) message_id: i64,
@@ -310,8 +311,10 @@ fn document(input: &ExtractionInput) -> String {
     }
     doc.push_str("\nSubject: ");
     doc.push_str(input.subject.as_deref().unwrap_or("(none)"));
-    doc.push_str("\nAttachments: ");
-    doc.push_str(&input.attachment_count.to_string());
+    if input.attachment_count > 0 {
+        doc.push_str("\nAttachments: ");
+        doc.push_str(&input.attachment_count.to_string());
+    }
     doc.push_str("\n\n");
     doc.extend(input.body_text.chars().take(EXTRACTION_BODY_CAP));
     doc
@@ -1209,7 +1212,7 @@ mod tests {
         assert_eq!(retry[10].0, "user");
         assert_eq!(retry[10].1, RETRY_NOTICE);
         assert!(doc.starts_with(
-            "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\nAttachments: 0\n\nBonjour Marie"
+            "From: rollo@corp.example\nTo: marie@corp.example\nSubject: Le dossier\n\nBonjour Marie"
         ));
         assert_eq!(system, SYSTEM_PROMPT);
         assert_eq!(fewshots.len(), FEWSHOTS.len());
@@ -1228,18 +1231,21 @@ mod tests {
         assert_eq!(body_part.chars().count(), 8_000);
     }
 
-    /// The document always carries the attachment-count line (count
-    /// only, never names) so the prompt's attachment-substance rule
-    /// has its signal.
+    /// The attachment-count line renders only when attachments
+    /// exist (count only, never names): a constant "Attachments: 0"
+    /// is a factual lie on attachment-bearing mail and anchors the
+    /// model toward "attachments never exist", so the prompt's
+    /// attachment-substance rule could never fire once real counts
+    /// arrive.
     #[test]
-    fn document_renders_attachment_count_line() {
+    fn document_renders_attachment_count_line_only_with_attachments() {
         let mut with_attachments = input("Bonjour.");
         with_attachments.attachment_count = 2;
         let (_, _, doc, _) = extraction_messages(&with_attachments, None);
         assert!(doc.contains("\nAttachments: 2\n\nBonjour."));
 
         let (_, _, doc, _) = extraction_messages(&input("Bonjour."), None);
-        assert!(doc.contains("\nAttachments: 0\n\nBonjour."));
+        assert!(!doc.contains("Attachments"));
     }
 
     // ---- telemetry ----
