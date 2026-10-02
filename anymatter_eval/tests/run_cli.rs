@@ -1,16 +1,18 @@
 //! End-to-end tests for `anymatter_eval run`: the real eval binary as
-//! a subprocess, the real anymatter-cli built from src-tauri, and a
-//! fake SwiftLM HTTP server (request-discriminating, std-only — the
-//! proven pattern from src-tauri/tests/cli_mcp.rs). Every test keeps
-//! its state inside its own scratch dir: the runs-dir override env
-//! goes on the subprocess Command, never the test process.
+//! a subprocess, the real anymatter-cli built from src-tauri, and the
+//! shared fake SwiftLM HTTP server (tests/common/fake_swiftlm.rs).
+//! Every test keeps its state inside its own scratch dir: the runs-dir
+//! override env goes on the subprocess Command, never the test process.
 
-use std::io::{BufRead, BufReader, Read, Write};
+mod common;
+
+use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use common::fake_swiftlm::spawn_fake_swiftlm;
 use serde_json::{json, Value};
 
 use anymatter_door::runtime::CLAIMS_LOCK;
@@ -47,127 +49,6 @@ fn scratch_dir(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-// ---- fake SwiftLM ----
-
-const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
-const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-/// The filing drain answers every assign-or-create call with a
-/// fixed create decision (a file decision would need a live
-/// candidate id; create is always valid).
-const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
-const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
-const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
-/// Canned replies for the sender-list seams: the sectioned picker
-/// wants a row-number list, the one-liner a {relevant, line} JSON
-/// object (digit-free line, so the fence keeps it).
-const SELECTION_REPLY: &str = "1";
-const ONELINER_REPLY: &str = r#"{"relevant": true, "line": "writes about the loft"}"#;
-
-/// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
-/// the ready probe (status must be exactly "ok"); POST
-/// /v1/chat/completions is classified by the prompt discriminator
-/// (layer-1 extraction vs ask router vs ask responder) and answered
-/// with canned assistant content. An unrecognized request panics — the
-/// fake no longer models the real prompt set, and answering garbage
-/// would be worse than dying loudly.
-fn spawn_fake_swiftlm() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || loop {
-        let Ok((mut stream, _)) = listener.accept() else {
-            return;
-        };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let Ok(sock) = stream.try_clone() else {
-            continue;
-        };
-        let mut reader = BufReader::new(sock);
-        let mut request_line = String::new();
-        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
-            continue;
-        }
-        let is_health = request_line.starts_with("GET /health");
-        let mut content_length = 0usize;
-        loop {
-            let mut header = String::new();
-            match reader.read_line(&mut header) {
-                Ok(0) => break,
-                Ok(_) if header.trim_end().is_empty() => break,
-                Ok(_) => {
-                    if let Some((name, value)) = header.split_once(':') {
-                        if name.eq_ignore_ascii_case("content-length") {
-                            content_length = value.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let mut body = vec![0u8; content_length];
-        if content_length > 0 {
-            let _ = reader.read_exact(&mut body);
-        }
-        let response = if is_health {
-            HEALTH_OK.to_string()
-        } else {
-            let body = String::from_utf8_lossy(&body);
-            if body.contains("You convert a question") {
-                // Wire contract of the tools seam: the router request
-                // must carry the menu and disabled thinking, and the
-                // reply must put the tool call in the top-level
-                // tool_calls channel — decide() reads only that
-                // channel, so a content-wrapped canned reply routes
-                // to the undecided terminal.
-                assert!(
-                    body.contains("\"tools\"") && body.contains("search_mail"),
-                    "router request missing the tools menu"
-                );
-                assert_eq!(
-                    serde_json::from_str::<Value>(&body).unwrap()["enable_thinking"],
-                    Value::Bool(false),
-                    "router request must disable thinking"
-                );
-                ROUTER_COUNTS.to_string()
-            } else {
-                let content = if body.contains("You extract structured facts") {
-                    EXTRACTION_REPLY
-                } else if body.contains("You file one email conversation") {
-                    FILING_REPLY
-                } else if body.contains("You are AnyMatter") {
-                    PLAIN_ANSWER
-                } else if body.contains("You are selecting rows from a numbered list.") {
-                    SELECTION_REPLY
-                } else if body.contains("You verify one row against a criterion.") {
-                    ONELINER_REPLY
-                } else {
-                    panic!(
-                        "fake swiftlm: completion request matched no discriminator (len={}): \
-                          tried 'You extract structured facts', 'You convert a question', \
-                          'You file one email conversation', 'You are AnyMatter', \
-                          'You are selecting rows from a numbered list.', \
-                          'You verify one row against a criterion.'",
-                        body.len()
-                    );
-                };
-                json!({
-                    "choices": [{
-                        "message": {"role": "assistant", "content": content},
-                        "finish_reason": "stop"
-                    }]
-                })
-                .to_string()
-            }
-        };
-        let http = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-            response.len()
-        );
-        let _ = stream.write_all(http.as_bytes());
-        let _ = stream.flush();
-    });
-    port
 }
 
 // ---- eval subprocess plumbing ----
@@ -441,6 +322,31 @@ fn happy_path_single_repeat() {
             query.id
         );
     }
+
+    // Scoring is on by default, but the fake model answers the French
+    // query in English, so the scorer's live-language pin fails it —
+    // by contract that downgrades to a warning: the run stays green,
+    // the record is complete, no card or report is produced, and the
+    // retry command is named. The card itself is proven by the
+    // real-model run in the story's final verification.
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("warning: scoring after the run failed"),
+        "scoring warning on stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("score {}", record_path.display())),
+        "warning names the retry command:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("=== AnyMatter Pipeline Eval v0.1 ==="),
+        "no card for a failed scoring:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report beside the record for a failed scoring"
+    );
 
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -773,6 +679,151 @@ fn no_orphan_temp_dirs_after_success() {
     assert!(
         leftover_eval_dirs(outcome.child_pid).is_empty(),
         "repeat temp dirs must be cleaned up after a successful run"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--no-score` keeps the run and its record intact but skips the
+/// card: no report file beside the record, no card lines on stdout.
+#[test]
+fn no_score_flag_skips_the_card_and_report() {
+    let dir = scratch_dir("noscore");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--no-score",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    assert!(
+        !stdout.contains("Pipeline Eval"),
+        "no score card on stdout:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report file beside the record"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A scoring failure after a successful run must not fail the run:
+/// the manifest is swapped for garbage once the repeats have started
+/// (the run hashed the original at start), so the in-process score
+/// step cannot load the truth — the record is still complete, the
+/// warning names it and the retry command, and the exit stays 0.
+#[test]
+fn scoring_failure_after_success_warns_without_failing_the_run() {
+    let dir = scratch_dir("scorefail");
+    let runs = dir.join("runs");
+    let scenario = dir.join("scenario");
+    std::fs::create_dir_all(&scenario).unwrap();
+    let manifest = scenario.join("manifest_eval.db");
+    std::fs::copy(scenario_dir().join("manifest_eval.db"), &manifest).unwrap();
+    std::fs::copy(
+        scenario_dir().join("corpus.mbox"),
+        scenario.join("corpus.mbox"),
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg(&scenario)
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("--cli")
+        .arg(cli_bin())
+        .arg("--repeats")
+        .arg("1")
+        .arg("--timeout-readiness-secs")
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180")
+        .arg("--timeout-repeat-secs")
+        .arg("300");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    let port = spawn_fake_swiftlm();
+    cmd.env("ANYMATTER_MLX_BASE_URL", format!("http://127.0.0.1:{port}"));
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn anymatter_eval");
+    let mut stdout_reader = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        stderr_pipe.read_to_string(&mut buf).expect("read stderr");
+        buf
+    });
+    // Everything before the run-start line is setup; by then the
+    // manifest hash is already locked into the record-to-be.
+    let mut stdout = String::new();
+    let mut started = false;
+    for _ in 0..100 {
+        let mut line = String::new();
+        if stdout_reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        stdout.push_str(&line);
+        if line.starts_with("eval run:") {
+            started = true;
+            break;
+        }
+    }
+    assert!(
+        started,
+        "run-start line never appeared on stdout:\n{stdout}"
+    );
+    std::fs::write(&manifest, b"not a database").unwrap();
+
+    let deadline = Instant::now() + EVAL_CAP;
+    loop {
+        if child.try_wait().expect("poll anymatter_eval").is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "anymatter_eval did not finish within {}s",
+            EVAL_CAP.as_secs()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let run_ok = child.wait().expect("wait anymatter_eval").success();
+    stdout_reader
+        .read_to_string(&mut stdout)
+        .expect("drain stdout");
+    let stderr = stderr_reader.join().expect("stderr reader thread");
+
+    assert!(run_ok, "scoring must not fail a successful run");
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    assert!(
+        stderr.contains("warning: scoring after the run failed"),
+        "plain warning on stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("anymatter_eval score {}", record_path.display())),
+        "warning names the retry command with the record path:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("Pipeline Eval"),
+        "no card on stdout after a scoring failure:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report file after a scoring failure"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

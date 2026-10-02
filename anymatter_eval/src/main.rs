@@ -43,6 +43,26 @@ fn main() -> ExitCode {
             args.remove(0);
             score_command(&args)
         }
+        Some("scenarios") => {
+            args.remove(0);
+            json_scenarios_command(&args)
+        }
+        Some("runs") => {
+            args.remove(0);
+            json_runs_command(&args)
+        }
+        Some("report") => {
+            args.remove(0);
+            json_report_command(&args)
+        }
+        Some("trend") => {
+            args.remove(0);
+            json_trend_command(&args)
+        }
+        Some("compare") => {
+            args.remove(0);
+            json_compare_command(&args)
+        }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
             eprintln!("       anymatter_eval census <world.yaml> <plan.tsv>");
@@ -53,13 +73,148 @@ fn main() -> ExitCode {
             eprintln!("       anymatter_eval {RENDER_USAGE}");
             eprintln!("       anymatter_eval {RUN_USAGE}");
             eprintln!("       anymatter_eval {SCORE_USAGE}");
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::SCENARIOS_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::RUNS_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::REPORT_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::TREND_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::COMPARE_USAGE
+            );
             ExitCode::from(2)
         }
     }
 }
 
+/// Shared shell for the JSON subcommands: parse errors print usage and
+/// exit 2; success prints pretty JSON on stdout; failures print the
+/// human story on stderr with their own exit code.
+fn json_command<Args, Doc>(
+    args: &[String],
+    usage: &str,
+    parse: fn(&[String]) -> Result<Args, String>,
+    run: impl Fn(&Args) -> Result<Doc, anymatter_eval::jsoncmd::JsonCmdError>,
+) -> ExitCode
+where
+    Doc: serde::Serialize,
+{
+    let parsed = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {usage}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&parsed) {
+        Ok(doc) => match serde_json::to_string_pretty(&doc) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: cannot serialize the JSON output: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(err) => {
+            eprintln!("{}", err.message);
+            ExitCode::from(err.exit)
+        }
+    }
+}
+
+fn json_scenarios_command(args: &[String]) -> ExitCode {
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::SCENARIOS_USAGE,
+        |args| {
+            args.is_empty()
+                .then_some(())
+                .ok_or_else(|| "scenarios takes no arguments".to_string())
+        },
+        |_| anymatter_eval::jsoncmd::scenarios::scenarios_command(&root),
+    )
+}
+
+fn json_runs_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(
+        anymatter_eval::record::GitInfo::discover(None)
+            .repo_root
+            .as_deref(),
+    );
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::RUNS_USAGE,
+        |args| {
+            args.is_empty()
+                .then_some(())
+                .ok_or_else(|| "runs takes no arguments".to_string())
+        },
+        |_| anymatter_eval::jsoncmd::runs::runs_command(&runs_dir),
+    )
+}
+
+fn json_report_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(
+        anymatter_eval::record::GitInfo::discover(None)
+            .repo_root
+            .as_deref(),
+    );
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::REPORT_USAGE,
+        anymatter_eval::jsoncmd::report::parse_report_args,
+        |parsed| anymatter_eval::jsoncmd::report::report_command(&runs_dir, &root, parsed),
+    )
+}
+
+fn json_trend_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(
+        anymatter_eval::record::GitInfo::discover(None)
+            .repo_root
+            .as_deref(),
+    );
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::TREND_USAGE,
+        anymatter_eval::jsoncmd::trend::parse_trend_args,
+        |parsed| anymatter_eval::jsoncmd::trend::trend_command(&root, &runs_dir, parsed),
+    )
+}
+
+fn json_compare_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(
+        anymatter_eval::record::GitInfo::discover(None)
+            .repo_root
+            .as_deref(),
+    );
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::COMPARE_USAGE,
+        anymatter_eval::jsoncmd::compare::parse_compare_args,
+        |parsed| anymatter_eval::jsoncmd::compare::compare_command(&runs_dir, &root, parsed),
+    )
+}
+
 const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
-                         [--repeats N (default 3)] [--timeout-<phase>-secs N] \
+                         [--repeats N (default 3)] [--no-score] [--timeout-<phase>-secs N] \
                          (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                          (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
@@ -78,6 +233,7 @@ struct RunArgs {
     manifest_path: Option<String>,
     corpus_path: Option<String>,
     repeats: Option<usize>,
+    no_score: bool,
     timeout_secs: BTreeMap<String, u64>,
 }
 
@@ -88,6 +244,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         manifest_path: None,
         corpus_path: None,
         repeats: None,
+        no_score: false,
         timeout_secs: BTreeMap::new(),
     };
     let mut args = args.iter();
@@ -118,6 +275,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         .ok_or("--repeats needs a positive whole number")?,
                 )
             }
+            "--no-score" => parsed.no_score = true,
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
                 if !anymatter_eval::client::PHASES.contains(&phase) {
@@ -279,6 +437,7 @@ fn build_app_binaries(repo: &Path) -> bool {
 
 #[tokio::main]
 async fn run_command(args: &[String]) -> ExitCode {
+    let run_started = std::time::Instant::now();
     let parsed = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -411,6 +570,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         world_hash: expected.world_hash.clone(),
         manifest_sha256: expected.manifest_sha256.clone(),
         created_utc: chrono::Utc::now().to_rfc3339(),
+        duration_ms: Some(run_started.elapsed().as_millis() as u64),
         config: anymatter_eval::record::RunConfigRecord {
             cli_path: cli_path.to_string_lossy().into_owned(),
             cli_absolute_path: cli_abs.to_string_lossy().into_owned(),
@@ -424,8 +584,12 @@ async fn run_command(args: &[String]) -> ExitCode {
         repeats: repeat_records,
     };
     let mut exit = ExitCode::SUCCESS;
+    let mut record_path = None;
     match anymatter_eval::record::write_record(&runs_dir, &record) {
-        Ok(path) => out.line(&format!("run record: {}", path.display())),
+        Ok(path) => {
+            out.line(&format!("run record: {}", path.display()));
+            record_path = Some(path);
+        }
         Err(err) => {
             eprintln!("error: {err}");
             exit = ExitCode::FAILURE;
@@ -435,7 +599,47 @@ async fn run_command(args: &[String]) -> ExitCode {
         exit = ExitCode::FAILURE;
     }
     model_session.release();
+    if !parsed.no_score {
+        if let Some(record_path) = record_path.as_deref() {
+            score_completed_run(record_path, &manifest_path);
+        }
+    }
     exit
+}
+
+/// Score a just-written run record in-process — the same entry the
+/// standalone `score` command drives — so a completed run ends with
+/// the card on stdout and `.report.txt` beside the record. Scoring
+/// can never fail the run: the record on disk is already complete, so
+/// a failure downgrades to a warning naming the retry command.
+fn score_completed_run(record_path: &Path, manifest_path: &Path) {
+    let options = anymatter_eval::score::run::ScoreOptions {
+        draws: DEFAULT_DRAWS,
+        compare: None,
+        out_path: None,
+    };
+    match anymatter_eval::score::run::score_run(record_path, manifest_path, &options) {
+        Ok(outcome) => {
+            println!("{}", outcome.report);
+            println!("report: {}", outcome.report_path.display());
+            if !outcome.oracle_pass {
+                eprintln!("warning: oracle self-test FAILED — the scorer itself is broken");
+            }
+        }
+        Err(anymatter_eval::score::run::ScoreError::NoScoreableRepeats) => {
+            eprintln!("score: skipped — no scoreable repeats in this run");
+        }
+        Err(err) => {
+            eprintln!("warning: scoring after the run failed: {err}");
+            eprintln!(
+                "the run record is complete at {} — retry with \
+                 `anymatter_eval score {} --manifest {}`",
+                record_path.display(),
+                record_path.display(),
+                manifest_path.display()
+            );
+        }
+    }
 }
 
 const SCORE_USAGE: &str = "score <run-record.json> --manifest <PATH> \
@@ -1175,6 +1379,19 @@ mod tests {
         let five =
             parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "5"])).unwrap();
         assert_eq!(resolve_repeats(&five), 5);
+    }
+
+    #[test]
+    fn run_args_parse_the_no_score_opt_out() {
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--no-score"])).unwrap();
+        assert!(parsed.no_score, "--no-score opts out of the score card");
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert!(!parsed.no_score, "scoring is on by default");
+    }
+
+    #[test]
+    fn run_usage_advertises_the_no_score_flag() {
+        assert!(RUN_USAGE.contains("--no-score"));
     }
 
     #[test]

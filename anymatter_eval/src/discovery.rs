@@ -22,16 +22,17 @@ pub enum Selection {
     Ambiguous(Vec<ScenarioEntry>),
 }
 
-/// All scenarios under `<root>/scenarios/`, sorted by id so listings
-/// are stable. Directories without a manifest_eval.db are ignored.
-pub fn discover_scenarios(root: &Path) -> Vec<ScenarioEntry> {
+/// All scenario directories under `<root>/scenarios/`, sorted by id so
+/// listings are stable — including directories whose manifest is
+/// missing or unreadable (the JSON scenarios listing surfaces those as
+/// unreadable instead of hiding them).
+pub fn discover_scenario_dirs(root: &Path) -> Vec<ScenarioEntry> {
     let Ok(entries) = std::fs::read_dir(root.join("scenarios")) else {
         return Vec::new();
     };
     let mut scenarios: Vec<ScenarioEntry> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| entry.path().join("manifest_eval.db").is_file())
         .map(|entry| ScenarioEntry {
             id: entry.file_name().to_string_lossy().into_owned(),
             dir: entry.path(),
@@ -39,6 +40,16 @@ pub fn discover_scenarios(root: &Path) -> Vec<ScenarioEntry> {
         .collect();
     scenarios.sort_by(|a, b| a.id.cmp(&b.id));
     scenarios
+}
+
+/// All runnable scenarios under `<root>/scenarios/`, sorted by id so
+/// listings are stable. Directories without a manifest_eval.db are
+/// ignored.
+pub fn discover_scenarios(root: &Path) -> Vec<ScenarioEntry> {
+    discover_scenario_dirs(root)
+        .into_iter()
+        .filter(|entry| entry.dir.join("manifest_eval.db").is_file())
+        .collect()
 }
 
 pub fn resolve_selection(arg: &str, scenarios: &[ScenarioEntry]) -> Selection {

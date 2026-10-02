@@ -109,6 +109,11 @@ pub struct RunRecord {
     pub world_hash: String,
     pub manifest_sha256: String,
     pub created_utc: String,
+    /// Additive: wall-clock milliseconds from run start to record
+    /// write. Records from before the field serialize without it;
+    /// readers derive a fallback by summing the repeats' phases_ms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub config: RunConfigRecord,
     pub repeats: Vec<RepeatRecord>,
 }
@@ -263,6 +268,7 @@ mod tests {
             world_hash: "0123456789abcdef".to_string(),
             manifest_sha256: "a".repeat(64),
             created_utc: "2026-09-14T00:00:00Z".to_string(),
+            duration_ms: None,
             config: RunConfigRecord {
                 cli_path: "anymatter-cli".to_string(),
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
@@ -375,6 +381,18 @@ mod tests {
         assert!(json.contains(r#""model_acquisition":"external""#), "{json}");
         let back: RunConfigRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back.model_acquisition, "external");
+    }
+
+    /// duration_ms is additive: an old record serializes without it, a
+    /// new record round-trips it verbatim.
+    #[test]
+    fn duration_ms_is_additive() {
+        let old = serde_json::to_string(&sample_record()).unwrap();
+        assert!(!old.contains("duration_ms"), "absent stays absent: {old}");
+        let mut record = sample_record();
+        record.duration_ms = Some(184_320);
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""duration_ms":184320"#), "{json}");
     }
 
     #[test]

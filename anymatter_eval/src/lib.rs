@@ -6,6 +6,7 @@ pub mod expected;
 pub mod format;
 pub mod generate;
 pub mod glm;
+pub mod jsoncmd;
 pub mod lint;
 pub mod lookup;
 pub mod manifest;

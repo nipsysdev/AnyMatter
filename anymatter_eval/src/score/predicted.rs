@@ -75,6 +75,8 @@ struct RunRecordJson {
     world_hash: String,
     manifest_sha256: String,
     created_utc: String,
+    /// Additive: absent on records from before the field.
+    duration_ms: Option<u64>,
     config: RunConfigRecordJson,
     repeats: Vec<RepeatRecordJson>,
 }
@@ -154,6 +156,7 @@ impl From<RunRecordJson> for RunRecord {
             world_hash: json.world_hash,
             manifest_sha256: json.manifest_sha256,
             created_utc: json.created_utc,
+            duration_ms: json.duration_ms,
             config: json.config.into(),
             repeats: json.repeats.into_iter().map(Into::into).collect(),
         }
@@ -879,6 +882,7 @@ mod tests {
             world_hash: "0123456789abcdef".to_string(),
             manifest_sha256: "a".repeat(64),
             created_utc: "2026-09-17T00:00:00Z".to_string(),
+            duration_ms: Some(91_500),
             config: RunConfigRecord {
                 cli_path: "anymatter-cli".to_string(),
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
@@ -900,6 +904,7 @@ mod tests {
 
         let loaded = load_run(&path).unwrap();
         assert_eq!(loaded.scenario_id, "northlight-machine");
+        assert_eq!(loaded.duration_ms, Some(91_500), "duration decodes");
         assert_eq!(loaded.repeats.len(), 1);
         let repeat = &loaded.repeats[0];
         assert!(repeat.labels.is_some());
@@ -917,6 +922,15 @@ mod tests {
         assert_eq!(predictions.mentions.len(), 3);
         assert_eq!(predictions.asks.len(), 3);
         assert!(predictions.asks[0].form.is_some());
+
+        // A record stored before duration_ms decodes with None.
+        let mut old_style = record;
+        old_style.duration_ms = None;
+        let old_path = dir.join("old-record.json");
+        std::fs::write(&old_path, serde_json::to_string_pretty(&old_style).unwrap()).unwrap();
+        let old_json = std::fs::read_to_string(&old_path).unwrap();
+        assert!(!old_json.contains("duration_ms"));
+        assert_eq!(load_run(&old_path).unwrap().duration_ms, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
