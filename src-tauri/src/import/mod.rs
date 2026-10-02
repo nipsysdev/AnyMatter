@@ -31,6 +31,7 @@ use rusqlite::{params, Connection, Transaction};
 use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
+use crate::store::typefloor::{clear_type_floor, floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
 use parse::{parse_message, ParsedMessage};
@@ -422,6 +423,7 @@ fn write_import(
     threads: &Threads,
 ) -> Result<ImportReport, ImportError> {
     let tx = conn.unchecked_transaction().map_err(store_err)?;
+    let now = now_unix_ms();
     let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;
     let mut plan = plan_threads(messages, threads, &existing.by_mid);
     // Split pairs re-point first: a split's survivor can itself be
@@ -536,6 +538,24 @@ fn write_import(
             // unwritten so the loader's sender fallback stays live.
             if !row.sniff.is_absent() {
                 row.sniff.write_once(&tx, message_id).map_err(store_err)?;
+            }
+            // The type floor rides the same import transaction — the
+            // OTP rule needs no headers, so it runs even when the
+            // sniff capture stayed unwritten. No rule firing means
+            // no rules pointer: a stale one on the allocated id is
+            // deleted here.
+            let sniff = if row.sniff.is_absent() {
+                None
+            } else {
+                Some(&row.sniff)
+            };
+            match floor_type(sniff, row.subject.as_deref(), bodies[i].as_deref()) {
+                Some(category) => {
+                    stamp_type_floor(&tx, message_id, category, now).map_err(store_err)?;
+                }
+                None => {
+                    clear_type_floor(&tx, message_id).map_err(store_err)?;
+                }
             }
         }
     }
@@ -713,6 +733,7 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::sync::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
+    use rusqlite::OptionalExtension;
     use std::path::PathBuf;
 
     const ROOT_DATE: i64 = 1_740_060_245;
@@ -2020,6 +2041,127 @@ mod tests {
                     })
                     .unwrap();
                 assert_eq!(rows, 1);
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The type floor rides the import transaction: a planted
+    /// mailing-list message and a planted OTP message land rules
+    /// pointers keyed on the import's negative message_id — the OTP
+    /// verdict comes from subject and body alone, no list headers.
+    #[test]
+    fn import_stamps_type_floor() {
+        let (store, dir) = store_with("typefloor");
+        let mbox = "From news.example.test Thu Feb 20 14:04:05 2025\n\
+             From: digests@example.test\n\
+             To: ann@example.test\n\
+             Subject: Weekly digest\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             List-Id: <news.digest.example.test>\n\
+             Content-Type: text/plain; charset=utf-8\n\
+             \n\
+             Digest body words.\n\
+             \n\
+             From no-reply.example.test Thu Feb 20 14:05:05 2025\n\
+             From: no-reply@ledgerly.example.test\n\
+             To: ann@example.test\n\
+             Subject: 842335 — Ledgerly verification code\n\
+             Date: Thu, 20 Feb 2025 14:05:05 +0000\n\
+             \n\
+             Enter this verification code in the application.\n\
+             \n\
+             842335\n";
+        import_mbox_bytes(&store, mbox.as_bytes(), "typefloor", MailboxKind::Archive).unwrap();
+
+        store
+            .with_conn(|conn| {
+                let pointers: Vec<(i64, String, String)> = conn
+                    .prepare(
+                        "SELECT m.mail_rowid, c.category, c.source
+                           FROM classification_current c
+                           JOIN messages m ON m.message_id = c.message_id
+                          WHERE c.kind = 'type'
+                          ORDER BY m.mail_rowid",
+                    )
+                    .unwrap()
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(
+                    pointers,
+                    vec![
+                        (-2i64, "verification-code".to_string(), "rules".to_string()),
+                        (-1i64, "mailing-list".to_string(), "rules".to_string()),
+                    ]
+                );
+                let gestures: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM classification_current WHERE kind = 'gesture'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(gestures, 0, "the floor stamps the type kind only");
+            })
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The import hook's None branch heals: import ids are always
+    /// freshly allocated downward, so the stale-pointer case is a
+    /// rules pointer stranded on an id this import goes on to
+    /// allocate — no rule firing means the pointer must not survive.
+    #[test]
+    fn import_clears_stale_rules_pointer_when_no_rule_fires() {
+        let (store, dir) = store_with("typefloor-clear");
+        // A fresh store's first import allocates message_id -1.
+        store.ensure_open(1_000).unwrap();
+        store
+            .with_conn(|conn| stamp_type_floor(conn, -1, "mailing-list", 1_000))
+            .unwrap()
+            .unwrap();
+        let mbox = "From friend.example.test Thu Feb 20 14:04:05 2025\n\
+             From: ann@example.test\n\
+             To: ben@example.test\n\
+             Subject: Lunch on Friday\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             Content-Type: text/plain; charset=utf-8\n\
+             \n\
+             Plain human words.\n";
+        import_mbox_bytes(
+            &store,
+            mbox.as_bytes(),
+            "typefloor-clear",
+            MailboxKind::Archive,
+        )
+        .unwrap();
+
+        store
+            .with_conn(|conn| {
+                let pointer: Option<(String, String)> = conn
+                    .query_row(
+                        "SELECT c.category, c.source FROM classification_current c
+                           JOIN messages m ON m.message_id = c.message_id
+                          WHERE m.mail_rowid = -1 AND c.kind = 'type'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .unwrap();
+                assert_eq!(pointer, None, "the stale rules pointer is gone");
+                let history: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM classifications
+                          WHERE message_id = -1 AND kind = 'type'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(history, 1, "the planted history row stays");
             })
             .unwrap();
 

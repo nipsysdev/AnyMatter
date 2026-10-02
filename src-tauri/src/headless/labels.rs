@@ -1,7 +1,8 @@
 //! The eval labels snapshot: a versioned, all-rows view of the store
-//! (messages, conversations, facts, KB persons and matters) for the
-//! synthetic eval harness to grade against. Plain SQL over one
-//! connection; nothing here writes or calls the model.
+//! (messages with type/gesture classifications, conversations,
+//! facts, KB persons and matters, occasion tags) for the synthetic
+//! eval harness to grade against. Plain SQL over one connection;
+//! nothing here writes or calls the model.
 //! `schema_version` bumps ONLY on breaking shape change — additive
 //! fields keep the version.
 //!
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::facts::layer0::LAYER0_VERSION;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
+use crate::store::occasions::list_occasion_tags;
 use crate::store::sync::MIRROR_DERIVATION_VERSION;
 use crate::store::Store;
 
@@ -55,7 +57,12 @@ pub struct MessageLabel {
     pub body_state: String,
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
+    /// The type-kind classification; `gesture` is the gesture-kind
+    /// one. Each is None when the message holds no effective row of
+    /// that kind. Additive: older recorded docs predate `gesture`.
     pub classification: Option<ClassificationLabel>,
+    #[serde(default)]
+    pub gesture: Option<ClassificationLabel>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +107,29 @@ pub struct MatterLabel {
     pub conversation_ids: Vec<i64>,
 }
 
+/// One governed occasion tag from the store's vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OccasionTagLabel {
+    pub id: i64,
+    pub name: String,
+    pub origin: String,
+}
+
+/// One matter ↔ occasion-tag assignment row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterOccasionLabel {
+    pub matter_entity_id: i64,
+    pub occasion_tag_id: i64,
+}
+
+/// The occasion section: the tag vocabulary plus the matter
+/// assignments, both in store order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OccasionsDoc {
+    pub tags: Vec<OccasionTagLabel>,
+    pub assignments: Vec<MatterOccasionLabel>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LabelsDoc {
     pub schema_version: u32,
@@ -113,6 +143,10 @@ pub struct LabelsDoc {
     pub persons: Vec<PersonLabel>,
     #[serde(default)]
     pub kb_matters: Vec<MatterLabel>,
+    /// Additive occasion section, same rule: current builds always
+    /// emit it; older payloads decode as empty.
+    #[serde(default)]
+    pub occasions: OccasionsDoc,
 }
 
 pub fn eval_labels_snapshot(store: &Store) -> Result<LabelsDoc, String> {
@@ -174,6 +208,7 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
         facts,
         persons: person_labels(conn)?,
         kb_matters: matter_labels(conn)?,
+        occasions: occasion_labels(conn)?,
     })
 }
 
@@ -245,12 +280,15 @@ fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLa
         "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
                 COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
                 m.body_state, me.state, me.fail_reason,
-                cc.category, cc.source
+                cc.category, cc.source, cg.category, cg.source
            FROM messages m
            LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
            LEFT JOIN message_extractions me ON me.message_id = m.message_id
-           LEFT JOIN classification_current cc ON cc.message_id = m.message_id
-           ORDER BY m.mail_rowid",
+           LEFT JOIN classification_current cc
+                  ON cc.message_id = m.message_id AND cc.kind = 'type'
+           LEFT JOIN classification_current cg
+                  ON cg.message_id = m.message_id AND cg.kind = 'gesture'
+          ORDER BY m.mail_rowid",
     )?;
     let labels = messages_stmt
         .query_map([], |row| {
@@ -266,17 +304,54 @@ fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLa
                 body_state: row.get(8)?,
                 extraction_state: row.get(9)?,
                 fail_reason: row.get(10)?,
-                classification: match row.get::<_, Option<String>>(11)? {
-                    Some(category) => Some(ClassificationLabel {
-                        category,
-                        source: row.get(12)?,
-                    }),
-                    None => None,
-                },
+                classification: classification_label(row, 11)?,
+                gesture: classification_label(row, 13)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(labels)
+}
+
+/// Build one classification label from a (category, source) column
+/// pair; a null category means the kind-filtered join found no row.
+fn classification_label(
+    row: &rusqlite::Row<'_>,
+    category_col: usize,
+) -> rusqlite::Result<Option<ClassificationLabel>> {
+    match row.get::<_, Option<String>>(category_col)? {
+        Some(category) => Ok(Some(ClassificationLabel {
+            category,
+            source: row.get(category_col + 1)?,
+        })),
+        None => Ok(None),
+    }
+}
+
+/// The occasion vocabulary via the store helper, assignments by
+/// direct ordered read (the store exposes no assignment list helper).
+fn occasion_labels(conn: &rusqlite::Connection) -> rusqlite::Result<OccasionsDoc> {
+    let tags = list_occasion_tags(conn)?
+        .into_iter()
+        .map(|tag| OccasionTagLabel {
+            id: tag.id,
+            name: tag.name,
+            origin: tag.origin,
+        })
+        .collect();
+    let mut assignments_stmt = conn.prepare(
+        "SELECT matter_entity_id, occasion_tag_id
+           FROM matter_occasion_tags
+          ORDER BY matter_entity_id, occasion_tag_id",
+    )?;
+    let assignments = assignments_stmt
+        .query_map([], |row| {
+            Ok(MatterOccasionLabel {
+                matter_entity_id: row.get(0)?,
+                occasion_tag_id: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(OccasionsDoc { tags, assignments })
 }
 
 #[cfg(test)]
@@ -285,7 +360,8 @@ mod tests {
     use crate::import::testdata::two_message_mbox;
     use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
-    use crate::store::ledger::{set_classification, ClassificationSource};
+    use crate::store::ledger::{set_classification, ClassificationKind, ClassificationSource};
+    use crate::store::occasions::create_occasion_tag;
     use crate::store::testutil::scratch;
     use std::path::PathBuf;
 
@@ -310,7 +386,8 @@ mod tests {
                 set_classification(
                     conn,
                     reply_message_id,
-                    "receipts",
+                    ClassificationKind::Type,
+                    "receipt",
                     ClassificationSource::Model,
                     Some("gemma"),
                     Some("v1"),
@@ -386,9 +463,21 @@ mod tests {
         assert_eq!(
             reply.classification,
             Some(ClassificationLabel {
-                category: "receipts".to_string(),
+                category: "receipt".to_string(),
                 source: "model".to_string(),
             })
+        );
+        assert_eq!(root.gesture, None);
+        assert_eq!(reply.gesture, None, "no gesture row -> null");
+        assert_eq!(
+            doc.occasions,
+            OccasionsDoc::default(),
+            "empty occasion tables -> empty arrays"
+        );
+        assert_eq!(
+            serde_json::to_value(&doc).unwrap()["occasions"],
+            serde_json::json!({ "tags": [], "assignments": [] }),
+            "occasions serializes present, never null"
         );
 
         assert_eq!(doc.conversations.len(), 1, "reply threads under root");
@@ -483,6 +572,127 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The additive gesture + occasions fields: a gesture row rides
+    /// beside the type row without multiplying messages, and the
+    /// occasion vocabulary and assignments surface with all fields.
+    #[test]
+    fn snapshot_carries_gesture_and_occasions_additively() {
+        let (store, dir) = labeled_store("labels-gesture");
+        let reply_message_id: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT message_id FROM messages
+                      WHERE rfc_message_id = 'reply@example.test'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        let tag = store
+            .with_conn(|conn| {
+                set_classification(
+                    conn,
+                    reply_message_id,
+                    ClassificationKind::Gesture,
+                    "thank-you",
+                    ClassificationSource::User,
+                    None,
+                    None,
+                    None,
+                    2_500,
+                )
+                .unwrap();
+                let tag = create_occasion_tag(conn, "Annual report", 5_000).unwrap();
+                conn.execute(
+                    "INSERT INTO matter_occasion_tags
+                        (matter_entity_id, occasion_tag_id, source)
+                     VALUES (9_007, ?1, 'user')",
+                    [tag],
+                )
+                .unwrap();
+                Ok::<_, rusqlite::Error>(tag)
+            })
+            .unwrap()
+            .unwrap();
+
+        let doc = eval_labels_snapshot(&store).unwrap();
+        assert_eq!(
+            doc.schema_version, 1,
+            "additive fields never bump the version"
+        );
+        assert_eq!(
+            doc.messages.len(),
+            2,
+            "kind-filtered joins never multiply message rows"
+        );
+
+        let find = |rfc: &str| {
+            doc.messages
+                .iter()
+                .find(|message| message.rfc_message_id.as_deref() == Some(rfc))
+                .unwrap()
+        };
+        let reply = find("reply@example.test");
+        let root = find("root@example.test");
+        assert_eq!(
+            reply.classification,
+            Some(ClassificationLabel {
+                category: "receipt".to_string(),
+                source: "model".to_string(),
+            }),
+            "classification stays the kind='type' row"
+        );
+        assert_eq!(
+            reply.gesture,
+            Some(ClassificationLabel {
+                category: "thank-you".to_string(),
+                source: "user".to_string(),
+            })
+        );
+        assert_eq!(root.gesture, None);
+
+        assert_eq!(
+            doc.occasions,
+            OccasionsDoc {
+                tags: vec![OccasionTagLabel {
+                    id: tag,
+                    name: "Annual report".to_string(),
+                    origin: "user".to_string(),
+                }],
+                assignments: vec![MatterOccasionLabel {
+                    matter_entity_id: 9_007,
+                    occasion_tag_id: tag,
+                }],
+            }
+        );
+
+        let json = serde_json::to_value(&doc).unwrap();
+        assert_eq!(
+            json["occasions"],
+            serde_json::json!({
+                "tags": [{ "id": tag, "name": "Annual report", "origin": "user" }],
+                "assignments": [{ "matter_entity_id": 9_007, "occasion_tag_id": tag }],
+            })
+        );
+        let reply_json = json["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["rfc_message_id"].as_str() == Some("reply@example.test"))
+            .unwrap();
+        assert_eq!(
+            reply_json["classification"],
+            serde_json::json!({ "category": "receipt", "source": "model" })
+        );
+        assert_eq!(
+            reply_json["gesture"],
+            serde_json::json!({ "category": "thank-you", "source": "user" })
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A pre-KB labels JSON (no `persons` / `kb_matters` fields)
     /// decodes with both vecs empty and the schema_version untouched.
     #[test]
@@ -499,6 +709,7 @@ mod tests {
         assert_eq!(doc.schema_version, 1);
         assert!(doc.persons.is_empty());
         assert!(doc.kb_matters.is_empty());
+        assert_eq!(doc.occasions, OccasionsDoc::default());
         assert!(doc.messages.is_empty());
     }
 

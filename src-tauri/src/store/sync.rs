@@ -549,7 +549,7 @@ mod tests {
     use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::ingest::fixture;
     use crate::store::embedding_sync::embedding_backfill_tick;
-    use crate::store::ledger::{self, ClassificationSource};
+    use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
     use crate::store::schema;
     use crate::store::testutil::scratch;
     use crate::store::vec::knn_search;
@@ -1092,7 +1092,8 @@ mod tests {
         ledger::set_classification(
             &conn,
             1001,
-            "receipts",
+            ClassificationKind::Type,
+            "receipt",
             ClassificationSource::User,
             None,
             None,
@@ -1115,17 +1116,21 @@ mod tests {
         }
         assert_eq!(count(&conn, "classifications"), 1);
         assert_eq!(count(&conn, "classification_current"), 1);
-        assert!(ledger::effective_classification(&conn, 1001)
-            .unwrap()
-            .is_some());
+        assert!(
+            ledger::effective_classification(&conn, 1001, ClassificationKind::Type)
+                .unwrap()
+                .is_some()
+        );
 
         let stats = backfill(&conn, &fix.db);
         assert_eq!(stats.phase, SyncPhase::Incremental);
         assert_eq!(stats.mirrored, 4);
         assert_eq!(count(&conn, "classifications"), 1);
-        assert!(ledger::effective_classification(&conn, 1001)
-            .unwrap()
-            .is_some());
+        assert!(
+            ledger::effective_classification(&conn, 1001, ClassificationKind::Type)
+                .unwrap()
+                .is_some()
+        );
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -175,6 +175,9 @@ pub struct MessageLabel {
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
     pub classification: Option<ClassificationLabel>,
+    /// Additive gesture-kind label; payloads from CLI builds before
+    /// the field decode with None.
+    pub gesture: Option<ClassificationLabel>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +230,32 @@ pub struct MatterLabel {
     pub conversation_ids: Vec<i64>,
 }
 
+/// One governed occasion tag, mirrored for evidence preservation
+/// (occasion scoring arrives later; records carry the payload
+/// regardless).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OccasionTagMirror {
+    pub id: i64,
+    pub name: String,
+    pub origin: String,
+}
+
+/// One matter ↔ occasion-tag assignment row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatterOccasionMirror {
+    pub matter_entity_id: i64,
+    pub occasion_tag_id: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OccasionsMirror {
+    pub tags: Vec<OccasionTagMirror>,
+    pub assignments: Vec<MatterOccasionMirror>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LabelsDoc {
@@ -240,6 +269,9 @@ pub struct LabelsDoc {
     /// real "the pipeline produced none" result.
     pub persons: Option<Vec<PersonLabel>>,
     pub kb_matters: Option<Vec<MatterLabel>>,
+    /// Additive occasion section, same absent-vs-empty rule. Decode
+    /// only — gesture/occasion scoring is future work.
+    pub occasions: Option<OccasionsMirror>,
 }
 
 /// The typed answer form the CLI attaches to ask envelopes. Only the
@@ -437,6 +469,84 @@ mod tests {
         .unwrap();
         assert_eq!(old.persons, None, "absent ≠ empty: evidence is missing");
         assert_eq!(old.kb_matters, None, "absent ≠ empty: evidence is missing");
+    }
+
+    /// gesture + occasions decode through the mirror for evidence
+    /// preservation, with the same absent-vs-empty rule as the KB
+    /// sections. Decode only — scoring arrives later.
+    #[test]
+    fn labels_doc_decodes_gesture_and_occasions_additively() {
+        let doc: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "messages":[{ "rfc_message_id":"r@example.test","message_id":-2,"mail_rowid":-2,
+                              "conversation_id":1,"origin":"import","subject":"S","sender":"a@b.example",
+                              "date_sent":100,"body_state":"ready","extraction_state":null,
+                              "fail_reason":null,
+                              "classification":{"category":"receipt","source":"model"},
+                              "gesture":{"category":"thank-you","source":"user"}}],
+                "conversations":[],"facts":[],
+                "occasions":{"tags":[{"id":1,"name":"Annual report","origin":"user"}],
+                             "assignments":[{"matter_entity_id":1099511627778,
+                                             "occasion_tag_id":1}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            doc.messages[0].gesture,
+            Some(ClassificationLabel {
+                category: "thank-you".to_string(),
+                source: "user".to_string(),
+            })
+        );
+        assert_eq!(
+            doc.messages[0].classification,
+            Some(ClassificationLabel {
+                category: "receipt".to_string(),
+                source: "model".to_string(),
+            })
+        );
+        let occasions = doc.occasions.expect("occasions decode");
+        assert_eq!(
+            occasions.tags,
+            vec![OccasionTagMirror {
+                id: 1,
+                name: "Annual report".to_string(),
+                origin: "user".to_string(),
+            }]
+        );
+        assert_eq!(
+            occasions.assignments,
+            vec![MatterOccasionMirror {
+                matter_entity_id: 1_099_511_627_778,
+                occasion_tag_id: 1,
+            }]
+        );
+
+        let empty: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "messages":[],"conversations":[],"facts":[],
+                "occasions":{"tags":[],"assignments":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            empty.occasions,
+            Some(OccasionsMirror::default()),
+            "present-but-empty is a real empty result"
+        );
+
+        let old: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,"versions":{},
+                "messages":[{ "rfc_message_id":"r@example.test","message_id":-2,"mail_rowid":-2,
+                              "conversation_id":1,"origin":"import","subject":"S","sender":"a@b.example",
+                              "date_sent":100,"body_state":"ready","extraction_state":null,
+                              "fail_reason":null,"classification":null}],
+                "conversations":[],"facts":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.occasions, None, "absent ≠ empty: evidence is missing");
+        assert_eq!(
+            old.messages[0].gesture, None,
+            "pre-gesture payloads decode with gesture None"
+        );
     }
 
     #[test]

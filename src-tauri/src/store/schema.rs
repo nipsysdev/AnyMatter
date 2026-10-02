@@ -36,17 +36,21 @@ use rusqlite_migration::{Migrations, M};
 ///
 /// AUTHORED (survives every wipe; only store_reset deletes):
 /// `classifications` rows with source='user' and their
-/// `classification_current` pointers; `facts` rows with
-/// source='user' (the temporal/polarity columns stay
+/// `classification_current` pointers — one pointer per (message,
+/// kind): the kind axis ('type' / 'gesture') keeps type tags and
+/// gesture tags independent on the same message; `facts` rows
+/// with source='user' (the temporal/polarity columns stay
 /// nullable/defaulted — population is the KB projection's job);
 /// `meta` (the mirror stamp + wipe bookkeeping). Off-DB authored
 /// surfaces for completeness: consent flag files
 /// (ingest/detection/overlay), in-memory overlay placement.
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
-/// `classifications` rows with source='model' — model output,
-/// derived-in-principle, but no background job re-derives
-/// classifications so deletion would be permanent; per-row
+/// `classifications` rows with source='model' or 'rules' — model
+/// output and deterministic-rules output, derived-in-principle,
+/// but no background job re-derives classifications so deletion
+/// would be permanent; both kinds share the axis law and the
+/// closed category vocabularies; per-row
 /// prompt_version/model_id enable selective distrust; any future
 /// re-derivation requires a user-wins source guard first. `facts`
 /// rows with source='model' and `message_extractions` follow the
@@ -81,6 +85,25 @@ use rusqlite_migration::{Migrations, M};
 /// rules SQL cannot: an alias row carries at least one non-null
 /// provenance column (source_rfc_message_id or source_fact_id), and
 /// an action item's assignee is a person entity.
+///
+/// The occasions layer follows the same mixed law under its own
+/// `derivation.occasions` stamp: `occasion_tags` rows with
+/// origin='user' and `matter_occasion_tags` rows with source='user'
+/// are authored and survive every derivation wipe; origin='auto'
+/// tags and source='auto' assignments are version-stamped detector
+/// output, re-derived over the matters after every KB rebuild. No
+/// FKs — tag ids are data, not references, same as the ledger
+/// tables. `occasion_suppressions` is AUTHORED outright: the delete
+/// markers a user authored keep the detector from re-minting a
+/// deleted tag, so only store_reset clears them (it deletes the
+/// database files wholesale — no wipe list needed).
+/// `occasion_pair_suppressions` follows the same AUTHORED law: the
+/// unassign markers a user authored keep the detector from
+/// re-attaching a removed pair. Rows key by (matter, tag normalized
+/// name), so an authored unassign survives even a detector re-mint
+/// of the same series at a fresh tag id; assign clears the pair's
+/// row by the tag's current name (the user outranks a past
+/// unassign).
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
@@ -704,6 +727,106 @@ DROP TABLE message_filings;
 ALTER TABLE message_filings_v22 RENAME TO message_filings;
 ",
     ),
+    M::up(
+        r#"
+-- The ledger's kind axis and the rules source. classifications and
+-- classification_current gain kind ('type' / 'gesture') with closed
+-- vocabularies enforced at the write API, the pointer's primary key
+-- becomes (message_id, kind) so each kind tracks independently, and
+-- the source CHECK widens to admit 'rules' — deterministic rules sit
+-- between user and model in precedence. CHECKs and the primary key
+-- cannot be ALTERed, so both tables are rebuilt; every existing row
+-- carries kind='type'. No FK to messages, same as before — user rows
+-- must survive mirror rebuilds.
+CREATE TABLE classifications_v23 (
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'type' CHECK (kind IN ('type','gesture')),
+  category TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('model','rules','user')),
+  model_id TEXT,
+  prompt_version TEXT,
+  confidence REAL,
+  created_at_unix_ms INTEGER NOT NULL
+);
+INSERT INTO classifications_v23
+  SELECT id, message_id, 'type', category, source, model_id,
+         prompt_version, confidence, created_at_unix_ms
+    FROM classifications ORDER BY id;
+DROP TABLE classifications;
+ALTER TABLE classifications_v23 RENAME TO classifications;
+CREATE INDEX idx_classifications_message ON classifications(message_id);
+
+CREATE TABLE classification_current_v23 (
+  message_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('type','gesture')),
+  category TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('model','rules','user')),
+  updated_at_unix_ms INTEGER NOT NULL,
+  PRIMARY KEY (message_id, kind)
+);
+INSERT INTO classification_current_v23
+  SELECT message_id, 'type', category, source, updated_at_unix_ms
+    FROM classification_current;
+DROP TABLE classification_current;
+ALTER TABLE classification_current_v23 RENAME TO classification_current;
+"#,
+    ),
+    M::up(
+        r#"
+-- Occasion tags: the governed vocabulary naming recurring series
+-- across years, attached to matters. MIXED law (see header): rows
+-- with origin/source 'user' are authored and survive every
+-- derivation wipe; 'auto' rows are detector output re-derived under
+-- the derivation.occasions stamp. No FKs, same convention as the
+-- KB-adjacent tables.
+CREATE TABLE occasion_tags (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('user','auto')),
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_occasion_tags_normalized ON occasion_tags(normalized_name);
+
+CREATE TABLE matter_occasion_tags (
+  matter_entity_id INTEGER NOT NULL,
+  occasion_tag_id INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('user','auto')),
+  PRIMARY KEY (matter_entity_id, occasion_tag_id)
+);
+"#,
+    ),
+    M::up(
+        r#"
+-- Occasion suppressions: the authored delete markers keeping the
+-- detector from re-minting a tag the user deleted. AUTHORED law (see
+-- header): rows survive every derivation wipe; only store_reset,
+-- which deletes the database files wholesale, clears them.
+CREATE TABLE occasion_suppressions (
+  normalized_name TEXT PRIMARY KEY,
+  created_at_unix_ms INTEGER NOT NULL
+);
+"#,
+    ),
+    M::up(
+        r#"
+-- Occasion pair suppressions: the authored unassign markers keeping
+-- the detector from re-attaching a pair the user removed. Keyed by
+-- (matter, tag normalized name), not tag id — a derivation wipe
+-- re-mints an auto series at a new id and the authored unassign must
+-- keep holding. AUTHORED law (see header): rows survive every
+-- derivation wipe; only store_reset, which deletes the database
+-- files wholesale, clears them. Assign deletes the pair's row by the
+-- tag's current name — a fresh user attach outranks a past unassign.
+CREATE TABLE occasion_pair_suppressions (
+  matter_entity_id INTEGER NOT NULL,
+  tag_normalized_name TEXT NOT NULL,
+  created_at_unix_ms INTEGER NOT NULL,
+  PRIMARY KEY(matter_entity_id, tag_normalized_name)
+);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -875,6 +998,10 @@ mod tests {
             "action_items",
             "person_sightings",
             "entity_links",
+            "occasion_tags",
+            "matter_occasion_tags",
+            "occasion_suppressions",
+            "occasion_pair_suppressions",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -1023,7 +1150,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 22);
+        assert_eq!(user_version(&conn), 26);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2488,7 +2615,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 22);
+        assert_eq!(user_version(&reopened), 26);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
@@ -2571,7 +2698,327 @@ mod tests {
             .execute(
                 "INSERT INTO message_filings
                      (message_id, state, filing_version, updated_ms)
-                 VALUES (20, 'filed', 1, 500)",
+                  VALUES (20, 'filed', 1, 500)",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v23 adds the ledger kind axis and the rules source: both
+    /// classification tables are rebuilt with a kind column (existing
+    /// rows carry 'type'), the pointer primary key becomes
+    /// (message_id, kind) so a type and a gesture coexist on one
+    /// message, and the widened CHECKs admit 'rules' while rejecting
+    /// everything outside the vocabularies.
+    #[test]
+    fn v23_upgrade_adds_kind_axis_and_rules_source() {
+        let dir = scratch("v23-upgrade-kind-axis");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 22).unwrap();
+
+        // A legacy ledger exactly as a pre-v23 build left it.
+        conn.execute(
+            "INSERT INTO classifications
+                 (id, message_id, category, source, model_id, prompt_version,
+                  confidence, created_at_unix_ms)
+              VALUES (1, 1001, 'receipt', 'model', 'gemma', 'v1', 0.8, 100),
+                     (2, 1001, 'personal', 'user', NULL, NULL, NULL, 200)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO classification_current
+                  (message_id, category, source, updated_at_unix_ms)
+              VALUES (1001, 'personal', 'user', 200)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 23).unwrap();
+        assert_eq!(user_version(&conn), 23);
+
+        // Every history row survives, stamped kind='type'.
+        let rows: Vec<(i64, String, String, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, kind, category, source
+                       FROM classifications ORDER BY id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap();
+            mapped.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    1,
+                    "type".to_string(),
+                    "receipt".to_string(),
+                    "model".to_string()
+                ),
+                (
+                    2,
+                    "type".to_string(),
+                    "personal".to_string(),
+                    "user".to_string()
+                ),
+            ]
+        );
+        let pointer: (String, String, String) = conn
+            .query_row(
+                "SELECT kind, category, source FROM classification_current",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            pointer,
+            (
+                "type".to_string(),
+                "personal".to_string(),
+                "user".to_string()
+            )
+        );
+
+        // The message_id index was recreated with the table.
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                   WHERE type = 'index' AND name = 'idx_classifications_message'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+
+        // A gesture pointer lands beside the type pointer on the same
+        // message — the composite primary key admits both.
+        conn.execute(
+            "INSERT INTO classification_current
+                  (message_id, kind, category, source, updated_at_unix_ms)
+              VALUES (1001, 'gesture', 'thank-you', 'rules', 300)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO classification_current
+                      (message_id, kind, category, source, updated_at_unix_ms)
+                  VALUES (1001, 'type', 'newsletter', 'model', 400)",
+                [],
+            )
+            .is_err());
+        // The widened CHECKs: 'rules' lands, strangers reject.
+        conn.execute(
+            "INSERT INTO classifications
+                  (message_id, kind, category, source, created_at_unix_ms)
+              VALUES (1001, 'gesture', 'well-wishes', 'rules', 400)",
+            [],
+        )
+        .unwrap();
+        for bad in [
+            "INSERT INTO classifications
+                        (message_id, kind, category, source, created_at_unix_ms)
+                      VALUES (1001, 'tone', 'thank-you', 'rules', 1)",
+            "INSERT INTO classifications
+                        (message_id, kind, category, source, created_at_unix_ms)
+                      VALUES (1001, 'type', 'receipt', 'bot', 1)",
+            "INSERT INTO classification_current
+                        (message_id, kind, category, source, updated_at_unix_ms)
+                      VALUES (1002, 'gesture', 'thank-you', 'sync', 1)",
+        ] {
+            assert!(conn.execute(bad, []).is_err(), "rejected: {bad}");
+        }
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v24 adds the occasion-tag vocabulary tables: both arrive with
+    /// their columns, the UNIQUE normalized twin rejects a second tag
+    /// of the same normalized form, the composite PK rejects a
+    /// duplicate assignment, and the origin/source CHECKs enforce the
+    /// user/auto vocabulary. No FKs — user rows must survive
+    /// derivation wipes.
+    #[test]
+    fn v24_upgrade_adds_occasion_tag_tables() {
+        let dir = scratch("v24-upgrade-occasions");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 23).unwrap();
+        MIGRATIONS.to_version(&mut conn, 24).unwrap();
+        assert_eq!(user_version(&conn), 24);
+
+        assert_eq!(
+            columns_of(&conn, "occasion_tags"),
+            vec![
+                "id",
+                "name",
+                "normalized_name",
+                "origin",
+                "created_at_unix_ms",
+            ]
+        );
+        assert_eq!(
+            columns_of(&conn, "matter_occasion_tags"),
+            vec!["matter_entity_id", "occasion_tag_id", "source"]
+        );
+        for table in ["occasion_tags", "matter_occasion_tags"] {
+            let fk_count: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM pragma_foreign_key_list('{table}')"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(fk_count, 0, "no FK on {table}");
+        }
+
+        conn.execute(
+            "INSERT INTO occasion_tags (id, name, normalized_name, origin, created_at_unix_ms)
+              VALUES (1, 'Annual report', 'annual report', 'user', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+              VALUES (9001, 1, 'user')",
+            [],
+        )
+        .unwrap();
+        // The normalized twin rejects regardless of display form.
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+                  VALUES ('ANNUEL rapport', 'annual report', 'auto', 2)",
+                [],
+            )
+            .is_err());
+        // Origin/source vocabularies are closed.
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_tags (name, normalized_name, origin, created_at_unix_ms)
+                  VALUES ('Other', 'other', 'model', 2)",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+                  VALUES (9002, 1, 'rules')",
+                [],
+            )
+            .is_err());
+        // One assignment per (matter, tag).
+        assert!(conn
+            .execute(
+                "INSERT INTO matter_occasion_tags (matter_entity_id, occasion_tag_id, source)
+                   VALUES (9001, 1, 'auto')",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v25 adds the authored suppression table: it arrives with its
+    /// columns, admits one row per normalized name through the
+    /// PRIMARY KEY, and carries no FK (rows survive derivation wipes).
+    #[test]
+    fn v25_upgrade_adds_occasion_suppressions() {
+        let dir = scratch("v25-upgrade-suppressions");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 24).unwrap();
+        MIGRATIONS.to_version(&mut conn, 25).unwrap();
+        assert_eq!(user_version(&conn), 25);
+
+        assert_eq!(
+            columns_of(&conn, "occasion_suppressions"),
+            vec!["normalized_name", "created_at_unix_ms"]
+        );
+        let fk_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_list('occasion_suppressions')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fk_count, 0, "no FK — rows survive derivation wipes");
+
+        conn.execute(
+            "INSERT INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+              VALUES ('annual report', 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_suppressions (normalized_name, created_at_unix_ms)
+                   VALUES ('annual report', 2)",
+                [],
+            )
+            .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v26 adds the authored pair-suppression table: it arrives with
+    /// its columns, admits one row per (matter, tag name) pair
+    /// through the PRIMARY KEY, and carries no FK (rows survive
+    /// derivation wipes).
+    #[test]
+    fn v26_upgrade_adds_occasion_pair_suppressions() {
+        let dir = scratch("v26-upgrade-pair-suppressions");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 25).unwrap();
+        MIGRATIONS.to_version(&mut conn, 26).unwrap();
+        assert_eq!(user_version(&conn), 26);
+
+        assert_eq!(
+            columns_of(&conn, "occasion_pair_suppressions"),
+            vec![
+                "matter_entity_id",
+                "tag_normalized_name",
+                "created_at_unix_ms",
+            ]
+        );
+        let fk_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_list('occasion_pair_suppressions')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fk_count, 0, "no FK — rows survive derivation wipes");
+
+        conn.execute(
+            "INSERT INTO occasion_pair_suppressions
+                (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+              VALUES (9001, 'annual report', 1)",
+            [],
+        )
+        .unwrap();
+        // The same matter under a different tag name is a distinct
+        // pair; the same (matter, name) pair admits one row.
+        conn.execute(
+            "INSERT INTO occasion_pair_suppressions
+                (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+              VALUES (9001, 'estate transfer', 1)",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO occasion_pair_suppressions
+                    (matter_entity_id, tag_normalized_name, created_at_unix_ms)
+                   VALUES (9001, 'annual report', 2)",
                 [],
             )
             .is_err());
