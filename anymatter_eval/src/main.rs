@@ -199,14 +199,18 @@ fn json_compare_command(args: &[String]) -> ExitCode {
 }
 
 const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
-                          [--repeats N (default 3)] [--no-score] [--json-events] \
+                          [--repeats N (default 1)] [--no-score] [--json-events] \
                           [--timeout-<phase>-secs N] \
                           (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                           (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
 /// The locked run contract: three repeats per invocation unless told
 /// otherwise.
-const DEFAULT_REPEATS: usize = 3;
+/// One repeat by default: the pipeline is deterministic (temperature
+/// 0, identical seeds), so extra repeats measured nothing while
+/// tripling the wall clock. A stability audit is one --repeats 3
+/// away, and the default flips back the day sampling turns on.
+const DEFAULT_REPEATS: usize = 1;
 
 fn resolve_repeats(parsed: &RunArgs) -> usize {
     parsed.repeats.unwrap_or(DEFAULT_REPEATS).max(1)
@@ -1438,13 +1442,17 @@ mod tests {
     }
 
     #[test]
-    fn run_repeats_default_to_three() {
+    fn run_repeats_default_to_one() {
         let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
         assert_eq!(
             parsed.repeats, None,
             "the flag stays optional at parse time"
         );
-        assert_eq!(resolve_repeats(&parsed), 3, "locked default is N=3");
+        assert_eq!(
+            resolve_repeats(&parsed),
+            1,
+            "deterministic pipeline defaults to one repeat"
+        );
         let zero =
             parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "0"])).unwrap();
         assert_eq!(resolve_repeats(&zero), 1, "zero clamps to one repeat");
