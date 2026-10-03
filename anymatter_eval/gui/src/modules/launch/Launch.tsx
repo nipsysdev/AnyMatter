@@ -1,0 +1,375 @@
+import { useStore } from "@nanostores/react";
+import { useEffect, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Progress } from "@/components/ui/progress";
+import type {
+  RunStreamEvent,
+  RunSummaryDoc,
+  ScenarioDoc,
+} from "../engine/types";
+import { go } from "../nav/store";
+import { $liveRun, type LiveRunState } from "../runs/live";
+import { $launchQueue, queueBusy, startQueue, stopQueue } from "./queue";
+import { $launchData, loadLaunch } from "./store";
+
+type RunningLive = Extract<LiveRunState, { status: "running" }>;
+
+export default function Launch() {
+  const data = useStore($launchData);
+  const queue = useStore($launchQueue);
+  const live = useStore($liveRun);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [presetDone, setPresetDone] = useState(false);
+  const [stopAsk, setStopAsk] = useState(false);
+  const [recordPath, setRecordPath] = useState<string | null>(null);
+
+  const liveActive =
+    live.status === "starting" ||
+    live.status === "running" ||
+    live.status === "stopping";
+
+  useEffect(() => {
+    if (data.status === "loading") void loadLaunch();
+  }, [data.status]);
+
+  // The scenario of the newest graded run is the natural default pick.
+  useEffect(() => {
+    if (data.status !== "ready" || presetDone) return;
+    setPresetDone(true);
+    const newest = data.runs.runs.find((run) => run.graded);
+    if (newest) setSelected([newest.scenario]);
+  }, [data, presetDone]);
+
+  // run_end carries the record path but the terminal live state drops
+  // it, so keep the last seen value around for the "recorded" line.
+  useEffect(() => {
+    if (live.status === "running" && live.recordPath) {
+      setRecordPath(live.recordPath);
+    }
+  }, [live]);
+
+  if (data.status === "loading") {
+    return <p className="text-sm text-neutral-500">Loading…</p>;
+  }
+  if (data.status === "error") {
+    return <p className="text-sm text-red-600">{data.message}</p>;
+  }
+
+  const { scenarios, runs } = data;
+  const finished =
+    !liveActive && !queueBusy() && queue.remaining.length === 0 && queue.done.length > 0;
+  const recordedCount = queue.done.filter((entry) => !entry.stoppedByUser).length;
+  const lastStopped = queue.done.at(-1)?.stoppedByUser ?? false;
+
+  function toggle(scenario: string, checked: boolean) {
+    setSelected((current) =>
+      checked
+        ? [...new Set([...current, scenario])]
+        : current.filter((id) => id !== scenario),
+    );
+  }
+
+  function start() {
+    setRecordPath(null);
+    startQueue(selected);
+  }
+
+  if (scenarios.scenarios.length === 0) {
+    return (
+      <Empty className="mx-auto max-w-md py-16">
+        <EmptyHeader>
+          <EmptyTitle>No scenarios found</EmptyTitle>
+          <EmptyDescription>
+            The engine reported no readable scenarios to run.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Scenarios</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2">
+          {scenarios.scenarios.map((scenario) => (
+            <label
+              key={scenario.id}
+              className="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
+            >
+              <Checkbox
+                checked={selected.includes(scenario.id)}
+                onCheckedChange={(checked) => toggle(scenario.id, checked === true)}
+              />
+              <span className="flex-1">
+                <span className="block text-sm font-medium">
+                  {scenario.display_name ?? scenario.id}
+                </span>
+                <span className="block text-xs text-neutral-500">
+                  {scenarioSummary(scenario, runs.runs)}
+                </span>
+              </span>
+            </label>
+          ))}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs text-neutral-500">
+              {selectionLabel(selected, runs.runs)}
+            </span>
+            <Button
+              onClick={start}
+              disabled={selected.length === 0 || liveActive || queueBusy()}
+            >
+              Start
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {finished ? (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <CardTitle className="text-base">
+              {lastStopped
+                ? `Stopped — ${recordedCount} ${plural(recordedCount, "run")} recorded`
+                : `Done — ${recordedCount} ${plural(recordedCount, "run")} recorded`}
+            </CardTitle>
+            <Button variant="outline" onClick={() => go({ kind: "dashboard" })}>
+              Back to dashboard
+            </Button>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-1">
+            {queue.done.map((entry, index) => (
+              <p
+                key={`${entry.scenario}-${index}`}
+                className="text-sm text-neutral-600 dark:text-neutral-400"
+              >
+                {entry.scenario} —{" "}
+                {entry.stoppedByUser ? "stopped, recorded nothing" : "recorded"}
+              </p>
+            ))}
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <CardTitle className="text-sm font-medium">Live</CardTitle>
+            {liveActive && (
+              <Button variant="destructive" onClick={() => setStopAsk(true)}>
+                Stop
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            {recordPath && (
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                Recorded: {fileNameOf(recordPath)}
+              </p>
+            )}
+            {live.status === "starting" && (
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                Starting {live.scenario}…
+              </p>
+            )}
+            {live.status === "stopping" && (
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                Stopping {live.scenario}…
+              </p>
+            )}
+            {live.status === "running" && <RunningView live={live} />}
+            {live.status === "ended" && (
+              <div className="flex flex-col gap-1">
+                {live.stoppedByUser ? (
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                    Stopped by user.
+                  </p>
+                ) : live.exit !== null && live.exit !== 0 ? (
+                  <p className="text-sm text-red-600">
+                    {live.stderrTail || `Run failed with exit ${live.exit}`}
+                  </p>
+                ) : (
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                    Run finished.
+                  </p>
+                )}
+                {queue.remaining.length > 0 && (
+                  <p className="text-xs text-neutral-500">
+                    Next: {queue.remaining[0]}
+                  </p>
+                )}
+              </div>
+            )}
+            {live.status === "idle" && queue.remaining.length === 0 && (
+              <p className="text-sm text-neutral-500">
+                Pick scenarios and press Start; they run one after another.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <AlertDialog open={stopAsk} onOpenChange={setStopAsk}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>A run is in progress — stop it?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The current run records nothing and the rest of the queue is
+              cleared. Runs that already finished are kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setStopAsk(false)}>
+              Keep running
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setStopAsk(false);
+                stopQueue();
+              }}
+            >
+              Stop run
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function RunningView({ live }: { live: RunningLive }) {
+  const rate = lastRate(live.events);
+  const pct = live.total > 0 ? (live.done / live.total) * 100 : null;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
+        <span className="font-medium">{live.scenario}</span>
+        <span className="text-neutral-500">
+          repeat {live.repeat}/{live.repeats} · {live.phase}
+        </span>
+        {rate !== null && <span className="text-neutral-500">{rate.toFixed(1)}/s</span>}
+        <span className="text-neutral-500">ETA {formatEta(live.etaMs)}</span>
+      </div>
+      <Progress value={pct} />
+      <p className="text-xs text-neutral-500">
+        {live.done}/{live.total} done
+      </p>
+      <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
+        {live.events.slice(-8).map((event, index) => (
+          <p key={index}>{terseEvent(event)}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function terseEvent(event: RunStreamEvent): string {
+  switch (event.event) {
+    case "run_start":
+      return `run ${event.scenario} · ${event.repeats} repeats`;
+    case "progress":
+      return `repeat ${event.repeat}/${event.repeats} · ${event.phase} ${event.done}/${event.total} · ${event.rate_per_sec.toFixed(1)}/s`;
+    case "repeat_done":
+      return `repeat ${event.repeat} done · ${minutesLabel(event.duration_ms)}`;
+    case "run_end":
+      return event.record_path
+        ? `run ended · recorded ${fileNameOf(event.record_path)}`
+        : `run ended · exit ${event.exit}`;
+    case "gui_stream_end":
+      return event.stopped_by_user
+        ? "stopped by user"
+        : `stream closed · exit ${event.exit}`;
+  }
+}
+
+function lastRate(events: RunStreamEvent[]): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.event === "progress") return event.rate_per_sec;
+  }
+  return null;
+}
+
+function scenarioSummary(scenario: ScenarioDoc, runs: RunSummaryDoc[]): string {
+  const parts: string[] = [];
+  if (scenario.corpus_size !== null) parts.push(`${scenario.corpus_size} emails`);
+  const mean = meanGradedMs(runs, scenario.id);
+  parts.push(
+    mean === null
+      ? "no timed runs yet"
+      : `~${Math.max(1, Math.round(mean / 60000))} min`,
+  );
+  return parts.join(" · ");
+}
+
+function meanGradedMs(runs: RunSummaryDoc[], scenario: string): number | null {
+  const durations = runs
+    .filter(
+      (run) =>
+        run.scenario === scenario &&
+        run.graded &&
+        typeof run.duration_ms === "number",
+    )
+    .map((run) => run.duration_ms as number);
+  if (durations.length === 0) return null;
+  return durations.reduce((sum, value) => sum + value, 0) / durations.length;
+}
+
+function selectionLabel(selected: string[], runs: RunSummaryDoc[]): string {
+  if (selected.length === 0) return "Nothing selected";
+  const unit = selected.length === 1 ? "scenario" : "scenarios";
+  const means = selected
+    .map((scenario) => meanGradedMs(runs, scenario))
+    .filter((mean): mean is number => mean !== null);
+  const total = means.reduce((sum, value) => sum + value, 0);
+  const cost =
+    means.length === 0
+      ? "no timing yet"
+      : total >= 7_200_000
+        ? `~${(total / 3_600_000).toFixed(1)} h`
+        : `~${Math.max(1, Math.round(total / 60000))} min`;
+  return `${selected.length} ${unit} · ${cost}`;
+}
+
+function fileNameOf(path: string): string {
+  return path.split("/").at(-1) ?? path;
+}
+
+function formatEta(etaMs: number | null): string {
+  if (etaMs === null) return "—";
+  const totalSeconds = Math.round(etaMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}`
+    : `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function minutesLabel(ms: number): string {
+  return ms >= 3_600_000
+    ? `~${(ms / 3_600_000).toFixed(1)} h`
+    : `~${Math.max(1, Math.round(ms / 60000))} min`;
+}
+
+function plural(count: number, word: string): string {
+  return count === 1 ? word : `${word}s`;
+}

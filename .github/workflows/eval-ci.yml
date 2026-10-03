@@ -30,6 +30,7 @@ env:
       pgrep -x swiftlm >/dev/null 2>&1 && busy="${busy:+$busy; }model sidecar running"
       pgrep -x anymatter_eval >/dev/null 2>&1 && busy="${busy:+$busy; }eval run active"
       pgrep -x anymatter-cli >/dev/null 2>&1 && busy="${busy:+$busy; }CLI active"
+      pgrep -x anymatter-eval-gui >/dev/null 2>&1 && busy="${busy:+$busy; }eval GUI running"
       free_mb=$(vm_stat | awk -v ps="$page_size" '
         /Pages free/        {gsub(/\./,""); f=$3}
         /Pages speculative/ {gsub(/\./,""); s=$3}
@@ -65,6 +66,18 @@ jobs:
         run: ${{ env.WAIT_FOR_HOST }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - name: GUI Rust lint
+        working-directory: anymatter_eval/gui/src-tauri
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: GUI TypeScript
+        working-directory: anymatter_eval/gui
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          npm ci --no-fund --no-audit
+          npx tsc --noEmit
 
   test:
     # The eval drives the real anymatter-cli, which links the full app
@@ -92,3 +105,14 @@ jobs:
         working-directory: src-tauri
       - run: cargo test
         working-directory: anymatter_eval
+      - name: GUI Rust tests
+        working-directory: anymatter_eval/gui/src-tauri
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          cargo test
+      - name: GUI frontend tests
+        working-directory: anymatter_eval/gui
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          npm ci --no-fund --no-audit
+          npx vitest run

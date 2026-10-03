@@ -14,7 +14,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { $page, go, type Page } from "./modules/nav/store";
+import Compare from "./modules/compare/Compare";
 import Dashboard from "./modules/dashboard/Dashboard";
+import Flaky from "./modules/flaky/Flaky";
+import Launch from "./modules/launch/Launch";
+import QuestionPage from "./modules/runs/QuestionPage";
+import RunDetail from "./modules/runs/RunDetail";
+import RunsList from "./modules/runs/RunsList";
 import { $liveRun, stopRun } from "./modules/runs/live";
 
 const NAV: { label: string; page: Page }[] = [
@@ -70,14 +76,12 @@ export default function App() {
         </nav>
         <main className="flex-1 overflow-auto p-6">
           {page.kind === "dashboard" && <Dashboard />}
-          {page.kind === "runs" && <Placeholder title="Runs" />}
-          {page.kind === "run" && <Placeholder title={`Run ${page.runId}`} />}
-          {page.kind === "question" && (
-            <Placeholder title={`Question ${page.qid}`} />
-          )}
-          {page.kind === "compare" && <Placeholder title="Compare" />}
-          {page.kind === "launch" && <Placeholder title="Launch" />}
-          {page.kind === "flaky" && <Placeholder title="Flaky" />}
+          {page.kind === "runs" && <RunsList />}
+          {page.kind === "run" && <RunDetail />}
+          {page.kind === "question" && <QuestionPage />}
+          {page.kind === "compare" && <Compare />}
+          {page.kind === "launch" && <Launch />}
+          {page.kind === "flaky" && <Flaky />}
         </main>
       </div>
 
@@ -106,13 +110,5 @@ export default function App() {
         </AlertDialogContent>
       </AlertDialog>
     </TooltipProvider>
-  );
-}
-
-function Placeholder({ title }: { title: string }) {
-  return (
-    <div className="py-16 text-center text-sm text-neutral-500">
-      {title} — coming next
-    </div>
   );
 }
