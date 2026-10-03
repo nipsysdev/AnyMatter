@@ -77,7 +77,7 @@ jobs:
         run: |
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
-          npx tsc --noEmit
+          deno task check
 
   test:
     # The eval drives the real anymatter-cli, which links the full app
@@ -115,4 +115,4 @@ jobs:
         run: |
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
-          npx vitest run
+          deno task test

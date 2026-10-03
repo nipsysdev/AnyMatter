@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "dev.xav.anymatter.eval",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "deno task dev",
     "devUrl": "http://localhost:1430",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "deno task build",
     "frontendDist": "../dist"
   },
   "app": {
