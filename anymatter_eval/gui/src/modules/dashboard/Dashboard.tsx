@@ -246,6 +246,9 @@ export default function Dashboard() {
               <ChartLegend content={<ChartLegendContent />} />
             </LineChart>
           </ChartContainer>
+          <p className="mt-1 text-right text-xs text-neutral-500">
+            right axis · Never invents: violation count (0 is perfect)
+          </p>
         </CardContent>
       </Card>
 
