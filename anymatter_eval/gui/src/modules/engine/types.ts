@@ -239,4 +239,6 @@ export const DIMENSION_KEYS = [
 
 export type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
-export const TRUST_KEY: DimensionKey = "trust";
+// Direction knowledge lives in the engine's dimension contract, not
+// in any single doc: trust is the one lower-is-better score.
+export const LOWER_IS_BETTER_KEYS: ReadonlySet<string> = new Set(["trust"]);

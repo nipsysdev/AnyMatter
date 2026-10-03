@@ -1,0 +1,242 @@
+import { useStore } from "@nanostores/react";
+import { atom } from "nanostores";
+import { useEffect } from "react";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { DIMENSION_KEYS } from "../engine/types";
+import { go } from "../nav/store";
+import { loadDashboard, $dashboard } from "./store";
+import { movementsOf, spanLabel, verdictSentence, vintageMarkers } from "./arrows";
+
+// Click a card → that capability's trend line lights up, the rest
+// gray out. Null means the calm default: all lines muted.
+export const $highlight = atom<string | null>(null);
+
+export default function Dashboard() {
+  const state = useStore($dashboard);
+  const highlight = useStore($highlight);
+
+  useEffect(() => {
+    if (state.status === "loading") void loadDashboard();
+  }, [state.status]);
+
+  if (state.status === "loading") {
+    return <p className="text-sm text-neutral-500">Loading…</p>;
+  }
+  if (state.status === "error") {
+    return <p className="text-sm text-red-600">{state.message}</p>;
+  }
+  if (state.status === "empty") {
+    return (
+      <Empty className="mx-auto max-w-md py-16">
+        <EmptyHeader>
+          <EmptyTitle>No runs yet</EmptyTitle>
+          <EmptyDescription>
+            Run the eval once to see capability scores.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button onClick={() => go({ kind: "launch" })}>Run your first eval</Button>
+        </EmptyContent>
+      </Empty>
+    );
+  }
+
+  const { report, trend, runs } = state;
+  const newest = runs.runs.find((run) => run.graded) ?? runs.runs[0];
+  const movements = movementsOf(trend.points, DIMENSION_KEYS);
+  const movementByKey = new Map(movements.map((m) => [m.key, m]));
+  const verdict = verdictSentence(
+    report.dimensions.map((dimension) => ({
+      label: dimension.label,
+      word: movementByKey.get(dimension.key)?.word ?? null,
+    })),
+  );
+  const markers = vintageMarkers(trend.points);
+  const chartRows = trend.points.map((point, index) => ({ i: index, ...point.scores }));
+  const someHistory = trend.points.length > 1;
+
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4">
+      <Card>
+        <CardHeader className="flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-base">
+              {verdict ?? "Overall: trends appear after a few runs"}
+            </CardTitle>
+            <p className="text-xs text-neutral-500">
+              {newest.scenario} · inbox {newest.world_hash.slice(0, 6)} ·{" "}
+              {shortWhen(newest.created)} · {newest.repeats_ok} passes ·{" "}
+              {spanLabel(trend)}
+            </p>
+          </div>
+          <Button onClick={() => go({ kind: "launch" })}>Start</Button>
+        </CardHeader>
+      </Card>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {report.dimensions.map((dimension) => {
+          const movement = movementByKey.get(dimension.key);
+          const highlighted = highlight === dimension.key;
+          return (
+            <Card
+              key={dimension.key}
+              className={highlighted ? "ring-2 ring-blue-500" : "cursor-pointer"}
+              onClick={() => $highlight.set(highlighted ? null : dimension.key)}
+            >
+              <CardHeader>
+                <CardTitle className="text-sm font-medium">{dimension.label}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-semibold tabular-nums">
+                    {formatScore(dimension.score)}
+                  </span>
+                  {someHistory && movement?.word && (
+                    <span
+                      className={
+                        movement.word === "improving"
+                          ? "text-sm text-green-700 dark:text-green-400"
+                          : movement.word === "slipping"
+                            ? "text-sm text-red-700 dark:text-red-400"
+                            : "text-sm text-neutral-500"
+                      }
+                    >
+                      {arrowOf(movement.word)} {movement.word}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-neutral-500">
+                  spread {formatScore(minOf(dimension.per_repeat))}–
+                  {formatScore(maxOf(dimension.per_repeat))}
+                </p>
+                <Sparkline
+                  values={trend.points
+                    .map((point) => point.scores[dimension.key])
+                    .filter((score): score is number => typeof score === "number")}
+                  muted={highlight !== null && !highlighted}
+                />
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-medium">Capability trend</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ResponsiveContainer width="100%" height={280}>
+            <LineChart data={chartRows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+              <XAxis
+                dataKey="i"
+                tickFormatter={(index: number) =>
+                  shortWhen(trend.points[index]?.created ?? "")
+                }
+              />
+              <YAxis width={36} />
+              <Tooltip
+                labelFormatter={(label: unknown) =>
+                  shortWhen(trend.points[Number(label)]?.created ?? "")
+                }
+              />
+              {markers.map((marker) => (
+                <ReferenceLine
+                  key={marker.atIndex}
+                  x={marker.atIndex}
+                  stroke="neutral"
+                  strokeDasharray="4 4"
+                  label={{ value: `inbox ${marker.stamp}`, position: "top", fontSize: 10 }}
+                />
+              ))}
+              {report.dimensions.map((dimension) => (
+                <Line
+                  key={dimension.key}
+                  type="monotone"
+                  dataKey={dimension.key}
+                  dot
+                  strokeWidth={highlight === dimension.key ? 2.5 : 1}
+                  stroke={
+                    highlight === null
+                      ? "#737373"
+                      : highlight === dimension.key
+                        ? "#2563eb"
+                        : "#d4d4d4"
+                  }
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+
+      <p className="text-xs text-neutral-500">
+        Coverage: {report.coverage.strict_correct}/{report.coverage.total} questions
+        answered strictly · {report.coverage.prose} prose ·{" "}
+        {report.coverage.no_path} without a path ·{" "}
+        {report.coverage.no_match_literal} no-match literals
+      </p>
+    </div>
+  );
+}
+
+function Sparkline({ values, muted }: { values: number[]; muted: boolean }) {
+  if (values.length < 2) return null;
+  return (
+    <ResponsiveContainer width="100%" height={28}>
+      <LineChart data={values.map((value, index) => ({ i: index, value }))}>
+        <Line
+          type="monotone"
+          dataKey="value"
+          dot={false}
+          strokeWidth={1.5}
+          stroke={muted ? "#e5e5e5" : "#737373"}
+        />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+function arrowOf(word: string): string {
+  // The arrow carries the meaning; color only reinforces.
+  if (word === "improving") return "↑";
+  if (word === "slipping") return "↓";
+  return "→";
+}
+
+function formatScore(score: number): string {
+  return Number.isInteger(score) ? String(score) : score.toFixed(2);
+}
+
+function minOf(values: number[]): number {
+  return values.length ? Math.min(...values) : 0;
+}
+
+function maxOf(values: number[]): number {
+  return values.length ? Math.max(...values) : 0;
+}
+
+function shortWhen(created: string): string {
+  const date = new Date(created);
+  if (Number.isNaN(date.getTime())) return created;
+  return date.toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+}
