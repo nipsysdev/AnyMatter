@@ -291,7 +291,8 @@ function RunningView({
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{live.scenario}</span>
         <span className="text-neutral-500">
-          repeat {live.repeat + 1}/{live.repeats} · {live.phase}
+          {live.repeats > 1 && `repeat ${live.repeat + 1}/${live.repeats} · `}
+          {live.phase}
         </span>
         {rate !== null && <span className="text-neutral-500">{rate.toFixed(1)}/s</span>}
       </div>
@@ -312,7 +313,7 @@ function RunningView({
       </div>
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {live.events.slice(-8).map((event, index) => (
-          <p key={index}>{terseEvent(event)}</p>
+          <p key={index}>{terseEvent(event, live.repeats)}</p>
         ))}
       </div>
     </div>
@@ -348,29 +349,28 @@ function wholeRunProgress(
       ? completedDurations.reduce((sum, value) => sum + value, 0) /
         completedDurations.length
       : historyRepeatMs;
+  // With a single pass and no duration to estimate against, the
+  // phase bar already tells the whole story.
+  if (measured === null || measured <= 0) {
+    return { pct: null, label: "" };
+  }
   const completed = live.repeat;
-  const inRepeat =
-    measured !== null && measured > 0
-      ? Math.min(1, (Date.now() - repeatStartedAt) / measured)
-      : 0;
+  const inRepeat = Math.min(1, (Date.now() - repeatStartedAt) / measured);
   const fraction = Math.min(1, (completed + inRepeat) / live.repeats);
-  const label =
-    measured !== null && measured > 0
-      ? `~${Math.round(fraction * 100)}% · ETA ${formatEta(
-          Math.max(0, (1 - fraction) * measured * live.repeats),
-        )}`
-      : `${completed}/${live.repeats} repeats`;
+  const label = `~${Math.round(fraction * 100)}% · ETA ${formatEta(
+    Math.max(0, (1 - fraction) * measured * live.repeats),
+  )}`;
   return { pct: fraction * 100, label };
 }
 
-function terseEvent(event: RunStreamEvent): string {
+function terseEvent(event: RunStreamEvent, repeats: number): string {
   switch (event.event) {
     case "run_start":
-      return `run ${event.scenario} · ${event.repeats} repeats`;
+      return `run ${event.scenario} · ${event.repeats > 1 ? `${event.repeats} repeats` : "single pass"}`;
     case "progress":
-      return `repeat ${event.repeat}/${event.repeats} · ${event.phase} ${event.done}/${event.total} · ${event.rate_per_sec.toFixed(1)}/s`;
+      return `${event.repeats > 1 ? `repeat ${event.repeat}/${event.repeats} · ` : ""}${event.phase} ${event.done}/${event.total} · ${event.rate_per_sec.toFixed(1)}/s`;
     case "repeat_done":
-      return `repeat ${event.repeat} done · ${minutesLabel(event.duration_ms)}`;
+      return `${repeats > 1 ? `repeat ${event.repeat} ` : ""}done · ${minutesLabel(event.duration_ms)}`;
     case "run_end":
       return event.record_path
         ? `run ended · recorded ${fileNameOf(event.record_path)}`

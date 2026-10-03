@@ -199,6 +199,53 @@ describe("Launch", () => {
     await screen.findByText("Done — 1 run recorded");
   });
 
+  it("hides all repeat language on a single-pass run", async () => {
+    const engine = mockEngine();
+    const user = userEvent.setup();
+
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+    await user.click(screen.getByRole("button", { name: "Start" }));
+
+    await waitFor(() => {
+      expect(engine.started).toEqual(["northlight-machine"]);
+    });
+
+    act(() => {
+      $liveRun.set({
+        status: "running",
+        scenario: "northlight-machine",
+        repeats: 1,
+        repeat: 0,
+        phase: "generate",
+        done: 120,
+        total: 151,
+        etaMs: 42_000,
+        recordPath: null,
+        events: [
+          {
+            event: "progress" as const,
+            schema_version: 1,
+            repeat: 0,
+            repeats: 1,
+            phase: "generate",
+            done: 120,
+            total: 151,
+            rate_per_sec: 4.5,
+            eta_ms: 42_000,
+            elapsed_ms: 1000,
+          },
+        ],
+      });
+    });
+
+    expect(screen.getByText(/^generate$/)).toBeInTheDocument();
+    expect(screen.queryByText(/repeat/)).not.toBeInTheDocument();
+
+    setEnded("northlight-machine");
+    await screen.findByText("Done — 1 run recorded");
+  });
+
   it("stops mid-queue: kills the run and clears the remaining queue", async () => {
     const engine = mockEngine();
     const user = userEvent.setup();
