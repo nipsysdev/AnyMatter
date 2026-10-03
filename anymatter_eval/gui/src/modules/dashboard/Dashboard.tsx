@@ -29,6 +29,12 @@ import {
 import { DIMENSION_KEYS } from "../engine/types";
 import { go } from "../nav/store";
 import { dimensionColor } from "./colors";
+import {
+  gateHeadline,
+  gateOf,
+  windowScoresFor,
+  type GateEntry,
+} from "./gates";
 import { loadDashboard, $dashboard } from "./store";
 import { movementsOf, spanLabel, verdictSentence, vintageMarkers } from "./arrows";
 
@@ -86,6 +92,18 @@ export default function Dashboard() {
   const markers = vintageMarkers(trend.points);
   const chartRows = trend.points.map((point, index) => ({ i: index, ...point.scores }));
   const someHistory = trend.points.length > 1;
+  const gateByKey = new Map(
+    report.dimensions.map((dimension) => {
+      const { latest, window } = windowScoresFor(trend.points, dimension.key);
+      return [dimension.key, gateOf(dimension.key, latest, window)];
+    }),
+  );
+  const gateEntries: GateEntry[] = report.dimensions.map((dimension) => ({
+    key: dimension.key,
+    label: dimension.label,
+    result: gateByKey.get(dimension.key) ?? { state: "not-yet", margin: null },
+  }));
+  const headline = gateHeadline(gateEntries);
   const chartConfig = Object.fromEntries(
     report.dimensions.map((dimension) => [
       dimension.key,
@@ -98,9 +116,10 @@ export default function Dashboard() {
       <Card>
         <CardHeader className="flex-row items-center justify-between">
           <div>
-            <CardTitle className="text-base">
+            <CardTitle className="text-base">{headline}</CardTitle>
+            <p className="text-sm text-neutral-600 dark:text-neutral-300">
               {verdict ?? "Overall: trends appear after a few runs"}
-            </CardTitle>
+            </p>
             <p className="text-xs text-neutral-500">
               {newest.scenario} · inbox {newest.world_hash.slice(0, 6)} ·{" "}
               {shortWhen(newest.created)} · {newest.repeats_ok} passes ·{" "}
@@ -143,6 +162,10 @@ export default function Dashboard() {
                     </span>
                   )}
                 </div>
+                <GateChip
+                  result={gateByKey.get(dimension.key)}
+                  isCount={dimension.key === "trust"}
+                />
                 {hasSpread(dimension.per_repeat) && (
                   <p className="mt-1 text-xs text-neutral-500">
                     spread {formatScore(minOf(dimension.per_repeat))}–
@@ -289,6 +312,37 @@ function arrowOf(word: string): string {
 
 function formatScore(score: number): string {
   return Number.isInteger(score) ? String(score) : score.toFixed(2);
+}
+
+function GateChip({
+  result,
+  isCount,
+}: {
+  result: { state: string; margin: number | null } | undefined;
+  isCount: boolean;
+}) {
+  if (!result) return null;
+  if (result.state === "ready") {
+    return (
+      <p className="mt-1 text-xs font-medium text-green-700 dark:text-green-400">
+        {isCount ? "0 violations" : "✓"} prod-ready
+      </p>
+    );
+  }
+  if (result.state === "regressed") {
+    return (
+      <p className="mt-1 text-xs font-medium text-red-700 dark:text-red-400">
+        regressed — held the bar earlier
+        {result.margin !== null && ` (−${formatScore(result.margin)})`}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-1 text-xs text-neutral-500">
+      not yet
+      {result.margin !== null && ` · −${formatScore(result.margin)} to the bar`}
+    </p>
+  );
 }
 
 function hasSpread(values: number[]): boolean {
