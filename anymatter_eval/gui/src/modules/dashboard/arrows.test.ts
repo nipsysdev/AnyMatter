@@ -124,7 +124,21 @@ describe("spanLabel", () => {
       ],
       skipped: [],
     };
-    expect(spanLabel(trend)).toBe("last 2 runs · Aug 28 → Oct 3");
+    expect(spanLabel(trend)).toBe("last 2 runs on this inbox · Aug 28 → Oct 3");
+  });
+
+  it("names skipped runs instead of hiding them", () => {
+    const trend = {
+      schema_version: 1,
+      scenario: "north",
+      last: 20,
+      basis: "mean-of-ok-repeats",
+      points: [point("2026-10-02T09:00:00Z", "w", {})],
+      skipped: [{ run_id: "old", reason: "vintage-mismatch" }],
+    };
+    expect(spanLabel(trend)).toBe(
+      "last 1 runs on this inbox · Oct 2 · 1 earlier runs not comparable",
+    );
   });
 });
 

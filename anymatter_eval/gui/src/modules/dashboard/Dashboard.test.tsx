@@ -45,7 +45,9 @@ describe("Dashboard", () => {
     for (const label of reportFixture.dimensions.map((d) => d.label)) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    expect(screen.getByText(/last 3 runs · Sep 20 → Oct 2/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/last 3 runs on this inbox · Sep 20 → Oct 2/),
+    ).toBeInTheDocument();
     // Coverage reads as its own quiet line, never a peer card.
     expect(screen.getByText(/Coverage: 3\/10 questions/)).toBeInTheDocument();
   });

@@ -94,14 +94,19 @@ export function vintageMarkers(points: TrendPointDoc[]): VintageMarker[] {
   return markers;
 }
 
-/// "last 20 runs · Aug 28 → Oct 3" — the run-count window with its
-/// covered time span written out.
+/// "last 20 runs on this inbox · Aug 28 → Oct 3" — the run-count
+/// window with its covered span; runs the engine skipped (an inbox
+/// change between them and now, mostly) are named, never hidden.
 export function spanLabel(trend: TrendDoc): string {
   const { points } = trend;
   if (!points.length) return "no runs";
   const first = shortDate(points[0].created);
   const last = shortDate(points[points.length - 1].created);
-  return `last ${points.length} runs · ${first} → ${last}`;
+  const span = first === last ? first : `${first} → ${last}`;
+  const skipped = trend.skipped.length
+    ? ` · ${trend.skipped.length} earlier runs not comparable`
+    : "";
+  return `last ${points.length} runs on this inbox · ${span}${skipped}`;
 }
 
 function shortDate(created: string): string {

@@ -202,25 +202,46 @@ export default function Dashboard() {
                   }
                 />
               ))}
-              {report.dimensions.map((dimension) => (
-                <Line
-                  key={dimension.key}
-                  type="monotone"
-                  dataKey={dimension.key}
-                  yAxisId={dimension.key === "trust" ? "right" : "left"}
-                  dot
-                  strokeWidth={highlight === dimension.key ? 2.5 : 1}
-                  stroke={
-                    highlight === null
-                      ? "#737373"
-                      : highlight === dimension.key
-                        ? "#2563eb"
-                        : "#d4d4d4"
-                  }
-                />
-              ))}
+              {report.dimensions.map((dimension) => {
+                // Default state shows dots only: with few runs the
+                // connecting strokes read as gridlines. A card click
+                // draws that capability's line and fades the rest.
+                const highlighted = highlight === dimension.key;
+                return highlighted ? (
+                  <Line
+                    key={dimension.key}
+                    type="monotone"
+                    dataKey={dimension.key}
+                    yAxisId={dimension.key === "trust" ? "right" : "left"}
+                    dot={{ r: 3 }}
+                    strokeWidth={2.5}
+                    stroke="#2563eb"
+                  />
+                ) : (
+                  <Line
+                    key={dimension.key}
+                    type="monotone"
+                    dataKey={dimension.key}
+                    yAxisId={dimension.key === "trust" ? "right" : "left"}
+                    dot={{
+                      r: highlight === null ? 2.5 : 1.5,
+                      fill: highlight === null ? "#737373" : "#d4d4d4",
+                      stroke: "transparent",
+                    }}
+                    strokeWidth={0}
+                    stroke="transparent"
+                    connectNulls={false}
+                  />
+                );
+              })}
             </LineChart>
           </ResponsiveContainer>
+          {highlight === null && (
+            <p className="mt-1 text-xs text-neutral-500">
+              Each dot is one run's score — click a card to draw that
+              capability's line.
+            </p>
+          )}
         </CardContent>
       </Card>
 
