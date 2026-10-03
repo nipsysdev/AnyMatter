@@ -7,7 +7,6 @@ import {
   ArrowLeftRight,
   History,
   LayoutDashboard,
-  Loader2,
   Play,
   RotateCw,
 } from "lucide-react";
@@ -144,12 +143,6 @@ export default function App() {
             })}
           </nav>
           <div className="flex items-center gap-2">
-            {refreshing && (
-              <span className="flex items-center gap-1.5 text-xs text-neutral-500">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Refreshing…
-              </span>
-            )}
             <Tooltip>
               <TooltipTrigger
                 aria-label="Refresh all data"
