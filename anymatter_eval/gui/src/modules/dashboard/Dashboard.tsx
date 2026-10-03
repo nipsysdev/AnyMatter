@@ -180,6 +180,7 @@ export default function Dashboard() {
               <YAxis
                 yAxisId="left"
                 width={36}
+                domain={[0, 1]}
                 tickFormatter={(value: number) => value.toFixed(2)}
               />
               <ChartTooltip
@@ -215,28 +216,28 @@ export default function Dashboard() {
                   }
                 />
               ))}
-              {report.dimensions
-                .filter((dimension) => dimension.key !== "trust")
-                .map((dimension) => {
-                  // Every capability draws in its own color; clicking a
-                  // card keeps its line bold and fades the others so one
-                  // story stands out. The violation-count capability
-                  // stays on its card — it shares no scale with these.
-                  const highlighted = highlight === dimension.key;
-                  const dimmed = highlight !== null && !highlighted;
-                  return (
-                    <Line
-                      key={dimension.key}
-                      type="monotone"
-                      dataKey={dimension.key}
-                      yAxisId="left"
-                      dot={{ r: highlighted ? 3.5 : 2.5 }}
-                      strokeWidth={highlighted ? 3 : 2}
-                      stroke={dimensionColor(dimension.key)}
-                      strokeOpacity={dimmed ? 0.25 : 1}
-                    />
-                  );
-                })}
+              {report.dimensions.map((dimension) => {
+                // Every capability draws in its own color; clicking a
+                // card keeps its line bold and fades the others so one
+                // story stands out. The violation count shares this
+                // 0–1 ruler: it rides the floor at zero, and a spike
+                // runs off the top on purpose — the card carries the
+                // exact number.
+                const highlighted = highlight === dimension.key;
+                const dimmed = highlight !== null && !highlighted;
+                return (
+                  <Line
+                    key={dimension.key}
+                    type="monotone"
+                    dataKey={dimension.key}
+                    yAxisId="left"
+                    dot={{ r: highlighted ? 3.5 : 2.5 }}
+                    strokeWidth={highlighted ? 3 : 2}
+                    stroke={dimensionColor(dimension.key)}
+                    strokeOpacity={dimmed ? 0.25 : 1}
+                  />
+                );
+              })}
               <ChartLegend content={<ChartLegendContent />} />
             </LineChart>
           </ChartContainer>
