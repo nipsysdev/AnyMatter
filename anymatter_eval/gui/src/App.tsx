@@ -22,7 +22,7 @@ import { queueBusy, stopQueue } from "./modules/launch/queue";
 import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
-import { $liveRun, stopRun } from "./modules/runs/live";
+import { $liveRun } from "./modules/runs/live";
 import { invoke } from "@tauri-apps/api/core";
 
 const NAV: { label: string; page: Page }[] = [
@@ -62,7 +62,9 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       for (let attempt = 0; attempt < 40; attempt++) {
-        const busy = await invoke<boolean>("run_status").catch(() => false);
+        // A transient IPC failure must read as "still busy" — closing
+        // on an error could cut a live run off from its window.
+        const busy = await invoke<boolean>("run_status").catch(() => true);
         if (cancelled) return;
         if (!busy) {
           void getCurrentWindow().close();
@@ -122,7 +124,10 @@ export default function App() {
             <AlertDialogAction
               onClick={() => {
                 stopQueue();
-                void stopRun();
+                // Backend-direct: after a webview reload the store
+                // reads idle while the engine still runs — the store
+                // must not gate the stop.
+                void invoke("run_stop").catch(() => undefined);
               }}
             >
               Stop and close

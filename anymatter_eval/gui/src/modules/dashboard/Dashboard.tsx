@@ -163,7 +163,7 @@ export default function Dashboard() {
               <YAxis yAxisId="left" width={36} />
               {/* Trust counts on its own scale so 0–1 fractions and
                   small violation counts never squash each other. */}
-              <YAxis yAxisId="right" orientation="right" width={28} />
+              <YAxis yAxisId="right" orientation="right" width={28} domain={[0, "auto"]} />
               <Tooltip
                 labelFormatter={(label: unknown) =>
                   shortWhen(trend.points[Number(label)]?.created ?? "")

@@ -95,18 +95,19 @@ async fn run_start(
     on_event: tauri::ipc::Channel<String>,
     state: tauri::State<'_, RunnerState>,
 ) -> Result<(), String> {
-    // Claim the starting slot atomically: this closes both the
-    // double-start race and the window where a stop or close finds
-    // nothing to act on.
+    // Check the live run first, then claim the starting slot: an
+    // early return after claiming would leak the claim and wedge
+    // every later start (and the app's exit path).
+    if state.live_run().is_some() {
+        return Err("a run is already active".into());
+    }
     if state
         .starting
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
-        || state.live_run().is_some()
     {
         return Err("a run is already active".into());
     }
-    state.stop_pending.store(false, Ordering::SeqCst);
 
     // Resolve + spawn off the main thread: a cold engine build takes
     // minutes and must not freeze the window.
@@ -126,14 +127,25 @@ async fn run_start(
     .await
     .map_err(|e| format!("run start task failed: {e}"));
 
-    state.starting.store(false, Ordering::SeqCst);
-    let handle = spawned??;
+    let handle = match spawned {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(e)) | Err(e) => {
+            state.starting.store(false, Ordering::SeqCst);
+            // A stop registered during the failed start must not leak
+            // into the next one.
+            state.stop_pending.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
 
     // A stop that arrived mid-start applies now.
     if state.stop_pending.swap(false, Ordering::SeqCst) {
         handle.stop(STOP_GRACE);
     }
     *state.active.lock().expect("runner state lock") = Some(handle);
+    // Clear the claim only once the handle is stored: no window where
+    // neither `starting` nor `active` reports the run.
+    state.starting.store(false, Ordering::SeqCst);
     Ok(())
 }
 
@@ -196,6 +208,10 @@ pub fn run() {
                 if let Some(handle) = state.live_run() {
                     handle.kill_now();
                 }
+                // Note: when a door-adopted sidecar inherits the
+                // engine's stderr, the drain-bound terminal line can
+                // lag; the bounded watcher exits anyway and the app's
+                // own death closes what pipes remain.
                 let app_handle = app.clone();
                 std::thread::spawn(move || {
                     let deadline = std::time::Instant::now() + EXIT_DRAIN_TIMEOUT;

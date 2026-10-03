@@ -66,14 +66,17 @@ export async function startRun(scenario: string): Promise<boolean> {
 export async function stopRun() {
   const current = $liveRun.get();
   if (current.status !== "running" && current.status !== "starting") return;
-  // Latch "stopping" only when the backend registered the stop —
-  // during the starting window it is registered as pending and
-  // applied the moment the engine exists.
+  // Latch "stopping" only when the backend registered the stop AND the
+  // terminal line has not already landed (the kill can beat this
+  // invoke's response).
   if (await runStop()) {
-    $liveRun.set({ status: "stopping", scenario: current.scenario });
+    if ($liveRun.get().status !== "ended") {
+      $liveRun.set({ status: "stopping", scenario: current.scenario });
+    }
   }
 }
 
+// Exported for tests; app code drives events through startRun.
 export function absorbEvent(event: RunStreamEvent) {
   const current = $liveRun.get();
   if (event.event === "gui_stream_end") {

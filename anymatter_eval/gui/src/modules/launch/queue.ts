@@ -5,6 +5,10 @@ export interface QueueDone {
   scenario: string;
   exit: number | null;
   stoppedByUser: boolean;
+  /// True when no terminal event ever arrived (the wait bound hit).
+  timedOut?: boolean;
+  /// True when the scenario never started (another run held the store).
+  skipped?: boolean;
 }
 
 export interface QueueState {
@@ -51,17 +55,29 @@ async function drain() {
         const stalled = $launchQueue.get();
         $launchQueue.set({
           remaining: [],
-          done: [...stalled.done, { scenario, exit: null, stoppedByUser: false }],
+          done: [
+            ...stalled.done,
+            { scenario, exit: null, stoppedByUser: false, skipped: true },
+          ],
         });
         return;
       }
       const ended = await waitForEnded(scenario);
       const current = $launchQueue.get();
+      // A user-stopped terminal clears the queue itself: the stop may
+      // have gone through the backend directly (a reloaded webview
+      // never runs stopQueue), so nothing behind it may start.
+      const stillQueued = ended.stoppedByUser ? [] : current.remaining;
       $launchQueue.set({
-        remaining: current.remaining,
+        remaining: stillQueued,
         done: [
           ...current.done,
-          { scenario, exit: ended.exit, stoppedByUser: ended.stoppedByUser },
+          {
+            scenario,
+            exit: ended.exit,
+            stoppedByUser: ended.stoppedByUser,
+            timedOut: ended.timedOut,
+          },
         ],
       });
       if (ended.stoppedByUser) return;
@@ -86,7 +102,12 @@ function waitForEnded(fallbackScenario: string): Promise<QueueDone> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       unbind();
-      resolve({ scenario: fallbackScenario, exit: null, stoppedByUser: false });
+      resolve({
+        scenario: fallbackScenario,
+        exit: null,
+        stoppedByUser: false,
+        timedOut: true,
+      });
     }, WAIT_BOUND_MS);
     const unbind = $liveRun.subscribe((value) => {
       if (value.status !== "ended") return;

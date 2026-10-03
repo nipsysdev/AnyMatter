@@ -168,9 +168,13 @@ export default function Launch() {
                 {entry.scenario} —{" "}
                 {entry.stoppedByUser
                   ? "stopped, recorded nothing"
-                  : entry.exit === 0
-                    ? "recorded"
-                    : "failed, recorded nothing"}
+                  : entry.skipped
+                    ? "skipped — another run was active"
+                    : entry.timedOut
+                      ? "no end signal — check this run"
+                      : entry.exit === 0
+                        ? "recorded"
+                        : "failed, recorded nothing"}
               </p>
             ))}
           </CardContent>

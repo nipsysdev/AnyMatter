@@ -1,7 +1,8 @@
 //! One-shot eval-binary invocations plus engine location. Resolution
-//! order: env overrides, then the release build, then debug. The
-//! working directory is always the eval crate root — `run` discovers
-//! the repo root (and with it the runs dir) by walking up from cwd.
+//! order: an env override (which must exist when set), then the debug
+//! build (freshness over a stale release), then release. The working
+//! directory is always the eval crate root — `run` discovers the repo
+//! root (and with it the runs dir) by walking up from cwd.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,6 +67,11 @@ pub fn ensure_engine_built() -> Result<PathBuf, String> {
             "eval crate not found at {} — set ANYMATTER_EVAL_ROOT",
             root.display()
         ));
+    }
+    // A set-but-missing env override would waste a full build only to
+    // error again on the same check — surface it before building.
+    if std::env::var_os("ANYMATTER_EVAL_BIN").is_some() {
+        return engine_bin();
     }
     let output = Command::new("cargo")
         .arg("build")

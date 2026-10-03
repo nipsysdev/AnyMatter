@@ -106,7 +106,9 @@ where
     };
 
     let stderr_tail = Arc::clone(&handle.stderr_tail);
-    let stderr_drain = thread::spawn(move || {
+    let stderr_done = Arc::new(AtomicBool::new(false));
+    let drain_done = Arc::clone(&stderr_done);
+    thread::spawn(move || {
         let mut reader = BufReader::new(stderr);
         let mut chunk = [0u8; 4096];
         loop {
@@ -115,6 +117,7 @@ where
                 Ok(read) => extend_tail(&stderr_tail, &chunk[..read]),
             }
         }
+        drain_done.store(true, Ordering::SeqCst);
     });
 
     let child_slot = Arc::clone(&handle.child);
@@ -134,10 +137,14 @@ where
             .expect("child slot lock")
             .take()
             .and_then(|mut child| child.wait().ok().and_then(|status| status.code()));
-        // The stderr thread may still be draining the pipe; the final
-        // bytes are usually the crash reason, so wait for them before
-        // the terminal line snapshots the tail.
-        let _ = stderr_drain.join();
+        // Give the stderr drain a moment so the crash reason reaches
+        // the tail — but a descendant holding the pipe open (an
+        // adopted sidecar inherits it) must not stall the terminal
+        // line forever.
+        let drain_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !stderr_done.load(Ordering::SeqCst) && std::time::Instant::now() < drain_deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
         let tail = {
             let buffer = stderr_tail.lock().expect("stderr tail lock");
             String::from_utf8_lossy(&buffer).into_owned()

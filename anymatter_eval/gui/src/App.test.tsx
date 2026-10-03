@@ -89,4 +89,45 @@ describe("close while a run is live", () => {
     });
     expect(invoked).not.toContain("run_stop");
   });
+
+  it("a busy backend answer blocks the pending close", async () => {
+    $liveRun.set({
+      status: "running",
+      scenario: "north",
+      repeats: 3,
+      repeat: 0,
+      phase: "ask",
+      done: 1,
+      total: 10,
+      etaMs: null,
+      recordPath: null,
+      events: [],
+    });
+    const invoked = mockCommands((cmd) => {
+      if (cmd === "run_stop") return true;
+      if (cmd === "run_status") return true;
+      return null;
+    });
+
+    render(<App />);
+    await act(async () => {
+      await emit("close-requested-while-running");
+    });
+    fireEvent.click(await screen.findByText("Stop and close"));
+
+    await act(async () => {
+      $liveRun.set({
+        status: "ended",
+        scenario: "north",
+        exit: null,
+        stoppedByUser: true,
+        stderrTail: "",
+      });
+    });
+
+    // The backend still reports a live run: the window must stay open.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(invoked).toContain("run_status");
+    expect(invoked).not.toContain("plugin:window|close");
+  });
 });

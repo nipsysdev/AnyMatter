@@ -56,29 +56,33 @@ export default function RunsList() {
   if (state.status === "error") {
     return <p className="text-sm text-red-600">{state.message}</p>;
   }
+  const unreadable = state.runs.unreadable.length;
   if (state.runs.runs.length === 0) {
     return (
-      <Empty className="mx-auto max-w-md py-16">
-        <EmptyHeader>
-          <EmptyTitle>No runs yet</EmptyTitle>
-          <EmptyDescription>Run the eval once to build history.</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <div className="mx-auto flex max-w-5xl flex-col gap-3">
+        {unreadable > 0 && <UnreadableBanner count={unreadable} />}
+        <Empty className="mx-auto max-w-md py-16">
+          <EmptyHeader>
+            <EmptyTitle>
+              {unreadable > 0 ? "No readable runs" : "No runs yet"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {unreadable > 0
+                ? `${unreadable} record${unreadable === 1 ? "" : "s"} exist but could not be read.`
+                : "Run the eval once to build history."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
     );
   }
 
   // The engine returns runs newest first; reveal them in pages so a
   // long-retained history stays scrollable.
   const shown = state.runs.runs.slice(0, visible);
-  const unreadable = state.runs.unreadable.length;
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-3">
-      {unreadable > 0 && (
-        <p className="text-xs text-amber-600 dark:text-amber-400">
-          {unreadable} record{unreadable === 1 ? "" : "s"} could not be read
-          (corrupt or from a newer engine) — not shown below.
-        </p>
-      )}
+      {unreadable > 0 && <UnreadableBanner count={unreadable} />}
       <Table>
         <TableHeader>
           <TableRow>
@@ -132,5 +136,14 @@ export default function RunsList() {
         </Button>
       )}
     </div>
+  );
+}
+
+function UnreadableBanner({ count }: { count: number }) {
+  return (
+    <p className="text-xs text-amber-600 dark:text-amber-400">
+      {count} record{count === 1 ? "" : "s"} could not be read (corrupt or from
+      a newer engine) — not shown below.
+    </p>
   );
 }

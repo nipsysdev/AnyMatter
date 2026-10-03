@@ -60,6 +60,17 @@ describe("movementOf", () => {
     expect(movement.delta).toBeCloseTo(0.1, 5);
     expect(movement.word).toBe("improving");
   });
+
+  it("yields no arrow when the newest run lacks the dimension", () => {
+    const points = [
+      point("a", "w", { extraction: 0.6 }),
+      point("b", "w", { extraction: 0.7 }),
+      point("c", "w", {}),
+    ];
+    const movement = movementOf(points, "extraction");
+    expect(movement.word).toBeNull();
+    expect(movement.delta).toBeNull();
+  });
 });
 
 describe("verdictSentence", () => {
