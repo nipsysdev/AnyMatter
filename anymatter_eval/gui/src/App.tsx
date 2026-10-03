@@ -7,7 +7,9 @@ import {
   ArrowLeftRight,
   History,
   LayoutDashboard,
+  Loader2,
   Play,
+  RotateCw,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -30,7 +32,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { $page, go, type Page } from "./modules/nav/store";
 import Compare from "./modules/compare/Compare";
 import Dashboard from "./modules/dashboard/Dashboard";
-import { loadDashboard } from "./modules/dashboard/store";
 import Flaky from "./modules/flaky/Flaky";
 import Launch from "./modules/launch/Launch";
 import { $launchQueue, queueBusy, stopQueue } from "./modules/launch/queue";
@@ -38,7 +39,7 @@ import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
 import { $liveRun } from "./modules/runs/live";
-import { refreshRuns } from "./modules/runs/refresh";
+import { $refreshing, refreshAllData } from "./modules/data/refresh";
 
 const NAV: { label: string; icon: typeof LayoutDashboard; page: Page }[] = [
   { label: "Dashboard", icon: LayoutDashboard, page: { kind: "dashboard" } },
@@ -51,9 +52,27 @@ const NAV: { label: string; icon: typeof LayoutDashboard; page: Page }[] = [
 export default function App() {
   const page = useStore($page);
   const live = useStore($liveRun);
+  const refreshing = useStore($refreshing) > 0;
   // Subscribe so the queue's store changes re-render the control.
   useStore($launchQueue);
   const queueActive = queueBusy();
+
+  // Warm every page at start: the first visit anywhere lands on data
+  // that is already in memory.
+  useEffect(() => {
+    void refreshAllData();
+  }, []);
+
+  // A finished run changes the history every page shows — reload all
+  // of it in the background (the toolbar indicator shows the work).
+  useEffect(() => {
+    return $liveRun.subscribe((value) => {
+      if (value.status === "ended") {
+        void refreshAllData();
+      }
+    });
+  }, []);
+
   const [closeAsk, setCloseAsk] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
 
@@ -67,24 +86,6 @@ export default function App() {
       void subscription.then((unlisten) => unlisten());
     };
   }, []);
-
-  // A finished run changes the history every history view shows:
-  // refresh eagerly so navigating anywhere lands on current data.
-  useEffect(() => {
-    return $liveRun.subscribe((value) => {
-      if (value.status === "ended") {
-        void loadDashboard();
-        refreshRuns();
-      }
-    });
-  }, []);
-
-  // Re-entering a history page re-reads it; the reads are local and
-  // cheap, and staleness here cost a real confused minute.
-  useEffect(() => {
-    if (page.kind === "dashboard") void loadDashboard();
-    if (page.kind === "runs") refreshRuns();
-  }, [page.kind]);
 
   const runLive =
     live.status === "running" ||
@@ -142,11 +143,29 @@ export default function App() {
               );
             })}
           </nav>
-          <RunControl
-            live={live}
-            queueActive={queueActive}
-            onStop={() => setStopAsk(true)}
-          />
+          <div className="flex items-center gap-2">
+            {refreshing && (
+              <span className="flex items-center gap-1.5 text-xs text-neutral-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Refreshing…
+              </span>
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                aria-label="Refresh all data"
+                className="rounded-md p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                onClick={() => void refreshAllData()}
+              >
+                <RotateCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+              </TooltipTrigger>
+              <TooltipContent>Refresh all data</TooltipContent>
+            </Tooltip>
+            <RunControl
+              live={live}
+              queueActive={queueActive}
+              onStop={() => setStopAsk(true)}
+            />
+          </div>
         </header>
         <main className="flex-1 overflow-auto p-6">
           {page.kind === "dashboard" && <Dashboard />}

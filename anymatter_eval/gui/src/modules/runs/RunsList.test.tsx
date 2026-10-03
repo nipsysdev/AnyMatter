@@ -1,3 +1,4 @@
+import { $runsList } from "./list-store";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -20,6 +21,7 @@ function mockEngineDocs(docs: Record<string, unknown>) {
 }
 
 afterEach(() => {
+  $runsList.set({ status: "loading" });
   cleanup();
   $page.set({ kind: "dashboard" });
   vi.restoreAllMocks();

@@ -16,43 +16,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { readRuns } from "../engine/client";
-import type { RunsDoc } from "../engine/types";
 import { go } from "../nav/store";
-import { $runsRefresh } from "./refresh";
+import { $runsList, loadRunsList } from "./list-store";
 import { durationLabel, whenLabel } from "./format";
 
 const PAGE_SIZE = 20;
 
-type RunsState =
-  | { status: "loading" }
-  | { status: "ready"; runs: RunsDoc }
-  | { status: "error"; message: string };
-
 export default function RunsList() {
-  const [state, setState] = useState<RunsState>({ status: "loading" });
+  const state = useStore($runsList);
   const [visible, setVisible] = useState(PAGE_SIZE);
-  const refresh = useStore($runsRefresh);
 
+  // The app warms this store at start and refreshes it when runs end;
+  // loading here is only the cold-start fallback.
   useEffect(() => {
-    let cancelled = false;
-    setState({ status: "loading" });
-    readRuns()
-      .then((runs) => {
-        if (!cancelled) setState({ status: "ready", runs });
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setState({
-            status: "error",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh]);
+    if (state.status === "loading") void loadRunsList();
+  }, [state.status]);
 
   if (state.status === "loading") {
     return <p className="text-sm text-neutral-500">Loading…</p>;
