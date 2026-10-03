@@ -27,10 +27,10 @@ pub mod chat;
 // One-shot completions: the ask router calls complete_outcome_with_tools
 // (function-calling menu); ingest extraction calls complete_with_messages.
 pub(crate) mod complete;
-pub(crate) mod frontdoor;
+pub use anymatter_door::frontdoor;
 pub mod health;
 pub(crate) mod json;
-pub mod lifecycle;
+pub use anymatter_door::lifecycle;
 pub(crate) mod priority;
 pub mod runtime;
 pub mod sweep;
@@ -297,7 +297,7 @@ fn prepare(app: &AppHandle, state: &MlxServer, cfg: &Runtime) -> Option<(String,
                 MlxPhase::Starting,
                 format!("Starting SwiftLM ({model})…"),
             );
-            match frontdoor::acquire(&door, &sidecar, &model) {
+            match frontdoor::acquire(&door, &sidecar, &model, None) {
                 Ok(endpoint) => {
                     let base = endpoint.base_url.clone();
                     let model_id = endpoint.model_id.clone();
@@ -392,7 +392,6 @@ mod tests {
     // "healthy") and the loaded model id.
     pub(super) const TEST_MODEL: &str = "test-model";
     pub(super) const HEALTH_OK_TEST_MODEL: &str = r#"{"status":"ok","model":"test-model"}"#;
-    pub(super) const HEALTH_STATUS_HEALTHY: &str = r#"{"status":"healthy","model":"test-model"}"#;
 
     static DOOR_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -484,8 +483,9 @@ mod tests {
             port,
             state_dir: dir,
         };
-        let mut endpoint = frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL)
-            .expect("adopt the fake healthy server");
+        let mut endpoint =
+            frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL, None)
+                .expect("adopt the fake healthy server");
         let mut cmd = Command::new("/bin/sleep");
         cmd.arg("30").process_group(0);
         let child = cmd.spawn().expect("spawn /bin/sleep stand-in child");
@@ -551,8 +551,9 @@ mod tests {
             port,
             state_dir: dir.clone(),
         };
-        let endpoint = frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL)
-            .expect("adopt the fake healthy server");
+        let endpoint =
+            frontdoor::acquire(&door, Path::new("/nonexistent-sidecar"), TEST_MODEL, None)
+                .expect("adopt the fake healthy server");
         let claims = door.lock_path(runtime::CLAIMS_LOCK);
         assert!(
             !claims_free(&claims),

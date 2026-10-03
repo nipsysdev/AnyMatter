@@ -1,3 +1,10 @@
+//! Shared helpers for the integration-test binaries. Every binary
+//! includes the whole module, so each one legitimately uses only part
+//! of it.
+#![allow(dead_code)]
+
+pub mod fake_swiftlm;
+
 use anymatter_eval::lint;
 use anymatter_eval::schema::{AliasKind, CalendarMethod, EmailClass, Language, OtpFormat, World};
 use std::collections::HashMap;

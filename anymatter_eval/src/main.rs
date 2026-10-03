@@ -5,6 +5,7 @@ use anymatter_eval::lint::{self, Severity};
 use anymatter_eval::schema::World;
 use anymatter_eval::{census, expand, parse_world};
 use std::collections::BTreeMap;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -43,6 +44,26 @@ fn main() -> ExitCode {
             args.remove(0);
             score_command(&args)
         }
+        Some("scenarios") => {
+            args.remove(0);
+            json_scenarios_command(&args)
+        }
+        Some("runs") => {
+            args.remove(0);
+            json_runs_command(&args)
+        }
+        Some("report") => {
+            args.remove(0);
+            json_report_command(&args)
+        }
+        Some("trend") => {
+            args.remove(0);
+            json_trend_command(&args)
+        }
+        Some("compare") => {
+            args.remove(0);
+            json_compare_command(&args)
+        }
         _ => {
             eprintln!("usage: anymatter_eval lint [--json] <world.yaml>");
             eprintln!("       anymatter_eval census <world.yaml> <plan.tsv>");
@@ -53,14 +74,135 @@ fn main() -> ExitCode {
             eprintln!("       anymatter_eval {RENDER_USAGE}");
             eprintln!("       anymatter_eval {RUN_USAGE}");
             eprintln!("       anymatter_eval {SCORE_USAGE}");
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::SCENARIOS_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::RUNS_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::REPORT_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::TREND_USAGE
+            );
+            eprintln!(
+                "       anymatter_eval {}",
+                anymatter_eval::jsoncmd::COMPARE_USAGE
+            );
             ExitCode::from(2)
         }
     }
 }
 
-const RUN_USAGE: &str = "run <scenario-dir> --cli <PATH> [--manifest <PATH>] [--corpus <PATH>] \
-                         [--repeats N (default 3)] [--timeout-<phase>-secs N] \
-                         (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat)";
+/// Shared shell for the JSON subcommands: parse errors print usage and
+/// exit 2; success prints pretty JSON on stdout; failures print the
+/// human story on stderr with their own exit code.
+fn json_command<Args, Doc>(
+    args: &[String],
+    usage: &str,
+    parse: fn(&[String]) -> Result<Args, String>,
+    run: impl Fn(&Args) -> Result<Doc, anymatter_eval::jsoncmd::JsonCmdError>,
+) -> ExitCode
+where
+    Doc: serde::Serialize,
+{
+    let parsed = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {usage}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&parsed) {
+        Ok(doc) => match serde_json::to_string_pretty(&doc) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: cannot serialize the JSON output: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(err) => {
+            eprintln!("{}", err.message);
+            ExitCode::from(err.exit)
+        }
+    }
+}
+
+fn json_scenarios_command(args: &[String]) -> ExitCode {
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::SCENARIOS_USAGE,
+        |args| {
+            args.is_empty()
+                .then_some(())
+                .ok_or_else(|| "scenarios takes no arguments".to_string())
+        },
+        |_| anymatter_eval::jsoncmd::scenarios::scenarios_command(&root),
+    )
+}
+
+fn json_runs_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::RUNS_USAGE,
+        |args| {
+            args.is_empty()
+                .then_some(())
+                .ok_or_else(|| "runs takes no arguments".to_string())
+        },
+        |_| anymatter_eval::jsoncmd::runs::runs_command(&runs_dir),
+    )
+}
+
+fn json_report_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::REPORT_USAGE,
+        anymatter_eval::jsoncmd::report::parse_report_args,
+        |parsed| anymatter_eval::jsoncmd::report::report_command(&runs_dir, &root, parsed),
+    )
+}
+
+fn json_trend_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::TREND_USAGE,
+        anymatter_eval::jsoncmd::trend::parse_trend_args,
+        |parsed| anymatter_eval::jsoncmd::trend::trend_command(&root, &runs_dir, parsed),
+    )
+}
+
+fn json_compare_command(args: &[String]) -> ExitCode {
+    let runs_dir = anymatter_eval::record::runs_dir(Some(&repo_root()));
+    let root = eval_root();
+    json_command(
+        args,
+        anymatter_eval::jsoncmd::COMPARE_USAGE,
+        anymatter_eval::jsoncmd::compare::parse_compare_args,
+        |parsed| anymatter_eval::jsoncmd::compare::compare_command(&runs_dir, &root, parsed),
+    )
+}
+
+const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
+                          [--repeats N (default 3)] [--no-score] [--json-events] \
+                          [--timeout-<phase>-secs N] \
+                          (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
+                          (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
 /// The locked run contract: three repeats per invocation unless told
 /// otherwise.
@@ -77,6 +219,8 @@ struct RunArgs {
     manifest_path: Option<String>,
     corpus_path: Option<String>,
     repeats: Option<usize>,
+    no_score: bool,
+    json_events: bool,
     timeout_secs: BTreeMap<String, u64>,
 }
 
@@ -87,6 +231,8 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         manifest_path: None,
         corpus_path: None,
         repeats: None,
+        no_score: false,
+        json_events: false,
         timeout_secs: BTreeMap::new(),
     };
     let mut args = args.iter();
@@ -117,6 +263,8 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         .ok_or("--repeats needs a positive whole number")?,
                 )
             }
+            "--no-score" => parsed.no_score = true,
+            "--json-events" => parsed.json_events = true,
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
                 if !anymatter_eval::client::PHASES.contains(&phase) {
@@ -143,8 +291,150 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
     Ok(parsed)
 }
 
+/// The scenarios/ tree next to the eval crate: discovery's root. The
+/// compile-time crate location keeps the lookup independent of the
+/// caller's working directory.
+fn eval_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn repo_root() -> PathBuf {
+    eval_root()
+        .parent()
+        .expect("the crate directory always has a parent repo")
+        .to_path_buf()
+}
+
+fn list_inboxes(scenarios: &[anymatter_eval::discovery::ScenarioEntry], root: &Path) {
+    if scenarios.is_empty() {
+        eprintln!(
+            "no inboxes found — looked in {}",
+            root.join("scenarios").display()
+        );
+        return;
+    }
+    let ids: Vec<&str> = scenarios.iter().map(|s| s.id.as_str()).collect();
+    let hint = if ids.len() == 1 {
+        format!("`run {}`", ids[0])
+    } else {
+        "`run <inbox>`".to_string()
+    };
+    eprintln!("available inboxes: {} — try {hint}", ids.join(", "));
+}
+
+/// Pick the scenario directory from the positional argument. None
+/// means the reason was already printed and the command must stop
+/// with exit code 2 before running anything.
+fn resolve_scenario_arg(
+    parsed: &RunArgs,
+    scenarios: &[anymatter_eval::discovery::ScenarioEntry],
+    root: &Path,
+) -> Option<(PathBuf, String)> {
+    let Some(arg) = parsed.scenario_dir.as_deref() else {
+        list_inboxes(scenarios, root);
+        return None;
+    };
+    match anymatter_eval::discovery::resolve_selection(arg, scenarios) {
+        anymatter_eval::discovery::Selection::ExactDir(dir) => {
+            let id = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| arg.to_string());
+            Some((dir, id))
+        }
+        anymatter_eval::discovery::Selection::Matched(entry) => Some((entry.dir, entry.id)),
+        anymatter_eval::discovery::Selection::NoMatches => {
+            eprintln!("error: no inbox matches '{arg}'");
+            list_inboxes(scenarios, root);
+            None
+        }
+        anymatter_eval::discovery::Selection::Ambiguous(matches) => {
+            let ids: Vec<&str> = matches.iter().map(|entry| entry.id.as_str()).collect();
+            eprintln!("error: '{arg}' matches several inboxes: {}", ids.join(", "));
+            eprintln!(
+                "use the exact name from: {} — try `run <inbox>`",
+                ids.join(", ")
+            );
+            None
+        }
+    }
+}
+
+/// Resolve the app binary: an explicit --cli wins, then the standard
+/// target candidates, then a one-time automatic build. On the door
+/// route the watchdog binary is checked alongside: when it is missing
+/// the same build runs (both binaries come from one manifest). None
+/// means the failure (and the fix) was already printed and the command
+/// must stop with exit code 1.
+fn resolve_cli_arg(
+    parsed: &RunArgs,
+    plan: &anymatter_eval::model_door::ModelPlan,
+) -> Option<(PathBuf, &'static str)> {
+    let repo = repo_root();
+    let candidates = anymatter_eval::setup_cli::candidate_binaries(&repo);
+    let resolution = anymatter_eval::setup_cli::resolve_cli_binary(
+        parsed.cli_path.as_deref().map(Path::new),
+        &candidates,
+    );
+    let watchdog_missing = plan.is_door()
+        && !anymatter_eval::setup_cli::watchdog_binaries(&repo)
+            .iter()
+            .any(|path| path.is_file());
+    match resolution {
+        anymatter_eval::setup_cli::CliResolution::Explicit(path) => {
+            if watchdog_missing && !build_app_binaries(&repo) {
+                return None;
+            }
+            Some((path, "custom"))
+        }
+        anymatter_eval::setup_cli::CliResolution::Candidate(path) => {
+            if watchdog_missing && !build_app_binaries(&repo) {
+                return None;
+            }
+            // A watchdog-triggered build refreshed the debug binary;
+            // scoring the stale candidate (the only-release case)
+            // would pin fresh numbers to old code.
+            let (path, label) = if watchdog_missing {
+                (anymatter_eval::setup_cli::debug_binary(&repo), "debug")
+            } else {
+                let label = anymatter_eval::setup_cli::channel_label(&path);
+                (path, label)
+            };
+            Some((path, label))
+        }
+        anymatter_eval::setup_cli::CliResolution::None => {
+            if !build_app_binaries(&repo) {
+                return None;
+            }
+            Some((anymatter_eval::setup_cli::debug_binary(&repo), "debug"))
+        }
+    }
+}
+
+/// Print the preamble and build both app binaries; false means the
+/// failure (and the fix) was already printed.
+fn build_app_binaries(repo: &Path) -> bool {
+    eprintln!("{}", anymatter_eval::setup_cli::BUILD_PREAMBLE);
+    match anymatter_eval::setup_cli::build_cli_binary(repo) {
+        Ok(_) => true,
+        Err(anymatter_eval::setup_cli::BuildError::CargoNotFound) => {
+            eprintln!(
+                "error: cargo was not found — install Rust via rustup (https://rustup.rs) so anymatter-cli can be built"
+            );
+            eprintln!("or build anymatter-cli manually and pass --cli <path>");
+            false
+        }
+        Err(anymatter_eval::setup_cli::BuildError::Failed(detail)) => {
+            eprintln!("error: {detail}");
+            eprintln!("or build anymatter-cli manually and pass --cli <path>");
+            false
+        }
+    }
+}
+
 #[tokio::main]
 async fn run_command(args: &[String]) -> ExitCode {
+    let run_started = std::time::Instant::now();
     let parsed = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -153,11 +443,12 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (Some(scenario_dir), Some(cli_path)) = (&parsed.scenario_dir, &parsed.cli_path) else {
-        eprintln!("usage: anymatter_eval {RUN_USAGE}");
+    let root = eval_root();
+    let scenarios = anymatter_eval::discovery::discover_scenarios(&root);
+    let Some((scenario, inbox_id)) = resolve_scenario_arg(&parsed, &scenarios, &root) else {
         return ExitCode::from(2);
     };
-    let scenario = Path::new(scenario_dir);
+    let plan = anymatter_eval::model_door::ModelPlan::resolve(&repo_root());
     let manifest_path = parsed
         .manifest_path
         .as_deref()
@@ -168,15 +459,28 @@ async fn run_command(args: &[String]) -> ExitCode {
         .as_deref()
         .map(PathBuf::from)
         .unwrap_or_else(|| scenario.join("corpus.mbox"));
-    for (label, path) in [
-        ("--cli", Path::new(cli_path).to_path_buf()),
-        ("manifest", manifest_path.clone()),
-        ("corpus", corpus_path.clone()),
-    ] {
+    // Cheap fail-fast checks before any expensive work: a typo'd
+    // --manifest or a missing repo sidecar must not pay for an
+    // automatic app-binary build first.
+    for (label, path) in [("manifest", &manifest_path), ("corpus", &corpus_path)] {
         if !path.is_file() {
             eprintln!("error: {label} path is not a file: {}", path.display());
             return ExitCode::FAILURE;
         }
+    }
+    if let Some(path) = plan.missing_repo_sidecar() {
+        eprintln!(
+            "error: {}",
+            anymatter_eval::model_door::missing_sidecar_error(path)
+        );
+        return ExitCode::from(1);
+    }
+    let Some((cli_path, cli_channel)) = resolve_cli_arg(&parsed, &plan) else {
+        return ExitCode::from(1);
+    };
+    if !cli_path.is_file() {
+        eprintln!("error: --cli path is not a file: {}", cli_path.display());
+        return ExitCode::FAILURE;
     }
     let expected = match anymatter_eval::expected::read(&manifest_path) {
         Ok(expected) => expected,
@@ -195,16 +499,42 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cli_abs = match std::fs::canonicalize(cli_path) {
+    let cli_abs = match std::fs::canonicalize(&cli_path) {
         Ok(path) => path,
         Err(err) => {
-            eprintln!("error: cannot resolve {cli_path}: {err}");
+            eprintln!("error: cannot resolve {}: {err}", cli_path.display());
             return ExitCode::FAILURE;
         }
     };
+    // The recorded mode reflects the resolved reality, not the parent
+    // env: a door-acquired run served by the sidecar must not record
+    // "none" while a live endpoint answered every ask.
+    let mode = if plan.is_door() {
+        anymatter_eval::client::ModelMode::Sidecar
+    } else {
+        anymatter_eval::client::ModelMode::from_parent_env()
+    };
+    let cli_built = anymatter_eval::setup_cli::built_label(&cli_abs);
+    eprintln!("inbox: {inbox_id} · app binary: {cli_channel}, built {cli_built}");
+    let mut model_session = if plan.is_door() {
+        eprintln!("model: starting (a cold first boot can take a few minutes)…");
+        match anymatter_eval::model_door::acquire(plan) {
+            Ok(session) => {
+                eprintln!("model: {}", session.describe());
+                session
+            }
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        eprintln!("model: external endpoint");
+        anymatter_eval::model_door::acquire(plan)
+            .expect("the external route makes no door calls and cannot fail")
+    };
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
-    let mode = anymatter_eval::client::ModelMode::from_parent_env();
     let mut timeouts = anymatter_eval::client::Timeouts::default();
     for (phase, secs) in &parsed.timeout_secs {
         timeouts = timeouts
@@ -212,6 +542,42 @@ async fn run_command(args: &[String]) -> ExitCode {
             .expect("phase names validated at parse time");
     }
     let repeats = resolve_repeats(&parsed);
+    // Under --json-events stdout belongs to the event stream: every
+    // human line (progress, audit, card) moves to stderr and prints
+    // plain — no in-place rewrites in a captured pipe.
+    let event_log = if parsed.json_events {
+        anymatter_eval::run_events::RunEventLog::stdout()
+    } else {
+        anymatter_eval::run_events::RunEventLog::disabled()
+    };
+    let out: anymatter_eval::client::ProgressOut<Box<dyn std::io::Write + Send>> =
+        if parsed.json_events {
+            anymatter_eval::client::ProgressOut::new(
+                Box::new(std::io::stderr()) as Box<dyn std::io::Write + Send>,
+                false,
+            )
+            .with_events(event_log.clone())
+        } else {
+            let stdout = std::io::stdout();
+            let interactive = stdout.is_terminal();
+            anymatter_eval::client::ProgressOut::new(
+                Box::new(stdout) as Box<dyn std::io::Write + Send>,
+                interactive,
+            )
+        };
+    out.emit(anymatter_eval::run_events::RunEvent::RunStart {
+        schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
+        scenario: inbox_id.clone(),
+        repeats,
+        cli_path: cli_abs.to_string_lossy().into_owned(),
+        cli_channel: cli_channel.to_string(),
+        cli_built: cli_built.clone(),
+        model_mode: mode.as_str().to_string(),
+        model_acquisition: model_session.acquisition().as_str().to_string(),
+        manifest_path: manifest_path.display().to_string(),
+        world_hash: expected.world_hash.clone(),
+        manifest_sha256: expected.manifest_sha256.clone(),
+    });
     let seeds = anymatter_eval::client::seed_payload(&expected.scenario_id, &expected.emails);
     let spec = anymatter_eval::client::RepeatSpec {
         cli_path: cli_abs.clone(),
@@ -225,9 +591,9 @@ async fn run_command(args: &[String]) -> ExitCode {
             })
             .collect(),
         seeds,
+        model_base_url: model_session.child_base_url(),
         timeouts,
     };
-    let out = anymatter_eval::client::ProgressOut::stdout();
     out.line(&format!(
         "eval run: scenario {} ({} queries, {} sender-class seeds), {} repeats, model mode {}, cli {}",
         expected.scenario_id,
@@ -244,28 +610,107 @@ async fn run_command(args: &[String]) -> ExitCode {
         world_hash: expected.world_hash.clone(),
         manifest_sha256: expected.manifest_sha256.clone(),
         created_utc: chrono::Utc::now().to_rfc3339(),
+        duration_ms: Some(run_started.elapsed().as_millis() as u64),
         config: anymatter_eval::record::RunConfigRecord {
-            cli_path: cli_path.clone(),
+            cli_path: cli_path.to_string_lossy().into_owned(),
             cli_absolute_path: cli_abs.to_string_lossy().into_owned(),
             repeats,
             model_mode: mode.as_str().to_string(),
+            model_acquisition: model_session.acquisition().as_str().to_string(),
             timeout_secs: timeouts.secs_map(),
             git_short_hash: git.short_hash,
             dirty: git.dirty,
         },
         repeats: repeat_records,
     };
+    // ExitCode cannot be read back once built, so the numeric value
+    // rides alongside for the run_end event.
+    let mut exit: u8 = 0;
+    let mut record_path = None;
     match anymatter_eval::record::write_record(&runs_dir, &record) {
-        Ok(path) => out.line(&format!("run record: {}", path.display())),
+        Ok(path) => {
+            out.line(&format!("run record: {}", path.display()));
+            record_path = Some(path);
+        }
         Err(err) => {
             eprintln!("error: {err}");
-            return ExitCode::FAILURE;
+            exit = 1;
         }
     }
-    if record.any_repeat_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    if !record.any_repeat_ok() {
+        exit = 1;
+    }
+    model_session.release();
+    let mut score_outcome = "off";
+    let mut report_path = None;
+    if !parsed.no_score {
+        if let Some(record_path) = record_path.as_deref() {
+            let (path, outcome) =
+                score_completed_run(record_path, &manifest_path, parsed.json_events);
+            report_path = path;
+            score_outcome = outcome;
+        }
+    }
+    out.emit(anymatter_eval::run_events::RunEvent::RunEnd {
+        schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
+        record_path: record_path.as_ref().map(|path| path.display().to_string()),
+        report_path: report_path.as_ref().map(|path| path.display().to_string()),
+        score: score_outcome.to_string(),
+        exit,
+    });
+    ExitCode::from(exit)
+}
+
+/// Score a just-written run record in-process — the same entry the
+/// standalone `score` command drives — so a completed run ends with
+/// the card and `.report.txt` beside the record. Scoring can never
+/// fail the run: the record on disk is already complete, so a failure
+/// downgrades to a warning naming the retry command. Under
+/// --json-events the card prints to stderr, keeping stdout
+/// JSON-lines-only. Returns the report path (when one was written)
+/// and the outcome word for the run_end event.
+fn score_completed_run(
+    record_path: &Path,
+    manifest_path: &Path,
+    card_to_stderr: bool,
+) -> (Option<PathBuf>, &'static str) {
+    let options = anymatter_eval::score::run::ScoreOptions {
+        draws: DEFAULT_DRAWS,
+        compare: None,
+        out_path: None,
+    };
+    match anymatter_eval::score::run::score_run(record_path, manifest_path, &options) {
+        Ok(outcome) => {
+            if card_to_stderr {
+                eprintln!("{}", outcome.report);
+                eprintln!("report: {}", outcome.report_path.display());
+            } else {
+                println!("{}", outcome.report);
+                println!("report: {}", outcome.report_path.display());
+            }
+            if !outcome.oracle_pass {
+                eprintln!("warning: oracle self-test FAILED — the scorer itself is broken");
+            }
+            // A failed oracle self-test invalidates the card: the
+            // event consumer must not treat this score as sound.
+            let outcome_word = if outcome.oracle_pass { "ok" } else { "failed" };
+            (Some(outcome.report_path), outcome_word)
+        }
+        Err(anymatter_eval::score::run::ScoreError::NoScoreableRepeats) => {
+            eprintln!("score: skipped — no scoreable repeats in this run");
+            (None, "skipped")
+        }
+        Err(err) => {
+            eprintln!("warning: scoring after the run failed: {err}");
+            eprintln!(
+                "the run record is complete at {} — retry with \
+                 `anymatter_eval score {} --manifest {}`",
+                record_path.display(),
+                record_path.display(),
+                manifest_path.display()
+            );
+            (None, "failed")
+        }
     }
 }
 
@@ -958,7 +1403,7 @@ mod tests {
     }
 
     #[test]
-    fn run_args_require_cli() {
+    fn run_args_cli_flag_optional_but_needs_value() {
         let parsed = parse_run_args(&arg_vec(&["scenarios/northlight-machine"])).unwrap();
         assert!(parsed.cli_path.is_none());
         let err = parse_run_args(&arg_vec(&["--cli"])).unwrap_err();
@@ -1006,6 +1451,32 @@ mod tests {
         let five =
             parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--repeats", "5"])).unwrap();
         assert_eq!(resolve_repeats(&five), 5);
+    }
+
+    #[test]
+    fn run_args_parse_the_no_score_opt_out() {
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--no-score"])).unwrap();
+        assert!(parsed.no_score, "--no-score opts out of the score card");
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert!(!parsed.no_score, "scoring is on by default");
+    }
+
+    #[test]
+    fn run_args_parse_the_json_events_opt_in() {
+        let parsed =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--json-events"])).unwrap();
+        assert!(
+            parsed.json_events,
+            "--json-events opts into the event stream"
+        );
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert!(!parsed.json_events, "the event stream stays off by default");
+    }
+
+    #[test]
+    fn run_usage_advertises_the_no_score_flag() {
+        assert!(RUN_USAGE.contains("--no-score"));
+        assert!(RUN_USAGE.contains("--json-events"));
     }
 
     #[test]

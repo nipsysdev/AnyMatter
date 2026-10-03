@@ -1,0 +1,159 @@
+//! The proven fake SwiftLM HTTP server: request-discriminating,
+//! std-only (the pattern from src-tauri/tests/cli_mcp.rs). Shared by
+//! the integration tests that drive a real run.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
+const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+/// The filing drain answers every assign-or-create call with a
+/// fixed create decision (a file decision would need a live
+/// candidate id; create is always valid).
+const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
+const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
+/// Canned replies for the sender-list seams: the sectioned picker
+/// wants a row-number list, the one-liner a {relevant, line} JSON
+/// object (digit-free line, so the fence keeps it).
+const SELECTION_REPLY: &str = "1";
+const ONELINER_REPLY: &str = r#"{"relevant": true, "line": "writes about the loft"}"#;
+
+/// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
+/// the ready probe (status must be exactly "ok"); POST
+/// /v1/chat/completions is classified by the prompt discriminator
+/// (layer-1 extraction vs ask router vs ask responder) and answered
+/// with canned assistant content. An unrecognized request panics — the
+/// fake no longer models the real prompt set, and answering garbage
+/// would be worse than dying loudly.
+pub fn spawn_fake_swiftlm() -> u16 {
+    spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(30))
+}
+
+/// Same server with an explicit per-read timeout, so a test can
+/// exercise the stalled-client path without sleeping past the
+/// production timeout.
+pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(read_timeout));
+        let Ok(sock) = stream.try_clone() else {
+            continue;
+        };
+        let mut reader = BufReader::new(sock);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            continue;
+        }
+        let is_health = request_line.starts_with("GET /health");
+        let mut content_length = 0usize;
+        let mut truncated = false;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                // Headers must end on the blank line. Anything else —
+                // a read timeout (client stalled mid-request under
+                // load) or an early EOF — is a truncated request:
+                // close the connection and keep serving rather than
+                // feeding the discriminator an empty body it would
+                // rightly reject.
+                Ok(0) => {
+                    truncated = true;
+                    break;
+                }
+                Ok(_) if header.trim_end().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+        if truncated {
+            continue;
+        }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 {
+            // A read that errors here means the client promised a
+            // body and stalled (scheduler starvation under load, not
+            // a protocol mismatch). Close the connection and keep
+            // serving: handing the zero-filled buffer to the
+            // discriminator would panic the accept thread and take
+            // the whole fake endpoint down for the rest of the test.
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
+        }
+        let response = if is_health {
+            HEALTH_OK.to_string()
+        } else {
+            let body = String::from_utf8_lossy(&body);
+            if body.contains("You convert a question") {
+                // Wire contract of the tools seam: the router request
+                // must carry the menu and disabled thinking, and the
+                // reply must put the tool call in the top-level
+                // tool_calls channel — decide() reads only that
+                // channel, so a content-wrapped canned reply routes
+                // to the undecided terminal.
+                assert!(
+                    body.contains("\"tools\"") && body.contains("search_mail"),
+                    "router request missing the tools menu"
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap()["enable_thinking"],
+                    Value::Bool(false),
+                    "router request must disable thinking"
+                );
+                ROUTER_COUNTS.to_string()
+            } else {
+                let content = if body.contains("You extract structured facts") {
+                    EXTRACTION_REPLY
+                } else if body.contains("You file one email conversation") {
+                    FILING_REPLY
+                } else if body.contains("You are AnyMatter") {
+                    PLAIN_ANSWER
+                } else if body.contains("You are selecting rows from a numbered list.") {
+                    SELECTION_REPLY
+                } else if body.contains("You verify one row against a criterion.") {
+                    ONELINER_REPLY
+                } else {
+                    panic!(
+                        "fake swiftlm: completion request matched no discriminator (len={}): \
+                          tried 'You extract structured facts', 'You convert a question', \
+                          'You file one email conversation', 'You are AnyMatter', \
+                          'You are selecting rows from a numbered list.', \
+                          'You verify one row against a criterion.'",
+                        body.len()
+                    );
+                };
+                json!({
+                    "choices": [{
+                        "message": {"role": "assistant", "content": content},
+                        "finish_reason": "stop"
+                    }]
+                })
+                .to_string()
+            }
+        };
+        let http = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        let _ = stream.write_all(http.as_bytes());
+        let _ = stream.flush();
+    });
+    port
+}

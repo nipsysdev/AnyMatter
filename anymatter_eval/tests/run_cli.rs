@@ -1,9 +1,10 @@
 //! End-to-end tests for `anymatter_eval run`: the real eval binary as
-//! a subprocess, the real anymatter-cli built from src-tauri, and a
-//! fake SwiftLM HTTP server (request-discriminating, std-only — the
-//! proven pattern from src-tauri/tests/cli_mcp.rs). Every test keeps
-//! its state inside its own scratch dir: the runs-dir override env
-//! goes on the subprocess Command, never the test process.
+//! a subprocess, the real anymatter-cli built from src-tauri, and the
+//! shared fake SwiftLM HTTP server (tests/common/fake_swiftlm.rs).
+//! Every test keeps its state inside its own scratch dir: the runs-dir
+//! override env goes on the subprocess Command, never the test process.
+
+mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -11,13 +12,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use common::fake_swiftlm::{spawn_fake_swiftlm, spawn_fake_swiftlm_with_read_timeout};
 use serde_json::{json, Value};
 
+use anymatter_door::runtime::CLAIMS_LOCK;
 use anymatter_eval::client::MODEL_ENV_KEYS;
 
-/// Hard ceiling for one eval invocation — the phase timeouts bound the
-/// child already; this catches a pathological hang in the harness.
-const EVAL_CAP: Duration = Duration::from_secs(300);
+/// Hard ceiling for one eval invocation. The phase timeouts bound the
+/// child already; this catches a pathological hang in the harness. It
+/// must exceed the child's OWN worst case plus setup and scoring —
+/// with the tests' --timeout-repeat-secs 300 the child can legitimately
+/// run past 300s under load, so the ceiling carries real headroom
+/// instead of equaling one phase budget.
+const EVAL_CAP: Duration = Duration::from_secs(600);
 
 fn scenario_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/northlight-machine")
@@ -46,127 +53,6 @@ fn scratch_dir(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-// ---- fake SwiftLM ----
-
-const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
-const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
-/// The filing drain answers every assign-or-create call with a
-/// fixed create decision (a file decision would need a live
-/// candidate id; create is always valid).
-const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
-const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
-const PLAIN_ANSWER: &str = "Two messages, both about the root note.";
-/// Canned replies for the sender-list seams: the sectioned picker
-/// wants a row-number list, the one-liner a {relevant, line} JSON
-/// object (digit-free line, so the fence keeps it).
-const SELECTION_REPLY: &str = "1";
-const ONELINER_REPLY: &str = r#"{"relevant": true, "line": "writes about the loft"}"#;
-
-/// Minimal SwiftLM stand-in on an ephemeral port: GET /health answers
-/// the ready probe (status must be exactly "ok"); POST
-/// /v1/chat/completions is classified by the prompt discriminator
-/// (layer-1 extraction vs ask router vs ask responder) and answered
-/// with canned assistant content. An unrecognized request panics — the
-/// fake no longer models the real prompt set, and answering garbage
-/// would be worse than dying loudly.
-fn spawn_fake_swiftlm() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake swiftlm");
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || loop {
-        let Ok((mut stream, _)) = listener.accept() else {
-            return;
-        };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let Ok(sock) = stream.try_clone() else {
-            continue;
-        };
-        let mut reader = BufReader::new(sock);
-        let mut request_line = String::new();
-        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
-            continue;
-        }
-        let is_health = request_line.starts_with("GET /health");
-        let mut content_length = 0usize;
-        loop {
-            let mut header = String::new();
-            match reader.read_line(&mut header) {
-                Ok(0) => break,
-                Ok(_) if header.trim_end().is_empty() => break,
-                Ok(_) => {
-                    if let Some((name, value)) = header.split_once(':') {
-                        if name.eq_ignore_ascii_case("content-length") {
-                            content_length = value.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let mut body = vec![0u8; content_length];
-        if content_length > 0 {
-            let _ = reader.read_exact(&mut body);
-        }
-        let response = if is_health {
-            HEALTH_OK.to_string()
-        } else {
-            let body = String::from_utf8_lossy(&body);
-            if body.contains("You convert a question") {
-                // Wire contract of the tools seam: the router request
-                // must carry the menu and disabled thinking, and the
-                // reply must put the tool call in the top-level
-                // tool_calls channel — decide() reads only that
-                // channel, so a content-wrapped canned reply routes
-                // to the undecided terminal.
-                assert!(
-                    body.contains("\"tools\"") && body.contains("search_mail"),
-                    "router request missing the tools menu"
-                );
-                assert_eq!(
-                    serde_json::from_str::<Value>(&body).unwrap()["enable_thinking"],
-                    Value::Bool(false),
-                    "router request must disable thinking"
-                );
-                ROUTER_COUNTS.to_string()
-            } else {
-                let content = if body.contains("You extract structured facts") {
-                    EXTRACTION_REPLY
-                } else if body.contains("You file one email conversation") {
-                    FILING_REPLY
-                } else if body.contains("You are AnyMatter") {
-                    PLAIN_ANSWER
-                } else if body.contains("You are selecting rows from a numbered list.") {
-                    SELECTION_REPLY
-                } else if body.contains("You verify one row against a criterion.") {
-                    ONELINER_REPLY
-                } else {
-                    panic!(
-                        "fake swiftlm: completion request matched no discriminator (len={}): \
-                          tried 'You extract structured facts', 'You convert a question', \
-                          'You file one email conversation', 'You are AnyMatter', \
-                          'You are selecting rows from a numbered list.', \
-                          'You verify one row against a criterion.'",
-                        body.len()
-                    );
-                };
-                json!({
-                    "choices": [{
-                        "message": {"role": "assistant", "content": content},
-                        "finish_reason": "stop"
-                    }]
-                })
-                .to_string()
-            }
-        };
-        let http = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-            response.len()
-        );
-        let _ = stream.write_all(http.as_bytes());
-        let _ = stream.flush();
-    });
-    port
 }
 
 // ---- eval subprocess plumbing ----
@@ -292,6 +178,38 @@ fn total_phase_ms(repeat: &Value) -> u64 {
         .unwrap_or(0)
 }
 
+// ---- door plumbing ----
+
+/// An ephemeral port with nothing listening: bind :0 and close.
+fn unused_port() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    port
+}
+
+/// True when an exclusive, non-blocking flock on the door's claims
+/// lock can be taken — the outside-world view of "no claim is held"
+/// once the eval process has exited. The lock FILE may legitimately
+/// exist; only the held state matters.
+fn claims_lock_is_free(state_dir: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(state_dir.join(CLAIMS_LOCK))
+    else {
+        return true;
+    };
+    let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if ok {
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    }
+    ok
+}
+
 // ---- tests ----
 
 #[test]
@@ -409,8 +327,207 @@ fn happy_path_single_repeat() {
         );
     }
 
+    // Scoring is on by default, but the fake model answers the French
+    // query in English, so the scorer's live-language pin fails it —
+    // by contract that downgrades to a warning: the run stays green,
+    // the record is complete, no card or report is produced, and the
+    // retry command is named. The card itself is proven by the
+    // real-model run.
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("warning: scoring after the run failed"),
+        "scoring warning on stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("score {}", record_path.display())),
+        "warning names the retry command:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("=== AnyMatter Pipeline Eval v0.1 ==="),
+        "no card for a failed scoring:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report beside the record for a failed scoring"
+    );
+
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--json-events` reserves stdout for one JSON object per line: the
+/// human stream (opening line, progress, card) moves to stderr, every
+/// stdout line decodes as a schema-1 event from the known envelope,
+/// run_start opens with the resolved config, one repeat_done closes
+/// per repeat with its durations, and run_end is the last event with
+/// the record path and the exit code. Progress samples are checked
+/// only when present: the fake model's drain can finish inside the
+/// first throttle window, and the throttle contract is pinned by the
+/// runner's unit tests instead.
+#[test]
+fn json_events_stream_is_machine_readable() {
+    let dir = scratch_dir("events");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--json-events",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        !stdout.contains("eval run:"),
+        "stdout carries no human lines:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("inbox: northlight-machine"),
+        "the human opening line moved to stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("eval run:"),
+        "the human run line moved to stderr:\n{stderr}"
+    );
+
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(!lines.is_empty(), "at least run_start and run_end");
+    let mut events: Vec<(String, Value)> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let value: Value = serde_json::from_str(line)
+            .unwrap_or_else(|err| panic!("stdout line is not one JSON object: {line}\n{err}"));
+        assert_eq!(value["schema_version"], json!(1), "line: {line}");
+        let name = value["event"]
+            .as_str()
+            .unwrap_or_else(|| panic!("event tag missing: {line}"))
+            .to_string();
+        assert!(
+            ["run_start", "progress", "repeat_done", "run_end"].contains(&name.as_str()),
+            "unknown event name {name}: {line}"
+        );
+        events.push((name, value));
+    }
+    assert_eq!(events.first().unwrap().0, "run_start");
+    assert_eq!(
+        events.last().unwrap().0,
+        "run_end",
+        "run_end closes the stream"
+    );
+
+    let run_start = &events[0].1;
+    assert_eq!(run_start["scenario"], json!("northlight-machine"));
+    assert_eq!(run_start["repeats"], json!(1));
+    assert!(
+        run_start["cli_path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("anymatter-cli")),
+        "resolved binary path rides run_start: {run_start}"
+    );
+    assert_eq!(run_start["model_acquisition"], json!("external"));
+    assert_eq!(run_start["model_mode"], json!("base-url"));
+    assert!(
+        run_start["world_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()),
+        "identity hashes ride run_start"
+    );
+
+    for (name, event) in &events {
+        if name != "progress" {
+            continue;
+        }
+        assert_eq!(event["repeat"], json!(0));
+        assert!(
+            event["phase"].as_str().is_some_and(|phase| [
+                "extracting",
+                "filing",
+                "embedding",
+                "ask"
+            ]
+            .contains(&phase)),
+            "progress phase from the known vocabulary: {event}"
+        );
+    }
+
+    let repeat_dones: Vec<&Value> = events
+        .iter()
+        .filter(|(name, _)| name == "repeat_done")
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(repeat_dones.len(), 1, "one repeat_done per repeat");
+    assert_eq!(repeat_dones[0]["repeat"], json!(0));
+    assert_eq!(repeat_dones[0]["status"], json!("ok"));
+    assert!(
+        repeat_dones[0]["phases_ms"]
+            .as_object()
+            .is_some_and(|phases| !phases.is_empty()),
+        "phase durations ride repeat_done"
+    );
+
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    let run_end = events.last().unwrap().1.clone();
+    assert_eq!(
+        run_end["record_path"].as_str(),
+        Some(record_path.display().to_string()).as_deref(),
+        "run_end names the record path: {run_end}"
+    );
+    assert!(
+        run_end["report_path"].is_null(),
+        "the fake model cannot pass scoring, so no report: {run_end}"
+    );
+    assert_eq!(
+        run_end["score"],
+        json!("failed"),
+        "the scoring outcome distinguishes a failed score from an off opt-out: {run_end}"
+    );
+    assert_eq!(run_end["exit"], json!(0));
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A client that promises a body then stalls past the fake server's
+/// read timeout is a load artifact (scheduler starvation), not a
+/// protocol mismatch: the server must close THAT connection and keep
+/// serving — the accept-loop thread dying (the pre-fix behavior: the
+/// empty body tripped the discriminator panic) takes the whole model
+/// endpoint down for the rest of the test, which is the under-load
+/// failure shape the harness hardening targets. The mid-header
+/// variant exercises the header loop's truncated-request path.
+#[test]
+fn fake_server_survives_a_client_that_stalls_mid_request() {
+    let port = spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(1));
+    let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    staller
+        .write_all(
+            b"POST /v1/chat/completions HTTP/1.1\r\nHost: fake\r\nContent-Length: 100\r\n\r\n",
+        )
+        .unwrap();
+    staller.flush().unwrap();
+    let mut header_staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    header_staller
+        .write_all(b"POST /v1/chat/completions HTTP/1.1\r\nHost: fak")
+        .unwrap();
+    header_staller.flush().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    drop(staller);
+    drop(header_staller);
+
+    let mut probe = std::net::TcpStream::connect(("127.0.0.1", port))
+        .expect("the server thread survived the stalled client");
+    probe
+        .write_all(b"GET /health HTTP/1.1\r\nHost: fake\r\n\r\n")
+        .unwrap();
+    let mut reply = String::new();
+    probe.read_to_string(&mut reply).unwrap();
+    assert!(
+        reply.contains("\"status\":\"ok\""),
+        "the server still answers after a stalled client:\n{reply}"
+    );
 }
 
 /// A scenario directory without sent.mbox is legacy-shaped, not
@@ -531,18 +648,134 @@ fn determinism_self_test_two_repeats() {
 }
 
 #[test]
-fn missing_cli_flag_is_usage_error() {
-    let dir = scratch_dir("usage");
+fn missing_scenario_lists_available_inboxes() {
+    let dir = scratch_dir("nolist");
     let mut cmd = Command::new(eval_bin());
-    cmd.arg("run").arg(scenario_dir());
+    cmd.arg("run");
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", dir.join("runs"));
     let outcome = finish_eval(&mut cmd);
     assert_eq!(outcome.output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
-        stderr.contains("usage: anymatter_eval run"),
-        "usage on stderr: {stderr}"
+        stderr.contains("available inboxes: northlight-machine"),
+        "listing on stderr: {stderr}"
     );
-    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    assert!(
+        stderr.contains("try `run northlight-machine`"),
+        "hint on stderr: {stderr}"
+    );
+    assert!(
+        !dir.join("runs").exists(),
+        "no record is written when nothing ran"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unknown_inbox_name_lists_available_inboxes() {
+    let dir = scratch_dir("unknown");
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run").arg("no-such-inbox");
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", dir.join("runs"));
+    let outcome = finish_eval(&mut cmd);
+    assert_eq!(outcome.output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("no inbox matches 'no-such-inbox'"),
+        "failure names the argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("available inboxes: northlight-machine"),
+        "listing on stderr: {stderr}"
+    );
+    assert!(
+        !dir.join("runs").exists(),
+        "no record is written when nothing ran"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The just-works form end to end through the door: a bare scenario
+/// id, no --cli, no BASE_URL. The engine adopts the healthy fake on
+/// the door port ("borrowed (already running)"), hands the endpoint
+/// to every CLI child (external-mode, no locks), and the run completes
+/// like the happy path — ending with the claim released.
+#[test]
+fn door_route_adopts_the_running_sidecar_end_to_end() {
+    cli_bin(); // assert the auto-resolvable debug binary exists
+    let dir = scratch_dir("dooradopt");
+    let runs = dir.join("runs");
+    let state = dir.join("door-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let port = spawn_fake_swiftlm();
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg("northlight-machine")
+        .arg("--repeats")
+        .arg("1")
+        .arg("--timeout-readiness-secs")
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180")
+        .arg("--timeout-repeat-secs")
+        .arg("300");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    cmd.env("ANYMATTER_MLX_STATE_DIR", &state)
+        .env("ANYMATTER_MLX_PORT", port.to_string())
+        .env("ANYMATTER_MLX_MODEL", "fake-model")
+        .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"));
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+    let outcome = finish_eval(&mut cmd);
+    assert_success(&outcome);
+
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("inbox: northlight-machine · app binary:"),
+        "opening line on stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("model: borrowed (already running)"),
+        "adoption line on stderr: {stderr}"
+    );
+
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["config"]["model_acquisition"], json!("door-adopted"));
+    assert_eq!(record["config"]["model_mode"], json!("sidecar"));
+    assert!(
+        !record["config"]["cli_path"].as_str().unwrap().is_empty(),
+        "the auto-resolved binary is recorded like an explicit one"
+    );
+    let repeats = record["repeats"].as_array().unwrap();
+    assert_eq!(repeats.len(), 1);
+    let repeat = &repeats[0];
+    assert_eq!(repeat["status"], json!("ok"));
+    assert_eq!(repeat["ingest"]["messages"], json!(141));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(10));
+    assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
+    assert_eq!(
+        repeat["health"]["model"]["base_url"],
+        json!(format!("http://127.0.0.1:{port}")),
+        "children ran external-mode against the adopted endpoint"
+    );
+    let asks = repeat["asks"].as_array().unwrap();
+    assert!(!asks.is_empty());
+    for ask in asks {
+        assert_eq!(ask["status"], json!("ok"));
+    }
+    let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
+    assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
+
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "repeat temp dirs cleaned up"
+    );
+    assert!(
+        claims_lock_is_free(&state),
+        "the engine releases its claim at run end"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -550,8 +783,13 @@ fn missing_cli_flag_is_usage_error() {
 fn bad_cli_path_fails_cleanly() {
     let dir = scratch_dir("badcli");
     let runs = dir.join("runs");
+    // The env makes the model plan external so the run reaches the
+    // --cli check: on machines without a repo sidecar (CI checkouts)
+    // the missing-sidecar fail-fast would fire first instead.
     let outcome = finish_eval(
-        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None).args(["--repeats", "1"]),
+        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None)
+            .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"))
+            .args(["--repeats", "1"]),
     );
     assert_eq!(outcome.output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
@@ -570,22 +808,66 @@ fn bad_cli_path_fails_cleanly() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// No BASE_URL means the door route: with the door pointed at a fresh
+/// state dir, an ephemeral port, and a sidecar binary that does not
+/// exist, acquisition fails fast with the plain-language spawn error
+/// and exits 1 — and the failed acquire leaves no claim held.
 #[test]
-fn model_less_run_times_out_at_readiness() {
-    let dir = scratch_dir("modelless");
+fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
+    let dir = scratch_dir("doorfail");
     let runs = dir.join("runs");
-    // No model env at all: eval_run already strips the three model
-    // vars, and none is set back.
-    let outcome = finish_eval(eval_run(&cli_bin(), &runs, None).args([
-        "--repeats",
-        "1",
-        "--timeout-readiness-secs",
-        "2",
-    ]));
+    let state = dir.join("door-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let mut cmd = eval_run(&cli_bin(), &runs, None);
+    cmd.args(["--repeats", "1"])
+        .env("ANYMATTER_MLX_STATE_DIR", &state)
+        .env("ANYMATTER_MLX_PORT", unused_port().to_string())
+        .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"));
+    let outcome = finish_eval(&mut cmd);
+    assert_eq!(outcome.output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("failed to spawn"),
+        "plain door failure on stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("ANYMATTER_MLX_SIDECAR"),
+        "fix hint on stderr: {stderr}"
+    );
+    assert!(
+        !runs.exists(),
+        "no record is written when acquisition fails"
+    );
+    assert!(
+        claims_lock_is_free(&state),
+        "the failed acquire must not leave a claim held"
+    );
+    assert!(
+        leftover_eval_dirs(outcome.child_pid).is_empty(),
+        "no repeat temp dirs survive a failed acquisition"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An external endpoint that never answers still produces a complete
+/// record: the repeat fails at readiness with the named error, the
+/// CLI's stderr tail is captured for the record, and the run exits 1.
+#[test]
+fn dead_external_endpoint_times_out_at_readiness() {
+    let dir = scratch_dir("deadendpoint");
+    let runs = dir.join("runs");
+    let outcome = finish_eval(
+        eval_run(
+            &cli_bin(),
+            &runs,
+            Some(&format!("http://127.0.0.1:{}", unused_port())),
+        )
+        .args(["--repeats", "1", "--timeout-readiness-secs", "2"]),
+    );
     assert_eq!(outcome.output.status.code(), Some(1));
 
     let (_, record) = single_record(&runs);
-    assert_eq!(record["config"]["model_mode"], json!("none"));
+    assert_eq!(record["config"]["model_mode"], json!("base-url"));
     let repeats = record["repeats"].as_array().unwrap();
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
@@ -617,6 +899,151 @@ fn no_orphan_temp_dirs_after_success() {
     assert!(
         leftover_eval_dirs(outcome.child_pid).is_empty(),
         "repeat temp dirs must be cleaned up after a successful run"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--no-score` keeps the run and its record intact but skips the
+/// card: no report file beside the record, no card lines on stdout.
+#[test]
+fn no_score_flag_skips_the_card_and_report() {
+    let dir = scratch_dir("noscore");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--no-score",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    assert!(
+        !stdout.contains("Pipeline Eval"),
+        "no score card on stdout:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report file beside the record"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A scoring failure after a successful run must not fail the run:
+/// the manifest is swapped for garbage once the repeats have started
+/// (the run hashed the original at start), so the in-process score
+/// step cannot load the truth — the record is still complete, the
+/// warning names it and the retry command, and the exit stays 0.
+#[test]
+fn scoring_failure_after_success_warns_without_failing_the_run() {
+    let dir = scratch_dir("scorefail");
+    let runs = dir.join("runs");
+    let scenario = dir.join("scenario");
+    std::fs::create_dir_all(&scenario).unwrap();
+    let manifest = scenario.join("manifest_eval.db");
+    std::fs::copy(scenario_dir().join("manifest_eval.db"), &manifest).unwrap();
+    std::fs::copy(
+        scenario_dir().join("corpus.mbox"),
+        scenario.join("corpus.mbox"),
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(eval_bin());
+    cmd.arg("run")
+        .arg(&scenario)
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("--cli")
+        .arg(cli_bin())
+        .arg("--repeats")
+        .arg("1")
+        .arg("--timeout-readiness-secs")
+        .arg("10")
+        .arg("--timeout-pipeline-secs")
+        .arg("180")
+        .arg("--timeout-repeat-secs")
+        .arg("300");
+    for key in MODEL_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    let port = spawn_fake_swiftlm();
+    cmd.env("ANYMATTER_MLX_BASE_URL", format!("http://127.0.0.1:{port}"));
+    cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn anymatter_eval");
+    let mut stdout_reader = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = String::new();
+        stderr_pipe.read_to_string(&mut buf).expect("read stderr");
+        buf
+    });
+    // Everything before the run-start line is setup; by then the
+    // manifest hash is already locked into the record-to-be.
+    let mut stdout = String::new();
+    let mut started = false;
+    for _ in 0..100 {
+        let mut line = String::new();
+        if stdout_reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        stdout.push_str(&line);
+        if line.starts_with("eval run:") {
+            started = true;
+            break;
+        }
+    }
+    assert!(
+        started,
+        "run-start line never appeared on stdout:\n{stdout}"
+    );
+    std::fs::write(&manifest, b"not a database").unwrap();
+
+    let deadline = Instant::now() + EVAL_CAP;
+    loop {
+        if child.try_wait().expect("poll anymatter_eval").is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "anymatter_eval did not finish within {}s",
+            EVAL_CAP.as_secs()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let run_ok = child.wait().expect("wait anymatter_eval").success();
+    stdout_reader
+        .read_to_string(&mut stdout)
+        .expect("drain stdout");
+    let stderr = stderr_reader.join().expect("stderr reader thread");
+
+    assert!(run_ok, "scoring must not fail a successful run");
+    let (record_path, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    assert!(
+        stderr.contains("warning: scoring after the run failed"),
+        "plain warning on stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("anymatter_eval score {}", record_path.display())),
+        "warning names the retry command with the record path:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("Pipeline Eval"),
+        "no card on stdout after a scoring failure:\n{stdout}"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "no report file after a scoring failure"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

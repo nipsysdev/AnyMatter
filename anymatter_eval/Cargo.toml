@@ -6,6 +6,7 @@ description = "Synthetic email dataset generator and evaluation harness for AnyM
 license = "AGPL-3.0-only"
 
 [dependencies]
+anymatter_door = { path = "../anymatter_door" }
 chrono = { version = "0.4", features = ["serde"] }
 mail-parser = "=0.11.8"
 rmcp = { version = "=3.3.0", default-features = false, features = ["client", "transport-child-process"] }
@@ -17,3 +18,6 @@ sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync"] }
 ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+libc = "0.2"

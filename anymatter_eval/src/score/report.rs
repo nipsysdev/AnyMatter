@@ -103,6 +103,69 @@ pub fn render(input: &ReportInput) -> String {
     out
 }
 
+/// One scored dimension's identity and primary number: the single
+/// value the card's cross-run stats (and every machine reader) track
+/// for that row.
+pub struct DimensionSpec {
+    /// Stable machine key (never renamed once shipped).
+    pub key: &'static str,
+    /// The card's human label, without the trailing colon.
+    pub label: &'static str,
+    pub primary: fn(&Card) -> f64,
+    /// True when a lower primary is the better result (trust events).
+    pub lower_is_better: bool,
+}
+
+/// The seven scored dimensions in card order. JSON-facing readers
+/// (jsoncmd) and the text card both derive their rows from this table
+/// so the two surfaces cannot drift.
+pub fn dimensions() -> [DimensionSpec; 7] {
+    [
+        DimensionSpec {
+            key: "classification",
+            label: "Email Classification",
+            primary: classification_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "threading",
+            label: "Thread Grouping",
+            primary: threading_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "matters",
+            label: "Matter Detection",
+            primary: matters_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "extraction",
+            label: "Entity Extraction",
+            primary: extraction_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "resolution",
+            label: "Entity Resolution",
+            primary: resolution_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "ask",
+            label: "Ask Answers",
+            primary: ask_primary,
+            lower_is_better: false,
+        },
+        DimensionSpec {
+            key: "trust",
+            label: "Never invents",
+            primary: trust_primary,
+            lower_is_better: true,
+        },
+    ]
+}
+
 /// One row per dimension, values from the first card; when several
 /// cards were scored each row carries the cross-run stats of its
 /// primary number.
@@ -110,49 +173,29 @@ fn dimension_rows(cards: &[Card]) -> String {
     let Some(card) = cards.first() else {
         return String::new();
     };
+    let dims = dimensions();
     let mut out = String::new();
-    push_row(
-        &mut out,
-        "Email Classification:",
-        &classification_body(&card.classification),
-        &repeat_suffix(cards, Some(classification_primary)),
-    );
-    push_row(
-        &mut out,
-        "Thread Grouping:",
-        &threading_body(&card.threading),
-        &repeat_suffix(cards, Some(threading_primary)),
-    );
-    push_row(
-        &mut out,
-        "Matter Detection:",
-        &matters_body(&card.matters),
-        &repeat_suffix(cards, Some(matters_primary)),
-    );
-    push_row(
-        &mut out,
-        "Entity Extraction:",
-        &extraction_body(&card.extraction),
-        &repeat_suffix(cards, Some(extraction_primary)),
-    );
-    push_row(
-        &mut out,
-        "Entity Resolution:",
-        &resolution_body(&card.resolution),
-        &repeat_suffix(cards, Some(resolution_primary)),
-    );
-    push_row(
-        &mut out,
-        "Ask Answers:",
-        &ask_body(&card.ask),
-        &repeat_suffix(cards, Some(ask_primary)),
-    );
-    push_row(
-        &mut out,
-        "Never invents:",
-        &trust_body(&card.trust),
-        &repeat_suffix(cards, Some(trust_primary)),
-    );
+    let bodies = [
+        classification_body(&card.classification),
+        threading_body(&card.threading),
+        matters_body(&card.matters),
+        extraction_body(&card.extraction),
+        resolution_body(&card.resolution),
+        ask_body(&card.ask),
+        trust_body(&card.trust),
+    ];
+    let suffixes = [
+        repeat_suffix(cards, Some(classification_primary)),
+        repeat_suffix(cards, Some(threading_primary)),
+        repeat_suffix(cards, Some(matters_primary)),
+        repeat_suffix(cards, Some(extraction_primary)),
+        repeat_suffix(cards, Some(resolution_primary)),
+        repeat_suffix(cards, Some(ask_primary)),
+        repeat_suffix(cards, Some(trust_primary)),
+    ];
+    for ((spec, body), suffix) in dims.iter().zip(bodies).zip(suffixes) {
+        push_row(&mut out, &format!("{}:", spec.label), &body, &suffix);
+    }
     push_row(
         &mut out,
         "Capability coverage:",
@@ -321,31 +364,31 @@ fn coverage_body(line: &AskLine) -> String {
 }
 
 // The single number each row's cross-run stats track.
-fn classification_primary(card: &Card) -> f64 {
+pub fn classification_primary(card: &Card) -> f64 {
     card.classification.accuracy
 }
 
-fn threading_primary(card: &Card) -> f64 {
+pub fn threading_primary(card: &Card) -> f64 {
     card.threading.ami
 }
 
-fn matters_primary(card: &Card) -> f64 {
+pub fn matters_primary(card: &Card) -> f64 {
     card.matters.email_view.2
 }
 
-fn extraction_primary(card: &Card) -> f64 {
+pub fn extraction_primary(card: &Card) -> f64 {
     card.extraction.f1
 }
 
-fn resolution_primary(card: &Card) -> f64 {
+pub fn resolution_primary(card: &Card) -> f64 {
     card.resolution.canonical_accuracy
 }
 
-fn ask_primary(card: &Card) -> f64 {
+pub fn ask_primary(card: &Card) -> f64 {
     ratio(card.ask.strict_correct, card.ask.strict_total)
 }
 
-fn trust_primary(card: &Card) -> f64 {
+pub fn trust_primary(card: &Card) -> f64 {
     (card.trust.trap_inventions + card.trust.missed_refusals + card.trust.false_merges) as f64
 }
 
