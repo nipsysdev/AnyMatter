@@ -204,8 +204,6 @@ const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--cor
                           (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                           (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
-/// The locked run contract: three repeats per invocation unless told
-/// otherwise.
 /// One repeat by default: the pipeline is deterministic (temperature
 /// 0, identical seeds), so extra repeats measured nothing while
 /// tripling the wall clock. A stability audit is one --repeats 3

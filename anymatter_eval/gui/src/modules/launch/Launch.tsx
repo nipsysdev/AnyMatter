@@ -208,7 +208,7 @@ export default function Launch() {
             {live.status === "running" && (
               <RunningView
                 live={live}
-                historyRepeatMs={(() => {
+                historyPerPassMs={(() => {
                   const liveScenario = data.scenarios.scenarios.find(
                     (s) => s.id === live.scenario,
                   );
@@ -279,14 +279,14 @@ export default function Launch() {
 
 function RunningView({
   live,
-  historyRepeatMs,
+  historyPerPassMs,
 }: {
   live: RunningLive;
-  historyRepeatMs: number | null;
+  historyPerPassMs: number | null;
 }) {
   const rate = lastRate(live.events);
   const pct = live.total > 0 ? (live.done / live.total) * 100 : null;
-  const run = wholeRunProgress(live, historyRepeatMs, useRepeatClock(live));
+  const run = wholeRunProgress(live, historyPerPassMs, useRepeatClock(live));
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
@@ -326,6 +326,8 @@ function RunningView({
 /// Wall-clock start of the current repeat, refreshed whenever the
 /// repeat index moves — the stream's elapsed fields are phase-scoped,
 /// so the whole-run estimate times the repeat from the window side.
+/// Mutating refs during render is safe here only because RunningView
+/// remounts between queue items; revisit before surviving a swap.
 function useRepeatClock(live: RunningLive): number {
   const startedAt = useRef(0);
   const repeatRef = useRef(-1);
@@ -338,7 +340,7 @@ function useRepeatClock(live: RunningLive): number {
 
 function wholeRunProgress(
   live: RunningLive,
-  historyRepeatMs: number | null,
+  historyPerPassMs: number | null,
   repeatStartedAt: number,
 ): { pct: number | null; label: string } {
   if (live.repeats < 1) return { pct: null, label: "" };
@@ -351,7 +353,7 @@ function wholeRunProgress(
     completedDurations.length > 0
       ? completedDurations.reduce((sum, value) => sum + value, 0) /
         completedDurations.length
-      : historyRepeatMs;
+      : historyPerPassMs;
   // With a single pass and no duration to estimate against, the
   // phase bar already tells the whole story.
   if (measured === null || measured <= 0) {
@@ -439,7 +441,7 @@ function estimateRunMs(
     return sorted[Math.floor(sorted.length / 2)];
   }
   if (scenario.corpus_size === null || scenario.corpus_size <= 0) {
-    return meanGradedMs(runs, scenario.id);
+    return perPassMedianMs(runs, scenario.id);
   }
   const corpusOf = (id: string) =>
     scenarios.find((entry) => entry.id === id)?.corpus_size ?? null;
@@ -462,17 +464,19 @@ function estimateRunMs(
   return sorted[Math.floor(sorted.length / 2)] * scenario.corpus_size;
 }
 
-function meanGradedMs(runs: RunSummaryDoc[], scenario: string): number | null {
+function perPassMedianMs(runs: RunSummaryDoc[], scenario: string): number | null {
   const durations = runs
     .filter(
       (run) =>
         run.scenario === scenario &&
         run.graded &&
-        typeof run.duration_ms === "number",
+        typeof run.duration_ms === "number" &&
+        run.repeats_ok > 0,
     )
-    .map((run) => run.duration_ms as number);
+    .map((run) => (run.duration_ms as number) / run.repeats_ok);
   if (durations.length === 0) return null;
-  return durations.reduce((sum, value) => sum + value, 0) / durations.length;
+  const sorted = [...durations].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
 }
 
 function selectionLabel(
@@ -491,7 +495,7 @@ function selectionLabel(
             scenarios,
             runs,
           )
-        : meanGradedMs(runs, id),
+        : perPassMedianMs(runs, id),
     )
     .filter((estimate): estimate is number => estimate !== null);
   const unmeasured = selected.length - estimates.length;
