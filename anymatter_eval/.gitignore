@@ -1,4 +1,4 @@
 /target/
 prompts/
-runs/
+/runs/
 run-eval.sh

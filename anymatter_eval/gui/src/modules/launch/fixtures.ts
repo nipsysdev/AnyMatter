@@ -1,0 +1,79 @@
+import type { RunsDoc, ScenariosDoc } from "../engine/types";
+
+// Shape-true engine docs for RTL tests: two scenarios, four runs
+// across them, so per-scenario time costs and the selection total
+// are easy to hand-check.
+export const launchScenariosFixture: ScenariosDoc = {
+  schema_version: 1,
+  scenarios: [
+    {
+      id: "northlight-machine",
+      display_name: "Northlight Machine",
+      summary: "Long-lived office inbox with a project matter",
+      corpus_size: 151,
+      world_hash: "9a8b7c",
+      manifest_sha256: "a".repeat(64),
+      readable: true,
+    },
+    {
+      id: "quiet-desk",
+      display_name: null,
+      summary: null,
+      corpus_size: 42,
+      world_hash: "111aaa",
+      manifest_sha256: "b".repeat(64),
+      readable: true,
+    },
+  ],
+};
+
+export const launchRunsFixture: RunsDoc = {
+  schema_version: 1,
+  runs: [
+    {
+      id: "north-3",
+      created: "2026-10-02T00:00:00Z",
+      scenario: "northlight-machine",
+      repeats_ok: 3,
+      repeats_failed: 0,
+      graded: true,
+      duration_ms: 4_464_000,
+      world_hash: "9a8b7c",
+      manifest_sha256: "a".repeat(64),
+    },
+    {
+      id: "north-2",
+      created: "2026-09-28T00:00:00Z",
+      scenario: "northlight-machine",
+      repeats_ok: 3,
+      repeats_failed: 0,
+      graded: true,
+      duration_ms: 4_464_000,
+      world_hash: "9a8b7c",
+      manifest_sha256: "a".repeat(64),
+    },
+    {
+      id: "quiet-1",
+      created: "2026-09-26T00:00:00Z",
+      scenario: "quiet-desk",
+      repeats_ok: 3,
+      repeats_failed: 0,
+      graded: true,
+      duration_ms: 2_760_000,
+      world_hash: "111aaa",
+      manifest_sha256: "b".repeat(64),
+    },
+    {
+      id: "north-1",
+      created: "2026-09-20T00:00:00Z",
+      scenario: "northlight-machine",
+      repeats_ok: 3,
+      repeats_failed: 0,
+      graded: true,
+      duration_ms: 4_464_000,
+      world_hash: "9a8b7c",
+      manifest_sha256: "a".repeat(64),
+    },
+  ],
+  unreadable: [],
+};
