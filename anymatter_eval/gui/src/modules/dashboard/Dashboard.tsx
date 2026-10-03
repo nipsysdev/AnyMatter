@@ -182,15 +182,6 @@ export default function Dashboard() {
                 width={36}
                 tickFormatter={(value: number) => value.toFixed(2)}
               />
-              {/* Trust counts on its own scale so 0–1 fractions and
-                  small violation counts never squash each other. */}
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                width={28}
-                domain={[0, "auto"]}
-                tickFormatter={(value: number) => String(Math.round(value))}
-              />
               <ChartTooltip
                 content={
                   <ChartTooltipContent
@@ -224,31 +215,31 @@ export default function Dashboard() {
                   }
                 />
               ))}
-              {report.dimensions.map((dimension) => {
-                // Every capability draws in its own color; clicking a
-                // card keeps its line bold and fades the others so one
-                // story stands out.
-                const highlighted = highlight === dimension.key;
-                const dimmed = highlight !== null && !highlighted;
-                return (
-                  <Line
-                    key={dimension.key}
-                    type="monotone"
-                    dataKey={dimension.key}
-                    yAxisId={dimension.key === "trust" ? "right" : "left"}
-                    dot={{ r: highlighted ? 3.5 : 2.5 }}
-                    strokeWidth={highlighted ? 3 : 2}
-                    stroke={dimensionColor(dimension.key)}
-                    strokeOpacity={dimmed ? 0.25 : 1}
-                  />
-                );
-              })}
+              {report.dimensions
+                .filter((dimension) => dimension.key !== "trust")
+                .map((dimension) => {
+                  // Every capability draws in its own color; clicking a
+                  // card keeps its line bold and fades the others so one
+                  // story stands out. The violation-count capability
+                  // stays on its card — it shares no scale with these.
+                  const highlighted = highlight === dimension.key;
+                  const dimmed = highlight !== null && !highlighted;
+                  return (
+                    <Line
+                      key={dimension.key}
+                      type="monotone"
+                      dataKey={dimension.key}
+                      yAxisId="left"
+                      dot={{ r: highlighted ? 3.5 : 2.5 }}
+                      strokeWidth={highlighted ? 3 : 2}
+                      stroke={dimensionColor(dimension.key)}
+                      strokeOpacity={dimmed ? 0.25 : 1}
+                    />
+                  );
+                })}
               <ChartLegend content={<ChartLegendContent />} />
             </LineChart>
           </ChartContainer>
-          <p className="mt-1 text-right text-xs text-neutral-500">
-            right axis · Never invents: violation count (0 is perfect)
-          </p>
         </CardContent>
       </Card>
 
