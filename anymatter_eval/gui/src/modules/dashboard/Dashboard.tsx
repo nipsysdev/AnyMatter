@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
@@ -26,6 +28,7 @@ import {
 } from "@/components/ui/empty";
 import { DIMENSION_KEYS } from "../engine/types";
 import { go } from "../nav/store";
+import { dimensionColor } from "./colors";
 import { loadDashboard, $dashboard } from "./store";
 import { movementsOf, spanLabel, verdictSentence, vintageMarkers } from "./arrows";
 
@@ -84,7 +87,10 @@ export default function Dashboard() {
   const chartRows = trend.points.map((point, index) => ({ i: index, ...point.scores }));
   const someHistory = trend.points.length > 1;
   const chartConfig = Object.fromEntries(
-    report.dimensions.map((dimension) => [dimension.key, { label: dimension.label }]),
+    report.dimensions.map((dimension) => [
+      dimension.key,
+      { label: dimension.label, color: dimensionColor(dimension.key) },
+    ]),
   ) as ChartConfig;
 
   return (
@@ -147,6 +153,7 @@ export default function Dashboard() {
                   values={trend.points
                     .map((point) => point.scores[dimension.key])
                     .filter((score): score is number => typeof score === "number")}
+                  color={dimensionColor(dimension.key)}
                   muted={highlight !== null && !highlighted}
                 />
               </CardContent>
@@ -218,45 +225,27 @@ export default function Dashboard() {
                 />
               ))}
               {report.dimensions.map((dimension) => {
-                // Default state shows dots only: with few runs the
-                // connecting strokes read as gridlines. A card click
-                // draws that capability's line and fades the rest.
+                // Every capability draws in its own color; clicking a
+                // card keeps its line bold and fades the others so one
+                // story stands out.
                 const highlighted = highlight === dimension.key;
-                return highlighted ? (
+                const dimmed = highlight !== null && !highlighted;
+                return (
                   <Line
                     key={dimension.key}
                     type="monotone"
                     dataKey={dimension.key}
                     yAxisId={dimension.key === "trust" ? "right" : "left"}
-                    dot={{ r: 3 }}
-                    strokeWidth={2.5}
-                    stroke="#2563eb"
-                  />
-                ) : (
-                  <Line
-                    key={dimension.key}
-                    type="monotone"
-                    dataKey={dimension.key}
-                    yAxisId={dimension.key === "trust" ? "right" : "left"}
-                    dot={{
-                      r: highlight === null ? 2.5 : 1.5,
-                      fill: highlight === null ? "#737373" : "#d4d4d4",
-                      stroke: "transparent",
-                    }}
-                    strokeWidth={0}
-                    stroke="transparent"
-                    connectNulls={false}
+                    dot={{ r: highlighted ? 3.5 : 2.5 }}
+                    strokeWidth={highlighted ? 3 : 2}
+                    stroke={dimensionColor(dimension.key)}
+                    strokeOpacity={dimmed ? 0.25 : 1}
                   />
                 );
               })}
+              <ChartLegend content={<ChartLegendContent />} />
             </LineChart>
           </ChartContainer>
-          {highlight === null && (
-            <p className="mt-1 text-xs text-neutral-500">
-              Each dot is one run's score — click a card to draw that
-              capability's line.
-            </p>
-          )}
         </CardContent>
       </Card>
 
@@ -270,7 +259,15 @@ export default function Dashboard() {
   );
 }
 
-function Sparkline({ values, muted }: { values: number[]; muted: boolean }) {
+function Sparkline({
+  values,
+  color,
+  muted,
+}: {
+  values: number[];
+  color: string;
+  muted: boolean;
+}) {
   if (values.length < 2) return null;
   return (
     <ResponsiveContainer width="100%" height={28}>
@@ -279,8 +276,9 @@ function Sparkline({ values, muted }: { values: number[]; muted: boolean }) {
           type="monotone"
           dataKey="value"
           dot={false}
-          strokeWidth={1.5}
-          stroke={muted ? "#e5e5e5" : "#737373"}
+          strokeWidth={muted ? 1 : 1.5}
+          strokeOpacity={muted ? 0.3 : 1}
+          stroke={color}
         />
       </LineChart>
     </ResponsiveContainer>
