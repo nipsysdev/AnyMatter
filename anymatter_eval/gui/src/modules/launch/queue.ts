@@ -43,7 +43,18 @@ async function drain() {
       if (remaining.length === 0) return;
       const scenario = remaining[0];
       $launchQueue.set({ remaining: remaining.slice(1), done });
-      await startRun(scenario);
+      const started = await startRun(scenario);
+      if (!started) {
+        // Another run occupies the store (anomalous — drained from the
+        // outside): record the skip and stop the queue rather than
+        // attributing someone else's terminal state to this scenario.
+        const stalled = $launchQueue.get();
+        $launchQueue.set({
+          remaining: [],
+          done: [...stalled.done, { scenario, exit: null, stoppedByUser: false }],
+        });
+        return;
+      }
       const ended = await waitForEnded(scenario);
       const current = $launchQueue.get();
       $launchQueue.set({
@@ -63,14 +74,23 @@ async function drain() {
   }
 }
 
+// A full run takes over an hour; the bound only exists so a lost
+// terminal event can never latch the queue forever.
+const WAIT_BOUND_MS = 6 * 60 * 60 * 1000;
+
 function waitForEnded(fallbackScenario: string): Promise<QueueDone> {
   const current = $liveRun.get();
   if (current.status === "ended") {
     return Promise.resolve(toDone(current, fallbackScenario));
   }
   return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      unbind();
+      resolve({ scenario: fallbackScenario, exit: null, stoppedByUser: false });
+    }, WAIT_BOUND_MS);
     const unbind = $liveRun.subscribe((value) => {
       if (value.status !== "ended") return;
+      clearTimeout(timer);
       unbind();
       resolve(toDone(value, fallbackScenario));
     });

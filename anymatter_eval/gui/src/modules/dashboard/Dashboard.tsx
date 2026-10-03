@@ -44,12 +44,19 @@ export default function Dashboard() {
     return <p className="text-sm text-red-600">{state.message}</p>;
   }
   if (state.status === "empty") {
+    const recorded = state.recordedCount ?? 0;
     return (
       <Empty className="mx-auto max-w-md py-16">
         <EmptyHeader>
-          <EmptyTitle>No runs yet</EmptyTitle>
+          <EmptyTitle>
+            {recorded > 0
+              ? `No graded runs yet (${recorded} recorded)`
+              : "No runs yet"}
+          </EmptyTitle>
           <EmptyDescription>
-            Run the eval once to see capability scores.
+            {recorded > 0
+              ? "Runs exist but none produced a score card yet."
+              : "Run the eval once to see capability scores."}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -153,7 +160,10 @@ export default function Dashboard() {
                   shortWhen(trend.points[index]?.created ?? "")
                 }
               />
-              <YAxis width={36} />
+              <YAxis yAxisId="left" width={36} />
+              {/* Trust counts on its own scale so 0–1 fractions and
+                  small violation counts never squash each other. */}
+              <YAxis yAxisId="right" orientation="right" width={28} />
               <Tooltip
                 labelFormatter={(label: unknown) =>
                   shortWhen(trend.points[Number(label)]?.created ?? "")
@@ -163,9 +173,18 @@ export default function Dashboard() {
                 <ReferenceLine
                   key={marker.atIndex}
                   x={marker.atIndex}
-                  stroke="neutral"
+                  yAxisId="left"
+                  stroke="#a3a3a3"
                   strokeDasharray="4 4"
-                  label={{ value: `inbox ${marker.stamp}`, position: "top", fontSize: 10 }}
+                  label={
+                    markers.length <= 6
+                      ? {
+                          value: `inbox ${marker.stamp}`,
+                          position: "top",
+                          fontSize: 10,
+                        }
+                      : undefined
+                  }
                 />
               ))}
               {report.dimensions.map((dimension) => (
@@ -173,6 +192,7 @@ export default function Dashboard() {
                   key={dimension.key}
                   type="monotone"
                   dataKey={dimension.key}
+                  yAxisId={dimension.key === "trust" ? "right" : "left"}
                   dot
                   strokeWidth={highlight === dimension.key ? 2.5 : 1}
                   stroke={

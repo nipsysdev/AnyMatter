@@ -76,7 +76,9 @@ export default function Launch() {
   const { scenarios, runs } = data;
   const finished =
     !liveActive && !queueBusy() && queue.remaining.length === 0 && queue.done.length > 0;
-  const recordedCount = queue.done.filter((entry) => !entry.stoppedByUser).length;
+  const recordedCount = queue.done.filter(
+    (entry) => !entry.stoppedByUser && entry.exit === 0,
+  ).length;
   const lastStopped = queue.done.at(-1)?.stoppedByUser ?? false;
 
   function toggle(scenario: string, checked: boolean) {
@@ -164,7 +166,11 @@ export default function Launch() {
                 className="text-sm text-neutral-600 dark:text-neutral-400"
               >
                 {entry.scenario} —{" "}
-                {entry.stoppedByUser ? "stopped, recorded nothing" : "recorded"}
+                {entry.stoppedByUser
+                  ? "stopped, recorded nothing"
+                  : entry.exit === 0
+                    ? "recorded"
+                    : "failed, recorded nothing"}
               </p>
             ))}
           </CardContent>
@@ -339,6 +345,7 @@ function selectionLabel(selected: string[], runs: RunSummaryDoc[]): string {
   const means = selected
     .map((scenario) => meanGradedMs(runs, scenario))
     .filter((mean): mean is number => mean !== null);
+  const unmeasured = selected.length - means.length;
   const total = means.reduce((sum, value) => sum + value, 0);
   const cost =
     means.length === 0
@@ -346,7 +353,8 @@ function selectionLabel(selected: string[], runs: RunSummaryDoc[]): string {
       : total >= 7_200_000
         ? `~${(total / 3_600_000).toFixed(1)} h`
         : `~${Math.max(1, Math.round(total / 60000))} min`;
-  return `${selected.length} ${unit} · ${cost}`;
+  const note = unmeasured > 0 ? ` (${unmeasured} unmeasured)` : "";
+  return `${selected.length} ${unit} · ${cost}${note}`;
 }
 
 function fileNameOf(path: string): string {

@@ -1,13 +1,16 @@
-// Pure dashboard math: movement arrows (last run vs the average of
-// the runs before it, per the locked 2026-10-03 semantics), the
-// verdict sentence, vintage markers, and the window span label. No
-// I/O — unit-tested directly against trend fixtures.
+// Pure dashboard math: movement arrows (the newest run's score
+// against the mean of the runs before it), the verdict sentence,
+// vintage markers, and the window span label. No I/O — unit-tested
+// directly against trend fixtures.
 
 import type { TrendDoc, TrendPointDoc } from "../engine/types";
 import { LOWER_IS_BETTER_KEYS } from "../engine/types";
 
-// Inside this band a delta reads as noise, not movement.
+// Fraction scores step by question granularity; the count-scale trust
+// score needs a proportionally wider band to read integer deltas as
+// signal rather than jitter.
 const STEADY_BAND = 0.01;
+const COUNT_SCALE_STEADY_BAND = 0.5;
 
 export type MovementWord = "improving" | "steady" | "slipping";
 
@@ -18,23 +21,28 @@ export interface Movement {
 }
 
 /// One dimension's movement across the trend window: the newest
-/// score against the mean of every prior score. Fewer than two
-/// points means no arrow yet (first-run state).
+/// score against the mean of every prior score. No arrow when fewer
+/// than two points exist, or when the NEWEST point lacks the
+/// dimension (an older score must never pose as current).
 export function movementOf(points: TrendPointDoc[], key: string): Movement {
+  const latestPoint = points[points.length - 1];
+  if (!latestPoint || typeof latestPoint.scores[key] !== "number") {
+    return { key, delta: null, word: null };
+  }
   const scores = points
     .map((point) => point.scores[key])
     .filter((score): score is number => typeof score === "number");
-  const latest = scores.length ? scores[scores.length - 1] : null;
-  if (scores.length < 2 || latest === null) {
+  if (scores.length < 2) {
     return { key, delta: null, word: null };
   }
   const priorMean =
     scores.slice(0, -1).reduce((sum, score) => sum + score, 0) /
     (scores.length - 1);
-  const delta = latest - priorMean;
+  const delta = scores[scores.length - 1] - priorMean;
   const lowerIsBetter = LOWER_IS_BETTER_KEYS.has(key);
-  const improved = lowerIsBetter ? delta < -STEADY_BAND : delta > STEADY_BAND;
-  const slipped = lowerIsBetter ? delta > STEADY_BAND : delta < -STEADY_BAND;
+  const band = lowerIsBetter ? COUNT_SCALE_STEADY_BAND : STEADY_BAND;
+  const improved = lowerIsBetter ? delta < -band : delta > band;
+  const slipped = lowerIsBetter ? delta > band : delta < -band;
   return {
     key,
     delta,

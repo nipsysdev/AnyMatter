@@ -2,10 +2,10 @@ import { atom } from "nanostores";
 import { runStart, runStop } from "../engine/client";
 import { parseStreamLine, type RunStreamEvent } from "../engine/types";
 
-// One engine invocation at a time (story decision #2): the GUI queues
-// scenarios itself, so this store tracks exactly one live run. The
-// terminal state survives until the next start so the launch page and
-// the close-confirmation can read how the last run ended.
+// Exactly one engine invocation at a time — the GUI queues scenarios
+// itself, so this store tracks a single live run. The terminal state
+// survives until the next start so the launch page and the
+// close-confirmation can read how the last run ended.
 export type LiveRunState =
   | { status: "idle" }
   | { status: "starting"; scenario: string }
@@ -36,18 +36,21 @@ export const $liveRun = atom<LiveRunState>({ status: "idle" });
 // so a long run cannot grow the store without limit.
 const MAX_EVENTS = 400;
 
-export async function startRun(scenario: string) {
+/// Returns true when the run actually initiated; false when another
+/// run occupies the store (the queue treats that as a skip).
+export async function startRun(scenario: string): Promise<boolean> {
   const current = $liveRun.get();
   if (current.status === "starting" || current.status === "running" || current.status === "stopping") {
-    return;
+    return false;
   }
   $liveRun.set({ status: "starting", scenario });
   try {
     await runStart(scenario, (line) => {
       const event = parseStreamLine(line);
       if (!event) return;
-      absorb(event);
+      absorbEvent(event);
     });
+    return true;
   } catch (error) {
     $liveRun.set({
       status: "ended",
@@ -56,19 +59,27 @@ export async function startRun(scenario: string) {
       stoppedByUser: false,
       stderrTail: error instanceof Error ? error.message : String(error),
     });
+    return true;
   }
 }
 
 export async function stopRun() {
   const current = $liveRun.get();
   if (current.status !== "running" && current.status !== "starting") return;
-  $liveRun.set({ status: "stopping", scenario: current.scenario });
-  await runStop();
+  // Latch "stopping" only when the backend registered the stop —
+  // during the starting window it is registered as pending and
+  // applied the moment the engine exists.
+  if (await runStop()) {
+    $liveRun.set({ status: "stopping", scenario: current.scenario });
+  }
 }
 
-function absorb(event: RunStreamEvent) {
+export function absorbEvent(event: RunStreamEvent) {
   const current = $liveRun.get();
   if (event.event === "gui_stream_end") {
+    // A late or duplicate terminal line must not overwrite the ended
+    // record (e.g. one already written by a start failure).
+    if (current.status === "ended") return;
     $liveRun.set({
       status: "ended",
       scenario:

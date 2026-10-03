@@ -106,7 +106,7 @@ where
     };
 
     let stderr_tail = Arc::clone(&handle.stderr_tail);
-    thread::spawn(move || {
+    let stderr_drain = thread::spawn(move || {
         let mut reader = BufReader::new(stderr);
         let mut chunk = [0u8; 4096];
         loop {
@@ -134,6 +134,10 @@ where
             .expect("child slot lock")
             .take()
             .and_then(|mut child| child.wait().ok().and_then(|status| status.code()));
+        // The stderr thread may still be draining the pipe; the final
+        // bytes are usually the crash reason, so wait for them before
+        // the terminal line snapshots the tail.
+        let _ = stderr_drain.join();
         let tail = {
             let buffer = stderr_tail.lock().expect("stderr tail lock");
             String::from_utf8_lossy(&buffer).into_owned()

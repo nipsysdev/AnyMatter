@@ -15,7 +15,7 @@ export interface DashboardReady {
 
 export type DashboardState =
   | { status: "loading" }
-  | { status: "empty" }
+  | { status: "empty"; recordedCount?: number }
   | DashboardReady
   | { status: "error"; message: string };
 
@@ -27,7 +27,7 @@ export async function loadDashboard() {
     const runs = await readRuns();
     const newest = runs.runs.find((run) => run.graded);
     if (!newest) {
-      $dashboard.set({ status: "empty" });
+      $dashboard.set({ status: "empty", recordedCount: runs.runs.length });
       return;
     }
     const [trend, report] = await Promise.all([

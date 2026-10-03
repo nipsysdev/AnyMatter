@@ -70,8 +70,15 @@ export default function RunsList() {
   // The engine returns runs newest first; reveal them in pages so a
   // long-retained history stays scrollable.
   const shown = state.runs.runs.slice(0, visible);
+  const unreadable = state.runs.unreadable.length;
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-3">
+      {unreadable > 0 && (
+        <p className="text-xs text-amber-600 dark:text-amber-400">
+          {unreadable} record{unreadable === 1 ? "" : "s"} could not be read
+          (corrupt or from a newer engine) — not shown below.
+        </p>
+      )}
       <Table>
         <TableHeader>
           <TableRow>

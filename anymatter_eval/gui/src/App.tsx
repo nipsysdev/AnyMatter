@@ -18,10 +18,12 @@ import Compare from "./modules/compare/Compare";
 import Dashboard from "./modules/dashboard/Dashboard";
 import Flaky from "./modules/flaky/Flaky";
 import Launch from "./modules/launch/Launch";
+import { queueBusy, stopQueue } from "./modules/launch/queue";
 import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
 import { $liveRun, stopRun } from "./modules/runs/live";
+import { invoke } from "@tauri-apps/api/core";
 
 const NAV: { label: string; page: Page }[] = [
   { label: "Dashboard", page: { kind: "dashboard" } },
@@ -52,12 +54,26 @@ export default function App() {
     live.status === "starting" ||
     live.status === "stopping";
 
-  // Once the run actually ends (stop tears the process group down),
-  // the pending close goes through.
+  // Backend truth gates the pending close: the store can read idle
+  // (e.g. after a webview reload) while an engine run is still alive,
+  // and a mid-start spawn has no store presence at all.
   useEffect(() => {
-    if (closeAsk && !runLive) {
-      void getCurrentWindow().close();
-    }
+    if (!closeAsk || runLive || queueBusy()) return;
+    let cancelled = false;
+    void (async () => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const busy = await invoke<boolean>("run_status").catch(() => false);
+        if (cancelled) return;
+        if (!busy) {
+          void getCurrentWindow().close();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [closeAsk, runLive]);
 
   return (
@@ -103,7 +119,12 @@ export default function App() {
             <AlertDialogCancel onClick={() => setCloseAsk(false)}>
               Keep running
             </AlertDialogCancel>
-            <AlertDialogAction onClick={() => void stopRun()}>
+            <AlertDialogAction
+              onClick={() => {
+                stopQueue();
+                void stopRun();
+              }}
+            >
               Stop and close
             </AlertDialogAction>
           </AlertDialogFooter>

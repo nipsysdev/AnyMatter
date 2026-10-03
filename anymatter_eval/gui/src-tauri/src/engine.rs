@@ -24,24 +24,39 @@ pub fn eval_root() -> PathBuf {
     lexical.canonicalize().unwrap_or(lexical)
 }
 
-/// The engine binary, when one is already built.
-pub fn engine_bin() -> Option<PathBuf> {
+/// The engine binary, when one is already built. Debug wins over
+/// release: it tracks dev edits, where a stale release binary would
+/// silently shadow fresh work. An explicit but missing env override
+/// errors rather than quietly falling back.
+pub fn engine_bin() -> Result<PathBuf, String> {
     if let Ok(from_env) = std::env::var("ANYMATTER_EVAL_BIN") {
         let path = PathBuf::from(from_env);
-        return path.is_file().then_some(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "ANYMATTER_EVAL_BIN is set but {} does not exist",
+            path.display()
+        ));
     }
     let root = eval_root();
-    ["release", "debug"]
+    ["debug", "release"]
         .iter()
         .map(|profile| root.join("target").join(profile).join("anymatter_eval"))
         .find(|bin| bin.is_file())
+        .ok_or_else(|| {
+            format!(
+                "no engine binary under {} — it will be built on next start",
+                root.join("target").display()
+            )
+        })
 }
 
 /// Locate the engine, building it once if no binary exists yet. The
 /// app calls this at startup so every later command can assume the
 /// binary is there.
 pub fn ensure_engine_built() -> Result<PathBuf, String> {
-    if let Some(bin) = engine_bin() {
+    if let Ok(bin) = engine_bin() {
         return Ok(bin);
     }
     let root = eval_root();
@@ -64,12 +79,7 @@ pub fn ensure_engine_built() -> Result<PathBuf, String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    engine_bin().ok_or_else(|| {
-        format!(
-            "engine build finished but no binary appeared under {}",
-            root.join("target").display()
-        )
-    })
+    engine_bin()
 }
 
 /// Run one engine subcommand to completion and return its captured
