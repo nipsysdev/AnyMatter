@@ -63,14 +63,38 @@ pub enum ScoreError {
     },
 }
 
+/// One scored repeat: the card plus the per-question ask verdicts the
+/// card's counters aggregate.
+pub struct ScoredRepeat {
+    /// The repeat's index inside the run record.
+    pub index: usize,
+    pub card: dims::Card,
+    pub ask_verdicts: Vec<dims::AskVerdict>,
+}
+
+/// A run scored against its manifest, as typed data: the loaded
+/// record, one card per scoreable ok repeat, the oracle verdict, and
+/// the version stamps + predictions of the first scoreable repeat.
+/// The text card renderer and the JSON readers both build from this
+/// so their numbers cannot drift.
+pub struct ScoredRun {
+    pub run: RunRecord,
+    pub repeats: Vec<ScoredRepeat>,
+    /// Ok-status repeats whose labels could not be adapted.
+    pub skipped_repeats: usize,
+    pub oracle_pass: bool,
+    pub first_versions: crate::client::docs::Versions,
+    /// The first scoreable repeat's predictions (compare baseline).
+    pub first_predictions: model::Predictions,
+}
+
 /// Load a run record, verify it against the manifest, run the oracle
-/// self-test, score every ok repeat, optionally compare versions, render
-/// the report, and write it next to the run record (or `out_path`).
-pub fn score_run(
+/// self-test, and score every ok repeat. No rendering, no writes —
+/// the structured half of [`score_run`].
+pub fn score_run_structured(
     record_path: &Path,
     manifest_path: &Path,
-    opts: &ScoreOptions,
-) -> Result<ScoreOutcome, ScoreError> {
+) -> Result<ScoredRun, ScoreError> {
     let run = predicted::load_run(record_path).map_err(ScoreError::RecordLoad)?;
     let truth = truth::load_truth(manifest_path).map_err(ScoreError::TruthLoad)?;
     verify_fingerprints(&run, &truth)?;
@@ -78,9 +102,10 @@ pub fn score_run(
     let oracle_card = dims::score(&oracle::truth_as_predictions(&truth), &truth);
     let oracle_pass = oracle_passes(&oracle_card, &truth);
 
-    let mut cards = Vec::new();
+    let mut repeats = Vec::new();
     let mut skipped_repeats = 0usize;
-    let mut first_scoreable: Option<(model::Predictions, crate::client::docs::Versions)> = None;
+    let mut first_versions = crate::client::docs::Versions::default();
+    let mut first_predictions = None;
     for repeat in run.repeats.iter().filter(|repeat| repeat.is_ok()) {
         // A repeat whose labels cannot be adapted is skipped, not fatal:
         // the report covers every repeat that did score.
@@ -99,19 +124,47 @@ pub fn score_run(
                 got,
             });
         }
-        if first_scoreable.is_none() {
-            let versions = repeat
+        if first_predictions.is_none() {
+            first_versions = repeat
                 .labels
                 .as_ref()
                 .map(|labels| labels.versions)
                 .unwrap_or_default();
-            first_scoreable = Some((predictions.clone(), versions));
+            first_predictions = Some(predictions.clone());
         }
-        cards.push(dims::score(&predictions, &truth));
+        let (ask_verdicts, _) = dims::ask_verdicts(&predictions, &truth);
+        let card = dims::score(&predictions, &truth);
+        repeats.push(ScoredRepeat {
+            index: repeat.index,
+            card,
+            ask_verdicts,
+        });
     }
-    let Some((first_predictions, first_versions)) = first_scoreable else {
+    let Some(first_predictions) = first_predictions else {
         return Err(ScoreError::NoScoreableRepeats);
     };
+
+    Ok(ScoredRun {
+        run,
+        repeats,
+        skipped_repeats,
+        oracle_pass,
+        first_versions,
+        first_predictions,
+    })
+}
+
+/// Load a run record, verify it against the manifest, run the oracle
+/// self-test, score every ok repeat, optionally compare versions, render
+/// the report, and write it next to the run record (or `out_path`).
+pub fn score_run(
+    record_path: &Path,
+    manifest_path: &Path,
+    opts: &ScoreOptions,
+) -> Result<ScoreOutcome, ScoreError> {
+    let scored = score_run_structured(record_path, manifest_path)?;
+    let truth = truth::load_truth(manifest_path).map_err(ScoreError::TruthLoad)?;
+    let run = &scored.run;
 
     let comparison = match &opts.compare {
         Some(compare_run) => {
@@ -123,7 +176,7 @@ pub fn score_run(
                 .find_map(|repeat| predicted::predictions_from_repeat(repeat).ok())
                 .ok_or(ScoreError::NoScoreableComparisonRepeats)?;
             let paired = stats::compare_versions(
-                &first_predictions,
+                &scored.first_predictions,
                 &b_predictions,
                 &truth,
                 opts.draws,
@@ -156,19 +209,19 @@ pub fn score_run(
             run.manifest_sha256.chars().take(8).collect::<String>()
         ),
         model_label: run.config.model_mode.clone(),
-        version_stamps: version_stamps(&first_versions),
+        version_stamps: version_stamps(&scored.first_versions),
         git_hash: format!(
             "{}{}",
             run.config.git_short_hash,
             if run.config.dirty { "-dirty" } else { "" }
         ),
-        skipped_repeats,
+        skipped_repeats: scored.skipped_repeats,
     };
 
     let report_text = report::render(&report::ReportInput {
         meta,
-        cards,
-        oracle_pass,
+        cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+        oracle_pass: scored.oracle_pass,
         baseline_note: baseline_note(&truth),
         comparison,
     });
@@ -182,7 +235,7 @@ pub fn score_run(
     Ok(ScoreOutcome {
         report: report_text,
         report_path,
-        oracle_pass,
+        oracle_pass: scored.oracle_pass,
     })
 }
 
@@ -245,11 +298,11 @@ fn version_stamps(versions: &crate::client::docs::Versions) -> Vec<String> {
 }
 
 /// Floor context for the threading numbers: how the laziest clusterings
-/// would score over all truth emails (every email alone, every email in
-/// one blob). Truth too small to mean anything gets "n/a".
-fn baseline_note(truth: &model::Truth) -> String {
+/// would score over all truth emails — (singletons AMI, one-cluster
+/// ARI). None when truth is too small to mean anything.
+pub fn baselines(truth: &model::Truth) -> Option<(f64, f64)> {
     if truth.emails.len() < 2 {
-        return "baselines: n/a".to_string();
+        return None;
     }
     let truth_labels: Vec<String> = truth
         .emails
@@ -261,11 +314,19 @@ fn baseline_note(truth: &model::Truth) -> String {
         .collect();
     let one_cluster_labels: Vec<String> =
         std::iter::repeat_n("one".to_string(), truth_labels.len()).collect();
-    format!(
-        "baselines: singletons AMI {:.2} · one-cluster ARI {:.2}",
+    Some((
         adjusted_mutual_information(&truth_labels, &singleton_labels),
         adjusted_rand_index(&truth_labels, &one_cluster_labels),
-    )
+    ))
+}
+
+fn baseline_note(truth: &model::Truth) -> String {
+    match baselines(truth) {
+        Some((singleton_ami, one_cluster_ari)) => format!(
+            "baselines: singletons AMI {singleton_ami:.2} · one-cluster ARI {one_cluster_ari:.2}"
+        ),
+        None => "baselines: n/a".to_string(),
+    }
 }
 
 /// `foo.json` → `foo.report.txt` (the extension is replaced, so the
@@ -673,11 +734,13 @@ mod tests {
             world_hash: truth.world_hash.clone(),
             manifest_sha256: truth.manifest_sha256.clone(),
             created_utc: "2026-09-18T00:00:00Z".to_string(),
+            duration_ms: None,
             config: RunConfigRecord {
                 cli_path: "anymatter-cli".to_string(),
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
                 repeats: 1,
                 model_mode: "base-url".to_string(),
+                model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::new(),
                 git_short_hash: "abc1234".to_string(),
                 dirty: false,

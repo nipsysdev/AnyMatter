@@ -1,18 +1,23 @@
 pub mod census;
 pub mod client;
+pub mod discovery;
 pub mod expand;
 pub mod expected;
 pub mod format;
 pub mod generate;
 pub mod glm;
+pub mod jsoncmd;
 pub mod lint;
 pub mod lookup;
 pub mod manifest;
+pub mod model_door;
 pub mod realify;
 pub mod record;
 pub mod render;
+pub mod run_events;
 pub mod schema;
 pub mod score;
+pub mod setup_cli;
 
 use schema::World;
 

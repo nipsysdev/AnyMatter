@@ -18,10 +18,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "anymatter_door"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "anymatter_eval"
 version = "0.1.0"
 dependencies = [
+ "anymatter_door",
  "chrono",
+ "libc",
  "mail-parser",
  "rmcp",
  "rusqlite",

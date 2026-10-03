@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::record::{AskRecord, RepeatRecord};
+use crate::run_events::{RunEvent, RUN_EVENT_SCHEMA_VERSION};
 
 use super::docs::{
     IngestDoc, LabelsDoc, PipelineProgressDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
@@ -65,6 +66,9 @@ struct ProgressOutInner<W> {
     /// sample.
     update_on_screen: bool,
     writer: W,
+    /// The machine-readable event stream; disabled (a no-op) unless
+    /// the run started with --json-events.
+    events: crate::run_events::RunEventLog,
 }
 
 impl ProgressOut<std::io::Stdout> {
@@ -84,8 +88,23 @@ impl<W: Write> ProgressOut<W> {
                 interactive,
                 update_on_screen: false,
                 writer,
+                events: crate::run_events::RunEventLog::disabled(),
             })),
         }
+    }
+
+    /// Attach the machine-readable event stream; call once before the
+    /// first clone spreads the handle.
+    pub fn with_events(self, events: crate::run_events::RunEventLog) -> Self {
+        self.locked().events = events;
+        self
+    }
+
+    /// Emit one machine-readable event — a no-op unless the run
+    /// started with --json-events. Shared through every clone, so the
+    /// in-flight repeat and the repeat loop emit on one stream.
+    pub fn emit(&self, event: crate::run_events::RunEvent) {
+        self.locked().events.emit(&event);
     }
 
     /// Transient progress sample: rewrites in place on a terminal —
@@ -178,6 +197,13 @@ pub async fn run_all_repeats<W: Write + Send + 'static>(
             duration_ms,
             end_projection,
         ));
+        out.emit(crate::run_events::RunEvent::RepeatDone {
+            schema_version: crate::run_events::RUN_EVENT_SCHEMA_VERSION,
+            repeat: index,
+            status: record.status.clone(),
+            duration_ms,
+            phases_ms: record.phases_ms.clone(),
+        });
         records.push(record);
     }
     records
@@ -234,6 +260,7 @@ async fn repeat_phases<W: Write>(
     let session = CliSession::spawn(
         &spec.cli_path,
         &db_path,
+        spec.model_base_url.as_deref(),
         stderr_tail,
         spec.timeouts.handshake,
     )
@@ -694,6 +721,17 @@ impl<W: Write> RepeatProgress<W> {
                 phase,
                 progress,
             ));
+            self.out.emit(RunEvent::Progress {
+                schema_version: RUN_EVENT_SCHEMA_VERSION,
+                repeat: self.repeat,
+                repeats: self.total_repeats,
+                phase: phase.to_string(),
+                done: progress.done,
+                total: progress.total,
+                rate_per_sec: progress.rate_per_sec,
+                eta_ms: progress.eta_ms,
+                elapsed_ms: progress.elapsed_ms,
+            });
         }
     }
 
@@ -719,6 +757,17 @@ impl<W: Write> RepeatProgress<W> {
         if self.line_due() {
             self.out
                 .update(&asks_text(self.repeat, self.total_repeats, done, total));
+            self.out.emit(RunEvent::Progress {
+                schema_version: RUN_EVENT_SCHEMA_VERSION,
+                repeat: self.repeat,
+                repeats: self.total_repeats,
+                phase: "ask".to_string(),
+                done: done as u64,
+                total: total as u64,
+                rate_per_sec: 0.0,
+                eta_ms: None,
+                elapsed_ms: 0,
+            });
         }
     }
 }
@@ -934,6 +983,76 @@ mod tests {
             "\r\x1b[2Krepeat 1/3: pipeline extracting 34/149 (2.1/sec, 0:12 elapsed, ~90sec left)\
              \r\x1b[2Krepeat 1/3: pipeline done (18min 02sec)\n\
              \r\x1b[2Krepeat 1/3: asks 4/10"
+        );
+    }
+
+    /// The event stream rides the same throttle as the human lines:
+    /// the due sample emits, the suppressed one does not, and ask
+    /// samples carry the ask shape (zero rate, null eta).
+    #[test]
+    fn event_stream_fires_at_the_throttle_cadence_alongside_the_human_lines() {
+        let (log, buffer) = crate::run_events::RunEventLog::to_buffer();
+        let mut progress = RepeatProgress::new(
+            2,
+            3,
+            None,
+            ProgressOut::new(Vec::new(), false).with_events(log),
+        );
+        progress.pipeline_progress(
+            "filing",
+            &PipelineProgressDoc {
+                done: 7,
+                total: 42,
+                rate_per_sec: 0.5,
+                eta_ms: Some(45_000),
+                elapsed_ms: 3_000,
+            },
+        );
+        progress.pipeline_progress(
+            "filing",
+            &PipelineProgressDoc {
+                done: 8,
+                total: 42,
+                rate_per_sec: 0.5,
+                eta_ms: Some(40_000),
+                elapsed_ms: 4_000,
+            },
+        );
+        progress.asks(1, 10);
+        progress.last_line = Some(tokio::time::Instant::now() - PROGRESS_LINE_INTERVAL);
+        progress.asks(2, 10);
+        let text = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        let events: Vec<RunEvent> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each emitted line decodes"))
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                RunEvent::Progress {
+                    schema_version: RUN_EVENT_SCHEMA_VERSION,
+                    repeat: 2,
+                    repeats: 3,
+                    phase: "filing".to_string(),
+                    done: 7,
+                    total: 42,
+                    rate_per_sec: 0.5,
+                    eta_ms: Some(45_000),
+                    elapsed_ms: 3_000,
+                },
+                RunEvent::Progress {
+                    schema_version: RUN_EVENT_SCHEMA_VERSION,
+                    repeat: 2,
+                    repeats: 3,
+                    phase: "ask".to_string(),
+                    done: 2,
+                    total: 10,
+                    rate_per_sec: 0.0,
+                    eta_ms: None,
+                    elapsed_ms: 0,
+                },
+            ],
+            "the suppressed samples emitted nothing:\n{text}"
         );
     }
 

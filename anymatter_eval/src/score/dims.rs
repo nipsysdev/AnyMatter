@@ -870,6 +870,54 @@ const OUTCOME_NO_MATCH: &str = "no_match";
 const NO_PATH_OUTCOMES: [&str; 3] = ["undecided", "unavailable", "no_tool"];
 
 fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine, usize) {
+    let (verdicts, missed_refusals) = ask_verdicts(predictions, truth);
+    let mut line = AskLine::default();
+    for verdict in &verdicts {
+        if verdict.strict {
+            line.strict_total += 1;
+        }
+        if verdict.no_path {
+            line.no_path += 1;
+            continue;
+        }
+        if verdict.no_match_literal {
+            line.no_match_literal += 1;
+        }
+        match verdict.graded {
+            Some(true) => line.strict_correct += 1,
+            Some(false) => {}
+            None => line.prose += 1,
+        }
+    }
+    (line, missed_refusals)
+}
+
+/// One query's ask outcome, the unit [`AskLine`] aggregates. `strict`
+/// marks the gradeable shape (refusal, count, or sole-name with a
+/// typed form); `graded` is Some(pass) when an answer was actually
+/// graded and None for the prose bucket; `no_path` wins over grading
+/// when the ask never produced a gradeable answer path. `cause` is a
+/// stable rationale code for humans (never-answered, no-path-outcome,
+/// refusal-form, count-string, ...).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskVerdict {
+    pub query_id: String,
+    pub strict: bool,
+    pub graded: Option<bool>,
+    pub no_path: bool,
+    pub no_match_literal: bool,
+    pub cause: String,
+}
+
+/// Grade every truth query against its predicted ask, preserving the
+/// card's exact counting order (strict shape first, no-path early
+/// exit, then grading). Pure; shared by the card aggregator and the
+/// JSON report path so per-question verdicts never drift from the
+/// aggregate counters.
+pub fn ask_verdicts(
+    predictions: &model::Predictions,
+    truth: &model::Truth,
+) -> (Vec<AskVerdict>, usize) {
     let ask_of_query: HashMap<&str, &model::PredictedAsk> = predictions
         .asks
         .iter()
@@ -881,7 +929,7 @@ fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine
         .map(|e| (e.canonical_id.as_str(), e))
         .collect();
 
-    let mut line = AskLine::default();
+    let mut verdicts = Vec::new();
     let mut missed_refusals = 0usize;
 
     for query in &truth.queries {
@@ -889,44 +937,63 @@ fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine
         let ask = ask_of_query.get(query.query_id.as_str());
         // A sole-name shape grades strict only when the typed form is
         // present — the string path has no way to check names.
-        if query.refusal
+        let strict = query.refusal
             || query.expected_count.is_some()
-            || (expected_name.is_some() && ask.is_some_and(|a| a.form.is_some()))
-        {
-            line.strict_total += 1;
-        }
+            || (expected_name.is_some() && ask.is_some_and(|a| a.form.is_some()));
+        let mut verdict = AskVerdict {
+            query_id: query.query_id.clone(),
+            strict,
+            graded: None,
+            no_path: false,
+            no_match_literal: false,
+            cause: String::new(),
+        };
         let Some(ask) = ask.filter(|ask| ask.answered) else {
-            line.no_path += 1;
+            verdict.no_path = true;
+            verdict.cause = "never-answered".to_string();
+            verdicts.push(verdict);
             continue;
         };
         if let Some(form) = ask.form.as_ref() {
             if NO_PATH_OUTCOMES.contains(&form.outcome.as_str()) {
-                line.no_path += 1;
+                verdict.no_path = true;
+                verdict.cause = "no-path-outcome".to_string();
+                verdicts.push(verdict);
                 continue;
             }
             if form.outcome == OUTCOME_NO_MATCH {
-                line.no_match_literal += 1;
+                verdict.no_match_literal = true;
             }
         } else if ask.answer.as_deref() == Some(NO_MATCH_ANSWER) {
-            line.no_match_literal += 1;
+            verdict.no_match_literal = true;
         }
         let graded = match ask.form.as_ref() {
             Some(form) => grade_form_ask(form, query, expected_name),
             None => grade_string_ask(ask, query, &entity_of_id),
         };
-        match graded {
-            Some(passed) => {
-                if passed {
-                    line.strict_correct += 1;
-                } else if query.refusal {
-                    missed_refusals += 1;
-                }
-            }
-            None => line.prose += 1,
+        verdict.cause = match (
+            query.refusal,
+            query.expected_count.is_some(),
+            ask.form.is_some(),
+        ) {
+            (true, _, has_form) if has_form => "refusal-form",
+            (true, _, _) => "refusal-string",
+            (_, true, has_form) if has_form => "count-form",
+            (_, true, _) => "count-string",
+            (false, false, true) if expected_name.is_some() => "sole-name-form",
+            _ => "ungraded",
         }
+        .to_string();
+        if let Some(passed) = graded {
+            if !passed && query.refusal {
+                missed_refusals += 1;
+            }
+            verdict.graded = Some(passed);
+        }
+        verdicts.push(verdict);
     }
 
-    (line, missed_refusals)
+    (verdicts, missed_refusals)
 }
 
 /// Grades one answered ask from its typed form. None = ungradable
@@ -2340,6 +2407,56 @@ mod tests {
         assert_eq!(line.no_match_literal, 1);
         assert_eq!(line.strict_total, 0);
         assert_eq!(line.strict_correct, 0);
+    }
+
+    /// The per-question verdicts are the unit the aggregate counts:
+    /// aggregating them by hand must reproduce score_ask exactly, and
+    /// the cause codes name the grading path taken.
+    #[test]
+    fn ask_verdicts_reproduce_the_aggregate_and_carry_causes() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![
+            query("q_count", false, Some(5), None),
+            query(
+                "q_trap",
+                true,
+                None,
+                Some(serde_json::json!({"entity": "P"})),
+            ),
+            query("q_prose", false, None, None),
+        ];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![
+            ask("q_count", Some("7 messages"), true),
+            ask("q_trap", None, false),
+            ask("q_prose", Some("some prose answer"), true),
+        ];
+        let (verdicts, missed_refusals) = ask_verdicts(&preds, &truth);
+        assert_eq!(verdicts.len(), 3);
+        let by_id = |id: &str| verdicts.iter().find(|v| v.query_id == id).unwrap();
+        let count = by_id("q_count");
+        assert!(count.strict && count.graded == Some(false) && !count.no_path);
+        assert_eq!(count.cause, "count-string");
+        let trap = by_id("q_trap");
+        assert!(trap.strict && trap.no_path && trap.graded.is_none());
+        assert_eq!(trap.cause, "never-answered");
+        let prose = by_id("q_prose");
+        assert!(!prose.strict && prose.graded.is_none() && !prose.no_path);
+        assert_eq!(prose.cause, "ungraded");
+        assert_eq!(
+            missed_refusals, 0,
+            "never-answered is no-path, not a missed refusal"
+        );
+
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 2);
+        assert_eq!(line.strict_correct, 0);
+        assert_eq!(line.no_path, 1);
+        assert_eq!(line.prose, 1);
     }
 
     #[test]

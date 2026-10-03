@@ -6,19 +6,24 @@
 use crate::client::docs::{
     AskFormDoc, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const RUN_RECORD_SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunConfigRecord {
     pub cli_path: String,
     pub cli_absolute_path: String,
     pub repeats: usize,
     pub model_mode: String,
+    /// Additive: how the engine obtained the model endpoint
+    /// ("external" | "door-spawned" | "door-adopted"). Records from
+    /// before the field decode with "".
+    #[serde(default)]
+    pub model_acquisition: String,
     pub timeout_secs: BTreeMap<String, u64>,
     pub git_short_hash: String,
     pub dirty: bool,
@@ -104,6 +109,11 @@ pub struct RunRecord {
     pub world_hash: String,
     pub manifest_sha256: String,
     pub created_utc: String,
+    /// Additive: wall-clock milliseconds from run start to record
+    /// write. Records from before the field serialize without it;
+    /// readers derive a fallback by summing the repeats' phases_ms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub config: RunConfigRecord,
     pub repeats: Vec<RepeatRecord>,
 }
@@ -197,12 +207,21 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
     std::fs::create_dir_all(runs_dir)
         .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
     let stamp = utc_stamp(chrono::Utc::now());
-    let path = runs_dir.join(record_filename(
+    let base = record_filename(
         &record.scenario_id,
         &stamp,
         &record.config.git_short_hash,
         record.config.dirty,
-    ));
+    );
+    // Same-second reruns of one scenario would silently overwrite the
+    // earlier record; a counter suffix keeps every run on disk.
+    let mut path = runs_dir.join(&base);
+    let mut counter = 1u32;
+    while path.exists() {
+        counter += 1;
+        let stem = base.strip_suffix(".json").unwrap_or(base.as_str());
+        path = runs_dir.join(format!("{stem}-{counter}.json"));
+    }
     let json = serde_json::to_string_pretty(record)
         .map_err(|err| format!("cannot serialize the run record: {err}"))?;
     let temp = path.with_file_name(format!(
@@ -258,11 +277,13 @@ mod tests {
             world_hash: "0123456789abcdef".to_string(),
             manifest_sha256: "a".repeat(64),
             created_utc: "2026-09-14T00:00:00Z".to_string(),
+            duration_ms: None,
             config: RunConfigRecord {
                 cli_path: "anymatter-cli".to_string(),
                 cli_absolute_path: "/usr/local/bin/anymatter-cli".to_string(),
                 repeats: 2,
                 model_mode: "base-url".to_string(),
+                model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::from([("ask".to_string(), 150)]),
                 git_short_hash: "abc1234".to_string(),
                 dirty: true,
@@ -351,6 +372,38 @@ mod tests {
         assert!(!all_failed.any_repeat_ok());
     }
 
+    /// The additive acquisition law: a stored config from before the
+    /// field decodes (empty), a config with it round-trips verbatim.
+    #[test]
+    fn model_acquisition_round_trips_and_defaults_on_old_records() {
+        let old: RunConfigRecord = serde_json::from_str(
+            r#"{"cli_path":"anymatter-cli","cli_absolute_path":"/bin/anymatter-cli",
+                "repeats":1,"model_mode":"base-url",
+                "timeout_secs":{"ask":150},"git_short_hash":"abc1234","dirty":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.model_acquisition, "",
+            "old records decode with no acquisition"
+        );
+        let json = serde_json::to_string(&sample_record().config).unwrap();
+        assert!(json.contains(r#""model_acquisition":"external""#), "{json}");
+        let back: RunConfigRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.model_acquisition, "external");
+    }
+
+    /// duration_ms is additive: an old record serializes without it, a
+    /// new record round-trips it verbatim.
+    #[test]
+    fn duration_ms_is_additive() {
+        let old = serde_json::to_string(&sample_record()).unwrap();
+        assert!(!old.contains("duration_ms"), "absent stays absent: {old}");
+        let mut record = sample_record();
+        record.duration_ms = Some(184_320);
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""duration_ms":184320"#), "{json}");
+    }
+
     #[test]
     fn write_record_creates_dir_and_round_trips() {
         let dir =
@@ -368,6 +421,24 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written["schema_version"], serde_json::json!(1));
         assert_eq!(written["repeats"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two records written within the same second never overwrite
+    /// each other: the second lands beside the first with a counter
+    /// suffix.
+    #[test]
+    fn same_second_records_do_not_overwrite() {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-record-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = write_record(&dir, &sample_record()).unwrap();
+        let second = write_record(&dir, &sample_record()).unwrap();
+        assert_ne!(first, second, "the collision gets a distinct name");
+        assert!(first.is_file() && second.is_file(), "both records survive");
+        let third = write_record(&dir, &sample_record()).unwrap();
+        assert_ne!(third, first);
+        assert_ne!(third, second);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
