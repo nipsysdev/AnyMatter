@@ -6,12 +6,17 @@ import {
   LineChart,
   ReferenceLine,
   ResponsiveContainer,
-  Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart";
 import {
   Empty,
   EmptyContent,
@@ -78,6 +83,9 @@ export default function Dashboard() {
   const markers = vintageMarkers(trend.points);
   const chartRows = trend.points.map((point, index) => ({ i: index, ...point.scores }));
   const someHistory = trend.points.length > 1;
+  const chartConfig = Object.fromEntries(
+    report.dimensions.map((dimension) => [dimension.key, { label: dimension.label }]),
+  ) as ChartConfig;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
@@ -152,12 +160,14 @@ export default function Dashboard() {
           <CardTitle className="text-sm font-medium">Capability trend</CardTitle>
         </CardHeader>
         <CardContent>
-          <ResponsiveContainer width="100%" height={280}>
+          <ChartContainer config={chartConfig} className="h-[280px] w-full">
             <LineChart data={chartRows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
               {/* Runs are the x progression — one dot per run in order;
-                  dates live in the span line and the hover. */}
+                  dates live in the span line and the hover. Padding
+                  keeps the outermost runs off the plot edges. */}
               <XAxis
                 dataKey="i"
+                padding={{ left: 28, right: 28 }}
                 tickFormatter={(index: number) => String(index + 1)}
               />
               <YAxis
@@ -174,14 +184,19 @@ export default function Dashboard() {
                 domain={[0, "auto"]}
                 tickFormatter={(value: number) => String(Math.round(value))}
               />
-              <Tooltip
-                labelFormatter={(label: unknown) => {
-                  const index = Number(label);
-                  const point = trend.points[index];
-                  return point ? `run ${index + 1} · ${shortWhen(point.created)}` : "";
-                }}
-                formatter={(value: unknown) =>
-                  typeof value === "number" ? value.toFixed(2) : String(value)
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(label: unknown) => {
+                      const index = Number(label);
+                      const point = trend.points[index];
+                      return point ? `run ${index + 1} · ${shortWhen(point.created)}` : "";
+                    }}
+                    formatter={(value: unknown) =>
+                      typeof value === "number" ? value.toFixed(2) : String(value)
+                    }
+                    hideIndicator
+                  />
                 }
               />
               {markers.map((marker) => (
@@ -235,7 +250,7 @@ export default function Dashboard() {
                 );
               })}
             </LineChart>
-          </ResponsiveContainer>
+          </ChartContainer>
           {highlight === null && (
             <p className="mt-1 text-xs text-neutral-500">
               Each dot is one run's score — click a card to draw that
