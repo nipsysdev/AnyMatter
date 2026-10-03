@@ -113,22 +113,17 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <div>
-            <CardTitle className="text-base">{headline}</CardTitle>
-            <p className="text-sm text-neutral-600 dark:text-neutral-300">
-              {verdict ?? "Overall: trends appear after a few runs"}
-            </p>
-            <p className="text-xs text-neutral-500">
-              {newest.scenario} · inbox {newest.world_hash.slice(0, 6)} ·{" "}
-              {shortWhen(newest.created)} · {newest.repeats_ok} passes ·{" "}
-              {spanLabel(trend)}
-            </p>
-          </div>
-          <Button onClick={() => go({ kind: "launch" })}>Start</Button>
-        </CardHeader>
-      </Card>
+      <header className="flex flex-col gap-0.5">
+        <h1 className="text-lg font-semibold">{headline}</h1>
+        <p className="text-sm text-neutral-600 dark:text-neutral-300">
+          {verdict ?? "Overall: trends appear after a few runs"}
+        </p>
+        <p className="text-xs text-neutral-500">
+          {newest.scenario} · inbox {newest.world_hash.slice(0, 6)} ·{" "}
+          {shortWhen(newest.created)} · {newest.repeats_ok}{" "}
+          {newest.repeats_ok === 1 ? "pass" : "passes"} · {spanLabel(trend)}
+        </p>
+      </header>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {report.dimensions.map((dimension) => {
