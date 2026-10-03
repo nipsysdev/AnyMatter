@@ -83,6 +83,16 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // A failed assertion can leave the queue drain suspended waiting
+  // for a terminal state; end it so the next test starts idle.
+  $liveRun.set({
+    status: "ended",
+    scenario: "",
+    exit: null,
+    stoppedByUser: false,
+    stderrTail: "",
+  });
+  resetLiveRun();
   vi.restoreAllMocks();
 });
 
@@ -175,12 +185,14 @@ describe("Launch", () => {
       });
     });
 
-    expect(screen.getByText("ETA 0:42")).toBeInTheDocument();
+    expect(screen.getByText(/generate · 150\/151 · ETA 0:42/)).toBeInTheDocument();
     expect(screen.getByText("4.5/s")).toBeInTheDocument();
     expect(
       screen.queryByText(/generate 100\/151/),
     ).not.toBeInTheDocument();
     expect(screen.getByText(/generate 109\/151/)).toBeInTheDocument();
+    // The whole-run bar rides on top of the phase bar.
+    expect(screen.getByText(/whole run · ~/)).toBeInTheDocument();
 
     // Let the queue drain finish so the next test starts idle.
     setEnded("northlight-machine");

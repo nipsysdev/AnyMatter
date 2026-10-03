@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -205,7 +205,18 @@ export default function Launch() {
                 Stopping {live.scenario}…
               </p>
             )}
-            {live.status === "running" && <RunningView live={live} />}
+            {live.status === "running" && (
+              <RunningView
+                live={live}
+                historyRepeatMs={
+                  meanGradedMs(runs.runs, live.scenario) !== null &&
+                  live.repeats > 0
+                    ? (meanGradedMs(runs.runs, live.scenario) as number) /
+                      live.repeats
+                    : null
+                }
+              />
+            )}
             {live.status === "ended" && (
               <div className="flex flex-col gap-1">
                 {live.stoppedByUser ? (
@@ -265,23 +276,40 @@ export default function Launch() {
   );
 }
 
-function RunningView({ live }: { live: RunningLive }) {
+function RunningView({
+  live,
+  historyRepeatMs,
+}: {
+  live: RunningLive;
+  historyRepeatMs: number | null;
+}) {
   const rate = lastRate(live.events);
   const pct = live.total > 0 ? (live.done / live.total) * 100 : null;
+  const run = wholeRunProgress(live, historyRepeatMs, useRepeatClock(live));
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{live.scenario}</span>
         <span className="text-neutral-500">
-          repeat {live.repeat}/{live.repeats} · {live.phase}
+          repeat {live.repeat + 1}/{live.repeats} · {live.phase}
         </span>
         {rate !== null && <span className="text-neutral-500">{rate.toFixed(1)}/s</span>}
-        <span className="text-neutral-500">ETA {formatEta(live.etaMs)}</span>
       </div>
-      <Progress value={pct} />
-      <p className="text-xs text-neutral-500">
-        {live.done}/{live.total} done
-      </p>
+      {run.pct !== null && (
+        <div className="flex flex-col gap-1">
+          <Progress value={run.pct} />
+          <p className="text-xs text-neutral-500">
+            whole run · {run.label}
+          </p>
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <Progress value={pct} />
+        <p className="text-xs text-neutral-500">
+          {live.phase} · {live.done}/{live.total}
+          {live.etaMs !== null && ` · ETA ${formatEta(live.etaMs)}`}
+        </p>
+      </div>
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {live.events.slice(-8).map((event, index) => (
           <p key={index}>{terseEvent(event)}</p>
@@ -289,6 +317,50 @@ function RunningView({ live }: { live: RunningLive }) {
       </div>
     </div>
   );
+}
+
+/// Wall-clock start of the current repeat, refreshed whenever the
+/// repeat index moves — the stream's elapsed fields are phase-scoped,
+/// so the whole-run estimate times the repeat from the window side.
+function useRepeatClock(live: RunningLive): number {
+  const startedAt = useRef(0);
+  const repeatRef = useRef(-1);
+  if (repeatRef.current !== live.repeat) {
+    repeatRef.current = live.repeat;
+    startedAt.current = Date.now();
+  }
+  return startedAt.current;
+}
+
+function wholeRunProgress(
+  live: RunningLive,
+  historyRepeatMs: number | null,
+  repeatStartedAt: number,
+): { pct: number | null; label: string } {
+  if (live.repeats < 1) return { pct: null, label: "" };
+  // Completed repeats this run are definite; their measured durations
+  // refine the estimate as the run progresses.
+  const completedDurations = live.events
+    .filter((event): event is Extract<RunStreamEvent, { event: "repeat_done" }> => event.event === "repeat_done")
+    .map((event) => event.duration_ms);
+  const measured =
+    completedDurations.length > 0
+      ? completedDurations.reduce((sum, value) => sum + value, 0) /
+        completedDurations.length
+      : historyRepeatMs;
+  const completed = live.repeat;
+  const inRepeat =
+    measured !== null && measured > 0
+      ? Math.min(1, (Date.now() - repeatStartedAt) / measured)
+      : 0;
+  const fraction = Math.min(1, (completed + inRepeat) / live.repeats);
+  const label =
+    measured !== null && measured > 0
+      ? `~${Math.round(fraction * 100)}% · ETA ${formatEta(
+          Math.max(0, (1 - fraction) * measured * live.repeats),
+        )}`
+      : `${completed}/${live.repeats} repeats`;
+  return { pct: fraction * 100, label };
 }
 
 function terseEvent(event: RunStreamEvent): string {
