@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useStore } from "@nanostores/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import {
 import { readRuns } from "../engine/client";
 import type { RunsDoc } from "../engine/types";
 import { go } from "../nav/store";
+import { $runsRefresh } from "./refresh";
 import { durationLabel, whenLabel } from "./format";
 
 const PAGE_SIZE = 20;
@@ -30,9 +32,11 @@ type RunsState =
 export default function RunsList() {
   const [state, setState] = useState<RunsState>({ status: "loading" });
   const [visible, setVisible] = useState(PAGE_SIZE);
+  const refresh = useStore($runsRefresh);
 
   useEffect(() => {
     let cancelled = false;
+    setState({ status: "loading" });
     readRuns()
       .then((runs) => {
         if (!cancelled) setState({ status: "ready", runs });
@@ -48,7 +52,7 @@ export default function RunsList() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refresh]);
 
   if (state.status === "loading") {
     return <p className="text-sm text-neutral-500">Loading…</p>;

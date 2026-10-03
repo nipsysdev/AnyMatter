@@ -105,13 +105,13 @@ describe("Launch", () => {
 
     expect(await screen.findByText("Northlight Machine")).toBeInTheDocument();
     expect(screen.getByText("quiet-desk")).toBeInTheDocument();
-    expect(screen.getByText("151 emails · ~74 min")).toBeInTheDocument();
-    expect(screen.getByText("42 emails · ~46 min")).toBeInTheDocument();
+    expect(screen.getByText("151 emails · ~25 min")).toBeInTheDocument();
+    expect(screen.getByText("42 emails · ~15 min")).toBeInTheDocument();
     // Pre-selected: the newest run's scenario.
-    expect(screen.getByText("1 scenario · ~74 min")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario · ~25 min")).toBeInTheDocument();
 
     await user.click(screen.getByRole("checkbox", { name: /quiet-desk/ }));
-    expect(screen.getByText("2 scenarios · ~2.0 h")).toBeInTheDocument();
+    expect(screen.getByText("2 scenarios · ~40 min")).toBeInTheDocument();
   });
 
   it("runs the selected queue in order, shows the recorded line, and reports the total", async () => {
@@ -186,7 +186,7 @@ describe("Launch", () => {
     });
 
     expect(screen.getByText(/generate · 150\/151 · ETA 0:42/)).toBeInTheDocument();
-    expect(screen.getByText("4.5/s")).toBeInTheDocument();
+    expect(screen.getByText("5/s")).toBeInTheDocument();
     expect(
       screen.queryByText(/generate 100\/151/),
     ).not.toBeInTheDocument();

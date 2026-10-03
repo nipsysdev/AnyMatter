@@ -16,6 +16,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { $page, go, type Page } from "./modules/nav/store";
 import Compare from "./modules/compare/Compare";
 import Dashboard from "./modules/dashboard/Dashboard";
+import { loadDashboard } from "./modules/dashboard/store";
 import Flaky from "./modules/flaky/Flaky";
 import Launch from "./modules/launch/Launch";
 import { queueBusy, stopQueue } from "./modules/launch/queue";
@@ -23,6 +24,7 @@ import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
 import { $liveRun } from "./modules/runs/live";
+import { refreshRuns } from "./modules/runs/refresh";
 import { invoke } from "@tauri-apps/api/core";
 
 const NAV: { label: string; page: Page }[] = [
@@ -48,6 +50,24 @@ export default function App() {
       void subscription.then((unlisten) => unlisten());
     };
   }, []);
+
+  // A finished run changes the history every history view shows:
+  // refresh eagerly so navigating anywhere lands on current data.
+  useEffect(() => {
+    return $liveRun.subscribe((value) => {
+      if (value.status === "ended") {
+        void loadDashboard();
+        refreshRuns();
+      }
+    });
+  }, []);
+
+  // Re-entering a history page re-reads it; the reads are local and
+  // cheap, and staleness here cost a real confused minute.
+  useEffect(() => {
+    if (page.kind === "dashboard") void loadDashboard();
+    if (page.kind === "runs") refreshRuns();
+  }, [page.kind]);
 
   const runLive =
     live.status === "running" ||

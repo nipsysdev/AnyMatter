@@ -128,14 +128,14 @@ export default function Launch() {
                   {scenario.display_name ?? scenario.id}
                 </span>
                 <span className="block text-xs text-neutral-500">
-                  {scenarioSummary(scenario, runs.runs)}
+                  {scenarioSummary(scenario, data.scenarios.scenarios, runs.runs)}
                 </span>
               </span>
             </label>
           ))}
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs text-neutral-500">
-              {selectionLabel(selected, runs.runs)}
+              {selectionLabel(selected, data.scenarios.scenarios, runs.runs)}
             </span>
             <Button
               onClick={start}
@@ -208,13 +208,14 @@ export default function Launch() {
             {live.status === "running" && (
               <RunningView
                 live={live}
-                historyRepeatMs={
-                  meanGradedMs(runs.runs, live.scenario) !== null &&
-                  live.repeats > 0
-                    ? (meanGradedMs(runs.runs, live.scenario) as number) /
-                      live.repeats
-                    : null
-                }
+                historyRepeatMs={(() => {
+                  const liveScenario = data.scenarios.scenarios.find(
+                    (s) => s.id === live.scenario,
+                  );
+                  return liveScenario
+                    ? estimateRunMs(liveScenario, data.scenarios.scenarios, runs.runs)
+                    : null;
+                })()}
               />
             )}
             {live.status === "ended" && (
@@ -294,7 +295,9 @@ function RunningView({
           {live.repeats > 1 && `repeat ${live.repeat + 1}/${live.repeats} · `}
           {live.phase}
         </span>
-        {rate !== null && <span className="text-neutral-500">{rate.toFixed(1)}/s</span>}
+        {friendlyRate(rate ?? 0) && (
+          <span className="text-neutral-500">{friendlyRate(rate ?? 0)}</span>
+        )}
       </div>
       {run.pct !== null && (
         <div className="flex flex-col gap-1">
@@ -367,8 +370,10 @@ function terseEvent(event: RunStreamEvent, repeats: number): string {
   switch (event.event) {
     case "run_start":
       return `run ${event.scenario} · ${event.repeats > 1 ? `${event.repeats} repeats` : "single pass"}`;
-    case "progress":
-      return `${event.repeats > 1 ? `repeat ${event.repeat}/${event.repeats} · ` : ""}${event.phase} ${event.done}/${event.total} · ${event.rate_per_sec.toFixed(1)}/s`;
+    case "progress": {
+      const rate = friendlyRate(event.rate_per_sec);
+      return `${event.repeats > 1 ? `repeat ${event.repeat}/${event.repeats} · ` : ""}${event.phase} ${event.done}/${event.total}${rate ? ` · ${rate}` : ""}`;
+    }
     case "repeat_done":
       return `${repeats > 1 ? `repeat ${event.repeat} ` : ""}done · ${minutesLabel(event.duration_ms)}`;
     case "run_end":
@@ -390,16 +395,71 @@ function lastRate(events: RunStreamEvent[]): number | null {
   return null;
 }
 
-function scenarioSummary(scenario: ScenarioDoc, runs: RunSummaryDoc[]): string {
+function scenarioSummary(
+  scenario: ScenarioDoc,
+  scenarios: ScenarioDoc[],
+  runs: RunSummaryDoc[],
+): string {
   const parts: string[] = [];
   if (scenario.corpus_size !== null) parts.push(`${scenario.corpus_size} emails`);
-  const mean = meanGradedMs(runs, scenario.id);
+  const estimate = estimateRunMs(scenario, scenarios, runs);
   parts.push(
-    mean === null
+    estimate === null
       ? "no timed runs yet"
-      : `~${Math.max(1, Math.round(mean / 60000))} min`,
+      : `~${Math.max(1, Math.round(estimate / 60000))} min`,
   );
   return parts.join(" · ");
+}
+
+/// Predicted cost of one run of a scenario. With the scenario's own
+/// history: the median duration per pass (each run's duration
+/// divided by its repeat count, so old 3-repeat runs weigh correctly).
+/// Without: the median per-email cost across ALL graded runs,
+/// multiplied by this inbox's size — the formula that predicts cost
+/// for a scenario that has never run.
+function estimateRunMs(
+  scenario: ScenarioDoc,
+  scenarios: ScenarioDoc[],
+  runs: RunSummaryDoc[],
+): number | null {
+  // Only runs of the same inbox count: an older, smaller inbox ran
+  // faster for reasons that say nothing about this scenario's cost.
+  const own = runs
+    .filter(
+      (run) =>
+        run.scenario === scenario.id &&
+        run.graded &&
+        run.world_hash === scenario.world_hash &&
+        typeof run.duration_ms === "number" &&
+        run.repeats_ok > 0,
+    )
+    .map((run) => (run.duration_ms as number) / run.repeats_ok);
+  if (own.length > 0) {
+    const sorted = [...own].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  }
+  if (scenario.corpus_size === null || scenario.corpus_size <= 0) {
+    return meanGradedMs(runs, scenario.id);
+  }
+  const corpusOf = (id: string) =>
+    scenarios.find((entry) => entry.id === id)?.corpus_size ?? null;
+  const perEmail = runs
+    .filter(
+      (run) =>
+        run.graded &&
+        typeof run.duration_ms === "number" &&
+        run.repeats_ok > 0 &&
+        (corpusOf(run.scenario) ?? 0) > 0,
+    )
+    .map(
+      (run) =>
+        (run.duration_ms as number) /
+        run.repeats_ok /
+        (corpusOf(run.scenario) as number),
+    );
+  if (perEmail.length === 0) return null;
+  const sorted = [...perEmail].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] * scenario.corpus_size;
 }
 
 function meanGradedMs(runs: RunSummaryDoc[], scenario: string): number | null {
@@ -415,22 +475,44 @@ function meanGradedMs(runs: RunSummaryDoc[], scenario: string): number | null {
   return durations.reduce((sum, value) => sum + value, 0) / durations.length;
 }
 
-function selectionLabel(selected: string[], runs: RunSummaryDoc[]): string {
+function selectionLabel(
+  selected: string[],
+  scenarios: ScenarioDoc[],
+  runs: RunSummaryDoc[],
+): string {
   if (selected.length === 0) return "Nothing selected";
   const unit = selected.length === 1 ? "scenario" : "scenarios";
-  const means = selected
-    .map((scenario) => meanGradedMs(runs, scenario))
-    .filter((mean): mean is number => mean !== null);
-  const unmeasured = selected.length - means.length;
-  const total = means.reduce((sum, value) => sum + value, 0);
+  const estimates = selected
+    .map((id) =>
+      scenarios
+        .find((entry) => entry.id === id)
+        ? estimateRunMs(
+            scenarios.find((entry) => entry.id === id) as ScenarioDoc,
+            scenarios,
+            runs,
+          )
+        : meanGradedMs(runs, id),
+    )
+    .filter((estimate): estimate is number => estimate !== null);
+  const unmeasured = selected.length - estimates.length;
+  const total = estimates.reduce((sum, value) => sum + value, 0);
   const cost =
-    means.length === 0
+    estimates.length === 0
       ? "no timing yet"
       : total >= 7_200_000
         ? `~${(total / 3_600_000).toFixed(1)} h`
         : `~${Math.max(1, Math.round(total / 60000))} min`;
   const note = unmeasured > 0 ? ` (${unmeasured} unmeasured)` : "";
   return `${selected.length} ${unit} · ${cost}${note}`;
+}
+
+/// Speeds read as whole numbers with the unit carrying the scale:
+/// below one per second, the per-minute form holds the signal. A
+/// zero rate (the ask phase reports none) renders nothing.
+function friendlyRate(perSec: number): string | null {
+  if (perSec <= 0) return null;
+  if (perSec >= 1) return `${Math.round(perSec)}/s`;
+  return `${Math.max(1, Math.round(perSec * 60))}/min`;
 }
 
 function fileNameOf(path: string): string {
