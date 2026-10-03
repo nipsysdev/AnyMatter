@@ -2,7 +2,6 @@ import { useStore } from "@nanostores/react";
 import { atom } from "nanostores";
 import { useEffect } from "react";
 import {
-  CartesianGrid,
   Line,
   LineChart,
   ReferenceLine,
@@ -130,10 +129,12 @@ export default function Dashboard() {
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-xs text-neutral-500">
-                  spread {formatScore(minOf(dimension.per_repeat))}–
-                  {formatScore(maxOf(dimension.per_repeat))}
-                </p>
+                {hasSpread(dimension.per_repeat) && (
+                  <p className="mt-1 text-xs text-neutral-500">
+                    spread {formatScore(minOf(dimension.per_repeat))}–
+                    {formatScore(maxOf(dimension.per_repeat))}
+                  </p>
+                )}
                 <Sparkline
                   values={trend.points
                     .map((point) => point.scores[dimension.key])
@@ -153,20 +154,34 @@ export default function Dashboard() {
         <CardContent>
           <ResponsiveContainer width="100%" height={280}>
             <LineChart data={chartRows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+              {/* Runs are the x progression — one dot per run in order;
+                  dates live in the span line and the hover. */}
               <XAxis
                 dataKey="i"
-                tickFormatter={(index: number) =>
-                  shortWhen(trend.points[index]?.created ?? "")
-                }
+                tickFormatter={(index: number) => String(index + 1)}
               />
-              <YAxis yAxisId="left" width={36} />
+              <YAxis
+                yAxisId="left"
+                width={36}
+                tickFormatter={(value: number) => value.toFixed(2)}
+              />
               {/* Trust counts on its own scale so 0–1 fractions and
                   small violation counts never squash each other. */}
-              <YAxis yAxisId="right" orientation="right" width={28} domain={[0, "auto"]} />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                width={28}
+                domain={[0, "auto"]}
+                tickFormatter={(value: number) => String(Math.round(value))}
+              />
               <Tooltip
-                labelFormatter={(label: unknown) =>
-                  shortWhen(trend.points[Number(label)]?.created ?? "")
+                labelFormatter={(label: unknown) => {
+                  const index = Number(label);
+                  const point = trend.points[index];
+                  return point ? `run ${index + 1} · ${shortWhen(point.created)}` : "";
+                }}
+                formatter={(value: unknown) =>
+                  typeof value === "number" ? value.toFixed(2) : String(value)
                 }
               />
               {markers.map((marker) => (
@@ -245,6 +260,10 @@ function arrowOf(word: string): string {
 
 function formatScore(score: number): string {
   return Number.isInteger(score) ? String(score) : score.toFixed(2);
+}
+
+function hasSpread(values: number[]): boolean {
+  return values.length > 1 && minOf(values) !== maxOf(values);
 }
 
 function minOf(values: number[]): number {
