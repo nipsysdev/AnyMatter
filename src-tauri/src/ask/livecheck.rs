@@ -21,6 +21,10 @@
 //! # binary reachable — beside the test binary or on PATH):
 //! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
 //!   cargo test --lib frontdoor_spawn_wrap_adopt_and_survive -- --ignored --nocapture
+//! # terminal-interrupt front-door scenario (also needs door-harness
+//! # reachable — same PATH shape as above):
+//! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
+//!   cargo test --lib frontdoor_interrupt_reaps_after_grace -- --ignored --nocapture
 //! ```
 //! Env: `LIVECHECK_STORE` (default the app's anymatter.db; any other
 //! store derives its default out dir beside itself — a corpus run
@@ -1532,6 +1536,197 @@ fn frontdoor_spawn_wrap_adopt_and_survive_inner(cleanup: &std::sync::Mutex<Front
     // Last claim gone: the watchdog would reap after its idle default
     // (300s) — not waited for; the harness kills the group explicitly.
     drop(foreign);
+}
+
+/// The door consumer as a foreground run: door-harness in its own
+/// process group, killed by a terminal-style group SIGINT like a
+/// Ctrl-C'd eval run. Panics before the interrupt tear the run down so
+/// the battery's post-checks report the real failure, not a leak.
+struct InterruptedRun {
+    consumer: Option<std::process::Child>,
+}
+
+impl InterruptedRun {
+    fn new(door: &FrontDoor, harness: &Path, sidecar: &Path, model: &str) -> Self {
+        use std::os::unix::process::CommandExt as _;
+        let consumer = std::process::Command::new(harness)
+            .arg("--acquire")
+            .arg("--door-port")
+            .arg(door.port.to_string())
+            .arg("--state-dir")
+            .arg(&door.state_dir)
+            .arg("--sidecar")
+            .arg(sidecar)
+            .arg("--model")
+            .arg(model)
+            .env("ANYMATTER_DOOR_WATCHDOG_IDLE_SECS", "3")
+            .env("ANYMATTER_DOOR_WATCHDOG_POLL_SECS", "0.5")
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("door-harness spawn");
+        Self {
+            consumer: Some(consumer),
+        }
+    }
+
+    fn sigint(&mut self) {
+        if let Some(mut child) = self.consumer.take() {
+            unsafe { libc::killpg(child.id() as i32, libc::SIGINT) };
+            let _ = child.wait();
+        }
+    }
+
+    /// Block until the consumer prints READY; the child stays owned by
+    /// the guard throughout, so a panic mid-wait still tears the run
+    /// down.
+    fn wait_ready(&mut self, bound: Duration) {
+        let child = self
+            .consumer
+            .as_mut()
+            .expect("InterruptedRun::new always sets the consumer");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(stdout);
+            if reader.read_line(&mut line).is_ok() {
+                let _ = tx.send(line);
+            }
+        });
+        let line = rx
+            .recv_timeout(bound)
+            .expect("the door consumer never reached READY (health confirm timed out)");
+        assert_eq!(
+            line.trim(),
+            "READY",
+            "unexpected first output from door-harness"
+        );
+    }
+}
+
+impl Drop for InterruptedRun {
+    fn drop(&mut self) {
+        self.sigint();
+    }
+}
+
+/// The harness binary, resolvable only beside the test binary or via
+/// PATH (a `cargo test` binary lives one level below the bin target).
+fn require_door_harness() -> PathBuf {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("door-harness")));
+    if matches!(&sibling, Some(p) if p.exists()) {
+        return sibling.expect("checked above");
+    }
+    let on_path = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("door-harness").exists()))
+        .unwrap_or(false);
+    assert!(
+        on_path,
+        "door-harness is neither beside the test binary nor on PATH — build it and put it in \
+         reach: cargo build --bin door-harness, then run with \
+         PATH=\"$PWD/target/debug:$PATH\""
+    );
+    PathBuf::from("door-harness")
+}
+
+/// The interrupt scenario over the REAL sidecar: a terminal-style
+/// SIGINT kills the consumer's whole group; the group-isolated
+/// watchdog survives, and after the test-scaled idle grace it
+/// collects the model. The READY wait doubles as the model-load wait
+/// (minutes on a cold cache).
+#[test]
+#[ignore = "dev-machine: real sidecar interrupt via the front door (model load; minutes cold)"]
+fn frontdoor_interrupt_reaps_after_grace() {
+    let cleanup = std::sync::Arc::new(std::sync::Mutex::new(FrontdoorCleanup {
+        child: None,
+        state_dir: None,
+        port: 0,
+    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
+        let cleanup = cleanup.clone();
+        move || frontdoor_interrupt_reaps_after_grace_inner(&cleanup)
+    }));
+    let (state_dir, port) = {
+        let mut guard = cleanup.lock().unwrap();
+        guard.kill();
+        (guard.state_dir.take(), guard.port)
+    };
+    if let Some(dir) = &state_dir {
+        assert_no_processes(
+            &format!("sidecar-watchdog.*{}", dir.display()),
+            Duration::from_secs(20),
+        );
+    }
+    if port != 0 {
+        assert_no_processes(&format!("swiftlm.*--port {port}"), Duration::from_secs(10));
+    }
+    if let Some(dir) = state_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn frontdoor_interrupt_reaps_after_grace_inner(cleanup: &std::sync::Mutex<FrontdoorCleanup>) {
+    require_frontdoor_watchdog();
+    let harness = require_door_harness();
+    let (bin, model) = frontdoor_sidecar_command()
+        .expect("LIVECHECK_SIDECAR_CMD (absolute) or GOLDEN_SIDECAR_CMD is required");
+    // A band of its own so the interrupt scenario can run beside
+    // frontdoor_spawn_wrap_adopt_and_survive in one battery pass.
+    let port = FRONTDOOR_PORT_BASE + 500 + (std::process::id() % 500) as u16;
+    sweep_frontdoor_port(port);
+    let state_dir = std::env::temp_dir().join(format!(
+        "anymatter-frontdoor-interrupt-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let door = FrontDoor {
+        port,
+        state_dir: state_dir.clone(),
+    };
+    {
+        let mut guard = cleanup.lock().unwrap();
+        guard.state_dir = Some(state_dir.clone());
+        guard.port = port;
+    }
+
+    let mut run = InterruptedRun::new(&door, &harness, &bin, &model);
+    // The READY wait doubles as the model-load wait (minutes cold).
+    run.wait_ready(Duration::from_secs(360));
+
+    // Ctrl-C: SIGINT to the consumer's whole foreground group. The
+    // run and its pipes die; the sidecar and the watchdog do not.
+    run.sigint();
+
+    assert!(
+        health_model(&door.base_url()).is_some(),
+        "the real sidecar must survive the group SIGINT"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if health_model(&door.base_url()).is_none() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the watchdog never reaped the real sidecar after the interrupt"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // The watchdog exits moments after the port frees (its kill ladder
+    // finishes first); the outer wrapper asserts its exit within a bound.
 }
 
 #[test]
