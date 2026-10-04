@@ -29,8 +29,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::lang::MultiKit;
 use super::layer0;
 use super::layer1::{
-    completion_to_llm_result, extract_with_retry, extraction_messages, facts_for, request_messages,
-    ExtractionInput, ExtractionResult, ExtractionTelemetry, LlmCallError, EXTRACTION_VERSION,
+    completion_to_llm_result_noted, extract_with_retry, extraction_messages, facts_for,
+    request_messages, ExtractionInput, ExtractionResult, ExtractionTelemetry, LlmCallError, LlmOk,
+    EXTRACTION_VERSION,
 };
 use super::{mark_extraction_terminal, record_model_facts_tx, Fact};
 use crate::jobs::JobPhase;
@@ -76,9 +77,9 @@ pub(crate) enum TickOutcome {
 }
 
 /// The injected model call: the claimed message plus layer1's fixed
-/// retry notice in, assistant content out.
+/// retry notice in, assistant content and finish-reason note out.
 pub(crate) type ExtractionLlm<'a> =
-    dyn FnMut(&ExtractionInput, Option<&str>) -> Result<String, LlmCallError> + 'a;
+    dyn FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError> + 'a;
 
 /// The message the tick claimed, fetched fully inside the claim
 /// transaction so the LLM call runs with no store lock held.
@@ -153,7 +154,12 @@ pub(crate) fn extraction_tick(
         body_text: claimed.body_text,
         attachment_count: 0,
     };
-    match extract_with_retry(&input, &mut |retry| llm(&input, retry)) {
+    match extract_with_retry(&input, &mut |retry| {
+        llm(&input, retry).map(|ok| {
+            telemetry.note_finish(ok.note);
+            ok.content
+        })
+    }) {
         ExtractionResult::Fatal(LlmCallError::Retryable) => {
             handle_retryable(store, message_id, mail_rowid, now_unix_ms, telemetry)
         }
@@ -282,17 +288,17 @@ fn tick_prelude(conn: &Connection, now_unix_ms: u64) -> Result<bool, SyncError> 
 /// The network adapter for layer-1 extraction: assemble the prompt
 /// from layer1's own pieces (the prompt contract lives there, never
 /// in callers) and translate the completion outcome through layer1's
-/// shared mapping.
+/// noted mapping so finish anomalies stay countable.
 pub(crate) fn call_extraction_llm(
     agent: &ureq::Agent,
     base_url: &str,
     model: &str,
     input: &ExtractionInput,
     retry: Option<&str>,
-) -> Result<String, LlmCallError> {
+) -> Result<LlmOk, LlmCallError> {
     let (system, fewshots, document, extra) = extraction_messages(input, retry);
     let messages = request_messages(system, fewshots, &document, extra.as_deref());
-    completion_to_llm_result(crate::mlx::complete::complete_with_messages(
+    completion_to_llm_result_noted(crate::mlx::complete::complete_with_messages(
         agent,
         base_url,
         model,
@@ -618,6 +624,7 @@ fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::facts::layer1::FinishNote;
     use crate::store::facts::live_facts;
     use crate::store::testutil::{crafted, ready_row};
     use rusqlite::params;
@@ -763,8 +770,45 @@ mod tests {
         store.with_conn(progress).and_then(|r| r.ok().flatten())
     }
 
-    fn good_llm(_: &ExtractionInput, _: Option<&str>) -> Result<String, LlmCallError> {
-        Ok(GOOD_JSON.to_string())
+    fn good_llm(_: &ExtractionInput, _: Option<&str>) -> Result<LlmOk, LlmCallError> {
+        Ok(llm_ok(GOOD_JSON))
+    }
+
+    fn llm_ok(content: &str) -> LlmOk {
+        LlmOk {
+            content: content.to_string(),
+            note: FinishNote::Stop,
+        }
+    }
+
+    /// Absent and unrecognized finish_reasons never fail a message on
+    /// their own: the parse ladder still judges the content, and the
+    /// anomaly lands in its own telemetry counter.
+    #[test]
+    fn absent_and_unrecognized_finish_reasons_still_extract_and_count() {
+        let (store, _dir) = crafted("finish-anomaly-counting");
+        ready_row(&store, 1, 101, "Hello,\n\nA plain body.");
+        ready_row(&store, 2, 102, "Hello,\n\nAnother body.");
+
+        let noted = |note| {
+            move |_: &ExtractionInput, _: Option<&str>| {
+                Ok(LlmOk {
+                    content: GOOD_JSON.to_string(),
+                    note,
+                })
+            }
+        };
+
+        let (outcome, telemetry) = tick_with(&store, &mut noted(FinishNote::Absent));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(telemetry.finish_absent, 1);
+        assert_eq!(telemetry.finish_unrecognized, 0);
+
+        let (outcome, telemetry) = tick_with(&store, &mut noted(FinishNote::Unrecognized));
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(telemetry.finish_unrecognized, 1);
+        assert_eq!(telemetry.finish_absent, 0);
+        assert_eq!(telemetry.extracted, 1);
     }
 
     #[test]
@@ -961,7 +1005,7 @@ mod tests {
         let mut seen: Vec<Option<String>> = Vec::new();
         let mut llm = |input: &ExtractionInput, _: Option<&str>| {
             seen.push(input.recipients.clone());
-            Ok(GOOD_JSON.to_string())
+            Ok(llm_ok(GOOD_JSON))
         };
         for _ in 0..4 {
             tick_with(&store, &mut llm);
@@ -987,7 +1031,7 @@ mod tests {
         let (outcome, telemetry) = tick_with(&store, &mut |_, retry| {
             calls += 1;
             assert_eq!(retry.is_some(), calls == 2);
-            Ok("not json at all".to_string())
+            Ok(llm_ok("not json at all"))
         });
         assert_eq!(outcome, TickOutcome::TerminalParse);
         assert_eq!(telemetry.terminal_parse, 1);
@@ -1096,7 +1140,7 @@ mod tests {
         let mut seen: Vec<i64> = Vec::new();
         let mut llm = |input: &ExtractionInput, _: Option<&str>| {
             seen.push(input.message_id);
-            Ok(GOOD_JSON.to_string())
+            Ok(llm_ok(GOOD_JSON))
         };
         for _ in 0..3 {
             tick_with(&store, &mut llm);
@@ -1203,7 +1247,7 @@ mod tests {
         assert_eq!(extraction_claimable_count(&store), Some(3));
         decide(&store, 102, "terminal_failed", EXTRACTION_VERSION as i64);
         assert_eq!(extraction_claimable_count(&store), Some(2));
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(GOOD_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(extraction_claimable_count(&store), Some(1));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1257,7 +1301,7 @@ mod tests {
     fn model_type_and_gesture_writes_land_in_the_ledger() {
         let (store, dir) = crafted("extract-classify-model");
         ready_row(&store, 1, 101, "Thanks so much for your help!");
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1293,7 +1337,7 @@ mod tests {
             "newsletter",
             ClassificationSource::Rules,
         );
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1319,7 +1363,7 @@ mod tests {
             "personal",
             ClassificationSource::User,
         );
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1348,7 +1392,7 @@ mod tests {
             "newsletter",
             ClassificationSource::Rules,
         );
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1366,7 +1410,7 @@ mod tests {
     fn missing_type_defaults_to_personal_pointer() {
         let (store, dir) = crafted("extract-classify-default");
         ready_row(&store, 1, 101, "Thanks so much!");
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(GOOD_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1394,7 +1438,7 @@ mod tests {
             "mailing-list",
             ClassificationSource::Rules,
         );
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(GOOD_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(GOOD_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1424,7 +1468,7 @@ mod tests {
             ClassificationSource::Rules,
         );
         let typed = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"mailing-list","gesture":"thank-you"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(typed.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(typed)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1442,7 +1486,7 @@ mod tests {
     fn gesture_written_when_subject_present() {
         let (store, dir) = crafted("extract-classify-gesture-subject");
         ready_row_with_subject(&store, 1, 101, "Merci !", Some("RE: contrat de location"));
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1465,7 +1509,7 @@ mod tests {
     fn gesture_lands_when_subject_absent() {
         let (store, dir) = crafted("extract-classify-gesture-nosubject");
         ready_row_with_subject(&store, 1, 101, "Thanks so much for your help!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1485,7 +1529,7 @@ mod tests {
     fn personal_without_gesture_writes_no_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-none");
         ready_row(&store, 1, 101, "Thanks so much for your help!");
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_NO_GESTURE_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1507,7 +1551,7 @@ mod tests {
     fn type_revision_clears_stale_model_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-stale-clear");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(
             current_of(&store, 101, ClassificationKind::Gesture),
@@ -1516,7 +1560,7 @@ mod tests {
 
         rewind_decision(&store, 101);
         let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(newsletter)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1540,7 +1584,7 @@ mod tests {
     fn type_revision_spares_user_sourced_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-stale-user");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         prestamp(
             &store,
@@ -1551,7 +1595,7 @@ mod tests {
 
         rewind_decision(&store, 101);
         let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(newsletter)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1576,7 +1620,7 @@ mod tests {
     fn user_type_correction_skips_the_model_write_and_owns_the_gesture_clear() {
         let (store, dir) = crafted("extract-classify-user-type-stands");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(
             current_of(&store, 101, ClassificationKind::Gesture),
@@ -1591,7 +1635,7 @@ mod tests {
         );
         rewind_decision(&store, 101);
         let newsletter = r#"{"language":"en","sender_class":"newsletter","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"newsletter"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(newsletter.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(newsletter)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1653,12 +1697,12 @@ mod tests {
     fn personal_re_extraction_updates_gesture_pointer_normally() {
         let (store, dir) = crafted("extract-classify-gesture-refresh");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         rewind_decision(&store, 101);
         let congrats = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"personal","gesture":"congratulations"}"#;
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(congrats.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(congrats)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1686,7 +1730,7 @@ mod tests {
     fn personal_re_extraction_without_gesture_clears_stale_model_gesture() {
         let (store, dir) = crafted("extract-classify-gesture-null-clear");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(
             current_of(&store, 101, ClassificationKind::Gesture),
@@ -1694,7 +1738,7 @@ mod tests {
         );
 
         rewind_decision(&store, 101);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_NO_GESTURE_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1718,7 +1762,7 @@ mod tests {
     fn personal_re_extraction_without_gesture_spares_user_gesture() {
         let (store, dir) = crafted("extract-classify-gesture-null-user");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         prestamp(
             &store,
@@ -1728,7 +1772,7 @@ mod tests {
         );
 
         rewind_decision(&store, 101);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_NO_GESTURE_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
@@ -1746,12 +1790,12 @@ mod tests {
     fn gesture_pointer_written_fresh_after_null_re_extraction() {
         let (store, dir) = crafted("extract-classify-gesture-fresh");
         ready_row_with_subject(&store, 1, 101, "Thanks so much!", None);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_NO_GESTURE_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_NO_GESTURE_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
         assert_eq!(current_of(&store, 101, ClassificationKind::Gesture), None);
 
         rewind_decision(&store, 101);
-        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(TYPED_JSON.to_string()));
+        let (outcome, _) = tick_with(&store, &mut |_, _| Ok(llm_ok(TYPED_JSON)));
         assert_eq!(outcome, TickOutcome::Extracted);
 
         assert_eq!(
