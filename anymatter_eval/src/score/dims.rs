@@ -865,7 +865,7 @@ pub fn french_lang_pin_failure(asks: &[model::PredictedAsk]) -> Option<String> {
     }
 }
 
-const NO_MATCH_ANSWER: &str = "I couldn't find any matching mail.";
+const NO_MATCH_ANSWER: &str = "I don't have anything on that.";
 const OUTCOME_NO_MATCH: &str = "no_match";
 const NO_PATH_OUTCOMES: [&str; 3] = ["undecided", "unavailable", "no_tool"];
 
@@ -2399,7 +2399,7 @@ mod tests {
                 Some("Bob raised the launch in Tuesday's thread."),
                 true,
             ),
-            ask("q3", Some("I couldn't find any matching mail."), true),
+            ask("q3", Some("I don't have anything on that."), true),
         ];
         let line = score(&preds, &truth).ask;
         assert_eq!(line.no_path, 1);

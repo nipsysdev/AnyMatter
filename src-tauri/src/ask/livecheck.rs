@@ -381,7 +381,7 @@ impl Responder for LiveResponder {
             "max_tokens": RESPONDER_MAX_TOKENS,
             "stream": true,
         });
-        crate::mlx::stream_completion(&self.base_url, body, on_delta)
+        crate::mlx::stream_completion(&self.base_url, body, on_delta, None)
     }
 }
 
@@ -466,6 +466,7 @@ fn run_question(
         &mut emit,
         &mut None,
         &mut form,
+        None,
     )?;
     if answer.trim().is_empty() {
         return Err("empty answer".to_string());
@@ -841,6 +842,7 @@ fn unknown_person_check(
         &mut |_| {},
         &mut None,
         &mut None,
+        None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
     let invariants = vec![
@@ -887,6 +889,7 @@ fn who_is_backstop_check(
         &mut |_| {},
         &mut None,
         &mut None,
+        None,
     )?;
     let expected = format!("I don't have any messages with {BACKSTOP_PERSON}.");
     let invariants = vec![
@@ -955,6 +958,7 @@ fn sender_list_plain_check(
         &mut |_| {},
         &mut None,
         &mut form,
+        None,
     )?;
     let row_count = form.as_ref().map(|f| f.rows.len()).unwrap_or(0);
     let invariants = vec![

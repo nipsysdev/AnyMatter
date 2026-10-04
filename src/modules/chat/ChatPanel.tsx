@@ -14,6 +14,7 @@ import {
   loadGreeting,
   send,
   setInput,
+  stop,
 } from "./store";
 import AnswerFormView from "./AnswerFormView";
 
@@ -68,6 +69,11 @@ function ChatPanel() {
       e.preventDefault();
       onSend();
     }
+    // Escape stops an in-flight ask.
+    if (e.key === "Escape" && sending) {
+      e.preventDefault();
+      void stop();
+    }
   }
 
   function onChange(e: ChangeEvent<HTMLInputElement>) {
@@ -95,7 +101,10 @@ function ChatPanel() {
         <>
           <div className="response">
             {error ? (
-              <span className="err">{error}</span>
+              <div className="err">
+                <div>{error.sentence}</div>
+                {error.action && <div className="err-action">{error.action}</div>}
+              </div>
             ) : form ? (
               <AnswerFormView form={form} doneText={reply} />
             ) : reply ? (
@@ -103,7 +112,7 @@ function ChatPanel() {
             ) : sending && statusText ? (
               <span className="muted">{statusText}</span>
             ) : sending && phase === "searching_mail" ? (
-              <span className="muted">Searching your mail…</span>
+              <span className="muted">Looking through what I know…</span>
             ) : sending ? (
               <span className="muted">…</span>
             ) : (
@@ -122,14 +131,25 @@ function ChatPanel() {
               placeholder="Message…  (↵)"
               autoFocus
             />
-            <button
-              className="send"
-              onClick={onSend}
-              disabled={sending || !input.trim()}
-              aria-label="Send"
-            >
-              ➤
-            </button>
+            {sending ? (
+              <button
+                className="send stop"
+                onClick={() => void stop()}
+                aria-label="Stop"
+                title="Stop (Esc)"
+              >
+                ⏹
+              </button>
+            ) : (
+              <button
+                className="send"
+                onClick={onSend}
+                disabled={!input.trim()}
+                aria-label="Send"
+              >
+                ➤
+              </button>
+            )}
           </div>
         </>
       )}

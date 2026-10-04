@@ -298,6 +298,10 @@ pub fn run() {
             // boundaries. Managed before autostart spawns them.
             app.manage(jobs::JobsServer::new());
 
+            // Cancellation flags for in-flight asks, keyed by the
+            // panel's request ids. Managed before the window can send.
+            app.manage(ask::AskAborts::default());
+
             ingest::autostart(app.handle().clone());
 
             // Overlay (after detect: visibility is driven by the detect
@@ -346,6 +350,7 @@ pub fn run() {
             ui::overlay::rail_grip_drag,
             ui::overlay::rail_grip_nudge,
             ask::ask,
+            ask::ask_cancel,
             ask::greeting::ask_greeting,
             mlx::mlx_status,
             detect::detect_status,

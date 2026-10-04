@@ -1,6 +1,7 @@
 import { atom } from "nanostores";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { COMMANDS, toError } from "../ipc";
+import { describeAskError, type AskErrorCopy } from "./errors";
 
 export type AskPhase = "searching_mail" | "generating";
 
@@ -56,7 +57,8 @@ export type AskEvent =
   | { event: "status"; data: { phase: AskPhase; text?: string } }
   | { event: "delta"; data: { text: string } }
   | { event: "form"; data: { form: AnswerForm } }
-  | { event: "done"; data: { text: string } };
+  | { event: "done"; data: { text: string } }
+  | { event: "cancelled" };
 
 export type Greeting = {
   examples: string[];
@@ -66,11 +68,17 @@ export type Greeting = {
 export const $input = atom("");
 export const $reply = atom("");
 export const $sending = atom(false);
-export const $error = atom<string | null>(null);
+export const $error = atom<AskErrorCopy | null>(null);
 export const $phase = atom<AskPhase | null>(null);
 export const $statusText = atom<string | null>(null);
 export const $form = atom<AnswerForm | null>(null);
 export const $greeting = atom<Greeting | null>(null);
+
+// The ask that owns the panel: its id gates every event and the
+// completion path, so a stopped ask's late events and errors land
+// nowhere. Null when nothing is in flight.
+let activeRequest: number | null = null;
+let requestSeq = 0;
 
 export function setInput(v: string): void {
   $input.set(v);
@@ -88,18 +96,25 @@ export async function loadGreeting(): Promise<void> {
   }
 }
 
-export async function send(): Promise<void> {
-  const question = $input.get().trim();
-  if (!question || $sending.get()) return;
-  setInput("");
-  $sending.set(true);
+function resetAnswerState(): void {
   $error.set(null);
   $reply.set("");
   $phase.set(null);
   $statusText.set(null);
   $form.set(null);
+}
+
+export async function send(): Promise<void> {
+  const question = $input.get().trim();
+  if (!question || $sending.get()) return;
+  setInput("");
+  $sending.set(true);
+  resetAnswerState();
+  const requestId = ++requestSeq;
+  activeRequest = requestId;
   const onEvent = new Channel<AskEvent>();
   onEvent.onmessage = (msg) => {
+    if (activeRequest !== requestId) return;
     switch (msg.event) {
       case "status":
         $phase.set(msg.data.phase);
@@ -116,15 +131,39 @@ export async function send(): Promise<void> {
         $phase.set(null);
         $statusText.set(null);
         break;
+      case "cancelled":
+        // Terminal, and stop() already reset the panel — nothing to do.
+        break;
     }
   };
   try {
-    await invoke<string>(COMMANDS.ask, { question, onEvent });
+    await invoke<string>(COMMANDS.ask, { question, onEvent, requestId });
   } catch (e) {
-    $error.set(toError(e));
+    if (activeRequest === requestId) {
+      $error.set(describeAskError(toError(e)));
+    }
   } finally {
-    $sending.set(false);
-    $phase.set(null);
-    $statusText.set(null);
+    if (activeRequest === requestId) {
+      activeRequest = null;
+      $sending.set(false);
+      $phase.set(null);
+      $statusText.set(null);
+    }
+  }
+}
+
+/// Stop the in-flight ask: the panel resets immediately, the request's
+/// remaining events and errors are ignored, and the backend aborts the
+/// model work through its cancellation flag.
+export async function stop(): Promise<void> {
+  const requestId = activeRequest;
+  if (requestId == null || !$sending.get()) return;
+  activeRequest = null;
+  $sending.set(false);
+  resetAnswerState();
+  try {
+    await invoke(COMMANDS.askCancel, { requestId });
+  } catch {
+    // A cancel that never lands leaves the ask to settle on its own.
   }
 }

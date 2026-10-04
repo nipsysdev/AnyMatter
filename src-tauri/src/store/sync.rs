@@ -509,6 +509,22 @@ pub(crate) fn mirror_progress(stats: &SyncStats) -> (JobPhase, u64, u64) {
     }
 }
 
+/// The mirror's import gap at read time: `Some((mirrored, total))`
+/// while fewer messages are mirrored than the attached mail database
+/// holds — the ask's "still reading your mail" signal. `None` when
+/// caught up, when the mail database is empty, or when no mail
+/// database is attached (imported corpora are complete at import
+/// time).
+pub(crate) fn mirror_gap(conn: &Connection) -> Option<(u64, u64)> {
+    let total: i64 = conn
+        .query_row("SELECT COUNT(*) FROM mail.messages", [], |r| r.get(0))
+        .ok()?;
+    let mirrored: i64 = conn
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .ok()?;
+    (mirrored < total).then_some((mirrored as u64, total as u64))
+}
+
 /// The mail database was rebuilt or replaced: wipe the mirror and
 /// sync cursors, detach the read-only attachment first so a mid-reset
 /// failure cannot strand a stale alias onto the replaced file (the
@@ -561,6 +577,26 @@ mod tests {
 
     fn backfill(conn: &Connection, mail_db: &Path) -> SyncStats {
         sync_with(conn, mail_db, 100, 100).unwrap()
+    }
+
+    /// The ask-time import-gap probe: a real gap while the backfill
+    /// runs, None once caught up, and None with no mail database
+    /// attached — an import-only store is never "still reading".
+    #[test]
+    fn mirror_gap_reports_the_gap_until_caught_up() {
+        let dir = scratch("mirror-gap");
+        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
+        assert_eq!(mirror_gap(&conn), None, "never attached");
+
+        let fix = fixture::build();
+        sync_with(&conn, &fix.db, 2, 2).unwrap();
+        assert_eq!(mirror_gap(&conn), Some((2, 4)));
+
+        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        assert_eq!(mirror_gap(&conn), None);
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
