@@ -224,6 +224,24 @@ fn spawn_and_arm(
         .stdin(Stdio::from(read_end))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Test seam: shrink the watchdog's idle/poll cadence for interrupt
+    // tests; production runs keep the binary's 300s/15s defaults.
+    if let Some(secs) = env_secs("ANYMATTER_DOOR_WATCHDOG_IDLE_SECS") {
+        wd.arg("--idle-secs").arg(secs.to_string());
+    }
+    if let Some(secs) = env_secs("ANYMATTER_DOOR_WATCHDOG_POLL_SECS") {
+        wd.arg("--poll-secs").arg(secs.to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // The watchdog must never sit in a consumer's process group: a
+        // terminal Ctrl-C SIGINTs the whole foreground group and would
+        // take the reaper down with the run, leaving the
+        // group-isolated sidecar alive with nobody left to collect it.
+        // Its own group keeps the reaper alive past the interrupt.
+        wd.process_group(0);
+    }
     if wd.spawn().is_err() {
         // The failed Command (holding the read end) and the lifeline both
         // drop on return, so the pipe never dangles open.
@@ -297,6 +315,23 @@ fn spawn_sidecar(door: &FrontDoor, sidecar_bin: &Path, model: &str) -> std::io::
         cmd.process_group(0);
     }
     cmd.spawn()
+}
+
+/// Positive finite seconds from an env var, bounded to a range the
+/// watchdog's Duration conversion can always hold; anything else
+/// (unset, empty, non-numeric, out of range) means "keep the default".
+/// Test-only by construction: release builds ignore the seam entirely.
+#[cfg(debug_assertions)]
+fn env_secs(name: &str) -> Option<f64> {
+    std::env::var(name).ok().and_then(|value| {
+        let secs: f64 = value.trim().parse().ok()?;
+        (0.01..=86_400.0).contains(&secs).then_some(secs)
+    })
+}
+
+#[cfg(not(debug_assertions))]
+fn env_secs(_name: &str) -> Option<f64> {
+    None
 }
 
 /// The watchdog binary ships beside the running executable (cargo target
