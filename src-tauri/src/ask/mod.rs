@@ -2733,9 +2733,9 @@ mod tests {
         );
     }
 
-    /// A cancellation surfacing mid-stream (the responder's stream
-    /// loop observed the flag) propagates out of ask_once as the
-    /// fixed cancelled error, unchanged and formless.
+    /// A cancellation the stream loop surfaces (simulated at the
+    /// responder seam) propagates out of ask_once as the fixed
+    /// cancelled error, unchanged and formless.
     struct CancelledResponder;
     impl Responder for CancelledResponder {
         fn respond(

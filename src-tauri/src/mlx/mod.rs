@@ -618,7 +618,7 @@ mod tests {
             },
             Some(&abort),
         );
-        assert_eq!(result.unwrap_err(), "ask cancelled");
+        assert_eq!(result.unwrap_err(), crate::ask::ERR_ASK_CANCELLED);
         assert_eq!(deltas, 1, "only the pre-abort delta is observed");
     }
 }
