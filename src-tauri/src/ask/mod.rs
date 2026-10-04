@@ -37,7 +37,10 @@ pub(crate) mod router;
 pub(crate) mod sender_list;
 pub(crate) mod senders;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -87,6 +90,57 @@ pub(crate) const GROUNDED_ASK_FIXED_ERRORS: [&str; 4] = [
     ERR_SEARCH_FAILED,
 ];
 
+/// The ask was cancelled through its abort flag. Only the GUI ask
+/// command passes an abort flag — the headless CLI passes none and
+/// can never see this string.
+pub(crate) const ERR_ASK_CANCELLED: &str = "ask cancelled";
+
+/// Cooperative cancellation for in-flight asks: the panel registers
+/// one flag per request id, `ask_cancel` arms it, and the ask path
+/// honors it at phase boundaries and between stream lines — the model
+/// work stops, not just the rendering. A cancel that arrives before
+/// the ask registers plants an armed flag so the race closes; a flag
+/// retires when its ask settles. Cancels for ids that never register
+/// (a stop racing the ask's own settle) leave an armed entry behind —
+/// unbounded in principle, one tiny flag per stray click in practice.
+#[derive(Default)]
+pub struct AskAborts(Mutex<HashMap<u64, Arc<AtomicBool>>>);
+
+impl AskAborts {
+    fn flag_for(&self, id: u64) -> Arc<AtomicBool> {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(id)
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+            .clone()
+    }
+
+    fn cancel(&self, id: u64) {
+        let mut map = self.0.lock().unwrap();
+        let flag = map
+            .entry(id)
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)));
+        flag.store(true, Ordering::Relaxed);
+    }
+
+    fn retire(&self, id: u64) {
+        self.0.lock().unwrap().remove(&id);
+    }
+}
+
+fn ask_cancelled(abort: Option<&AtomicBool>) -> bool {
+    abort.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// Arm an ask's cancellation flag. Unknown or already-settled ids are
+/// no-ops from the caller's perspective — the ask that owns the id
+/// observes the flag or never sees it at all.
+#[tauri::command]
+pub fn ask_cancel(aborts: tauri::State<'_, AskAborts>, request_id: u64) {
+    aborts.cancel(request_id);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskPhase {
@@ -121,6 +175,10 @@ pub enum AskEvent {
     Done {
         text: String,
     },
+    /// The ask was stopped: no answer exists, the model work was
+    /// aborted, and the panel resets to a clean ask state. Terminal —
+    /// nothing follows it on the channel.
+    Cancelled,
 }
 
 /// Grounded chat over the mirror. Router failures answer honestly
@@ -130,11 +188,21 @@ pub enum AskEvent {
 pub async fn ask(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::mlx::MlxServer>,
+    aborts: tauri::State<'_, AskAborts>,
+    request_id: u64,
     question: String,
     on_event: tauri::ipc::Channel<AskEvent>,
 ) -> Result<String, String> {
     if !state.is_ready() {
-        return Err("MLX server is not ready".into());
+        // A failed spawn and a slow warmup are different truths; the
+        // panel's error copy for each says so.
+        let failed = state.snapshot().phase == crate::mlx::MlxPhase::Failed;
+        return Err(if failed {
+            "MLX server failed"
+        } else {
+            "MLX server is not ready"
+        }
+        .into());
     }
     let base = state
         .base_url()
@@ -147,6 +215,7 @@ pub async fn ask(
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
+    let abort = aborts.flag_for(request_id);
 
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
@@ -161,6 +230,7 @@ pub async fn ask(
         let mut responder = StreamResponder {
             base_url: base.clone(),
             model: model.clone(),
+            abort: Some(abort.clone()),
         };
         let store = app.state::<crate::store::Store>();
         let mut trace = None;
@@ -176,7 +246,15 @@ pub async fn ask(
             &mut trace,
             &mut form,
             ask_door.as_ref(),
+            Some(&abort),
         );
+        if let Some(aborts) = app.try_state::<AskAborts>() {
+            aborts.retire(request_id);
+        }
+        if matches!(&result, Err(e) if e == ERR_ASK_CANCELLED) {
+            emit(AskEvent::Cancelled);
+            return Ok(String::new());
+        }
         if let Some(trace) = &trace {
             // PII rule: shape fields only — never the question, terms,
             // or contact names. hits=- when no search ran (counts and
@@ -417,7 +495,10 @@ fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
 /// env override). `ask_door` is Some only for sidecar-mode asks: the
 /// cross-process ask lock is held across the ask's model calls so
 /// extraction loops elsewhere pause; external-mode callers pass None
-/// and stay lock-free. Fixed error strings callers may match on are
+/// and stay lock-free. `abort` arms cooperative cancellation at the
+/// phase boundaries (the GUI passes a flag; the headless CLI passes
+/// None) — a cancelled ask returns [`ERR_ASK_CANCELLED`] without an
+/// answer. Fixed error strings callers may match on are
 /// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
@@ -431,7 +512,11 @@ pub(crate) fn grounded_ask(
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
     ask_door: Option<&FrontDoor>,
+    abort: Option<&AtomicBool>,
 ) -> Result<String, String> {
+    if ask_cancelled(abort) {
+        return Err(ERR_ASK_CANCELLED.to_string());
+    }
     if !is_loopback_base_url(base_url) {
         // Retrieved mail may only reach a loopback model — an
         // external base URL (dev override) must never receive a
@@ -446,6 +531,10 @@ pub(crate) fn grounded_ask(
         return Err(ERR_STORE_INACTIVE.to_string());
     }
     let now_unix = ask_now_unix();
+    // The mirror's import gap, read at ask time: an empty search
+    // answers with the still-reading caveat while it is open. None
+    // when caught up or no mail database is attached.
+    let import_gap = store.with_conn(crate::store::sync::mirror_gap).flatten();
 
     let mut router = ToolsRouter { base_url, model };
     let mut selector = picker::MlxSectionSelector::new(base_url, model);
@@ -461,6 +550,9 @@ pub(crate) fn grounded_ask(
             .map_err(|_| ERR_SEARCH_FAILED.to_string())
     };
     let _ask_priority = ask_door.map(AskPriorityGuard::acquire);
+    if ask_cancelled(abort) {
+        return Err(ERR_ASK_CANCELLED.to_string());
+    }
     ask_once(
         &question,
         &mut exec,
@@ -471,6 +563,7 @@ pub(crate) fn grounded_ask(
         emit,
         trace,
         form,
+        import_gap,
     )
 }
 
@@ -520,6 +613,9 @@ pub(crate) trait Responder {
 struct StreamResponder {
     base_url: String,
     model: String,
+    /// Cancellation flag checked between stream lines: a stopped ask
+    /// drops the stream instead of reading the generation out.
+    abort: Option<Arc<AtomicBool>>,
 }
 
 impl Responder for StreamResponder {
@@ -538,7 +634,7 @@ impl Responder for StreamResponder {
             "max_tokens": RESPONDER_MAX_TOKENS,
             "stream": true,
         });
-        crate::mlx::stream_completion(&self.base_url, body, on_delta)
+        crate::mlx::stream_completion(&self.base_url, body, on_delta, self.abort.as_deref())
     }
 }
 
@@ -1129,6 +1225,7 @@ pub(crate) fn ask_once(
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
+    import_gap: Option<(u64, u64)>,
 ) -> Result<String, String> {
     // The routed language arrives only with a decision; until then
     // the standing sentence is English.
@@ -1233,13 +1330,26 @@ pub(crate) fn ask_once(
             emit,
             form,
             trace,
+            import_gap,
         )),
         // A question about a person that retrieved nothing is answered
         // by code — the literal refusal, no model call to confabulate.
+        // While the mirror still has an import gap, every empty
+        // terminal carries the still-reading caveat with live counts.
         Retrieval::Hits { hits, .. } if hits.is_empty() => {
             let answer = match person_named(&decision) {
-                Some(name) => fixed::person_refusal(lang, name),
-                None => fixed::no_match(lang),
+                Some(name) => match import_gap {
+                    Some((mirrored, total)) => format!(
+                        "{}\n{}",
+                        fixed::person_refusal(lang, name),
+                        fixed::still_reading_note(lang, mirrored, total)
+                    ),
+                    None => fixed::person_refusal(lang, name),
+                },
+                None => match import_gap {
+                    Some((mirrored, total)) => fixed::no_match_still_reading(lang, mirrored, total),
+                    None => fixed::no_match(lang),
+                },
             };
             let mut empty = bare_form(Outcome::NoMatch, lang);
             empty.tool = Some("search_mail".to_string());
@@ -1297,6 +1407,7 @@ fn sender_list_outcome(
     emit: &mut dyn FnMut(AskEvent),
     form: &mut Option<AnswerForm>,
     trace: &mut Option<RouterTrace>,
+    import_gap: Option<(u64, u64)>,
 ) -> String {
     if terms.is_empty() {
         let rows = sender_list::person_rows(&rollup);
@@ -1306,6 +1417,10 @@ fn sender_list_outcome(
             // people-count lead would promise rows that never come.
             // Automated mail, when present, still ships under it.
             let mut answer = fixed::sender_no_match(lang);
+            if let Some((mirrored, total)) = import_gap {
+                answer.push('\n');
+                answer.push_str(&fixed::still_reading_note(lang, mirrored, total));
+            }
             let mut plain = None;
             if let Some(automated) = automated.as_deref() {
                 answer.push('\n');
@@ -1373,6 +1488,10 @@ fn sender_list_outcome(
             if dropped_rows > 0 {
                 answer.push('\n');
                 answer.push_str(&fixed::dropped_entries_note(lang, dropped_rows));
+            }
+            if let Some((mirrored, total)) = import_gap {
+                answer.push('\n');
+                answer.push_str(&fixed::still_reading_note(lang, mirrored, total));
             }
             deliver_form(empty, emit, form);
             answer
@@ -1633,7 +1752,7 @@ mod tests {
     fn searching_event() -> AskEvent {
         AskEvent::Status {
             phase: AskPhase::SearchingMail,
-            text: Some("Searching your mail…".to_string()),
+            text: Some("Looking through what I know…".to_string()),
         }
     }
 
@@ -1778,6 +1897,7 @@ mod tests {
             &mut emit,
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1841,6 +1961,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -1892,6 +2013,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(router.calls, 2, "exactly one corrective retry");
@@ -1940,6 +2062,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(form.as_ref().unwrap().outcome, Outcome::Answered);
@@ -1983,6 +2106,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(router.calls, 2, "the retry ran");
@@ -2030,6 +2154,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(form.as_ref().unwrap().outcome, Outcome::Answered);
@@ -2070,6 +2195,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::undecided(Lang::En));
@@ -2176,6 +2302,7 @@ mod tests {
             &mut None,
             &mut form,
             Some(&door),
+            None,
         );
         assert!(result.is_ok(), "{result:?}");
         assert!(!responder.called);
@@ -2238,6 +2365,7 @@ mod tests {
             &mut emit,
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         // No narration: the answer is the bridge rendering of the
@@ -2394,6 +2522,7 @@ mod tests {
             &mut emit,
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::unavailable(Lang::En));
@@ -2427,6 +2556,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::undecided(Lang::En));
@@ -2482,6 +2612,168 @@ mod tests {
         );
     }
 
+    /// An empty search while the mirror still has an import gap
+    /// answers with the still-reading sentence carrying the live
+    /// counts — the miss is reported, never gated on completion.
+    #[test]
+    fn empty_retrieval_with_import_gap_answers_still_reading() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "anything about project zeta?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"terms":["zeta"],"lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            Some((2_300, 18_000)),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "I haven't found anything on that — and I'm still reading your mail (2300 of 18000 messages so far), so it may just not have reached me. It's worth asking again later."
+        );
+        assert!(!responder.called);
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
+    }
+
+    /// The person-shaped refusal carries the same import-gap caveat as
+    /// a standalone second line.
+    #[test]
+    fn person_refusal_with_import_gap_appends_the_note() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "who is Zorblax?",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "search_mail",
+                r#"{"sender":"Zorblax","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            Some((9, 12)),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "I don't have any messages with Zorblax.\nI'm still reading your mail (9 of 12 messages so far) — it may just not have reached me. It's worth asking again later."
+        );
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
+    }
+
+    /// A pre-armed abort cancels before any model or store work runs.
+    #[test]
+    fn grounded_ask_returns_cancelled_when_pre_armed() {
+        let store_dir = crate::store::testutil::scratch("ask-cancel-prearmed");
+        let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        let abort = AtomicBool::new(true);
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = grounded_ask(
+            &store,
+            "http://127.0.0.1:9",
+            "test-model",
+            "anything?",
+            None,
+            &mut responder,
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+            Some(&abort),
+        );
+        assert_eq!(result.unwrap_err(), ERR_ASK_CANCELLED);
+        assert!(!responder.called);
+        assert!(form.is_none());
+        drop(store);
+        std::fs::remove_dir_all(&store_dir).unwrap();
+    }
+
+    /// Flag lifecycle: register arms nothing, cancel arms, retire
+    /// forgets — and a cancel that races ahead of registration plants
+    /// an armed flag the later registration inherits.
+    #[test]
+    fn ask_aborts_flag_cancel_and_tombstone_semantics() {
+        let aborts = AskAborts::default();
+        let flag = aborts.flag_for(7);
+        assert!(!flag.load(Ordering::Relaxed));
+        aborts.cancel(7);
+        assert!(flag.load(Ordering::Relaxed));
+        aborts.retire(7);
+        aborts.cancel(8);
+        assert!(
+            aborts.flag_for(8).load(Ordering::Relaxed),
+            "a pre-registration cancel plants an armed flag"
+        );
+    }
+
+    /// A cancellation the stream loop surfaces (simulated at the
+    /// responder seam) propagates out of ask_once as the fixed
+    /// cancelled error, unchanged and formless.
+    struct CancelledResponder;
+    impl Responder for CancelledResponder {
+        fn respond(
+            &mut self,
+            _system: &str,
+            _user: &str,
+            _on_delta: &mut dyn FnMut(&str),
+        ) -> Result<String, String> {
+            Err(ERR_ASK_CANCELLED.to_string())
+        }
+    }
+
+    #[test]
+    fn a_mid_stream_cancellation_propagates_unchanged_and_formless() {
+        let mut form = None;
+        let result = ask_once(
+            "tell me a joke",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
+            &mut CancelledResponder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        );
+        assert_eq!(result.unwrap_err(), ERR_ASK_CANCELLED);
+        assert!(form.is_none());
+    }
+
     #[test]
     fn empty_retrieval_returns_canned_reply_without_responder() {
         let mut responder = unused_responder();
@@ -2508,9 +2800,10 @@ mod tests {
             &mut emit,
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
-        assert_eq!(result, "I couldn't find any matching mail.");
+        assert_eq!(result, "I don't have anything on that.");
         assert!(!responder.called);
         let form = form.unwrap();
         assert_eq!(form.outcome, Outcome::NoMatch);
@@ -2781,6 +3074,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         // The literal refusal sentence, straight from code — the
@@ -2820,6 +3114,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "Je n'ai aucun message avec Zorblax.");
@@ -2854,6 +3149,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "I don't have any messages with Jean Perron.");
@@ -2901,6 +3197,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "sarah@x.test — Onboarding (2025-02-19)");
@@ -2975,6 +3272,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -3028,6 +3326,7 @@ mod tests {
             &mut emit,
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "I am your local mail assistant.");
@@ -3091,6 +3390,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "b@x.test — Quarterly report (2025-02-19)");
@@ -3140,6 +3440,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::undecided(Lang::En));
@@ -3177,6 +3478,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::unavailable(Lang::En));
@@ -3238,6 +3540,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::unavailable(Lang::En));
@@ -3273,9 +3576,10 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
-        assert_eq!(result, "I couldn't find any matching mail.");
+        assert_eq!(result, "I don't have anything on that.");
         assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
         assert_eq!(router.calls, 2);
         assert_eq!(
@@ -3317,6 +3621,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "I don't have any messages with sarah.");
@@ -3348,6 +3653,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap_err();
         assert_eq!(err, "store inactive");
@@ -3368,10 +3674,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&AskEvent::Status {
                 phase: AskPhase::SearchingMail,
-                text: Some("Searching your mail…".to_string())
+                text: Some("Looking through what I know…".to_string())
             })
             .unwrap(),
-            r#"{"event":"status","data":{"phase":"searching_mail","text":"Searching your mail…"}}"#
+            r#"{"event":"status","data":{"phase":"searching_mail","text":"Looking through what I know…"}}"#
         );
         assert_eq!(
             serde_json::to_string(&AskEvent::Delta {
@@ -3402,6 +3708,11 @@ mod tests {
             })
             .unwrap(),
             r#"{"event":"done","data":{"text":"full answer"}}"#
+        );
+        // Cancelled is terminal and carries no data.
+        assert_eq!(
+            serde_json::to_string(&AskEvent::Cancelled).unwrap(),
+            r#"{"event":"cancelled"}"#
         );
     }
 
@@ -3601,6 +3912,7 @@ mod tests {
             &mut emit,
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert!(
@@ -3705,6 +4017,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -3743,6 +4056,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -3758,6 +4072,39 @@ mod tests {
 
     /// An empty window answers the person-shaped no-match: no people,
     /// no automated senders, no invented rows.
+    /// A zero-people sender answer during an open import gap carries
+    /// the still-reading caveat under the refusal sentence.
+    #[test]
+    fn zero_people_with_import_gap_appends_the_note() {
+        let (conn, dir, fix) = synced_store("ask-senders-empty-gap");
+        let now = 1_740_086_900i64;
+        let mut form = None;
+        let result = ask_once(
+            "who emailed me today?",
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"since_days":1,"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            Some((3, 40)),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "No one has written to you in this window.\nI'm still reading your mail (3 of 40 messages so far) — it may just not have reached me. It's worth asking again later."
+        );
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn plain_sender_list_over_an_empty_window_answers_no_match() {
         let (conn, dir, fix) = synced_store("ask-senders-empty");
@@ -3779,6 +4126,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert!(!responder.called);
@@ -3823,6 +4171,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert!(!responder.called);
@@ -3894,6 +4243,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         let decision = captured_decision.unwrap();
@@ -3952,6 +4302,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(captured_decision.unwrap().action, Action::Search);
@@ -4000,6 +4351,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         let decision = captured_decision.unwrap();
@@ -4061,6 +4413,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert!(!responder.called);
@@ -4142,6 +4495,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -4207,6 +4561,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         let form = form.unwrap();
@@ -4264,6 +4619,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "None of the people who wrote to you match that.");
@@ -4311,6 +4667,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, "None of the people who wrote to you match that.");
@@ -4356,6 +4713,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::unavailable(Lang::En));
@@ -4403,6 +4761,7 @@ mod tests {
             &mut |_| {},
             &mut trace,
             &mut form,
+            None,
         )
         .unwrap();
         let trace = trace.unwrap();
@@ -4446,6 +4805,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert!(
@@ -4492,6 +4852,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::unavailable(Lang::En));
@@ -4517,6 +4878,7 @@ mod tests {
             &mut |_| {},
             &mut None,
             &mut form,
+            None,
         )
         .unwrap();
         assert_eq!(result, fixed::undecided(Lang::En));

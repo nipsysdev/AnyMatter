@@ -13,6 +13,7 @@ export const COMMANDS = {
   quit: "quit",
   mlxStatus: "mlx_status",
   ask: "ask",
+  askCancel: "ask_cancel",
   askGreeting: "ask_greeting",
   detectStatus: "detect_status",
   detectStart: "detect_start",

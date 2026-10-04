@@ -103,6 +103,14 @@
   opacity: 0.4;
   cursor: default;
 }
+.send.stop {
+  background-color: rgba(142, 142, 147, 0.9);
+}
+.err-action {
+  margin-top: 4px;
+  font-size: 12px;
+  opacity: 0.7;
+}
 
 @media (prefers-color-scheme: dark) {
   .progress-text {
