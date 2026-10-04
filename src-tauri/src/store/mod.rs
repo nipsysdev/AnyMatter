@@ -325,13 +325,22 @@ pub(crate) mod testutil {
                     "INSERT INTO messages
                        (mail_rowid, mailbox_id, message_id, sender, subject,
                         body_text, body_state, body_version)
-                     VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
-                        ?3, 'ready', 1)",
+                      VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
+                         ?3, 'ready', 1)",
                     params![rowid, message_id, body],
                 )
             })
             .unwrap()
             .unwrap();
+    }
+
+    /// A successful extraction LLM reply carrying the normal finish
+    /// label — the default shape for fake LLMs.
+    pub(crate) fn llm_ok(content: &str) -> crate::store::facts::layer1::LlmOk {
+        crate::store::facts::layer1::LlmOk {
+            content: content.to_string(),
+            note: crate::store::facts::layer1::FinishNote::Stop,
+        }
     }
 }
 

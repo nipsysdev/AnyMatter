@@ -427,10 +427,21 @@ pub(crate) enum FinishNote {
 
 /// A successful extraction completion: the content the ladder parses
 /// plus the finish-reason classification for telemetry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct LlmOk {
     pub(crate) content: String,
     pub(crate) note: FinishNote,
+}
+
+impl std::fmt::Debug for LlmOk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Content is message-derived model output; debug-print only
+        // its length so assertion failures stay PII-safe in logs.
+        f.debug_struct("LlmOk")
+            .field("content_len", &self.content.len())
+            .field("note", &self.note)
+            .finish()
+    }
 }
 
 /// Map a non-streaming completion outcome for callers that do not
@@ -902,6 +913,17 @@ mod tests {
                 note: FinishNote::Unrecognized
             })
         );
+        // Casing variants, an empty label, and tool labels have no
+        // special case on the extraction path — all unrecognized.
+        for odd in ["Stop", "STOP", "", "tool_calls"] {
+            assert_eq!(
+                completion_to_llm_result_noted(Ok(completion(Some(odd)))),
+                Ok(LlmOk {
+                    content: "payload".to_string(),
+                    note: FinishNote::Unrecognized
+                })
+            );
+        }
         assert_eq!(
             completion_to_llm_result_noted(Ok(completion(Some("length")))),
             Err(LlmCallError::Terminal)

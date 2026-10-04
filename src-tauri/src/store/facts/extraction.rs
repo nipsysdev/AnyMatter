@@ -626,7 +626,7 @@ mod tests {
     use super::*;
     use crate::store::facts::layer1::FinishNote;
     use crate::store::facts::live_facts;
-    use crate::store::testutil::{crafted, ready_row};
+    use crate::store::testutil::{crafted, llm_ok, ready_row};
     use rusqlite::params;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
@@ -774,13 +774,6 @@ mod tests {
         Ok(llm_ok(GOOD_JSON))
     }
 
-    fn llm_ok(content: &str) -> LlmOk {
-        LlmOk {
-            content: content.to_string(),
-            note: FinishNote::Stop,
-        }
-    }
-
     /// Absent and unrecognized finish_reasons never fail a message on
     /// their own: the parse ladder still judges the content, and the
     /// anomaly lands in its own telemetry counter.
@@ -809,6 +802,31 @@ mod tests {
         assert_eq!(telemetry.finish_unrecognized, 1);
         assert_eq!(telemetry.finish_absent, 0);
         assert_eq!(telemetry.extracted, 1);
+    }
+
+    /// The finish-note counters are per LLM call: a first attempt
+    /// with an absent label and unparseable content still counts its
+    /// anomaly after the retry repairs the parse.
+    #[test]
+    fn finish_note_counts_per_llm_call_across_the_retry_ladder() {
+        let (store, _dir) = crafted("finish-note-retry");
+        ready_row(&store, 1, 101, "Hello,\n\nA plain body.");
+        let mut llm = |_: &ExtractionInput, retry: Option<&str>| {
+            if retry.is_none() {
+                Ok(LlmOk {
+                    content: "not json at all".to_string(),
+                    note: FinishNote::Absent,
+                })
+            } else {
+                Ok(llm_ok(GOOD_JSON))
+            }
+        };
+        let (outcome, telemetry) = tick_with(&store, &mut llm);
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(telemetry.extracted, 1);
+        assert_eq!(telemetry.retries, 1);
+        assert_eq!(telemetry.finish_absent, 1);
+        assert_eq!(telemetry.finish_unrecognized, 0);
     }
 
     #[test]

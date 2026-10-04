@@ -313,6 +313,7 @@ fn spawn_extraction_backfill(app: AppHandle) {
                 &telemetry,
                 &mut outcomes,
                 &mut || report_extraction_progress(&app, &store),
+                &mut || eprintln!("[anymatter:extraction] {}", telemetry.line()),
                 &mut || jobs::report_error(&app, JobId::ExtractionBackfill),
             );
         }
@@ -341,14 +342,13 @@ enum ExtractionTickFailure {
 fn extraction_tick_isolated<L>(
     store: &Store,
     model: Option<&str>,
-    llm: L,
+    mut llm: L,
     telemetry: &mut ExtractionTelemetry,
     now_unix_ms: u64,
 ) -> Result<TickOutcome, ExtractionTickFailure>
 where
     L: FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError>,
 {
-    let mut llm = llm;
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         extraction_tick(store, model, &mut llm, telemetry, now_unix_ms)
     })) {
@@ -367,6 +367,7 @@ fn handle_extraction_tick(
     telemetry: &ExtractionTelemetry,
     outcomes: &mut u64,
     on_progress: &mut dyn FnMut(),
+    on_telemetry: &mut dyn FnMut(),
     on_error: &mut dyn FnMut(),
 ) {
     match result {
@@ -374,7 +375,7 @@ fn handle_extraction_tick(
             if !matches!(outcome, TickOutcome::Idle) {
                 *outcomes += 1;
                 if telemetry_due(*outcomes) {
-                    eprintln!("[anymatter:extraction] {}", telemetry.line());
+                    on_telemetry();
                 }
             }
             on_progress();
@@ -657,8 +658,7 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::facts::layer1::FinishNote;
-    use crate::store::testutil::{crafted, ready_row};
+    use crate::store::testutil::{crafted, llm_ok, ready_row};
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
@@ -713,26 +713,46 @@ mod tests {
         assert_eq!(decided_rows(&store), 0);
 
         let mut telemetry = ExtractionTelemetry::default();
+        let mut reclaimed_message = None;
         let recovered = extraction_tick_isolated(
             &store,
             Some("test-model"),
-            |_, _| {
-                Ok(LlmOk {
-                    content: GOOD_JSON.to_string(),
-                    note: FinishNote::Stop,
-                })
+            |input, _| {
+                reclaimed_message = Some(input.message_id);
+                Ok(llm_ok(GOOD_JSON))
             },
             &mut telemetry,
             6_000,
         );
         assert_eq!(recovered, Ok(TickOutcome::Extracted));
+        assert_eq!(reclaimed_message, Some(101));
         assert_eq!(telemetry.extracted, 1);
         assert_eq!(decided_rows(&store), 1);
     }
 
+    /// A store error inside the tick surfaces as the Store failure —
+    /// distinct from a panic, routed through the same error arm.
+    #[test]
+    fn store_error_inside_a_tick_surfaces_as_the_store_failure() {
+        let (store, _dir) = crafted("extraction-store-failure");
+        ready_row(&store, 1, 101, "Hello,\n\nA plain body.");
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE sync_state", []))
+            .unwrap()
+            .unwrap();
+        let failed = extraction_tick_isolated(
+            &store,
+            Some("test-model"),
+            |_, _| Ok(llm_ok(GOOD_JSON)),
+            &mut ExtractionTelemetry::default(),
+            5_000,
+        );
+        assert_eq!(failed, Err(ExtractionTickFailure::Store));
+    }
+
     /// Idle ticks feed progress without touching the cadence counter;
-    /// non-idle outcomes advance it; any failure fires the error
-    /// report exactly once.
+    /// non-idle outcomes advance it and fire the telemetry line
+    /// exactly on cadence; any failure fires the error report.
     #[test]
     fn tick_results_route_to_progress_cadence_and_error_report() {
         use std::cell::Cell;
@@ -740,8 +760,10 @@ mod tests {
         let telemetry = ExtractionTelemetry::default();
         let progressed = Cell::new(0u32);
         let errors = Cell::new(0u32);
+        let telemetry_lines = Cell::new(0u32);
         let mut on_progress = || progressed.set(progressed.get() + 1);
         let mut on_error = || errors.set(errors.get() + 1);
+        let mut on_telemetry = || telemetry_lines.set(telemetry_lines.get() + 1);
         let mut outcomes = 0u64;
 
         handle_extraction_tick(
@@ -749,24 +771,53 @@ mod tests {
             &telemetry,
             &mut outcomes,
             &mut on_progress,
+            &mut on_telemetry,
             &mut on_error,
         );
-        assert_eq!((outcomes, progressed.get(), errors.get()), (0, 1, 0));
+        assert_eq!(
+            (
+                outcomes,
+                progressed.get(),
+                telemetry_lines.get(),
+                errors.get()
+            ),
+            (0, 1, 0, 0)
+        );
 
-        for _ in 0..EXTRACTION_TELEMETRY_EVERY {
+        for _ in 0..EXTRACTION_TELEMETRY_EVERY - 1 {
             handle_extraction_tick(
                 Ok(TickOutcome::Extracted),
                 &telemetry,
                 &mut outcomes,
                 &mut on_progress,
+                &mut on_telemetry,
                 &mut on_error,
             );
         }
         assert_eq!(
-            (outcomes, progressed.get(), errors.get()),
+            (outcomes, telemetry_lines.get()),
+            (EXTRACTION_TELEMETRY_EVERY - 1, 0)
+        );
+
+        handle_extraction_tick(
+            Ok(TickOutcome::Extracted),
+            &telemetry,
+            &mut outcomes,
+            &mut on_progress,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!(
+            (
+                outcomes,
+                progressed.get(),
+                telemetry_lines.get(),
+                errors.get()
+            ),
             (
                 EXTRACTION_TELEMETRY_EVERY,
                 1 + EXTRACTION_TELEMETRY_EVERY as u32,
+                1,
                 0
             )
         );
@@ -776,6 +827,7 @@ mod tests {
             &telemetry,
             &mut outcomes,
             &mut on_progress,
+            &mut on_telemetry,
             &mut on_error,
         );
         assert_eq!(errors.get(), 1);

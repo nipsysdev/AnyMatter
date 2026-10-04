@@ -1016,19 +1016,11 @@ pub(crate) fn network_filing_llm(base_url: String, model: String) -> Box<Pipelin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::facts::layer1::FinishNote;
-    use crate::store::testutil::{crafted, ready_row};
+    use crate::store::testutil::{crafted, llm_ok, ready_row};
     use std::time::Instant;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
     const FILING_CREATE: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
-
-    fn llm_ok(content: &str) -> LlmOk {
-        LlmOk {
-            content: content.to_string(),
-            note: FinishNote::Stop,
-        }
-    }
 
     fn crafted_arc(tag: &str) -> (Arc<Store>, std::path::PathBuf) {
         let (store, dir) = crafted(tag);
