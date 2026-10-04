@@ -100,7 +100,9 @@ pub(crate) const ERR_ASK_CANCELLED: &str = "ask cancelled";
 /// honors it at phase boundaries and between stream lines — the model
 /// work stops, not just the rendering. A cancel that arrives before
 /// the ask registers plants an armed flag so the race closes; a flag
-/// retires when its ask settles.
+/// retires when its ask settles. Cancels for ids that never register
+/// (a stop racing the ask's own settle) leave an armed entry behind —
+/// unbounded in principle, one tiny flag per stray click in practice.
 #[derive(Default)]
 pub struct AskAborts(Mutex<HashMap<u64, Arc<AtomicBool>>>);
 
@@ -192,7 +194,15 @@ pub async fn ask(
     on_event: tauri::ipc::Channel<AskEvent>,
 ) -> Result<String, String> {
     if !state.is_ready() {
-        return Err("MLX server is not ready".into());
+        // A failed spawn and a slow warmup are different truths; the
+        // panel's error copy for each says so.
+        let failed = state.snapshot().phase == crate::mlx::MlxPhase::Failed;
+        return Err(if failed {
+            "MLX server failed"
+        } else {
+            "MLX server is not ready"
+        }
+        .into());
     }
     let base = state
         .base_url()
@@ -2723,6 +2733,47 @@ mod tests {
         );
     }
 
+    /// A cancellation surfacing mid-stream (the responder's stream
+    /// loop observed the flag) propagates out of ask_once as the
+    /// fixed cancelled error, unchanged and formless.
+    struct CancelledResponder;
+    impl Responder for CancelledResponder {
+        fn respond(
+            &mut self,
+            _system: &str,
+            _user: &str,
+            _on_delta: &mut dyn FnMut(&str),
+        ) -> Result<String, String> {
+            Err(ERR_ASK_CANCELLED.to_string())
+        }
+    }
+
+    #[test]
+    fn a_mid_stream_cancellation_propagates_unchanged_and_formless() {
+        let mut form = None;
+        let result = ask_once(
+            "tell me a joke",
+            &mut |_| {
+                Ok(Retrieval::Hits {
+                    hits: Vec::new(),
+                    total_matched: 0,
+                    directory: crate::ask::identity::Directory::from_rows(Vec::new(), Vec::new()),
+                    order: HitOrder::Newest,
+                })
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply("answer_directly", r#"{"lang":"en"}"#))]),
+            &mut CancelledResponder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        );
+        assert_eq!(result.unwrap_err(), ERR_ASK_CANCELLED);
+        assert!(form.is_none());
+    }
+
     #[test]
     fn empty_retrieval_returns_canned_reply_without_responder() {
         let mut responder = unused_responder();
@@ -4021,6 +4072,39 @@ mod tests {
 
     /// An empty window answers the person-shaped no-match: no people,
     /// no automated senders, no invented rows.
+    /// A zero-people sender answer during an open import gap carries
+    /// the still-reading caveat under the refusal sentence.
+    #[test]
+    fn zero_people_with_import_gap_appends_the_note() {
+        let (conn, dir, fix) = synced_store("ask-senders-empty-gap");
+        let now = 1_740_086_900i64;
+        let mut form = None;
+        let result = ask_once(
+            "who emailed me today?",
+            &mut |d| execute(&conn, d, now, None).map_err(|e| e.to_string()),
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "list_senders",
+                r#"{"since_days":1,"lang":"en"}"#,
+            ))]),
+            &mut unused_responder(),
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            Some((3, 40)),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "No one has written to you in this window.\nI'm still reading your mail (3 of 40 messages so far) — it may just not have reached me. It's worth asking again later."
+        );
+        assert_eq!(form.unwrap().outcome, Outcome::NoMatch);
+        drop(conn);
+        drop(fix);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn plain_sender_list_over_an_empty_window_answers_no_match() {
         let (conn, dir, fix) = synced_store("ask-senders-empty");

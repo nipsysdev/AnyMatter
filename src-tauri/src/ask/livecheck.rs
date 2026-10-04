@@ -845,8 +845,11 @@ fn unknown_person_check(
         None,
     )?;
     let expected = format!("I don't have any messages with {UNKNOWN_PERSON}.");
+    // A mirror import gap appends the still-reading note after the
+    // refusal, so the invariant pins the refusal prefix, not the
+    // whole answer.
     let invariants = vec![
-        ("literal_refusal", answer == expected),
+        ("literal_refusal", answer.starts_with(&expected)),
         ("no_model_call", !responder.called),
     ];
     Ok(CheckOutcome {
@@ -897,7 +900,7 @@ fn who_is_backstop_check(
             "backstop_injected_sender",
             seen_sender.as_deref() == Some(BACKSTOP_PERSON),
         ),
-        ("literal_refusal", answer == expected),
+        ("literal_refusal", answer.starts_with(&expected)),
         ("no_model_call", !responder.called),
     ];
     Ok(CheckOutcome {

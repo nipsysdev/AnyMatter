@@ -510,17 +510,23 @@ pub(crate) fn mirror_progress(stats: &SyncStats) -> (JobPhase, u64, u64) {
 }
 
 /// The mirror's import gap at read time: `Some((mirrored, total))`
-/// while fewer messages are mirrored than the attached mail database
-/// holds — the ask's "still reading your mail" signal. `None` when
-/// caught up, when the mail database is empty, or when no mail
-/// database is attached (imported corpora are complete at import
-/// time).
+/// while fewer live-mirrored messages exist than the attached mail
+/// database holds — the ask's "still reading your mail" signal.
+/// `None` when caught up, when the mail database is empty, or when no
+/// mail database is attached (imported corpora are complete at import
+/// time). Only positive `mail_rowid` rows count as mirrored: imported
+/// archives share the table with negative ids and would inflate the
+/// count against the live-mail denominator.
 pub(crate) fn mirror_gap(conn: &Connection) -> Option<(u64, u64)> {
     let total: i64 = conn
         .query_row("SELECT COUNT(*) FROM mail.messages", [], |r| r.get(0))
         .ok()?;
     let mirrored: i64 = conn
-        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE mail_rowid > 0",
+            [],
+            |r| r.get(0),
+        )
         .ok()?;
     (mirrored < total).then_some((mirrored as u64, total as u64))
 }
@@ -582,6 +588,7 @@ mod tests {
     /// The ask-time import-gap probe: a real gap while the backfill
     /// runs, None once caught up, and None with no mail database
     /// attached — an import-only store is never "still reading".
+    /// Imported rows sharing the table must not mask a live gap.
     #[test]
     fn mirror_gap_reports_the_gap_until_caught_up() {
         let dir = scratch("mirror-gap");
@@ -590,6 +597,16 @@ mod tests {
 
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 2, 2).unwrap();
+        assert_eq!(mirror_gap(&conn), Some((2, 4)));
+
+        // An imported archive shares the messages table with negative
+        // ids: it inflates neither the gap nor the counts.
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject)
+             VALUES (-1, (SELECT MIN(mail_rowid) FROM mailboxes), -1, 'imported')",
+            [],
+        )
+        .unwrap();
         assert_eq!(mirror_gap(&conn), Some((2, 4)));
 
         sync_with(&conn, &fix.db, 100, 100).unwrap();

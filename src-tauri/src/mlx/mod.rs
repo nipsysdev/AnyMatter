@@ -124,7 +124,7 @@ impl MlxServer {
         )
     }
 
-    fn snapshot(&self) -> MlxStatus {
+    pub(crate) fn snapshot(&self) -> MlxStatus {
         let g = self.0.lock().unwrap();
         MlxStatus {
             ready: g.ready,
@@ -346,10 +346,9 @@ pub(crate) fn stream_completion(
     on_delta: &mut dyn FnMut(&str),
     abort: Option<&AtomicBool>,
 ) -> Result<String, String> {
-    const CANCELLED: &str = "ask cancelled";
     let cancelled = || abort.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
     if cancelled() {
-        return Err(CANCELLED.to_string());
+        return Err(crate::ask::ERR_ASK_CANCELLED.to_string());
     }
     // No overall timeout: it would kill long SSE streams. Connect
     // timeout to fail fast if the server is gone; read timeout as an
@@ -368,7 +367,7 @@ pub(crate) fn stream_completion(
     let mut line = String::new();
     loop {
         if cancelled() {
-            return Err(CANCELLED.to_string());
+            return Err(crate::ask::ERR_ASK_CANCELLED.to_string());
         }
         line.clear();
         let n = reader

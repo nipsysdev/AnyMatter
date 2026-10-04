@@ -63,16 +63,24 @@ function ChatPanel() {
     send().finally(() => inputRef.current?.focus());
   }
 
+  // Escape stops an in-flight ask from anywhere in the panel, not
+  // just while the input holds focus.
+  useEffect(() => {
+    function onKey(e: globalThis.KeyboardEvent) {
+      if (e.key === "Escape" && $sending.get()) {
+        e.preventDefault();
+        void stop();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
     // Enter sends; guard against IME composition confirmations.
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();
-    }
-    // Escape stops an in-flight ask.
-    if (e.key === "Escape" && sending) {
-      e.preventDefault();
-      void stop();
     }
   }
 

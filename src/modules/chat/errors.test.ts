@@ -14,6 +14,15 @@ describe("describeAskError", () => {
     }
   });
 
+  it("tells a failed model apart from a warming one", () => {
+    expect(describeAskError("MLX server failed").sentence).toBe(
+      "The local model stopped unexpectedly.",
+    );
+    expect(describeAskError("MLX server failed").action).toBe(
+      "Restart the app",
+    );
+  });
+
   it("maps the grounded_ask fixed errors to human sentences", () => {
     expect(describeAskError("store inactive").sentence).toBe(
       "Your local archive isn't responding right now.",

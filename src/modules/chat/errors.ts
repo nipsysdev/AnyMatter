@@ -39,6 +39,10 @@ const KNOWN: Record<string, AskErrorCopy> = {
     sentence: "The local model is still waking up.",
     action: "Try again in a moment",
   },
+  "MLX server failed": {
+    sentence: "The local model stopped unexpectedly.",
+    action: "Restart the app",
+  },
   "no model loaded": {
     sentence: "The local model is still waking up.",
     action: "Try again in a moment",
@@ -46,7 +50,5 @@ const KNOWN: Record<string, AskErrorCopy> = {
 };
 
 export function describeAskError(raw: string): AskErrorCopy {
-  if (KNOWN[raw]) return KNOWN[raw];
-  if (raw.startsWith("stream task failed:")) return GENERIC;
-  return GENERIC;
+  return KNOWN[raw] ?? GENERIC;
 }

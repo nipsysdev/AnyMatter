@@ -76,9 +76,11 @@ export const $greeting = atom<Greeting | null>(null);
 
 // The ask that owns the panel: its id gates every event and the
 // completion path, so a stopped ask's late events and errors land
-// nowhere. Null when nothing is in flight.
+// nowhere. Null when nothing is in flight. Ids seed randomly per
+// window lifetime: a reload must never reuse an id whose cancel
+// tombstone still lives backend-side.
 let activeRequest: number | null = null;
-let requestSeq = 0;
+let requestSeq = Math.floor(Math.random() * 2 ** 31);
 
 export function setInput(v: string): void {
   $input.set(v);

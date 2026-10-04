@@ -320,7 +320,7 @@ describe("ChatPanel stop", () => {
     act(() => emitEvent?.({ event: "delta", data: { text: "partial" } }));
     expect(screen.getByText("partial")).toBeDefined();
 
-    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape" });
 
     expect(calls).toContain(COMMANDS.askCancel);
     expect(screen.queryByText("partial")).toBeNull();
@@ -366,6 +366,47 @@ describe("ChatPanel stop", () => {
       ).toBeDefined();
     });
     expect(screen.getByText("Try again")).toBeDefined();
+  });
+
+  it("ignores a stopped ask's events once a newer ask owns the panel", async () => {
+    const channels: { onmessage?: (msg: AskEvent) => void }[] = [];
+    const finishes: ((value: string) => void)[] = [];
+    mockCommands((cmd, payload) => {
+      if (cmd === COMMANDS.ask) {
+        channels.push((payload as AskInvokePayload).onEvent ?? {});
+        return new Promise<string>((resolve) => {
+          finishes.push(resolve);
+        });
+      }
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const user = userEvent.setup();
+
+    await user.type(input, "first{Enter}");
+    act(() => channels[0].onmessage?.({ event: "delta", data: { text: "A" } }));
+    expect(screen.getByText("A")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    await user.type(input, "second{Enter}");
+    act(() => channels[1].onmessage?.({ event: "delta", data: { text: "B" } }));
+    expect(screen.getByText("B")).toBeDefined();
+    expect(screen.queryByText("A")).toBeNull();
+
+    // The stopped ask's late events land nowhere.
+    act(() => channels[0].onmessage?.({ event: "done", data: { text: "A!" } }));
+    expect(screen.queryByText("A!")).toBeNull();
+    expect(screen.getByText("B")).toBeDefined();
+
+    act(() => channels[1].onmessage?.({ event: "done", data: { text: "B!" } }));
+    await act(async () => {
+      finishes[0]("");
+      finishes[1]("B!");
+    });
+    expect(screen.getByText("B!")).toBeDefined();
   });
 });
 
@@ -689,10 +730,10 @@ describe("ChatPanel answer forms", () => {
     act(() =>
       io.emit({
         event: "status",
-        data: { phase: "searching_mail", text: "Recherche dans vos messages…" },
+        data: { phase: "searching_mail", text: "Je parcours ce que je sais…" },
       }),
     );
-    expect(screen.getByText("Recherche dans vos messages…")).toBeDefined();
+    expect(screen.getByText("Je parcours ce que je sais…")).toBeDefined();
     expect(screen.queryByText("Looking through what I know…")).toBeNull(); // backend text wins over the fallback
 
     act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
@@ -700,10 +741,10 @@ describe("ChatPanel answer forms", () => {
     // the status text leaves the response area but keeps labeling
     // the generating strip while the stream continues
     expect(document.querySelector(".response")?.textContent).not.toContain(
-      "Recherche dans vos messages…",
+      "Je parcours ce que je sais…",
     );
     expect(document.querySelector(".generating")?.textContent).toBe(
-      "Recherche dans vos messages…",
+      "Je parcours ce que je sais…",
     );
 
     act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));
