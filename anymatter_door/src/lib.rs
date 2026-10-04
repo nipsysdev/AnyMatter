@@ -6,6 +6,7 @@ pub mod frontdoor;
 pub mod health;
 pub mod lifecycle;
 pub mod runtime;
+pub mod standin;
 
 #[cfg(test)]
 mod tests {

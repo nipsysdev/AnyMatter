@@ -188,3 +188,21 @@ fn target_death_lets_watchdog_exit_zero() {
     assert_eq!(status.code(), Some(0));
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+#[test]
+fn seconds_flags_outside_the_safe_range_die_with_usage() {
+    let (target, pgid) = spawn_target();
+    let out = Command::new(env!("CARGO_BIN_EXE_sidecar-watchdog"))
+        .arg("--pgid")
+        .arg(pgid.to_string())
+        .arg("--idle-secs")
+        .arg("90000")
+        .output()
+        .expect("watchdog spawn");
+    drop(target);
+    assert_eq!(out.status.code(), Some(2), "usage exit, never a run");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("86400"),
+        "the usage line states the accepted range"
+    );
+}

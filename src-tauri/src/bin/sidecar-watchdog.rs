@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use libc::{c_int, c_short, pid_t};
 
 const USAGE: &str = "usage: sidecar-watchdog --pgid <N> [--claims <PATH>] [--idle-secs <S>] \
-                     [--poll-secs <S>] [--grace-secs <S>]";
+                     [--poll-secs <S>] [--grace-secs <S>] (seconds flags accept 0 < S <= 86400)";
 
 struct Args {
     pgid: pid_t,
@@ -34,7 +34,8 @@ fn flag_value(argv: &[String], i: &mut usize) -> String {
 
 fn secs(value: &str) -> f64 {
     match value.parse::<f64>() {
-        Ok(s) if s.is_finite() && s > 0.0 => s,
+        // Upper-bounded so the Duration conversion can never overflow.
+        Ok(s) if s.is_finite() && s > 0.0 && s <= 86_400.0 => s,
         _ => die_usage(),
     }
 }
