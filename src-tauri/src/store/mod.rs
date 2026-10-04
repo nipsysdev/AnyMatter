@@ -325,8 +325,8 @@ pub(crate) mod testutil {
                     "INSERT INTO messages
                        (mail_rowid, mailbox_id, message_id, sender, subject,
                         body_text, body_state, body_version)
-                      VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
-                         ?3, 'ready', 1)",
+                     VALUES (?1, 1, ?2, 'someone@example.test', 'A subject',
+                        ?3, 'ready', 1)",
                     params![rowid, message_id, body],
                 )
             })
