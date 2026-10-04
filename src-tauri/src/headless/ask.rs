@@ -88,6 +88,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         &mut trace,
         &mut form,
         ask_door.as_ref(),
+        None,
     );
     match outcome {
         Ok(text) => AskEnvelope {

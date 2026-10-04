@@ -39,12 +39,53 @@ pub(crate) fn epoch_to_date(epoch_seconds: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// The knowledge-base voice: the answer speaks as what AnyMatter
+/// knows, never as a mail search. A caught-up empty search means the
+/// knowledge simply does not contain it.
 pub(crate) fn no_match(lang: Lang) -> String {
     match lang {
-        Lang::En => "I couldn't find any matching mail.",
-        Lang::Fr => "Je n'ai trouvé aucun message correspondant.",
+        Lang::En => "I don't have anything on that.",
+        Lang::Fr => "Je n'ai rien à ce sujet.",
     }
     .to_string()
+}
+
+/// The empty-search answer while the mirror still has an import gap:
+/// report the miss, the live progress, and that re-asking later is
+/// worthwhile — never a gate on import completion. The counts make
+/// the sentence honest at every stage of the import.
+pub(crate) fn no_match_still_reading(lang: Lang, mirrored: u64, total: u64) -> String {
+    match lang {
+        Lang::En => format!(
+            "I haven't found anything on that — and I'm still reading your mail \
+             ({mirrored} of {total} messages so far), so it may just not have \
+             reached me. It's worth asking again later."
+        ),
+        Lang::Fr => format!(
+            "Je n'ai rien trouvé à ce sujet — je suis encore en train de lire \
+             vos messages ({mirrored} sur {total} pour le moment), il est donc \
+             possible que cela ne me soit pas encore parvenu. Cela vaut la \
+             peine de redemander plus tard."
+        ),
+    }
+}
+
+/// The same import-gap caveat as a standalone line, appended to the
+/// person- and sender-shaped empty answers whose first sentence is
+/// not the generic no-match.
+pub(crate) fn still_reading_note(lang: Lang, mirrored: u64, total: u64) -> String {
+    match lang {
+        Lang::En => format!(
+            "I'm still reading your mail ({mirrored} of {total} messages so \
+             far) — it may just not have reached me. It's worth asking again \
+             later."
+        ),
+        Lang::Fr => format!(
+            "Je suis encore en train de lire vos messages ({mirrored} sur \
+             {total} pour le moment) — il est possible que cela ne me soit pas \
+             encore parvenu. Cela vaut la peine de redemander plus tard."
+        ),
+    }
 }
 
 /// The sender-list empty answer: a person-shaped sentence, not the
@@ -397,8 +438,8 @@ pub(crate) fn filtered_picks_note(lang: Lang, count: u32) -> String {
 
 pub(crate) fn phase_searching(lang: Lang) -> String {
     match lang {
-        Lang::En => "Searching your mail…",
-        Lang::Fr => "Recherche dans vos messages…",
+        Lang::En => "Looking through what I know…",
+        Lang::Fr => "Je parcours ce que je sais…",
     }
     .to_string()
 }
@@ -417,10 +458,33 @@ mod tests {
 
     #[test]
     fn no_match_renders_both_languages() {
-        assert_eq!(no_match(Lang::En), "I couldn't find any matching mail.");
+        assert_eq!(no_match(Lang::En), "I don't have anything on that.");
+        assert_eq!(no_match(Lang::Fr), "Je n'ai rien à ce sujet.");
+    }
+
+    /// The import-gap no-match states the miss, the live counts, and
+    /// the invitation to re-ask — without gating on completion.
+    #[test]
+    fn no_match_still_reading_renders_both_languages_with_counts() {
         assert_eq!(
-            no_match(Lang::Fr),
-            "Je n'ai trouvé aucun message correspondant."
+            no_match_still_reading(Lang::En, 2_300, 18_000),
+            "I haven't found anything on that — and I'm still reading your mail (2300 of 18000 messages so far), so it may just not have reached me. It's worth asking again later."
+        );
+        assert_eq!(
+            no_match_still_reading(Lang::Fr, 2_300, 18_000),
+            "Je n'ai rien trouvé à ce sujet — je suis encore en train de lire vos messages (2300 sur 18000 pour le moment), il est donc possible que cela ne me soit pas encore parvenu. Cela vaut la peine de redemander plus tard."
+        );
+    }
+
+    #[test]
+    fn still_reading_note_renders_both_languages_with_counts() {
+        assert_eq!(
+            still_reading_note(Lang::En, 2_300, 18_000),
+            "I'm still reading your mail (2300 of 18000 messages so far) — it may just not have reached me. It's worth asking again later."
+        );
+        assert_eq!(
+            still_reading_note(Lang::Fr, 2_300, 18_000),
+            "Je suis encore en train de lire vos messages (2300 sur 18000 pour le moment) — il est possible que cela ne me soit pas encore parvenu. Cela vaut la peine de redemander plus tard."
         );
     }
 
@@ -880,8 +944,8 @@ mod tests {
 
     #[test]
     fn phases_render_both_languages() {
-        assert_eq!(phase_searching(Lang::En), "Searching your mail…");
-        assert_eq!(phase_searching(Lang::Fr), "Recherche dans vos messages…");
+        assert_eq!(phase_searching(Lang::En), "Looking through what I know…");
+        assert_eq!(phase_searching(Lang::Fr), "Je parcours ce que je sais…");
         assert_eq!(phase_generating(Lang::En), "Generating…");
         assert_eq!(phase_generating(Lang::Fr), "Génération…");
     }

@@ -23,6 +23,7 @@ import type { AskEvent, AnswerForm, FormRow, Greeting } from "./store";
 
 type AskInvokePayload = {
   question: string;
+  requestId?: number;
   onEvent: { onmessage?: (msg: AskEvent) => void };
 };
 
@@ -62,7 +63,7 @@ describe("ChatPanel not-ready states", () => {
     expect($reply.get()).toBe("");
     expect(screen.getByText("Ask about your mail.")).toBeDefined();
     expect(screen.queryByText("…")).toBeNull();
-    expect(screen.queryByText("Searching your mail…")).toBeNull();
+    expect(screen.queryByText("Looking through what I know…")).toBeNull();
   });
 
   it("shows progress text while the model is starting", () => {
@@ -117,12 +118,12 @@ describe("ChatPanel send", () => {
     act(() =>
       channel?.onmessage?.({ event: "status", data: { phase: "searching_mail" } }),
     );
-    expect(screen.getByText("Searching your mail…")).toBeDefined();
+    expect(screen.getByText("Looking through what I know…")).toBeDefined();
     expect(screen.queryByText("…")).toBeNull();
 
     act(() => channel?.onmessage?.({ event: "delta", data: { text: "Hel" } }));
     expect(screen.getByText("Hel").textContent).toBe("Hel");
-    expect(screen.queryByText("Searching your mail…")).toBeNull();
+    expect(screen.queryByText("Looking through what I know…")).toBeNull();
 
     act(() => channel?.onmessage?.({ event: "delta", data: { text: "lo" } }));
     expect(screen.getByText("Hello").textContent).toBe("Hello");
@@ -136,7 +137,7 @@ describe("ChatPanel send", () => {
     });
     expect(screen.getByText("Hello!").textContent).toBe("Hello!");
     expect(screen.queryByText("Generating…")).toBeNull();
-    expect(screen.queryByText("Searching your mail…")).toBeNull();
+    expect(screen.queryByText("Looking through what I know…")).toBeNull();
 
     // focus returns to the input once the send settles
     expect(document.activeElement).toBe(input);
@@ -160,13 +161,15 @@ describe("ChatPanel send", () => {
 
     expect(captured.payload?.question).toBe("hello");
     expect(captured.payload?.onEvent).toBeDefined();
+    expect(typeof captured.payload?.requestId).toBe("number");
     expect(Object.keys(captured.payload ?? {}).sort()).toEqual([
       "onEvent",
       "question",
+      "requestId",
     ]);
   });
 
-  it("clears the prompt and shows the error when ask rejects with a string", async () => {
+  it("clears the prompt and shows the mapped error when ask rejects with a string", async () => {
     mockCommands((cmd) => {
       if (cmd === COMMANDS.ask) return Promise.reject("store inactive");
       return null;
@@ -181,8 +184,12 @@ describe("ChatPanel send", () => {
     // send() clears the prompt before invoking, regardless of the outcome
     expect(input.value).toBe("");
     await waitFor(() =>
-      expect(screen.getByText("store inactive")).toBeDefined(),
+      expect(
+        screen.getByText("Your local archive isn't responding right now."),
+      ).toBeDefined(),
     );
+    expect(screen.getByText("Restart the app")).toBeDefined();
+    expect(screen.queryByText("store inactive")).toBeNull();
     expect(screen.queryByText("Ask about your mail.")).toBeNull();
     expect(screen.queryByText("…")).toBeNull();
     expect($sending.get()).toBe(false);
@@ -192,7 +199,9 @@ describe("ChatPanel send", () => {
 
     // typing again clears the error (setInput clears a non-null $error)
     await user.type(input, "again");
-    expect(screen.queryByText("store inactive")).toBeNull();
+    expect(
+      screen.queryByText("Your local archive isn't responding right now."),
+    ).toBeNull();
   });
 
   it("does not invoke ask when Enter is pressed on an empty input", async () => {
@@ -240,9 +249,170 @@ describe("ChatPanel send", () => {
   });
 });
 
+describe("ChatPanel stop", () => {
+  it("cancels the in-flight ask through ask_cancel and resets the panel", async () => {
+    let requestId: number | undefined;
+    let emitEvent: ((msg: AskEvent) => void) | null = null;
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const calls = mockCommands((cmd, payload) => {
+      if (cmd === COMMANDS.ask) {
+        const p = payload as AskInvokePayload;
+        requestId = p.requestId;
+        emitEvent = p.onEvent?.onmessage ?? null;
+        return pending;
+      }
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, "slow question{Enter}");
+
+    expect(typeof requestId).toBe("number");
+    act(() => emitEvent?.({ event: "delta", data: { text: "partial" } }));
+    expect(screen.getByText("partial")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(calls).toContain(COMMANDS.askCancel);
+    expect(screen.queryByText("partial")).toBeNull(); // panel reset
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
+    expect($sending.get()).toBe(false);
+
+    // Late events from the stopped ask land nowhere.
+    act(() => emitEvent?.({ event: "delta", data: { text: "late" } }));
+    act(() => emitEvent?.({ event: "cancelled" }));
+    expect(screen.queryByText("late")).toBeNull();
+
+    // The settled invoke does not clobber the clean state.
+    await act(async () => {
+      finish("");
+    });
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
+    expect(screen.queryByText("partial")).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
+  });
+
+  it("stops on Escape while sending", async () => {
+    let emitEvent: ((msg: AskEvent) => void) | null = null;
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const calls = mockCommands((cmd, payload) => {
+      if (cmd === COMMANDS.ask) {
+        emitEvent = (payload as AskInvokePayload).onEvent?.onmessage ?? null;
+        return pending;
+      }
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, "slow{Enter}");
+    act(() => emitEvent?.({ event: "delta", data: { text: "partial" } }));
+    expect(screen.getByText("partial")).toBeDefined();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(calls).toContain(COMMANDS.askCancel);
+    expect(screen.queryByText("partial")).toBeNull();
+    await act(async () => {
+      finish("");
+    });
+  });
+
+  it("maps a terse backend error to human copy with an action", async () => {
+    mockCommands((cmd) =>
+      cmd === COMMANDS.ask ? Promise.reject("store inactive") : null,
+    );
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, "anything{Enter}");
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Your local archive isn't responding right now."),
+      ).toBeDefined();
+    });
+    expect(screen.getByText("Restart the app")).toBeDefined();
+    expect(screen.queryByText("store inactive")).toBeNull();
+  });
+
+  it("falls back to the generic sentence for transport text", async () => {
+    mockCommands((cmd) =>
+      cmd === COMMANDS.ask
+        ? Promise.reject("request failed: connection reset by peer")
+        : null,
+    );
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    await userEvent.setup().type(input, "anything{Enter}");
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "Something went wrong while answering — please try again.",
+        ),
+      ).toBeDefined();
+    });
+    expect(screen.getByText("Try again")).toBeDefined();
+  });
+
+  it("ignores a stopped ask's events once a newer ask owns the panel", async () => {
+    const channels: { onmessage?: (msg: AskEvent) => void }[] = [];
+    const finishes: ((value: string) => void)[] = [];
+    mockCommands((cmd, payload) => {
+      if (cmd === COMMANDS.ask) {
+        channels.push((payload as AskInvokePayload).onEvent ?? {});
+        return new Promise<string>((resolve) => {
+          finishes.push(resolve);
+        });
+      }
+      return null;
+    });
+    $mlxStatus.set(readyStatus);
+    render(<ChatPanel />);
+    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const user = userEvent.setup();
+
+    await user.type(input, "first{Enter}");
+    act(() => channels[0].onmessage?.({ event: "delta", data: { text: "A" } }));
+    expect(screen.getByText("A")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    await user.type(input, "second{Enter}");
+    act(() => channels[1].onmessage?.({ event: "delta", data: { text: "B" } }));
+    expect(screen.getByText("B")).toBeDefined();
+    expect(screen.queryByText("A")).toBeNull();
+
+    // The stopped ask's late events land nowhere.
+    act(() => channels[0].onmessage?.({ event: "done", data: { text: "A!" } }));
+    expect(screen.queryByText("A!")).toBeNull();
+    expect(screen.getByText("B")).toBeDefined();
+
+    act(() => channels[1].onmessage?.({ event: "done", data: { text: "B!" } }));
+    await act(async () => {
+      finishes[0]("");
+      finishes[1]("B!");
+    });
+    expect(screen.getByText("B!")).toBeDefined();
+  });
+});
+
 describe("chat store setInput", () => {
   it("clears a non-null $error but leaves a null one untouched", () => {
-    $error.set("boom");
+    $error.set({ sentence: "boom", action: null });
     setInput("hello");
     expect($input.get()).toBe("hello");
     expect($error.get()).toBeNull();
@@ -505,7 +675,7 @@ describe("ChatPanel answer forms", () => {
 
   it("shows the backend Done sentence in the quiet card on no_match", async () => {
     const io = await beginAsk("anything about project zeta");
-    const sentence = "I couldn't find any matching mail.";
+    const sentence = "I don't have anything on that.";
     act(() =>
       io.emit({
         event: "form",
@@ -560,21 +730,21 @@ describe("ChatPanel answer forms", () => {
     act(() =>
       io.emit({
         event: "status",
-        data: { phase: "searching_mail", text: "Recherche dans vos messages…" },
+        data: { phase: "searching_mail", text: "Je parcours ce que je sais…" },
       }),
     );
-    expect(screen.getByText("Recherche dans vos messages…")).toBeDefined();
-    expect(screen.queryByText("Searching your mail…")).toBeNull(); // backend text wins over the fallback
+    expect(screen.getByText("Je parcours ce que je sais…")).toBeDefined();
+    expect(screen.queryByText("Looking through what I know…")).toBeNull(); // backend text wins over the fallback
 
     act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
     expect(screen.getByText("Voilà")).toBeDefined();
     // the status text leaves the response area but keeps labeling
     // the generating strip while the stream continues
     expect(document.querySelector(".response")?.textContent).not.toContain(
-      "Recherche dans vos messages…",
+      "Je parcours ce que je sais…",
     );
     expect(document.querySelector(".generating")?.textContent).toBe(
-      "Recherche dans vos messages…",
+      "Je parcours ce que je sais…",
     );
 
     act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));

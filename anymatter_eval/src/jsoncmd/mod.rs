@@ -386,7 +386,7 @@ pub(crate) mod fixture {
             AskRecord {
                 query_id: "q_trap".to_string(),
                 question: "Who is Bob Reyes?".to_string(),
-                answer: Some("I couldn't find any matching mail.".to_string()),
+                answer: Some("I don't have anything on that.".to_string()),
                 status: "ok".to_string(),
                 latency_ms: 35,
                 form: Some(AskFormDoc {

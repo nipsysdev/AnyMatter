@@ -36,7 +36,7 @@ pub mod runtime;
 pub mod sweep;
 
 use std::io::{BufRead, BufReader};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -124,7 +124,7 @@ impl MlxServer {
         )
     }
 
-    fn snapshot(&self) -> MlxStatus {
+    pub(crate) fn snapshot(&self) -> MlxStatus {
         let g = self.0.lock().unwrap();
         MlxStatus {
             ready: g.ready,
@@ -337,11 +337,19 @@ pub fn mlx_status(state: tauri::State<'_, MlxServer>) -> MlxStatus {
 /// POSTs stream=true, feeds SSE lines through the parser, and
 /// forwards each newly appended slice to `on_delta`. Returns the
 /// assembled full text. Callers run it inside spawn_blocking.
+/// `abort` is checked before the request and between lines: when
+/// armed, the stream is dropped without reading further and the call
+/// reports cancellation — the model work stops with the reading.
 pub(crate) fn stream_completion(
     base_url: &str,
     body: serde_json::Value,
     on_delta: &mut dyn FnMut(&str),
+    abort: Option<&AtomicBool>,
 ) -> Result<String, String> {
+    let cancelled = || abort.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+    if cancelled() {
+        return Err(crate::ask::ERR_ASK_CANCELLED.to_string());
+    }
     // No overall timeout: it would kill long SSE streams. Connect
     // timeout to fail fast if the server is gone; read timeout as an
     // idle watchdog.
@@ -358,6 +366,9 @@ pub(crate) fn stream_completion(
     let mut full = String::new();
     let mut line = String::new();
     loop {
+        if cancelled() {
+            return Err(crate::ask::ERR_ASK_CANCELLED.to_string());
+        }
         line.clear();
         let n = reader
             .read_line(&mut line)
@@ -573,5 +584,41 @@ mod tests {
             "the shared sidecar must survive a consumer's shutdown"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// An armed abort between stream lines drops the stream and
+    /// reports cancellation — the reading stops with the generation.
+    #[test]
+    fn stream_completion_aborts_between_lines() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                use std::io::Write;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(head.as_bytes());
+                let _ =
+                    stream.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n");
+                let _ = stream.flush();
+                thread::sleep(Duration::from_secs(3));
+                // The client is long gone; a failed write is the
+                // expected outcome of a dropped stream.
+                let _ =
+                    stream.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n");
+                let _ = stream.flush();
+            }
+        });
+        let abort = AtomicBool::new(false);
+        let mut deltas = 0usize;
+        let result = stream_completion(
+            &format!("http://127.0.0.1:{port}"),
+            serde_json::json!({ "model": "test-model" }),
+            &mut |_delta| {
+                deltas += 1;
+                abort.store(true, Ordering::Relaxed);
+            },
+            Some(&abort),
+        );
+        assert_eq!(result.unwrap_err(), crate::ask::ERR_ASK_CANCELLED);
+        assert_eq!(deltas, 1, "only the pre-abort delta is observed");
     }
 }
