@@ -1597,9 +1597,9 @@ impl InterruptedRun {
                 let _ = tx.send(line);
             }
         });
-        let line = rx
-            .recv_timeout(bound)
-            .expect("the door consumer never reached READY (health confirm timed out)");
+        let line = rx.recv_timeout(bound).expect(
+            "no READY within the bound (health confirm timed out or the door consumer died)",
+        );
         assert_eq!(
             line.trim(),
             "READY",

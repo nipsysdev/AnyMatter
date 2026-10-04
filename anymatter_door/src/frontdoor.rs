@@ -320,11 +320,18 @@ fn spawn_sidecar(door: &FrontDoor, sidecar_bin: &Path, model: &str) -> std::io::
 /// Positive finite seconds from an env var, bounded to a range the
 /// watchdog's Duration conversion can always hold; anything else
 /// (unset, empty, non-numeric, out of range) means "keep the default".
+/// Test-only by construction: release builds ignore the seam entirely.
+#[cfg(debug_assertions)]
 fn env_secs(name: &str) -> Option<f64> {
     std::env::var(name).ok().and_then(|value| {
         let secs: f64 = value.trim().parse().ok()?;
         (0.01..=86_400.0).contains(&secs).then_some(secs)
     })
+}
+
+#[cfg(not(debug_assertions))]
+fn env_secs(_name: &str) -> Option<f64> {
+    None
 }
 
 /// The watchdog binary ships beside the running executable (cargo target
