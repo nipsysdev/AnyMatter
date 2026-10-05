@@ -2372,7 +2372,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(800));
             drop(claim);
         });
-        let (port, _observations) = spawn_counts_router(&door);
+        let (port, observations) = spawn_counts_router(&door);
 
         let store_dir = crate::store::testutil::scratch("ask-busy-wait-store");
         let store = crate::store::Store::new(store_dir.join("anymatter.db"));
@@ -2381,7 +2381,7 @@ mod tests {
         let mut form = None;
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
-        let degrades_before = crate::mlx::priority::busy_probe_degrades();
+        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let started = Instant::now();
         let result = grounded_ask(
             &store,
@@ -2401,7 +2401,7 @@ mod tests {
         // A degraded busy probe reports not-busy, so the ask may have
         // skipped the wait legitimately — strict wait evidence only
         // when no degrade happened.
-        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades() > degrades_before;
+        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades(&door) > degrades_before;
         if !skipped_by_degrade {
             assert!(
                 started.elapsed() >= Duration::from_millis(500),
@@ -2414,9 +2414,17 @@ mod tests {
                     if text.as_deref().is_some_and(|t| t.contains("background")))),
                 "a waiting status was emitted"
             );
+            assert_eq!(
+                observations.lock().unwrap().len(),
+                1,
+                "the ask makes exactly one router call"
+            );
         }
-        assert!(!model_call_in_flight(&door));
+        // Join before probing: the releaser drops the claim here, so
+        // the lock is provably free and the probe reads false whether
+        // clean or degraded.
         releaser.join().unwrap();
+        assert!(!model_call_in_flight(&door));
         drop(store);
         std::fs::remove_dir_all(&store_dir).unwrap();
         std::fs::remove_dir_all(&door_dir).unwrap();
@@ -2452,7 +2460,7 @@ mod tests {
         store.ensure_open(1_000).unwrap();
         let mut responder = unused_responder();
         let mut form = None;
-        let degrades_before = crate::mlx::priority::busy_probe_degrades();
+        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let started = Instant::now();
         let result = grounded_ask(
             &store,
@@ -2471,7 +2479,7 @@ mod tests {
         // A degraded busy probe reports not-busy, so the ask may have
         // skipped the wait and dialed the dead port instead — the
         // cancellation is then unobservable.
-        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades() > degrades_before;
+        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades(&door) > degrades_before;
         if !skipped_by_degrade {
             assert_eq!(result.unwrap_err(), ERR_ASK_CANCELLED);
             assert!(
@@ -2499,7 +2507,7 @@ mod tests {
             state_dir: door_dir.clone(),
         };
         let _claim = BusyClaim::try_claim(&door).expect("claim for the in-flight call");
-        let degrades_before = crate::mlx::priority::busy_probe_degrades();
+        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let mut form = None;
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
@@ -2512,7 +2520,7 @@ mod tests {
         );
         // A degraded busy probe reports not-busy, so the helper may
         // have returned None instead of waiting to the cap.
-        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades() > degrades_before;
+        let skipped_by_degrade = crate::mlx::priority::busy_probe_degrades(&door) > degrades_before;
         if !skipped_by_degrade {
             let answer = result
                 .expect("the cap path returns an early result")
