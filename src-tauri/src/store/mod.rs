@@ -333,6 +333,15 @@ pub(crate) mod testutil {
             .unwrap()
             .unwrap();
     }
+
+    /// A successful extraction LLM reply carrying the normal finish
+    /// label — the default shape for fake LLMs.
+    pub(crate) fn llm_ok(content: &str) -> crate::store::facts::layer1::LlmOk {
+        crate::store::facts::layer1::LlmOk {
+            content: content.to_string(),
+            note: crate::store::facts::layer1::FinishNote::Stop,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -414,17 +414,70 @@ fn parse_and_canonicalize(
     Some((output, rung))
 }
 
-/// Map a non-streaming completion outcome into the ladder's LLM-call
-/// result: a length-truncated reply is terminal (truncated text is
-/// never parser input), any other failure is retryable.
+/// Classification of a successful completion's finish_reason:
+/// "stop" is the expected label; an absent or unrecognized label is
+/// an anomaly to count, never a failure on its own — the parse
+/// ladder judges the content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FinishNote {
+    Stop,
+    Absent,
+    Unrecognized,
+}
+
+/// A successful extraction completion: the content the ladder parses
+/// plus the finish-reason classification for telemetry.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LlmOk {
+    pub(crate) content: String,
+    pub(crate) note: FinishNote,
+}
+
+impl std::fmt::Debug for LlmOk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Content is message-derived model output; debug-print only
+        // its length so assertion failures stay PII-safe in logs.
+        f.debug_struct("LlmOk")
+            .field("content_len", &self.content.len())
+            .field("note", &self.note)
+            .finish()
+    }
+}
+
+/// Map a non-streaming completion outcome for callers that do not
+/// count finish anomalies (filing): delegates to
+/// [`completion_to_llm_result_noted`] and drops the note.
 pub(crate) fn completion_to_llm_result(
     outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
 ) -> Result<String, LlmCallError> {
+    completion_to_llm_result_noted(outcome).map(|ok| ok.content)
+}
+
+/// Map a non-streaming completion outcome into the ladder's LLM-call
+/// result: a length-truncated reply is terminal (truncated text is
+/// never parser input), any other failure is retryable. A successful
+/// reply keeps its finish-reason classification — absent and
+/// unrecognized labels still parse, but the caller counts them,
+/// because local model servers are known to mislabel completions.
+pub(crate) fn completion_to_llm_result_noted(
+    outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
+) -> Result<LlmOk, LlmCallError> {
     match outcome {
-        Ok(outcome) if outcome.finish_reason.as_deref() == Some("length") => {
-            Err(LlmCallError::Terminal)
-        }
-        Ok(outcome) => Ok(outcome.content),
+        Ok(outcome) => match outcome.finish_reason.as_deref() {
+            Some("length") => Err(LlmCallError::Terminal),
+            Some("stop") => Ok(LlmOk {
+                content: outcome.content,
+                note: FinishNote::Stop,
+            }),
+            None => Ok(LlmOk {
+                content: outcome.content,
+                note: FinishNote::Absent,
+            }),
+            Some(_) => Ok(LlmOk {
+                content: outcome.content,
+                note: FinishNote::Unrecognized,
+            }),
+        },
         Err(_) => Err(LlmCallError::Retryable),
     }
 }
@@ -610,12 +663,23 @@ pub(crate) struct ExtractionTelemetry {
     pub(crate) terminal_parse: u64,
     pub(crate) terminal_length: u64,
     pub(crate) transport_terminal: u64,
+    pub(crate) finish_absent: u64,
+    pub(crate) finish_unrecognized: u64,
 }
 
 impl ExtractionTelemetry {
+    /// Count one successful completion's finish-reason anomaly.
+    pub(crate) fn note_finish(&mut self, note: FinishNote) {
+        match note {
+            FinishNote::Stop => {}
+            FinishNote::Absent => self.finish_absent += 1,
+            FinishNote::Unrecognized => self.finish_unrecognized += 1,
+        }
+    }
+
     pub(crate) fn line(&self) -> String {
         format!(
-            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{} transport_terminal={}",
+            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{} transport_terminal={} finish=absent:{} unrecognized:{}",
             self.extracted,
             self.parse_strict,
             self.parse_lenient,
@@ -624,7 +688,9 @@ impl ExtractionTelemetry {
             self.fabrication_attempts,
             self.terminal_parse,
             self.terminal_length,
-            self.transport_terminal
+            self.transport_terminal,
+            self.finish_absent,
+            self.finish_unrecognized
         )
     }
 }
@@ -814,6 +880,56 @@ mod tests {
         );
         assert_eq!(
             completion_to_llm_result(Err("completion failed".to_string())),
+            Err(LlmCallError::Retryable)
+        );
+    }
+
+    #[test]
+    fn completion_to_llm_result_noted_classifies_finish_reasons() {
+        use crate::mlx::complete::CompletionOutcome;
+        let completion = |reason: Option<&str>| CompletionOutcome {
+            content: "payload".to_string(),
+            finish_reason: reason.map(str::to_string),
+            tool_calls: None,
+        };
+        assert_eq!(
+            completion_to_llm_result_noted(Ok(completion(Some("stop")))),
+            Ok(LlmOk {
+                content: "payload".to_string(),
+                note: FinishNote::Stop
+            })
+        );
+        assert_eq!(
+            completion_to_llm_result_noted(Ok(completion(None))),
+            Ok(LlmOk {
+                content: "payload".to_string(),
+                note: FinishNote::Absent
+            })
+        );
+        assert_eq!(
+            completion_to_llm_result_noted(Ok(completion(Some("content_filter")))),
+            Ok(LlmOk {
+                content: "payload".to_string(),
+                note: FinishNote::Unrecognized
+            })
+        );
+        // Casing variants, an empty label, and tool labels have no
+        // special case on the extraction path — all unrecognized.
+        for odd in ["Stop", "STOP", "", "tool_calls"] {
+            assert_eq!(
+                completion_to_llm_result_noted(Ok(completion(Some(odd)))),
+                Ok(LlmOk {
+                    content: "payload".to_string(),
+                    note: FinishNote::Unrecognized
+                })
+            );
+        }
+        assert_eq!(
+            completion_to_llm_result_noted(Ok(completion(Some("length")))),
+            Err(LlmCallError::Terminal)
+        );
+        assert_eq!(
+            completion_to_llm_result_noted(Err("completion failed".to_string())),
             Err(LlmCallError::Retryable)
         );
     }
@@ -1262,11 +1378,13 @@ mod tests {
             terminal_parse: 1,
             terminal_length: 1,
             transport_terminal: 2,
+            finish_absent: 1,
+            finish_unrecognized: 3,
         };
         let line = t.line();
         assert_eq!(
             line,
-            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1 transport_terminal=2"
+            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1 transport_terminal=2 finish=absent:1 unrecognized:3"
         );
     }
 }

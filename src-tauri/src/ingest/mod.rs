@@ -36,7 +36,7 @@ use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::extraction::{
     call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
-use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry};
+use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError, LlmOk};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_tick, FilingOutcome};
 use crate::store::Store;
@@ -288,8 +288,11 @@ fn spawn_extraction_backfill(app: AppHandle) {
             let Some(server) = app.try_state::<crate::mlx::MlxServer>() else {
                 continue;
             };
-            if !server.is_ready() || server.extraction_yield() || !extraction_may_proceed(&ask_door)
-            {
+            if extraction_paused(
+                server.is_ready(),
+                server.extraction_yield(),
+                extraction_may_proceed(&ask_door),
+            ) {
                 continue;
             }
             let Some(base) = server.base_url() else {
@@ -298,43 +301,98 @@ fn spawn_extraction_backfill(app: AppHandle) {
             let Some(model) = server.model() else {
                 continue;
             };
-            // SAFETY: a panic anywhere in one tick must not kill this
-            // thread — nothing was committed, so the next tick
-            // re-claims the same message.
-            let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut llm = |input: &ExtractionInput, retry: Option<&str>| {
-                    call_extraction_llm(&agent, &base, &model, input, retry)
-                };
-                extraction_tick(
-                    &store,
-                    Some(model.as_str()),
-                    &mut llm,
-                    &mut telemetry,
-                    now_unix_ms(),
-                )
-            }));
-            match tick {
-                Ok(Ok(outcome)) => {
-                    if !matches!(outcome, TickOutcome::Idle) {
-                        outcomes += 1;
-                        // clippy's is_multiple_of is absent from this
-                        // toolchain's std — the remap stays.
-                        #[allow(clippy::manual_is_multiple_of)]
-                        let on_cadence = outcomes % EXTRACTION_TELEMETRY_EVERY == 0;
-                        if on_cadence {
-                            eprintln!("[anymatter:extraction] {}", telemetry.line());
-                        }
-                    }
-                    report_extraction_progress(&app, &store);
-                }
-                _ => {
-                    eprintln!("[anymatter:extraction] extraction backfill error");
-                    eprintln!("[anymatter:extraction] {}", telemetry.line());
-                    jobs::report_error(&app, JobId::ExtractionBackfill);
-                }
-            }
+            let result = extraction_tick_isolated(
+                &store,
+                Some(model.as_str()),
+                |input, retry| call_extraction_llm(&agent, &base, &model, input, retry),
+                &mut telemetry,
+                now_unix_ms(),
+            );
+            handle_extraction_tick(
+                result,
+                &telemetry,
+                &mut outcomes,
+                &mut || report_extraction_progress(&app, &store),
+                &mut || eprintln!("[anymatter:extraction] {}", telemetry.line()),
+                &mut || jobs::report_error(&app, JobId::ExtractionBackfill),
+            );
         }
     });
+}
+
+/// The loop's skip guard: model not ready, yielding to a user-facing
+/// ask, or paused by the cross-process ask door — any one of the
+/// three pauses the tick.
+fn extraction_paused(is_ready: bool, yielding: bool, ask_may_proceed: bool) -> bool {
+    !is_ready || yielding || !ask_may_proceed
+}
+
+/// Why an isolated extraction tick failed: a store error or a panic
+/// inside the tick. The loop routes both through the same error arm;
+/// the distinction exists so the panic path stays pinnable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtractionTickFailure {
+    Store,
+    Panicked,
+}
+
+/// One extraction tick inside the loop's panic isolation. SAFETY: a
+/// panic anywhere in one tick must not kill the loop thread — nothing
+/// was committed, so the next tick re-claims the same message.
+fn extraction_tick_isolated<L>(
+    store: &Store,
+    model: Option<&str>,
+    mut llm: L,
+    telemetry: &mut ExtractionTelemetry,
+    now_unix_ms: u64,
+) -> Result<TickOutcome, ExtractionTickFailure>
+where
+    L: FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        extraction_tick(store, model, &mut llm, telemetry, now_unix_ms)
+    })) {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(_)) => Err(ExtractionTickFailure::Store),
+        Err(_) => Err(ExtractionTickFailure::Panicked),
+    }
+}
+
+/// Loop-level handling of one isolated tick: cadence telemetry on
+/// non-idle outcomes, the progress feed on success, the error report
+/// with the telemetry line on failure. The AppHandle edges arrive as
+/// callbacks so the glue is testable without a Tauri app.
+fn handle_extraction_tick(
+    result: Result<TickOutcome, ExtractionTickFailure>,
+    telemetry: &ExtractionTelemetry,
+    outcomes: &mut u64,
+    on_progress: &mut dyn FnMut(),
+    on_telemetry: &mut dyn FnMut(),
+    on_error: &mut dyn FnMut(),
+) {
+    match result {
+        Ok(outcome) => {
+            if !matches!(outcome, TickOutcome::Idle) {
+                *outcomes += 1;
+                if telemetry_due(*outcomes) {
+                    on_telemetry();
+                }
+            }
+            on_progress();
+        }
+        Err(_) => {
+            eprintln!("[anymatter:extraction] extraction backfill error");
+            eprintln!("[anymatter:extraction] {}", telemetry.line());
+            on_error();
+        }
+    }
+}
+
+// clippy's is_multiple_of is absent from this toolchain's std — the
+// remap stays.
+#[allow(clippy::manual_is_multiple_of)]
+fn telemetry_due(outcomes: u64) -> bool {
+    outcomes % EXTRACTION_TELEMETRY_EVERY == 0
 }
 
 /// Extraction-backfill slot feed, run after each tick: counts come
@@ -600,6 +658,9 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::testutil::{crafted, llm_ok, ready_row};
+
+    const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
     /// The endpoint-flap guard trips exactly at the headless drain's
     /// transport-streak budget.
@@ -622,5 +683,171 @@ mod tests {
         assert!(!embedding_backfill_should_halt(0));
         assert!(!embedding_backfill_should_halt(limit - 1));
         assert!(embedding_backfill_should_halt(limit));
+    }
+
+    fn decided_rows(store: &Store) -> i64 {
+        store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM message_extractions", [], |r| r.get(0))
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The loop's panic containment: a panicking tick fails the tick,
+    /// not the loop, and because nothing was committed the next tick
+    /// re-claims the same message.
+    #[test]
+    fn panicking_tick_is_contained_and_the_next_tick_reclaims_the_same_message() {
+        let (store, _dir) = crafted("extraction-panic-reclaim");
+        ready_row(&store, 1, 101, "Hello,\n\nA plain body.");
+
+        let panicked = extraction_tick_isolated(
+            &store,
+            Some("test-model"),
+            |_, _| panic!("model adapter exploded"),
+            &mut ExtractionTelemetry::default(),
+            5_000,
+        );
+        assert_eq!(panicked, Err(ExtractionTickFailure::Panicked));
+        assert_eq!(decided_rows(&store), 0);
+
+        let mut telemetry = ExtractionTelemetry::default();
+        let mut reclaimed_message = None;
+        let recovered = extraction_tick_isolated(
+            &store,
+            Some("test-model"),
+            |input, _| {
+                reclaimed_message = Some(input.message_id);
+                Ok(llm_ok(GOOD_JSON))
+            },
+            &mut telemetry,
+            6_000,
+        );
+        assert_eq!(recovered, Ok(TickOutcome::Extracted));
+        assert_eq!(reclaimed_message, Some(101));
+        assert_eq!(telemetry.extracted, 1);
+        assert_eq!(decided_rows(&store), 1);
+    }
+
+    /// A store error inside the tick surfaces as the Store failure —
+    /// distinct from a panic, routed through the same error arm.
+    #[test]
+    fn store_error_inside_a_tick_surfaces_as_the_store_failure() {
+        let (store, _dir) = crafted("extraction-store-failure");
+        ready_row(&store, 1, 101, "Hello,\n\nA plain body.");
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE sync_state", []))
+            .unwrap()
+            .unwrap();
+        let failed = extraction_tick_isolated(
+            &store,
+            Some("test-model"),
+            |_, _| Ok(llm_ok(GOOD_JSON)),
+            &mut ExtractionTelemetry::default(),
+            5_000,
+        );
+        assert_eq!(failed, Err(ExtractionTickFailure::Store));
+    }
+
+    /// Idle ticks feed progress without touching the cadence counter;
+    /// non-idle outcomes advance it and fire the telemetry line
+    /// exactly on cadence; any failure fires the error report.
+    #[test]
+    fn tick_results_route_to_progress_cadence_and_error_report() {
+        use std::cell::Cell;
+
+        let telemetry = ExtractionTelemetry::default();
+        let progressed = Cell::new(0u32);
+        let errors = Cell::new(0u32);
+        let telemetry_lines = Cell::new(0u32);
+        let mut on_progress = || progressed.set(progressed.get() + 1);
+        let mut on_error = || errors.set(errors.get() + 1);
+        let mut on_telemetry = || telemetry_lines.set(telemetry_lines.get() + 1);
+        let mut outcomes = 0u64;
+
+        handle_extraction_tick(
+            Ok(TickOutcome::Idle),
+            &telemetry,
+            &mut outcomes,
+            &mut on_progress,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!(
+            (
+                outcomes,
+                progressed.get(),
+                telemetry_lines.get(),
+                errors.get()
+            ),
+            (0, 1, 0, 0)
+        );
+
+        for _ in 0..EXTRACTION_TELEMETRY_EVERY - 1 {
+            handle_extraction_tick(
+                Ok(TickOutcome::Extracted),
+                &telemetry,
+                &mut outcomes,
+                &mut on_progress,
+                &mut on_telemetry,
+                &mut on_error,
+            );
+        }
+        assert_eq!(
+            (outcomes, telemetry_lines.get()),
+            (EXTRACTION_TELEMETRY_EVERY - 1, 0)
+        );
+
+        handle_extraction_tick(
+            Ok(TickOutcome::Extracted),
+            &telemetry,
+            &mut outcomes,
+            &mut on_progress,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!(
+            (
+                outcomes,
+                progressed.get(),
+                telemetry_lines.get(),
+                errors.get()
+            ),
+            (
+                EXTRACTION_TELEMETRY_EVERY,
+                1 + EXTRACTION_TELEMETRY_EVERY as u32,
+                1,
+                0
+            )
+        );
+
+        handle_extraction_tick(
+            Err(ExtractionTickFailure::Panicked),
+            &telemetry,
+            &mut outcomes,
+            &mut on_progress,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!(errors.get(), 1);
+        assert_eq!(outcomes, EXTRACTION_TELEMETRY_EVERY);
+    }
+
+    #[test]
+    fn telemetry_cadence_fires_only_every_25th_non_idle_outcome() {
+        assert!(!telemetry_due(1));
+        assert!(!telemetry_due(EXTRACTION_TELEMETRY_EVERY - 1));
+        assert!(telemetry_due(EXTRACTION_TELEMETRY_EVERY));
+        assert!(!telemetry_due(EXTRACTION_TELEMETRY_EVERY + 1));
+        assert!(telemetry_due(2 * EXTRACTION_TELEMETRY_EVERY));
+    }
+
+    #[test]
+    fn extraction_pauses_when_any_single_guard_trips() {
+        assert!(!extraction_paused(true, false, true));
+        assert!(extraction_paused(false, false, true));
+        assert!(extraction_paused(true, true, true));
+        assert!(extraction_paused(true, false, false));
     }
 }
