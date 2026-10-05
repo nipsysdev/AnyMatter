@@ -1466,3 +1466,36 @@ async fn bad_arguments_exit_with_code_two() {
     assert_eq!(status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The single-instance store lock: while an initialized first session
+/// holds the store, a second CLI on the same db fails fast with exit
+/// code 3 and the fixed stderr line — long before it could adopt the
+/// first session's sidecar.
+#[tokio::test]
+async fn second_cli_on_the_same_store_exits_code_3_immediately() {
+    let dir = scratch_dir("store-lock");
+    let db = dir.join("m.db");
+    let client = spawn_cli(&db, &[]).await;
+
+    let mut second = tokio::process::Command::new(cli_bin());
+    second.arg("--db").arg(&db);
+    second.env_clear();
+    second.env("ANYMATTER_DB", &db);
+    second.stdin(std::process::Stdio::null());
+    second.stdout(std::process::Stdio::piped());
+    second.stderr(std::process::Stdio::piped());
+    let started = std::time::Instant::now();
+    let output = second.output().await.expect("spawn second cli");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the contended session must exit immediately"
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "[anymatter:cli] store in use by another session\n"
+    );
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}

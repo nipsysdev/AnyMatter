@@ -42,7 +42,7 @@ fn cli_bin() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/target/debug/anymatter-cli");
     assert!(
         path.is_file(),
-        "anymatter-cli is not built: {}\nbuild it first: cd src-tauri && cargo build --bin anymatter-cli",
+        "anymatter-cli is not built: {}\nbuild it first: cd src-tauri && cargo build -p anymatter-cli",
         path.display()
     );
     path

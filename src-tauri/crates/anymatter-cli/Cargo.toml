@@ -1,0 +1,20 @@
+[package]
+name = "anymatter-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Headless MCP server exposing AnyMatter's store pipeline over stdio"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anymatter = { path = "../.." }
+rmcp = { version = "=3.3.0", features = ["transport-io"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "time", "sync"] }
+
+[dev-dependencies]
+# rmcp client + child-process transport drive the real binary from the
+# integration tests; unification makes the feature split a no-op.
+rmcp = { version = "=3.3.0", features = ["client", "transport-child-process"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync"] }

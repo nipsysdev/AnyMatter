@@ -6,6 +6,11 @@
 //! model endpoint resolution runs in the background into the shared
 //! slot, so a cold sidecar never stalls the initialize handshake.
 //!
+//! Exit codes: 0 = clean stdin-EOF session (or a client that vanished
+//! before initialize), 1 = store open or serve failure, 2 = missing
+//! db path, 3 = store in use by another CLI session (the
+//! single-instance store lock, acquired before the store opens).
+//!
 //! PRIVACY: stdout is protocol-only; every diagnostic goes to stderr
 //! as fixed codes and counts, never message-derived text.
 
@@ -24,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use anymatter_lib::headless::{
     ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store,
     seed_sender_facts, EndpointSlot, MailboxKind, PipelineRunner, PipelineState, SenderClassSeed,
-    Store, Versions,
+    Store, StoreLock, StoreLockError, Versions,
 };
 
 fn main() {
@@ -46,6 +51,20 @@ async fn run() {
     let Some(db_path) = db_from_argv_or_env() else {
         eprintln!("usage: anymatter-cli --db <PATH>  (or set ANYMATTER_DB)");
         exit(2);
+    };
+    // One CLI session per store: a second session would adopt the
+    // same sidecar, and its exit would kill it for both. The lock is
+    // held for the process lifetime; the kernel releases it on death.
+    let _store_lock = match StoreLock::acquire(&db_path) {
+        Ok(lock) => lock,
+        Err(StoreLockError::Contended) => {
+            eprintln!("[anymatter:cli] store in use by another session");
+            exit(3);
+        }
+        Err(StoreLockError::Unavailable) => {
+            eprintln!("[anymatter:cli] store open failed");
+            exit(1);
+        }
     };
     let store = match open_store(&db_path) {
         Ok(store) => Arc::new(store),

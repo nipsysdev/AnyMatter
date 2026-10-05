@@ -6,9 +6,9 @@
 # missing) is tolerated; every other failure fails the check.
 cd "${0:A:h:h}" || exit 1
 
-cargo fmt --manifest-path src-tauri/Cargo.toml --check || exit 1
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings || exit 1
-cargo test --manifest-path src-tauri/Cargo.toml || exit 1
+cargo fmt --manifest-path src-tauri/Cargo.toml --all --check || exit 1
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings || exit 1
+cargo test --manifest-path src-tauri/Cargo.toml --workspace || exit 1
 deno task test || exit 1
 deno task smoke
 rc=$?

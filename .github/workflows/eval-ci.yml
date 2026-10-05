@@ -101,7 +101,7 @@ jobs:
           mkdir -p resources/e5-small
           touch resources/mlx.metallib
         working-directory: src-tauri
-      - run: cargo build --bin anymatter-cli
+      - run: cargo build -p anymatter-cli
         working-directory: src-tauri
       - run: cargo test
         working-directory: anymatter_eval
