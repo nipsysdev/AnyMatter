@@ -147,13 +147,19 @@ impl BusyClaim {
         let file = match open_state_lock(door, BUSY_LOCK) {
             Some(file) => file,
             // Degrade, matching the ask lock: proceed without a claim.
-            None => return Some(Self { file: None }),
+            None => {
+                note_busy_probe_degrade(door);
+                return Some(Self { file: None });
+            }
         };
         match unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
             0 => Some(Self { file: Some(file) }),
             _ if io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK) => None,
             // Any other failure also degrades to proceeding.
-            _ => Some(Self { file: None }),
+            _ => {
+                note_busy_probe_degrade(door);
+                Some(Self { file: None })
+            }
         }
     }
 }

@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn oversized_declared_body_gets_no_answer_and_serving_continues() {
-        use std::io::Write as _;
+        use std::io::{Read as _, Write as _};
         let port = spawn_responder(ok_canned);
         let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         staller
@@ -199,6 +199,36 @@ mod tests {
             )
             .unwrap();
         assert_served_promptly(port);
+        let dropped_at = Instant::now();
+        let mut leftover = String::new();
+        staller.read_to_string(&mut leftover).unwrap();
+        assert!(leftover.is_empty(), "the oversized request gets no answer");
+        assert!(
+            dropped_at.elapsed() < Duration::from_secs(5),
+            "the oversized declaration is dropped without waiting for a body"
+        );
+        drop(staller);
+    }
+
+    #[test]
+    fn unparseable_declared_body_gets_no_answer_and_serving_continues() {
+        use std::io::{Read as _, Write as _};
+        let port = spawn_responder(ok_canned);
+        let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        staller
+            .write_all(
+                b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: garbage\r\n\r\n",
+            )
+            .unwrap();
+        assert_served_promptly(port);
+        let dropped_at = Instant::now();
+        let mut leftover = String::new();
+        staller.read_to_string(&mut leftover).unwrap();
+        assert!(leftover.is_empty(), "the garbage request gets no answer");
+        assert!(
+            dropped_at.elapsed() < Duration::from_secs(5),
+            "the garbage declaration is dropped without waiting"
+        );
         drop(staller);
     }
 
