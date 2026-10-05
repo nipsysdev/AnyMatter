@@ -2366,6 +2366,7 @@ mod tests {
             port: 0,
             state_dir: door_dir.clone(),
         };
+        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let claim = BusyClaim::try_claim(&door).expect("claim for the in-flight call");
         assert!(model_call_in_flight(&door), "the claim engaged");
         let releaser = std::thread::spawn(move || {
@@ -2381,7 +2382,6 @@ mod tests {
         let mut form = None;
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);
-        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let started = Instant::now();
         let result = grounded_ask(
             &store,
@@ -2445,6 +2445,7 @@ mod tests {
             port: 0,
             state_dir: door_dir.clone(),
         };
+        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let _claim = BusyClaim::try_claim(&door).expect("claim for the in-flight call");
         let abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let armer = {
@@ -2460,7 +2461,6 @@ mod tests {
         store.ensure_open(1_000).unwrap();
         let mut responder = unused_responder();
         let mut form = None;
-        let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
         let started = Instant::now();
         let result = grounded_ask(
             &store,
@@ -2506,8 +2506,8 @@ mod tests {
             port: 0,
             state_dir: door_dir.clone(),
         };
-        let _claim = BusyClaim::try_claim(&door).expect("claim for the in-flight call");
         let degrades_before = crate::mlx::priority::busy_probe_degrades(&door);
+        let _claim = BusyClaim::try_claim(&door).expect("claim for the in-flight call");
         let mut form = None;
         let mut events = Vec::new();
         let mut emit = |ev: AskEvent| events.push(ev);

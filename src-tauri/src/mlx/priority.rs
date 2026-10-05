@@ -374,13 +374,13 @@ mod tests {
     #[test]
     fn wait_model_free_waits_out_a_held_claim() {
         let (door, dir) = temp_door("busy-wait");
+        let degrades_before = busy_probe_degrades(&door);
         let claim = BusyClaim::try_claim(&door).unwrap();
         let waiting_door = door.clone();
         let releaser = thread::spawn(move || {
             thread::sleep(Duration::from_millis(250));
             drop(claim);
         });
-        let degrades_before = busy_probe_degrades(&door);
         let started = Instant::now();
         assert_eq!(
             wait_model_free(&waiting_door, None, Duration::from_secs(5), &mut || {}),
@@ -402,6 +402,7 @@ mod tests {
     fn wait_model_free_honors_the_abort_flag_between_polls() {
         use std::sync::Arc;
         let (door, dir) = temp_door("busy-abort");
+        let degrades_before = busy_probe_degrades(&door);
         let _claim = BusyClaim::try_claim(&door).unwrap();
         let abort = Arc::new(AtomicBool::new(false));
         let armer = {
@@ -411,7 +412,6 @@ mod tests {
                 abort.store(true, Ordering::Relaxed);
             })
         };
-        let degrades_before = busy_probe_degrades(&door);
         let started = Instant::now();
         let outcome = wait_model_free(&door, Some(&abort), Duration::from_secs(30), &mut || {});
         // A degraded probe returns Free instead of Aborted; the wait
