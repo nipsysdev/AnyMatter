@@ -14,7 +14,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -45,6 +45,15 @@ impl StoreLock {
             .mode(0o600)
             .open(&lock_path)
             .map_err(|_| StoreLockError::Unavailable)?;
+        // .mode(0o600) applies only at creation; a lockfile left by an
+        // earlier run keeps its old permissions, so every acquire
+        // re-tightens it to owner-only.
+        if file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .is_err()
+        {
+            return Err(StoreLockError::Unavailable);
+        }
         let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
         if held {
             return Ok(Self { _file: file });
@@ -83,6 +92,7 @@ fn lock_path_for(db_path: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::store::testutil::scratch;
+    use std::os::unix::fs::PermissionsExt;
 
     /// Acquire, contend, release, re-acquire — the lock must be free
     /// again after the holder drops. The db file does not exist yet,
@@ -120,6 +130,22 @@ mod tests {
             Err(StoreLockError::Contended)
         ));
         drop(first);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A lockfile left behind by an older run may carry loose
+    /// permissions; every acquire re-tightens it to owner-only.
+    #[test]
+    fn preexisting_lockfile_is_tightened_to_owner_only() {
+        let dir = scratch("store-lock-perms");
+        let db = dir.join("m.db");
+        let lock_path = dir.join("m.db.cli-lock");
+        std::fs::write(&lock_path, b"").unwrap();
+        std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let _guard = StoreLock::acquire(&db).expect("acquire over the loose lockfile");
+        let mode = std::fs::metadata(&lock_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

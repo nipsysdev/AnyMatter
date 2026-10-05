@@ -461,6 +461,32 @@ mod tests {
     }
 
     #[test]
+    fn poisoned_inner_lock_keeps_the_store_usable() {
+        let dir = scratch("poison-lock");
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store.inner.lock().unwrap();
+            panic!("deliberate poison");
+        }));
+        std::panic::set_hook(prev_hook);
+        assert!(poisoned.is_err(), "the mutex is poisoned");
+
+        let st = store.status();
+        assert!(st.active);
+        assert!(st.last_error.is_none());
+        let messages = store.with_conn(|conn| {
+            conn.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        });
+        assert_eq!(messages, Some(0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn store_reset_wipes_files_and_reopens_empty() {
         let dir = scratch("store-reset");
         let db = dir.join("anymatter.db");

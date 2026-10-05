@@ -32,10 +32,11 @@ pub use seed::{seed_sender_facts, SeedDoc, SenderClassSeed};
 pub use store_lock::{StoreLock, StoreLockError};
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::mlx::health::{probe_healthy, read_model_id};
+use crate::mlx::health::probe_healthy;
 use crate::store::now_unix_ms;
 
 pub fn open_store(db_path: &Path) -> Result<Store, String> {
@@ -76,9 +77,26 @@ pub fn health_snapshot(store: &Store, status: &EndpointStatus, env_configured: b
         }
         EndpointStatus::Warming | EndpointStatus::Unavailable(_) => None,
     };
+    let base_url = endpoint.and_then(|e| e.base_url());
+    let ready = matches!(status, EndpointStatus::Ready { .. });
+    // A Ready endpoint answers both health fields from one /health GET
+    // — two sequential probes with a 2s timeout each would double the
+    // worst-case cost for the eval client's ~100ms polling loop.
+    let probed = if ready {
+        base_url.and_then(probe_health)
+    } else {
+        None
+    };
     let model = match (status, endpoint) {
-        (EndpointStatus::Ready { .. }, Some(endpoint)) => reported_model(endpoint, read_model_id),
+        (EndpointStatus::Ready { .. }, Some(endpoint)) => reported_model(endpoint, probed.as_ref()),
         _ => endpoint.and_then(|e| e.model()).map(str::to_string),
+    };
+    let healthy = if ready {
+        probed.map(|(ok, _)| ok).unwrap_or(false)
+    } else {
+        base_url
+            .map(|base| probe_healthy(base, ""))
+            .unwrap_or(false)
     };
     HealthDoc {
         schema_version: 1,
@@ -90,10 +108,7 @@ pub fn health_snapshot(store: &Store, status: &EndpointStatus, env_configured: b
             configured: env_configured || endpoint.and_then(|e| e.base_url()).is_some(),
             base_url: endpoint.and_then(|e| e.base_url()).map(str::to_string),
             model,
-            healthy: endpoint
-                .and_then(|e| e.base_url())
-                .map(|base| probe_healthy(base, ""))
-                .unwrap_or(false),
+            healthy,
             warming: matches!(
                 status,
                 EndpointStatus::Warming | EndpointStatus::Confirming { .. }
@@ -103,20 +118,41 @@ pub fn health_snapshot(store: &Store, status: &EndpointStatus, env_configured: b
     }
 }
 
-/// The model id health reports. A Ready spawned sidecar's model can
-/// be stale — when the resolve-time model-id read failed, the
-/// endpoint carried the env config string as a fallback — so health
-/// re-probes the sidecar for its actually loaded model and keeps the
-/// config value only when the probe fails. External endpoints probed
-/// at resolve time; warming states keep their config-derived value.
+/// One /health GET answering both health questions at once: the
+/// status "ok" flag and the loaded model id (None when the document
+/// carries none). None on fetch, HTTP, or parse failure.
+fn probe_health(base: &str) -> Option<(bool, Option<String>)> {
+    let resp = ureq::get(&format!("{base}/health"))
+        .timeout(Duration::from_secs(2))
+        .call()
+        .ok()?;
+    if resp.status() != 200 {
+        return None;
+    }
+    let doc: serde_json::Value = resp.into_json().ok()?;
+    let ok = doc.get("status").and_then(|s| s.as_str()) == Some("ok");
+    let model = doc
+        .get("model")
+        .and_then(|m| m.as_str())
+        .map(str::to_string);
+    Some((ok, model))
+}
+
+/// The model id health reports, taken from the same probe result the
+/// health flag uses. A Ready spawned sidecar's model can be stale —
+/// when the resolve-time model-id read failed, the endpoint carried
+/// the env config string as a fallback — so the probe's model wins
+/// when it carries one, and the config value stands when the probe
+/// failed or carried none. External endpoints probed at resolve
+/// time; warming states keep their config-derived value.
 fn reported_model(
     endpoint: &ModelEndpoint,
-    probe: impl FnOnce(&str) -> Option<String>,
+    probed: Option<&(bool, Option<String>)>,
 ) -> Option<String> {
+    let served = probed.and_then(|(_, model)| model.as_deref());
     match endpoint {
-        ModelEndpoint::Spawned { .. } => endpoint
-            .base_url()
-            .and_then(probe)
+        ModelEndpoint::Spawned { .. } => served
+            .map(str::to_string)
             .or_else(|| endpoint.model().map(str::to_string)),
         _ => endpoint.model().map(str::to_string),
     }
@@ -268,29 +304,36 @@ mod tests {
     }
 
     #[test]
-    fn reported_model_probes_spawned_and_falls_back() {
+    fn reported_model_prefers_probe_result_and_falls_back() {
         let spawned = ModelEndpoint::Spawned {
             base_url: "http://127.0.0.1:9".to_string(),
             model: RESOLVE_FALLBACK_MODEL.to_string(),
             guard: SidecarGuard::detached(),
         };
+        let served = Some((true, Some(SERVED_MODEL.to_string())));
         assert_eq!(
-            reported_model(&spawned, |_| Some(SERVED_MODEL.to_string())).as_deref(),
-            Some(SERVED_MODEL),
+            reported_model(&spawned, served.as_ref()),
+            Some(SERVED_MODEL.to_string()),
             "a successful probe wins over the stale fallback"
         );
         assert_eq!(
-            reported_model(&spawned, |_| None).as_deref(),
-            Some(RESOLVE_FALLBACK_MODEL),
+            reported_model(&spawned, None),
+            Some(RESOLVE_FALLBACK_MODEL.to_string()),
             "a failed probe keeps the config-derived value"
+        );
+        let served_without_model = Some((true, None));
+        assert_eq!(
+            reported_model(&spawned, served_without_model.as_ref()),
+            Some(RESOLVE_FALLBACK_MODEL.to_string()),
+            "a probe without a model id keeps the config-derived value"
         );
         let external = ModelEndpoint::External {
             base_url: "http://127.0.0.1:9".to_string(),
             model: RESOLVE_FALLBACK_MODEL.to_string(),
         };
         assert_eq!(
-            reported_model(&external, |_| Some(SERVED_MODEL.to_string())).as_deref(),
-            Some(RESOLVE_FALLBACK_MODEL),
+            reported_model(&external, served.as_ref()),
+            Some(RESOLVE_FALLBACK_MODEL.to_string()),
             "external endpoints probed at resolve time and never re-probe"
         );
     }

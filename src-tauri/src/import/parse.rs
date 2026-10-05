@@ -46,14 +46,16 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     let sniff = SniffHeaders::from_raw_message(raw);
     let Some(message) = MessageParser::default().parse(raw) else {
         return ParsedMessage {
-            sender: envelope_sender.map(str::to_string),
+            sender: envelope_sender.and_then(envelope_address),
             sniff,
             ..ParsedMessage::default()
         };
     };
-    let from = addresses(message.from())
-        .into_iter()
-        .find(|addr| addr.address.is_some());
+    let from_addrs = addresses(message.from());
+    let from = from_addrs
+        .iter()
+        .find(|addr| addr.address.is_some())
+        .copied();
     let to = addresses(message.to());
     let cc = addresses(message.cc());
     let recipients = {
@@ -68,16 +70,30 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
             Some(bare.join(" "))
         }
     };
-    // When the From: header yields no address, the mbox delivery
-    // line's sender stands in — the identity the delivering agent
-    // recorded, captured as a bare address with no display name.
+    let sender_name = match from {
+        Some(addr) => addr.name.as_deref().map(str::to_string),
+        None => from_addrs
+            .iter()
+            .find_map(|addr| addr.name.as_deref())
+            .map(str::to_string),
+    };
+    // When the From: header names no address and no display name
+    // either, the mbox delivery line's sender stands in — the
+    // identity the delivering agent recorded, kept only when it is
+    // itself an address.
     let sender = from
         .and_then(|addr| addr.address.as_deref().map(str::to_string))
-        .or_else(|| envelope_sender.map(str::to_string));
+        .or_else(|| {
+            if sender_name.is_none() {
+                envelope_sender.and_then(envelope_address)
+            } else {
+                None
+            }
+        });
     ParsedMessage {
         subject: message.subject().map(str::to_string),
         sender,
-        sender_name: from.and_then(|addr| addr.name.as_deref().map(str::to_string)),
+        sender_name,
         recipients,
         to_names: to_names_json(&to),
         date_sent: message.date().and_then(|date| checked_date_sent(date, raw)),
@@ -91,6 +107,22 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
                 .unwrap_or_default(),
         },
         sniff,
+    }
+}
+
+/// The mbox delivery line's sender joins the row only when it is
+/// itself an address: one optional bracket pair around a token
+/// containing '@', at most 254 chars. Anything else — MAILER-DAEMON,
+/// bare names, oversized tokens — leaves the sender column NULL.
+fn envelope_address(token: &str) -> Option<String> {
+    let bare = token
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(token);
+    if bare.contains('@') && bare.len() <= 254 {
+        Some(bare.to_string())
+    } else {
+        None
     }
 }
 
@@ -146,6 +178,9 @@ fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
 fn raw_date_header(raw: &[u8]) -> Option<String> {
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
+        // The CR belongs to the line ending: a lone CR is the blank
+        // line that ends the header block, not a folded continuation.
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() {
             break;
         }
@@ -355,6 +390,31 @@ mod tests {
         assert_eq!(parsed.sender.as_deref(), Some("ann@x.test"));
     }
 
+    /// A From: header with a display name but no address keeps the
+    /// header's name and stays sender-less — the envelope never
+    /// mixes into a header-declared identity.
+    #[test]
+    fn display_name_only_header_keeps_name_and_skips_envelope() {
+        let parsed = parse_message(b"From: Foo Bar\n\nbody\n", Some("daemon@example.com"));
+        assert_eq!(parsed.sender, None);
+        assert_eq!(parsed.sender_name.as_deref(), Some("Foo Bar"));
+    }
+
+    /// The envelope token stands in only when it is itself an
+    /// address: bare, or one bracket pair around one.
+    #[test]
+    fn envelope_sender_kept_only_when_it_is_an_address() {
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some("<bounce@host.example>"));
+        assert_eq!(parsed.sender.as_deref(), Some("bounce@host.example"));
+
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some("MAILER-DAEMON"));
+        assert_eq!(parsed.sender, None);
+
+        let oversized = format!("{}@host.example", "a".repeat(290));
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(oversized.as_str()));
+        assert_eq!(parsed.sender, None);
+    }
+
     /// A Feb 30 header parses silently into a March timestamp, and a
     /// missing-comma header parses into unrelated fields — both yield
     /// NULL rather than a wrong date.
@@ -391,5 +451,45 @@ mod tests {
             None,
         );
         assert!(parsed.date_sent.is_some());
+    }
+
+    /// A folded Date header still yields its tokens through the join.
+    #[test]
+    fn folded_date_header_keeps_continuation_tokens() {
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu,\n 20 Feb 2025 14:04:05 +0000\n\nbody\n",
+            None,
+        );
+        assert_eq!(parsed.date_sent, Some(1_740_060_245));
+    }
+
+    /// CRLF headers: a lone CR is the blank line ending the header
+    /// block, not a folded continuation — body text never joins the
+    /// Date value.
+    #[test]
+    fn crlf_blank_line_ends_the_header_scan() {
+        let raw =
+            b"Date: Thu, 20 Feb 2025 14:04:05 +0000\r\n\r\nDate: Wed Sep 11 10:00:00 2025 +0200\r\n";
+        assert_eq!(
+            raw_date_header(raw).as_deref(),
+            Some(" Thu, 20 Feb 2025 14:04:05 +0000")
+        );
+
+        let parsed = parse_message(
+            b"From: a@x.test\r\nDate: 13 Feb 26 10:00:00 +0000\r\n\r\n 2025 words\r\n\r\nbody\r\n",
+            None,
+        );
+        assert!(parsed.date_sent.is_some());
+    }
+
+    /// Single-digit days are compliant RFC 5322; the guard passes
+    /// them through unchanged.
+    #[test]
+    fn single_digit_day_date_is_unchanged() {
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu, 5 Feb 2025 10:00:00 +0100\n\nbody\n",
+            None,
+        );
+        assert_eq!(parsed.date_sent, Some(1_738_746_000));
     }
 }
