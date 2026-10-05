@@ -95,7 +95,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "psl",
- "rmcp",
  "rusqlite",
  "rusqlite_migration",
  "scraper",
@@ -104,10 +103,21 @@ dependencies = [
  "sqlite-vec",
  "tauri",
  "tauri-build",
- "tokio",
  "unicode-normalization",
  "ureq 2.12.1",
  "window-vibrancy 0.8.0",
+]
+
+[[package]]
+name = "anymatter-cli"
+version = "0.1.0"
+dependencies = [
+ "anymatter",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

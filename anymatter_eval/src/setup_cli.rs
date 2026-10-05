@@ -72,22 +72,21 @@ pub fn channel_label(path: &Path) -> &'static str {
 }
 
 /// Build the app binaries the eval drives — anymatter-cli and the
-/// sidecar watchdog, from one manifest. The compile log stays on
-/// stderr for the user; stdout is discarded so a chatty build script
-/// can never pollute a stream the caller may have reserved for JSON
-/// events. Returns the fresh debug binary path. Not unit-tested:
-/// spawning cargo is slower and more fragile than the resolution
-/// logic it guards.
+/// sidecar watchdog, from one workspace manifest (the two bins live in
+/// different member crates, so the build selects the workspace, not a
+/// package). The compile log stays on stderr for the user; stdout is
+/// discarded so a chatty build script can never pollute a stream the
+/// caller may have reserved for JSON events. Returns the fresh debug
+/// binary path. Not unit-tested: spawning cargo is slower and more
+/// fragile than the resolution logic it guards.
 pub fn build_cli_binary(repo_root: &Path) -> Result<PathBuf, BuildError> {
     let manifest = repo_root.join("src-tauri/Cargo.toml");
     let status = Command::new("cargo")
         .arg("build")
         .arg("--manifest-path")
         .arg(&manifest)
-        .arg("--bin")
-        .arg("anymatter-cli")
-        .arg("--bin")
-        .arg("sidecar-watchdog")
+        .arg("--workspace")
+        .arg("--bins")
         .stdout(std::process::Stdio::null())
         .status()
         .map_err(|err| match err.kind() {
