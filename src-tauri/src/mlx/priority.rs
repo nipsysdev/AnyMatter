@@ -27,10 +27,11 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{LazyLock, Mutex};
 
-/// Per-door count of in-flight probe degrades: the busy lock could
-/// not be read (open failure or an unexpected flock error) and the
-/// probe reported not-busy, so a wait that should have held may have
-/// been skipped. Tests exposed to that skip assert their strict
+/// Per-door count of busy-lock degrades, probe or claim side: the
+/// lock could not be read (open failure or an unexpected flock
+/// error), so a probe reported not-busy or a claim silently
+/// proceeded unheld — a wait that should have held may have been
+/// skipped. Tests exposed to that skip assert their strict
 /// wait outcomes only when the door they probe never degraded — a
 /// per-door count keeps unrelated tests' degrades out of the signal.
 #[cfg(test)]
@@ -39,21 +40,24 @@ static BUSY_PROBE_DEGRADES: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
 
 #[cfg(test)]
 fn note_busy_probe_degrade(door: &FrontDoor) {
-    if let Ok(mut map) = BUSY_PROBE_DEGRADES.lock() {
-        *map.entry(door.state_dir.clone()).or_insert(0) += 1;
-    }
+    let mut map = BUSY_PROBE_DEGRADES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *map.entry(door.state_dir.clone()).or_insert(0) += 1;
 }
 
+/// No-op outside test builds: the degrade count exists only so tests
+/// can tolerate the documented degrade semantics.
 #[cfg(not(test))]
 fn note_busy_probe_degrade(_door: &FrontDoor) {}
 
 /// Test-facing per-door snapshot of the busy-probe degrade count.
 #[cfg(test)]
 pub(crate) fn busy_probe_degrades(door: &FrontDoor) -> usize {
-    BUSY_PROBE_DEGRADES
+    let map = BUSY_PROBE_DEGRADES
         .lock()
-        .map(|map| map.get(&door.state_dir).copied().unwrap_or(0))
-        .unwrap_or(0)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(&door.state_dir).copied().unwrap_or(0)
 }
 
 /// RAII hold on the ask lock for one ask's model calls: blocks until

@@ -8,7 +8,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Per-read patience. Wall-clock budget (SO_RCVTIMEO), so it must
 /// survive a test thread starved by the parallel suite: a shorter
@@ -29,16 +29,6 @@ pub(crate) fn spawn_responder<F>(respond: F) -> u16
 where
     F: Fn(&str) -> (String, String) + Send + Sync + 'static,
 {
-    spawn_responder_with_read_timeout(respond, READ_TIMEOUT)
-}
-
-/// Same server with an explicit per-read timeout, so a test can
-/// exercise the stalled-client path without sleeping past the
-/// production timeout.
-pub(crate) fn spawn_responder_with_read_timeout<F>(respond: F, read_timeout: Duration) -> u16
-where
-    F: Fn(&str) -> (String, String) + Send + Sync + 'static,
-{
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test responder");
     let port = listener.local_addr().expect("responder addr").port();
     let respond = Arc::new(respond);
@@ -47,9 +37,12 @@ where
             return;
         };
         // One thread per connection: a stalled client parks only its
-        // own handler, never the accept loop or other clients.
+        // own handler, never the accept loop or other clients. A
+        // spawn failure drops that one connection instead of killing
+        // the accept loop.
         let respond = Arc::clone(&respond);
-        std::thread::spawn(move || handle_connection(stream, respond, read_timeout));
+        let _ = std::thread::Builder::new()
+            .spawn(move || handle_connection(stream, respond, READ_TIMEOUT));
     });
     port
 }
@@ -85,7 +78,12 @@ where
             Ok(_) => {
                 if let Some((name, value)) = header.split_once(':') {
                     if name.eq_ignore_ascii_case("content-length") {
-                        content_length = value.trim().parse().unwrap_or(0);
+                        match value.trim().parse::<usize>() {
+                            Ok(n) if n <= MAX_DECLARED_BODY => content_length = n,
+                            // An unparseable or oversized declaration is
+                            // garbage, not a real request.
+                            _ => truncated = true,
+                        }
                     }
                 }
             }
@@ -95,7 +93,7 @@ where
             }
         }
     }
-    if truncated || content_length > MAX_DECLARED_BODY {
+    if truncated {
         return;
     }
     let mut body = vec![0u8; content_length];
@@ -153,39 +151,55 @@ mod tests {
         }
     }
 
+    fn assert_served_promptly(port: u16) {
+        let started = Instant::now();
+        let response = request(port, r#"{"q":1}"#);
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with(CANNED), "{response}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "a later client is served while the stalled one is parked"
+        );
+    }
+
     #[test]
-    fn stalled_client_does_not_stop_serving() {
-        // A client that connects, writes half a request, then stalls
-        // past the server's patience must not take the endpoint down
-        // with it, and must not starve later clients either.
-        let port = spawn_responder_with_read_timeout(ok_canned, Duration::from_secs(1));
+    fn stalled_client_does_not_block_later_clients() {
+        use std::io::Write as _;
+        let port = spawn_responder(ok_canned);
         let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         staller
             .write_all(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n")
             .unwrap();
-        std::thread::sleep(Duration::from_millis(1600));
+        assert_served_promptly(port);
         drop(staller);
-        let response = request(port, r#"{"q":1}"#);
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        assert!(response.ends_with(CANNED), "{response}");
     }
 
     #[test]
-    fn stalled_body_does_not_stop_serving() {
-        // Headers promise more body than the client sends before it
-        // stalls: the handler must drop that connection and keep
-        // serving.
-        let port = spawn_responder_with_read_timeout(ok_canned, Duration::from_secs(1));
+    fn stalled_body_does_not_block_later_clients() {
+        use std::io::Write as _;
+        let port = spawn_responder(ok_canned);
         let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         staller
             .write_all(
                 b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 64\r\n\r\n{\"partial\":",
             )
             .unwrap();
-        std::thread::sleep(Duration::from_millis(1600));
+        assert_served_promptly(port);
         drop(staller);
-        let response = request(port, r#"{"q":1}"#);
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    }
+
+    #[test]
+    fn oversized_declared_body_gets_no_answer_and_serving_continues() {
+        use std::io::Write as _;
+        let port = spawn_responder(ok_canned);
+        let mut staller = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        staller
+            .write_all(
+                b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 9000000\r\n\r\n",
+            )
+            .unwrap();
+        assert_served_promptly(port);
+        drop(staller);
     }
 
     #[test]
