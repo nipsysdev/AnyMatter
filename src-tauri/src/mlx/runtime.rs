@@ -10,8 +10,8 @@ use super::{set_phase, MlxPhase};
 // names without in-crate users are kept for path stability.
 #[allow(unused_imports)]
 pub use anymatter_door::runtime::{
-    runtime_config, FrontDoor, Runtime, ASK_LOCK, CLAIMS_LOCK, DEFAULT_MODEL, SPAWN_LOCK,
-    WELL_KNOWN_PORT,
+    runtime_config, FrontDoor, Runtime, ASK_LOCK, BUSY_LOCK, CLAIMS_LOCK, DEFAULT_MODEL,
+    SPAWN_LOCK, WELL_KNOWN_PORT,
 };
 
 // Bundled SwiftLM sidecar artifact (staged by scripts/build-swift.sh). The

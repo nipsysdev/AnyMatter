@@ -135,6 +135,17 @@ pub(crate) fn unavailable(lang: Lang) -> String {
     .to_string()
 }
 
+/// The model spent too long finishing background work before this
+/// question could run — distinct from warming up: the server was up
+/// and busy, and the wait ran past its cap.
+pub(crate) fn busy(lang: Lang) -> String {
+    match lang {
+        Lang::En => "The model was busy finishing a background task for too long — please try again in a moment.",
+        Lang::Fr => "Le modèle a mis trop de temps à finir une tâche en arrière-plan — veuillez réessayer dans un instant.",
+    }
+    .to_string()
+}
+
 /// No ask path emits the NoTool outcome yet; the sentence ships for
 /// the day one does.
 #[allow(dead_code)]
@@ -452,6 +463,14 @@ pub(crate) fn phase_generating(lang: Lang) -> String {
     .to_string()
 }
 
+pub(crate) fn phase_waiting_model(lang: Lang) -> String {
+    match lang {
+        Lang::En => "Finishing a background task…",
+        Lang::Fr => "Je termine une tâche en arrière-plan…",
+    }
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,6 +540,30 @@ mod tests {
         assert_eq!(
             unavailable(Lang::Fr),
             "Le modèle local n'est pas disponible pour le moment."
+        );
+    }
+
+    /// The busy sentence never borrows the warming-up wording — the
+    /// two failure causes must stay distinguishable to the user.
+    #[test]
+    fn busy_is_distinct_from_unavailable_in_both_languages() {
+        assert_eq!(
+            busy(Lang::En),
+            "The model was busy finishing a background task for too long — please try again in a moment."
+        );
+        assert_eq!(
+            busy(Lang::Fr),
+            "Le modèle a mis trop de temps à finir une tâche en arrière-plan — veuillez réessayer dans un instant."
+        );
+        assert_ne!(busy(Lang::En), unavailable(Lang::En));
+        assert_ne!(busy(Lang::Fr), unavailable(Lang::Fr));
+        assert_eq!(
+            phase_waiting_model(Lang::En),
+            "Finishing a background task…"
+        );
+        assert_eq!(
+            phase_waiting_model(Lang::Fr),
+            "Je termine une tâche en arrière-plan…"
         );
     }
 
