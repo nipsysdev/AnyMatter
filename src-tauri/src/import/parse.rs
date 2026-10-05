@@ -4,9 +4,10 @@
 //! JSON keyed by To-address in insertion order, unix-seconds dates
 //! from the Date header, plus the mids in-app threading consumes.
 //! Unparseable bytes yield an empty row — the message still imports,
-//! with NULL columns and a body the cleaning layer will reject.
+//! with NULL columns and a body the cleaning layer will reject; only
+//! the envelope sender is kept.
 
-use mail_parser::{Address, MessageParser};
+use mail_parser::{Address, DateTime, MessageParser};
 use serde_json::{Map, Value};
 
 use super::threading::ThreadMessage;
@@ -39,12 +40,13 @@ impl Default for ParsedMessage {
     }
 }
 
-pub(crate) fn parse_message(raw: &[u8]) -> ParsedMessage {
+pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> ParsedMessage {
     // The header scan runs even when the MIME parse fails: headers are
     // a separate concern from body parseability.
     let sniff = SniffHeaders::from_raw_message(raw);
     let Some(message) = MessageParser::default().parse(raw) else {
         return ParsedMessage {
+            sender: envelope_sender.map(str::to_string),
             sniff,
             ..ParsedMessage::default()
         };
@@ -66,13 +68,19 @@ pub(crate) fn parse_message(raw: &[u8]) -> ParsedMessage {
             Some(bare.join(" "))
         }
     };
+    // When the From: header yields no address, the mbox delivery
+    // line's sender stands in — the identity the delivering agent
+    // recorded, captured as a bare address with no display name.
+    let sender = from
+        .and_then(|addr| addr.address.as_deref().map(str::to_string))
+        .or_else(|| envelope_sender.map(str::to_string));
     ParsedMessage {
         subject: message.subject().map(str::to_string),
-        sender: from.and_then(|addr| addr.address.as_deref().map(str::to_string)),
+        sender,
         sender_name: from.and_then(|addr| addr.name.as_deref().map(str::to_string)),
         recipients,
         to_names: to_names_json(&to),
-        date_sent: message.date().map(|date| date.to_timestamp()),
+        date_sent: message.date().and_then(|date| checked_date_sent(date, raw)),
         threading: ThreadMessage {
             message_id: message.message_id().map(str::to_string),
             in_reply_to: message.in_reply_to().as_text().map(str::to_string),
@@ -115,6 +123,87 @@ fn to_names_json(to: &[&mail_parser::Addr]) -> String {
     serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
 }
 
+/// The parser accepts impossible dates (Feb 30 rolls forward in the
+/// timestamp) and rewrites non-compliant ones into unrelated fields,
+/// so the parsed day/month/year are checked against the Date header's
+/// own tokens and the month's length. A header without an extractable
+/// day-month-year triple keeps the parser's verdict — obsolete forms
+/// it already handles must not gain new NULLs.
+fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
+    if let Some((day, month, year)) = raw_date_header(raw).as_deref().and_then(date_tokens) {
+        if (day, month, year) != (date.day, date.month, date.year)
+            || date.day > days_in_month(date.year, date.month)
+        {
+            return None;
+        }
+    }
+    Some(date.to_timestamp())
+}
+
+/// The Date header's raw text with folded continuation lines joined,
+/// read straight from the message bytes — the parsed value can
+/// disagree with exactly these tokens.
+fn raw_date_header(raw: &[u8]) -> Option<String> {
+    let mut value: Option<Vec<u8>> = None;
+    for line in raw.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            break;
+        }
+        if line.first().is_some_and(|byte| byte.is_ascii_whitespace()) {
+            if let Some(bytes) = value.as_mut() {
+                bytes.push(b' ');
+                bytes.extend(
+                    line.iter()
+                        .copied()
+                        .skip_while(|byte| byte.is_ascii_whitespace()),
+                );
+            }
+        } else if value.is_some() {
+            break;
+        } else if line.len() >= 5 && line[..4].eq_ignore_ascii_case(b"Date") && line[4] == b':' {
+            value = Some(line[5..].to_vec());
+        }
+    }
+    Some(String::from_utf8_lossy(&value?).into_owned())
+}
+
+/// First occurrence of each RFC 5322 core date token in the header:
+/// a 1–2 digit day, a 3-letter month name, a 4-digit year. Both
+/// token orders occur (day-month-year compliant, month-day asctime).
+fn date_tokens(header: &str) -> Option<(u8, u8, u16)> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut day = None;
+    let mut month = None;
+    let mut year = None;
+    for token in header.split_whitespace() {
+        let digits = token.bytes().all(|byte| byte.is_ascii_digit());
+        if day.is_none() && digits && (1..=2).contains(&token.len()) {
+            day = token.parse().ok();
+        } else if month.is_none() && token.len() == 3 {
+            if let Some(index) = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(token)) {
+                month = Some(index as u8 + 1);
+            }
+        } else if year.is_none() && digits && token.len() == 4 {
+            year = token.parse().ok();
+        }
+    }
+    Some((day?, month?, year?))
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +221,7 @@ mod tests {
 
     #[test]
     fn headers_map_to_parity_fields() {
-        let parsed = parse_message(MESSAGE.as_bytes());
+        let parsed = parse_message(MESSAGE.as_bytes(), None);
         assert_eq!(parsed.subject.as_deref(), Some("Parity check"));
         assert_eq!(parsed.sender.as_deref(), Some("ann@example.test"));
         assert_eq!(parsed.sender_name.as_deref(), Some("Ann One"));
@@ -149,15 +238,19 @@ mod tests {
 
     #[test]
     fn date_offset_converts_to_utc_seconds() {
-        let parsed =
-            parse_message(b"From: a@x.test\nDate: Thu, 20 Feb 2025 15:04:05 +0100\n\nbody\n");
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu, 20 Feb 2025 15:04:05 +0100\n\nbody\n",
+            None,
+        );
         assert_eq!(parsed.date_sent, Some(1_740_060_245));
     }
 
     #[test]
     fn date_half_hour_offset_converts() {
-        let parsed =
-            parse_message(b"From: a@x.test\nDate: Thu, 20 Feb 2025 14:34:45 +0530\n\nbody\n");
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu, 20 Feb 2025 14:34:45 +0530\n\nbody\n",
+            None,
+        );
         assert_eq!(parsed.date_sent, Some(1_740_042_285));
     }
 
@@ -169,6 +262,7 @@ mod tests {
             b"From: \"Tremblay, Marc\" <marc@x.test>\n\
                To: \"Smith, Jane\" <jane@y.test>\n\
                Subject: names\n\nbody\n",
+            None,
         );
         assert_eq!(parsed.sender.as_deref(), Some("marc@x.test"));
         assert_eq!(parsed.sender_name.as_deref(), Some("Tremblay, Marc"));
@@ -177,14 +271,17 @@ mod tests {
 
     #[test]
     fn multi_address_from_takes_first() {
-        let parsed = parse_message(b"From: Ann One <ann@x.test>, Ben Two <ben@x.test>\n\nbody\n");
+        let parsed = parse_message(
+            b"From: Ann One <ann@x.test>, Ben Two <ben@x.test>\n\nbody\n",
+            None,
+        );
         assert_eq!(parsed.sender.as_deref(), Some("ann@x.test"));
         assert_eq!(parsed.sender_name.as_deref(), Some("Ann One"));
     }
 
     #[test]
     fn thread_mids_come_through_bracketless() {
-        let parsed = parse_message(MESSAGE.as_bytes());
+        let parsed = parse_message(MESSAGE.as_bytes(), None);
         assert_eq!(
             parsed.threading.message_id.as_deref(),
             Some("root@example.test")
@@ -204,7 +301,7 @@ mod tests {
 
     #[test]
     fn missing_fields_yield_nones_and_empty_to_names() {
-        let parsed = parse_message(b"Subject: bare\n\nbody\n");
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", None);
         assert_eq!(parsed.subject.as_deref(), Some("bare"));
         assert_eq!(parsed.sender, None);
         assert_eq!(parsed.sender_name, None);
@@ -216,7 +313,7 @@ mod tests {
 
     #[test]
     fn garbage_bytes_yield_empty_row() {
-        let parsed = parse_message(b"\x00\x01\xff garbage");
+        let parsed = parse_message(b"\x00\x01\xff garbage", None);
         assert_eq!(parsed, ParsedMessage::default());
     }
 
@@ -224,7 +321,7 @@ mod tests {
     /// consumes — independent of whether the MIME parse succeeds.
     #[test]
     fn sniff_capture_scans_raw_headers() {
-        let parsed = parse_message(MESSAGE.as_bytes());
+        let parsed = parse_message(MESSAGE.as_bytes(), None);
         assert_eq!(parsed.sniff.from_local.as_deref(), Some("ann"));
         assert_eq!(
             parsed.sniff.content_type, None,
@@ -233,11 +330,66 @@ mod tests {
 
         let headers_only =
             b"From: MAILER-DAEMON@relay.example.test\nAuto-Submitted: auto-generated\n\n";
-        let parsed = parse_message(headers_only);
+        let parsed = parse_message(headers_only, None);
         assert_eq!(parsed.sniff.from_local.as_deref(), Some("mailer-daemon"));
         assert_eq!(
             parsed.sniff.auto_submitted.as_deref(),
             Some("auto-generated")
         );
+    }
+
+    /// A message whose From: header is missing keeps the mbox
+    /// delivery line's sender: bare, with no display name.
+    #[test]
+    fn envelope_sender_fills_missing_from_header() {
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some("daemon@example.com"));
+        assert_eq!(parsed.sender.as_deref(), Some("daemon@example.com"));
+        assert_eq!(parsed.sender_name, None);
+    }
+
+    /// The fallback fires only when the From: header yields no
+    /// address — a parsed header sender wins.
+    #[test]
+    fn header_sender_wins_over_envelope_sender() {
+        let parsed = parse_message(b"From: ann@x.test\n\nbody\n", Some("daemon@example.com"));
+        assert_eq!(parsed.sender.as_deref(), Some("ann@x.test"));
+    }
+
+    /// A Feb 30 header parses silently into a March timestamp, and a
+    /// missing-comma header parses into unrelated fields — both yield
+    /// NULL rather than a wrong date.
+    #[test]
+    fn impossible_and_noncompliant_dates_are_rejected() {
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu, 30 Feb 2025 14:04:05 +0000\n\nbody\n",
+            None,
+        );
+        assert_eq!(parsed.date_sent, None);
+
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Wed Sep 11 10:00:00 2025 +0200\n\nbody\n",
+            None,
+        );
+        assert_eq!(parsed.date_sent, None);
+    }
+
+    #[test]
+    fn compliant_date_is_unchanged() {
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: Thu, 20 Feb 2025 14:04:05 +0000\n\nbody\n",
+            None,
+        );
+        assert_eq!(parsed.date_sent, Some(1_740_060_245));
+    }
+
+    /// Two-digit-year headers carry no 4-digit-year token: the guard
+    /// keeps the parser's verdict instead of adding a new NULL.
+    #[test]
+    fn two_digit_year_date_keeps_parsed_value() {
+        let parsed = parse_message(
+            b"From: a@x.test\nDate: 13 Feb 26 10:00:00 +0000\n\nbody\n",
+            None,
+        );
+        assert!(parsed.date_sent.is_some());
     }
 }
