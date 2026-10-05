@@ -33,7 +33,7 @@ use crate::store::facts::extraction::{
     call_extraction_llm, extraction_claimable_count, extraction_tick, layer0_pass, TickOutcome,
     EXTRACTION_READ_TIMEOUT,
 };
-use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError};
+use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError, LlmOk};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
 use crate::store::{now_unix_ms, Store};
@@ -64,7 +64,7 @@ const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
 const ETA_WARMUP_DONE: u64 = 5;
 
 pub(crate) type PipelineLlm =
-    dyn FnMut(&ExtractionInput, Option<&str>) -> Result<String, LlmCallError> + Send + 'static;
+    dyn FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError> + Send + 'static;
 pub(crate) type PipelineFilingLlm =
     dyn FnMut(&FilingRequest) -> Result<String, LlmCallError> + Send + 'static;
 
@@ -1016,7 +1016,7 @@ pub(crate) fn network_filing_llm(base_url: String, model: String) -> Box<Pipelin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::testutil::{crafted, ready_row};
+    use crate::store::testutil::{crafted, llm_ok, ready_row};
     use std::time::Instant;
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
@@ -1059,7 +1059,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1143,7 +1143,7 @@ mod tests {
                             c3_release_rx.recv().unwrap();
                         }
                     }
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 filing_fake(),
                 injected_fake(),
@@ -1244,7 +1244,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 Box::new(move |_| {
                     *counting.lock().unwrap() += 1;
                     match order.fetch_add(1, Ordering::SeqCst) {
@@ -1334,7 +1334,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1370,7 +1370,7 @@ mod tests {
                 None,
                 Box::new(move |_, _| {
                     extraction_calls.lock().unwrap().push("extraction");
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 Box::new(move |_| {
                     filing_calls.lock().unwrap().push("filing");
@@ -1810,7 +1810,7 @@ mod tests {
                 Some("test-model".to_string()),
                 Box::new(|_, _| {
                     thread::sleep(Duration::from_millis(25));
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 filing_fake(),
                 injected_fake(),
@@ -1910,7 +1910,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1953,7 +1953,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 EmbedderPlan::EnvResolved,
                 None,
@@ -2002,7 +2002,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 EmbedderPlan::Injected(Box::new(FailingEmbedder)),
                 None,
@@ -2020,7 +2020,7 @@ mod tests {
         rerun
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2053,7 +2053,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2097,7 +2097,7 @@ mod tests {
         runner
             .start(
                 Some("test-model".to_string()),
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2131,7 +2131,7 @@ mod tests {
                 None,
                 Box::new(|_, _| {
                     thread::sleep(Duration::from_millis(800));
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 filing_fake(),
                 injected_fake(),
@@ -2168,7 +2168,7 @@ mod tests {
                 None,
                 Box::new(|_, _| {
                     thread::sleep(Duration::from_millis(20));
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 filing_fake(),
                 injected_fake(),
@@ -2227,7 +2227,7 @@ mod tests {
         runner
             .start(
                 None,
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 Box::new(|_| Err(LlmCallError::Retryable)),
                 injected_fake(),
                 None,
@@ -2253,7 +2253,7 @@ mod tests {
                 None,
                 Box::new(|_, _| {
                     thread::sleep(Duration::from_millis(20));
-                    Ok(GOOD_JSON.to_string())
+                    Ok(llm_ok(GOOD_JSON))
                 }),
                 filing_fake(),
                 injected_fake(),
@@ -2263,7 +2263,7 @@ mod tests {
         let err = runner
             .start(
                 None,
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2274,7 +2274,7 @@ mod tests {
         assert!(runner
             .start(
                 None,
-                Box::new(|_, _| Ok(GOOD_JSON.to_string())),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
                 filing_fake(),
                 injected_fake(),
                 None,
