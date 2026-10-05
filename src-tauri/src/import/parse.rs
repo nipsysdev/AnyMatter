@@ -111,19 +111,19 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
 }
 
 /// The mbox delivery line's sender joins the row only when it is
-/// itself an address: one optional bracket pair around a token
-/// containing '@', at most 254 chars. Anything else — MAILER-DAEMON,
-/// bare names, oversized tokens — leaves the sender column NULL.
+/// itself an address: one optional bracket pair around a local@domain
+/// token with both sides non-empty, at most 254 chars, no stray
+/// brackets. Anything else — MAILER-DAEMON, bare names, oversized or
+/// malformed tokens — leaves the sender column NULL.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
         .and_then(|rest| rest.strip_suffix('>'))
         .unwrap_or(token);
-    if bare.contains('@') && bare.len() <= 254 {
-        Some(bare.to_string())
-    } else {
-        None
-    }
+    let (local, domain) = bare.rsplit_once('@')?;
+    let is_address =
+        !local.is_empty() && !domain.is_empty() && !bare.contains(['<', '>']) && bare.len() <= 254;
+    is_address.then(|| bare.to_string())
 }
 
 fn addresses<'a>(header: Option<&'a Address<'_>>) -> Vec<&'a mail_parser::Addr<'a>> {
@@ -412,6 +412,30 @@ mod tests {
 
         let oversized = format!("{}@host.example", "a".repeat(290));
         let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(oversized.as_str()));
+        assert_eq!(parsed.sender, None);
+
+        // Stray or doubled brackets and empty sides are not addresses.
+        for token in [
+            "<<a@b.example>>",
+            "a@b.example>",
+            "<a@b.example",
+            "<@>",
+            "@host.example",
+            "local@",
+        ] {
+            let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(token));
+            assert_eq!(
+                parsed.sender, None,
+                "token {token:?} must not become a sender"
+            );
+        }
+
+        let exact = format!("{}@host.example", "a".repeat(241));
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(exact.as_str()));
+        assert_eq!(parsed.sender.as_deref(), Some(exact.as_str()));
+
+        let one_over = format!("{}@host.example", "a".repeat(242));
+        let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(one_over.as_str()));
         assert_eq!(parsed.sender, None);
     }
 
