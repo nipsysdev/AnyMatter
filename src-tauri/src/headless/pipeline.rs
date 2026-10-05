@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
-use crate::mlx::priority::extraction_may_proceed;
+use crate::mlx::priority::{extraction_may_proceed, BusyClaim};
 use crate::mlx::runtime::{runtime_config, FrontDoor, Runtime};
 use crate::store::embedding_sync::{
     embedding_backfill_tick, embedding_state_counts, EmbeddingTick, EMBEDDING_FAILURE_STREAK_LIMIT,
@@ -643,6 +643,27 @@ fn drain(
                 thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                 continue;
             }
+            let _busy = if let Some(door) = ask_door.as_ref() {
+                match BusyClaim::try_claim(door) {
+                    Some(claim) => Some(claim),
+                    None => {
+                        // Another background call holds the model —
+                        // retry shortly.
+                        thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+                        continue 'extraction;
+                    }
+                }
+            } else {
+                None
+            };
+            // Re-check the ask guards inside the claim so an ask that
+            // took the door mid-claim never races the server slot.
+            if ask_priority_blocks(ask_door.as_ref()) {
+                drop(_busy);
+                report.paused();
+                thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+                continue;
+            }
             report.resumed();
             // SAFETY: a panic anywhere in one tick must not kill this
             // thread — nothing was committed, so the next tick re-claims
@@ -764,6 +785,27 @@ fn drain_filing(
     let mut transport_streak = 0u32;
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
+            report.paused();
+            thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+            continue;
+        }
+        let _busy = if let Some(door) = ask_door.as_ref() {
+            match BusyClaim::try_claim(door) {
+                Some(claim) => Some(claim),
+                None => {
+                    // Another background call holds the model — retry
+                    // shortly.
+                    thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        // Re-check inside the claim so a just-arrived ask never races
+        // the server slot against this filing tick.
+        if ask_priority_blocks(ask_door) {
+            drop(_busy);
             report.paused();
             thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
             continue;
@@ -1153,7 +1195,7 @@ mod tests {
         c1_started_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("first extraction call started");
-        let guard = AskPriorityGuard::acquire(&door);
+        let guard = AskPriorityGuard::acquire_responsive(&door, None).expect("ask lock acquired");
         c1_release_tx.send(()).unwrap();
         let before = poll_progress(&runner, PipelinePhase::Extracting, 1)
             .progress
@@ -1268,7 +1310,7 @@ mod tests {
         c1_started_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("first filing call started");
-        let guard = AskPriorityGuard::acquire(&door);
+        let guard = AskPriorityGuard::acquire_responsive(&door, None).expect("ask lock acquired");
         c1_release_tx.send(()).unwrap();
         let before = poll_progress(&runner, PipelinePhase::Filing, 1)
             .progress

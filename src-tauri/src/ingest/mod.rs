@@ -31,7 +31,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::jobs::{self, JobId};
-use crate::mlx::priority::extraction_may_proceed;
+use crate::mlx::priority::{extraction_may_proceed, BusyClaim};
 use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::extraction::{
     call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
@@ -301,6 +301,19 @@ fn spawn_extraction_backfill(app: AppHandle) {
             let Some(model) = server.model() else {
                 continue;
             };
+            let Some(_busy) = BusyClaim::try_claim(&ask_door) else {
+                continue;
+            };
+            // Re-check the guards inside the claim: an ask that took
+            // the door between the check above and this claim must not
+            // race the server slot against this tick.
+            if extraction_paused(
+                server.is_ready(),
+                server.extraction_yield(),
+                extraction_may_proceed(&ask_door),
+            ) {
+                continue;
+            }
             let result = extraction_tick_isolated(
                 &store,
                 Some(model.as_str()),
@@ -441,6 +454,14 @@ fn spawn_filing_backfill(app: AppHandle) {
         let Some(model) = server.model() else {
             continue;
         };
+        let Some(_busy) = BusyClaim::try_claim(&ask_door) else {
+            continue;
+        };
+        // Re-check inside the claim so a just-arrived ask never
+        // races the server slot against this filing tick.
+        if !server.is_ready() || server.extraction_yield() || !extraction_may_proceed(&ask_door) {
+            continue;
+        }
         // SAFETY: a panic anywhere in one tick must not kill this
         // thread — the claim committed nothing, so the next tick
         // re-claims the same conversation.
