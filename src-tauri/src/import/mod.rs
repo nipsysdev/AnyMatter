@@ -154,7 +154,10 @@ pub(crate) fn import_mbox_bytes(
         eprintln!("[anymatter:import] failed ({})", ImportError::NoMessages);
         return Err(ImportError::NoMessages);
     }
-    let parsed: Vec<ParsedMessage> = messages.iter().map(|m| parse_message(&m.bytes)).collect();
+    let parsed: Vec<ParsedMessage> = messages
+        .iter()
+        .map(|m| parse_message(&m.bytes, Some(&m.envelope_sender)))
+        .collect();
     let bodies: Vec<Option<String>> = messages
         .iter()
         .map(|m| clean_message_bytes(&m.bytes))
@@ -935,6 +938,36 @@ mod tests {
         assert_eq!(fts_hits(&store, "xenonflax"), vec![-1]);
         assert_eq!(fts_hits(&store, "digest"), vec![-3]);
         assert_eq!(store.with_conn(claimable_ready).unwrap(), 3);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A message whose delivery line carries a sender but whose
+    /// headers have no From: records the envelope address as sender —
+    /// bare, with no display name.
+    #[test]
+    fn headerless_message_takes_the_envelope_sender() {
+        let (store, dir) = store_with("envelope-sender");
+        let mbox = b"From daemon@example.test Thu Feb 20 14:04:05 2025\n\
+                     Subject: bounce notice\n\
+                     \n\
+                     Undeliverable body words.\n";
+        let report = import_mbox_bytes(&store, mbox, "envelope", MailboxKind::Archive).unwrap();
+        assert_eq!(report.messages, 1);
+
+        store
+            .with_conn(|conn| {
+                let (sender, sender_name): (Option<String>, Option<String>) = conn
+                    .query_row(
+                        "SELECT sender, sender_name FROM messages WHERE mail_rowid = -1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(sender.as_deref(), Some("daemon@example.test"));
+                assert_eq!(sender_name, None);
+            })
+            .unwrap();
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -88,7 +88,7 @@ impl Store {
     /// threads. A wipe here is invisible to the jobs registry; slots
     /// self-correct on the next tick.
     pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock_inner();
         if g.conn.is_some() {
             return Ok(());
         }
@@ -116,7 +116,7 @@ impl Store {
     /// Full reset: drop the connection, delete the database files,
     /// reopen empty (migrations re-run). The ledger is wiped too.
     pub(crate) fn reset(&self, now_ms: u64) -> Result<StoreStatus, String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock_inner();
         g.conn = None;
         reset_files(&g.db_path).map_err(|e| e.to_string())?;
         match schema::open(&g.db_path) {
@@ -136,15 +136,25 @@ impl Store {
     }
 
     pub(crate) fn status(&self) -> StoreStatus {
-        status_of(&self.inner.lock().unwrap())
+        status_of(&self.lock_inner())
     }
 
     /// Run `f` against the open connection, if any. The lock is held
     /// only for `f`'s duration — callers must never hold it across
     /// slow work (LLM calls, network).
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Option<T> {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.lock_inner();
         guard.conn.as_ref().map(f)
+    }
+
+    /// Poisoning is recovered, never propagated: a panicking closure
+    /// leaves the SQLite connection consistent (its transactions are
+    /// atomic), and poisoning every later call would degrade the whole
+    /// process over one panicked writer.
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, StoreInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -262,7 +272,7 @@ pub async fn store_search(
     limit: Option<u32>,
 ) -> Result<Vec<search::SearchHit>, String> {
     let query: String = query.chars().take(512).collect();
-    let guard = state.inner.lock().unwrap();
+    let guard = state.lock_inner();
     let Some(conn) = guard.conn.as_ref() else {
         return Err("store inactive".to_string());
     };
@@ -447,6 +457,32 @@ mod tests {
         assert!(store.with_conn(|_| 1).is_none());
         store.ensure_open(1_000).unwrap();
         assert_eq!(store.with_conn(|_| 1), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn poisoned_inner_lock_keeps_the_store_usable() {
+        let dir = scratch("poison-lock");
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store.inner.lock().unwrap();
+            panic!("deliberate poison");
+        }));
+        std::panic::set_hook(prev_hook);
+        assert!(poisoned.is_err(), "the mutex is poisoned");
+
+        let st = store.status();
+        assert!(st.active);
+        assert!(st.last_error.is_none());
+        let messages = store.with_conn(|conn| {
+            conn.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        });
+        assert_eq!(messages, Some(0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

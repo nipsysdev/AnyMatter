@@ -1,5 +1,5 @@
 //! The proven fake SwiftLM HTTP server: request-discriminating,
-//! std-only (the pattern from src-tauri/tests/cli_mcp.rs). Shared by
+//! std-only (the pattern from src-tauri/crates/anymatter-cli/tests/cli_mcp.rs). Shared by
 //! the integration tests that drive a real run.
 
 use std::io::{BufRead, BufReader, Read, Write};
