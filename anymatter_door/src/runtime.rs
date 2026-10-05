@@ -14,10 +14,14 @@ use std::path::PathBuf;
 //   cold starts produce exactly one instance.
 // - ask priority: exclusive flock while any ask's model calls are in flight;
 //   extraction loops poll it and pause their ticks.
+// - model busy: exclusive flock while a background loop's model call
+//   (extraction or filing) is in flight; asks wait it out before their
+//   first model call instead of racing the server's single slot.
 pub const WELL_KNOWN_PORT: u16 = 47610;
 pub const CLAIMS_LOCK: &str = "sidecar-claims.lock";
 pub const SPAWN_LOCK: &str = "sidecar-spawn.lock";
 pub const ASK_LOCK: &str = "sidecar-ask.lock";
+pub const BUSY_LOCK: &str = "sidecar-busy.lock";
 
 #[derive(Clone)]
 pub struct FrontDoor {
