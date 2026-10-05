@@ -33,6 +33,12 @@ impl SidecarGuard {
         Self(Mutex::new(Some(endpoint)))
     }
 
+    /// Test-only guard holding no endpoint: kill and drop are no-ops.
+    #[cfg(test)]
+    pub(crate) fn detached() -> Self {
+        Self(Mutex::new(None))
+    }
+
     /// Release the lifeline ('R' + EOF — the watchdog's graceful
     /// quit), kill and reap the spawned child's process group, then
     /// drop the endpoint with its claim. Every step consumes its

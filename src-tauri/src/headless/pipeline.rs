@@ -529,6 +529,10 @@ impl PipelineRunner {
         embedder: EmbedderPlan,
         ask_door: Option<FrontDoor>,
     ) -> Result<(), &'static str> {
+        // Shutdown holds this lock for up to JOIN_GRACE; a start racing
+        // EOF teardown waits out the grace and then dies with the
+        // process — the client has already closed stdin, so no response
+        // is owed.
         let mut worker = self.worker.lock().unwrap();
         if worker.as_ref().is_some_and(|handle| !handle.is_finished()) {
             return Err("pipeline already running");

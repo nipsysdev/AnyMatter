@@ -88,7 +88,7 @@ impl Store {
     /// threads. A wipe here is invisible to the jobs registry; slots
     /// self-correct on the next tick.
     pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock_inner();
         if g.conn.is_some() {
             return Ok(());
         }
@@ -116,7 +116,7 @@ impl Store {
     /// Full reset: drop the connection, delete the database files,
     /// reopen empty (migrations re-run). The ledger is wiped too.
     pub(crate) fn reset(&self, now_ms: u64) -> Result<StoreStatus, String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock_inner();
         g.conn = None;
         reset_files(&g.db_path).map_err(|e| e.to_string())?;
         match schema::open(&g.db_path) {
@@ -136,15 +136,25 @@ impl Store {
     }
 
     pub(crate) fn status(&self) -> StoreStatus {
-        status_of(&self.inner.lock().unwrap())
+        status_of(&self.lock_inner())
     }
 
     /// Run `f` against the open connection, if any. The lock is held
     /// only for `f`'s duration — callers must never hold it across
     /// slow work (LLM calls, network).
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Option<T> {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.lock_inner();
         guard.conn.as_ref().map(f)
+    }
+
+    /// Poisoning is recovered, never propagated: a panicking closure
+    /// leaves the SQLite connection consistent (its transactions are
+    /// atomic), and poisoning every later call would degrade the whole
+    /// process over one panicked writer.
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, StoreInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -262,7 +272,7 @@ pub async fn store_search(
     limit: Option<u32>,
 ) -> Result<Vec<search::SearchHit>, String> {
     let query: String = query.chars().take(512).collect();
-    let guard = state.inner.lock().unwrap();
+    let guard = state.lock_inner();
     let Some(conn) = guard.conn.as_ref() else {
         return Err("store inactive".to_string());
     };
