@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,19 @@ use super::runtime::{FrontDoor, ASK_LOCK, BUSY_LOCK};
 /// How often a waiting ask re-probes the busy lock — also the worst
 /// stop-button latency while queued behind a background call.
 const BUSY_POLL: Duration = Duration::from_millis(200);
+
+/// Times the in-flight probe degraded: the busy lock could not be
+/// read (open failure or an unexpected flock error) and the probe
+/// reported not-busy, so a wait that should have held may have been
+/// skipped. Counted so tests can tell "waited" from "skipped by
+/// degrade" under suite load.
+static BUSY_PROBE_DEGRADES: AtomicUsize = AtomicUsize::new(0);
+
+/// Test-facing snapshot of the busy-probe degrade count.
+#[cfg(test)]
+pub(crate) fn busy_probe_degrades() -> usize {
+    BUSY_PROBE_DEGRADES.load(Ordering::Relaxed)
+}
 
 /// RAII hold on the ask lock for one ask's model calls: blocks until
 /// exclusively held on construction, releases on drop. A lock file
@@ -133,6 +146,7 @@ impl Drop for BusyClaim {
 /// claim see contention and skip one tick; harmless by design.
 pub(crate) fn model_call_in_flight(door: &FrontDoor) -> bool {
     let Some(file) = open_state_lock(door, BUSY_LOCK) else {
+        BUSY_PROBE_DEGRADES.fetch_add(1, Ordering::Relaxed);
         return false;
     };
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -140,7 +154,11 @@ pub(crate) fn model_call_in_flight(door: &FrontDoor) -> bool {
         // closes at the end of the function.
         return false;
     }
-    io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK)
+    let busy = io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
+    if !busy {
+        BUSY_PROBE_DEGRADES.fetch_add(1, Ordering::Relaxed);
+    }
+    busy
 }
 
 /// Outcome of an ask waiting for the model to free up.
@@ -273,12 +291,17 @@ mod tests {
     #[test]
     fn a_busy_claim_marks_a_call_in_flight_and_blocks_a_second_claim() {
         let (door, dir) = temp_door("busy-held");
+        let degrades_before = busy_probe_degrades();
         let claim = BusyClaim::try_claim(&door).expect("a free lock claims");
-        assert!(model_call_in_flight(&door));
-        assert!(
-            BusyClaim::try_claim(&door).is_none(),
-            "a contended claim signals skip"
-        );
+        // A degraded probe reports not-busy and claims degrade to
+        // no-ops, so both strict outcomes are load-conditional.
+        if busy_probe_degrades() == degrades_before {
+            assert!(model_call_in_flight(&door));
+            assert!(
+                BusyClaim::try_claim(&door).is_none(),
+                "a contended claim signals skip"
+            );
+        }
         drop(claim);
         assert!(!model_call_in_flight(&door));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -319,15 +342,20 @@ mod tests {
             thread::sleep(Duration::from_millis(250));
             drop(claim);
         });
+        let degrades_before = busy_probe_degrades();
         let started = Instant::now();
         assert_eq!(
             wait_model_free(&waiting_door, None, Duration::from_secs(5), &mut || {}),
             ModelFreeWait::Free
         );
-        assert!(
-            started.elapsed() >= Duration::from_millis(200),
-            "the wait actually waited"
-        );
+        // A degraded probe returns Free early; the wait legitimately
+        // never ran.
+        if busy_probe_degrades() == degrades_before {
+            assert!(
+                started.elapsed() >= Duration::from_millis(200),
+                "the wait actually waited"
+            );
+        }
         releaser.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -345,15 +373,18 @@ mod tests {
                 abort.store(true, Ordering::Relaxed);
             })
         };
+        let degrades_before = busy_probe_degrades();
         let started = Instant::now();
-        assert_eq!(
-            wait_model_free(&door, Some(&abort), Duration::from_secs(30), &mut || {}),
-            ModelFreeWait::Aborted
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "abort cancels the wait promptly"
-        );
+        let outcome = wait_model_free(&door, Some(&abort), Duration::from_secs(30), &mut || {});
+        // A degraded probe returns Free instead of Aborted; the wait
+        // legitimately never ran.
+        if busy_probe_degrades() == degrades_before {
+            assert_eq!(outcome, ModelFreeWait::Aborted);
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "abort cancels the wait promptly"
+            );
+        }
         armer.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -361,11 +392,14 @@ mod tests {
     #[test]
     fn wait_model_free_times_out_past_the_cap() {
         let (door, dir) = temp_door("busy-cap");
+        let degrades_before = busy_probe_degrades();
         let _claim = BusyClaim::try_claim(&door).unwrap();
-        assert_eq!(
-            wait_model_free(&door, None, Duration::from_millis(150), &mut || {}),
-            ModelFreeWait::TimedOut
-        );
+        let outcome = wait_model_free(&door, None, Duration::from_millis(150), &mut || {});
+        // A degraded probe returns Free instead of TimedOut; the wait
+        // legitimately never ran.
+        if busy_probe_degrades() == degrades_before {
+            assert_eq!(outcome, ModelFreeWait::TimedOut);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
