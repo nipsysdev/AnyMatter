@@ -206,10 +206,8 @@ pub(crate) fn complete_with_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpListener;
     use std::sync::mpsc;
-    use std::thread;
 
     // ---- extract_content / extract_outcome ----
 
@@ -594,77 +592,12 @@ mod tests {
 
     // ---- TCP-level fake server ----
 
-    /// Drain one HTTP request (headers AND body — these are POSTs with
-    /// Content-Length) and return the request body text.
-    fn read_request(reader: &mut impl BufRead) -> String {
-        let mut header_lines = Vec::new();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) if line.trim_end().is_empty() => break,
-                Ok(_) => header_lines.push(line.clone()),
-                Err(_) => break,
-            }
-        }
-        let req_body_len = header_lines
-            .iter()
-            .filter_map(|h| h.split_once(':'))
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-            .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        let mut req_body = vec![0u8; req_body_len];
-        let _ = reader.read_exact(&mut req_body);
-        String::from_utf8_lossy(&req_body).into_owned()
-    }
-
-    /// Answer one request with `status_line` + JSON `body`, then close
-    /// the connection. Closing never RSTs unread request bytes into the
-    /// client because the request was fully drained first.
-    fn write_response(stream: &mut TcpStream, status_line: &str, body: &str) {
-        let resp = format!(
-            "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
-    }
-
-    fn serve(
-        listener: TcpListener,
-        status_line: &'static str,
-        body: &'static str,
-        captured: Option<mpsc::Sender<String>>,
-    ) {
-        thread::spawn(move || {
-            for _ in 0..4 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(sock) = stream.try_clone() else {
-                    continue;
-                };
-                let mut reader = BufReader::new(sock);
-                let req_body = read_request(&mut reader);
-                if let Some(tx) = &captured {
-                    let _ = tx.send(req_body);
-                }
-                write_response(&mut stream, status_line, body);
-            }
-        });
-    }
-
-    /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers every
-    /// request (any method/path) with `status_line` + JSON `body`, then
-    /// closes the connection. Serves a few requests, then the detached
-    /// thread exits.
+    /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers
+    /// every request (any method/path) with `status_line` + JSON
+    /// `body`, then closes the connection. Hardened core in
+    /// `crate::testhttp` — unlimited requests, load-stall tolerant.
     fn spawn_responder(status_line: &'static str, body: &'static str) -> u16 {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind responder");
-        let port = listener.local_addr().expect("local addr").port();
-        serve(listener, status_line, body, None);
-        port
+        crate::testhttp::spawn_responder(move |_| (status_line.to_string(), body.to_string()))
     }
 
     /// Same fake server, but every request body is sent to the returned
@@ -673,10 +606,11 @@ mod tests {
         status_line: &'static str,
         body: &'static str,
     ) -> (u16, mpsc::Receiver<String>) {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind capturing responder");
-        let port = listener.local_addr().expect("local addr").port();
         let (tx, rx) = mpsc::channel();
-        serve(listener, status_line, body, Some(tx));
+        let port = crate::testhttp::spawn_responder(move |request| {
+            let _ = tx.send(request.to_string());
+            (status_line.to_string(), body.to_string())
+        });
         (port, rx)
     }
 

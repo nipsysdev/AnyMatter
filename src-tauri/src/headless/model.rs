@@ -292,7 +292,6 @@ impl EndpointSlot {
 mod tests {
     use super::*;
     use crate::store::testutil::scratch;
-    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
@@ -326,39 +325,12 @@ mod tests {
     const FAKE_HEALTH: &str = r#"{"status":"ok","model":"fake-door-model"}"#;
 
     /// Minimal /health stand-in on an ephemeral port: answers every
-    /// request with 200 + `FAKE_HEALTH`, up to 16 requests.
+    /// request with 200 + `FAKE_HEALTH` (hardened core in
+    /// `crate::testhttp`).
     fn fake_health_server() -> u16 {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake health server");
-        let port = listener.local_addr().expect("local addr").port();
-        thread::spawn(move || {
-            for _ in 0..16 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(sock) = stream.try_clone() else {
-                    continue;
-                };
-                let mut reader = BufReader::new(sock);
-                let mut req_line = String::new();
-                loop {
-                    req_line.clear();
-                    match reader.read_line(&mut req_line) {
-                        Ok(0) => break,
-                        Ok(_) if req_line.trim_end().is_empty() => break,
-                        Ok(_) => {}
-                        Err(_) => break,
-                    }
-                }
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{FAKE_HEALTH}",
-                    FAKE_HEALTH.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        port
+        crate::testhttp::spawn_responder(move |_| {
+            ("HTTP/1.1 200 OK".to_string(), FAKE_HEALTH.to_string())
+        })
     }
 
     /// An ephemeral port with nothing listening: bind :0 and close.
