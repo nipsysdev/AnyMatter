@@ -162,10 +162,6 @@ fn reported_model(
 mod tests {
     use super::*;
     use crate::headless::model::SidecarGuard;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-    use std::thread;
-    use std::time::Duration;
 
     #[test]
     fn open_store_creates_and_opens_the_database() {
@@ -272,35 +268,7 @@ mod tests {
     /// assertions can tell probe value and fallback value apart.
     fn fake_spawned_health_server() -> u16 {
         let body = format!(r#"{{"status":"ok","model":"{SERVED_MODEL}"}}"#);
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake spawned health");
-        let port = listener.local_addr().expect("local addr").port();
-        thread::spawn(move || {
-            for _ in 0..8 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(sock) = stream.try_clone() else {
-                    continue;
-                };
-                let mut reader = BufReader::new(sock);
-                loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) if line.trim_end().is_empty() => break,
-                        Ok(_) => {}
-                    }
-                }
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        port
+        crate::testhttp::spawn_responder(move |_| ("HTTP/1.1 200 OK".to_string(), body.clone()))
     }
 
     #[test]

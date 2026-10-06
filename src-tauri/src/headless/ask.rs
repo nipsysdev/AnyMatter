@@ -163,7 +163,6 @@ mod tests {
     use crate::ask::form::{Lang, Outcome};
     use crate::headless::model::ModelEndpoint;
     use crate::store::testutil::scratch;
-    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
 
@@ -181,52 +180,11 @@ mod tests {
     }
 
     /// One-shot POST responder on an ephemeral port answering every
-    /// request with `body`. Drains each request's Content-Length body
-    /// before responding: closing with unread request bytes sends an
-    /// RST that can kill the client's response read mid-stream.
+    /// request with `body`. The hardened core in `crate::testhttp`
+    /// serves any request count, outlives suite-load stalls, and
+    /// never answers a request it has not fully read.
     fn spawn_responder(body: &'static str) -> u16 {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind responder");
-        let port = listener.local_addr().expect("addr").port();
-        std::thread::spawn(move || {
-            for _ in 0..4 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(sock) = stream.try_clone() else {
-                    continue;
-                };
-                let mut reader = BufReader::new(sock);
-                let mut content_length = 0usize;
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    match reader.read_line(&mut line) {
-                        Ok(0) => break,
-                        Ok(_) if line.trim_end().is_empty() => break,
-                        Ok(_) => {
-                            if let Some((name, value)) = line.split_once(':') {
-                                if name.eq_ignore_ascii_case("content-length") {
-                                    content_length = value.trim().parse().unwrap_or(0);
-                                }
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let mut request_body = vec![0u8; content_length];
-                if content_length > 0 {
-                    let _ = reader.read_exact(&mut request_body);
-                }
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        port
+        crate::testhttp::spawn_responder(move |_| ("HTTP/1.1 200 OK".to_string(), body.to_string()))
     }
 
     fn opened_store(tag: &str) -> (Store, std::path::PathBuf) {

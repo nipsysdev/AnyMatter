@@ -393,7 +393,6 @@ pub(crate) fn stream_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -422,45 +421,15 @@ mod tests {
         dir
     }
 
-    /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers every
-    /// request (any method/path) with 200, `application/json`, and
-    /// `health_body`, then closes the connection. Serves up to 16 requests
-    /// (more than any single test makes); the detached thread exits once the
-    /// cap is hit, and `set_read_timeout` keeps a silent client from hanging it.
+    /// Minimal HTTP/1.1 server on an ephemeral loopback port: answers
+    /// every request (any method/path) with 200, `application/json`,
+    /// and `health_body`, then closes the connection. Hardened core
+    /// in `crate::testhttp` — unlimited requests, load-stall
+    /// tolerant.
     pub(super) fn spawn_fake_server(health_body: &'static str) -> u16 {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fake server");
-        let port = listener.local_addr().expect("local addr").port();
-        thread::spawn(move || {
-            for _ in 0..16 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(sock) = stream.try_clone() else {
-                    continue;
-                };
-                let mut reader = BufReader::new(sock);
-                // Drain the request line + headers (through the blank line) so
-                // closing never RSTs unread request bytes into the client.
-                let mut req_line = String::new();
-                loop {
-                    req_line.clear();
-                    match reader.read_line(&mut req_line) {
-                        Ok(0) => break,
-                        Ok(_) if req_line.trim_end().is_empty() => break,
-                        Ok(_) => {}
-                        Err(_) => break,
-                    }
-                }
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{health_body}",
-                    health_body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        port
+        crate::testhttp::spawn_responder(move |_| {
+            ("HTTP/1.1 200 OK".to_string(), health_body.to_string())
+        })
     }
 
     /// True when an exclusive, non-blocking flock on `path` can be
