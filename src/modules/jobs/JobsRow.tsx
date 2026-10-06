@@ -24,10 +24,12 @@ export function selectVisibleJob(
     .filter((job) => job.phase === "error")
     .sort(newestFirst);
   if (errors.length > 0) return errors[0];
-  const running = status.jobs
-    .filter((job) => job.phase === "running")
+  const active = status.jobs
+    .filter(
+      (job) => job.phase === "running" || job.phase === "fetching_model",
+    )
     .sort(newestFirst);
-  if (running.length > 0) return running[0];
+  if (active.length > 0) return active[0];
   const freshDone = status.jobs
     .filter(
       (job) => job.phase === "done" && now - job.updatedAtUnixMs <= DWELL_MS,
@@ -50,13 +52,25 @@ function nextDwellExpiryMs(
   return earliest;
 }
 
+function modelPercent(job: JobProgress): number | null {
+  const { processed: done, total } = job;
+  if (typeof done !== "number" || typeof total !== "number" || total <= 0) {
+    return null;
+  }
+  return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+}
+
 function jobLine(job: JobProgress): string {
   const label = JOB_LABELS[job.id];
+  if (job.phase === "fetching_model") {
+    const percent = modelPercent(job);
+    return percent === null ? label : `${label} ${frNumbers.format(percent)}%`;
+  }
   if (job.phase === "running" && job.total > 0) {
     return `${frNumbers.format(job.processed)} / ${frNumbers.format(job.total)} ${label}`;
   }
   if (job.phase === "done") return `${label} done`;
-  if (job.phase === "error") return `${label} error`;
+  if (job.phase === "error") return job.message ?? `${label} error`;
   return label;
 }
 

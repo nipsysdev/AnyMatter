@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::jobs::{self, JobId};
+use crate::jobs::{self, JobId, JobPhase};
 use crate::mlx::priority::{extraction_may_proceed, BusyClaim};
 use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::extraction::{
@@ -504,22 +504,53 @@ fn filing_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
 }
 
-/// Embedding backfill loop: the e5 model is staged under the same
-/// bundled resource base as the SwiftLM sidecar (`<resource>/resources`),
-/// resolved once at spawn; no model means one log line, an error slot
-/// (the UI must see why the sweep will never run), and a parked
-/// thread. The embedder is constructed inside the thread so nothing
-/// model-shaped crosses a thread boundary.
+/// Embedding backfill loop: the e5 model resolves env override →
+/// bundled resource (when it verifies complete) → the app-data cache
+/// (`<app-data>/models/e5-small`). An incomplete cache triggers the
+/// app-managed first-run fetch before the sweep starts; ask-time
+/// resolution never fetches, so the two paths share `model_resolution`
+/// and differ only in what they do with `FetchableCache`. The embedder
+/// is constructed inside the thread so nothing model-shaped crosses a
+/// thread boundary.
 fn spawn_embedding_backfill(app: AppHandle) {
     let resource_root = app
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
+    let cache_root = app.path().app_data_dir().ok().map(|dir| dir.join("models"));
     thread::spawn(move || {
-        let mut embedder = match crate::embeddings::embedder_source(resource_root.as_deref()) {
-            crate::embeddings::EmbedderSource::Available(embedder) => embedder,
-            // embedder_source logged the fixed reason already.
-            crate::embeddings::EmbedderSource::Unavailable => {
+        let mut embedder = match crate::embeddings::model_resolution(
+            resource_root.as_deref(),
+            cache_root.as_deref(),
+        ) {
+            crate::embeddings::ModelResolution::Ready(dir) => {
+                match crate::embeddings::open_embedder(&dir) {
+                    crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+                    crate::embeddings::EmbedderSource::Unavailable => {
+                        jobs::report_error(&app, JobId::EmbeddingBackfill);
+                        return;
+                    }
+                }
+            }
+            crate::embeddings::ModelResolution::FetchableCache(dir) => {
+                match fetch_model(&app, &dir) {
+                    Ok(()) => match crate::embeddings::open_embedder(&dir) {
+                        crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+                        crate::embeddings::EmbedderSource::Unavailable => {
+                            jobs::report_error(&app, JobId::EmbeddingBackfill);
+                            return;
+                        }
+                    },
+                    Err(message) => {
+                        // No in-session retry: the retained .part (when
+                        // any) resumes on the next launch.
+                        jobs::report_error_with_message(&app, JobId::EmbeddingBackfill, &message);
+                        return;
+                    }
+                }
+            }
+            // model_resolution logged the fixed reason already.
+            crate::embeddings::ModelResolution::Unavailable => {
                 jobs::report_error(&app, JobId::EmbeddingBackfill);
                 return;
             }
@@ -579,6 +610,64 @@ fn spawn_embedding_backfill(app: AppHandle) {
             }
         }
     });
+}
+
+/// First-run model fetch, reported through the embedding job slot:
+/// phase `fetching_model` with byte counts in processed/total. On
+/// failure the slot flips to Error carrying the plain-language copy;
+/// the diagnostic goes only to stderr.
+fn fetch_model(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    use crate::embeddings::{ensure_model, FetchOutcome, MODEL_FILES};
+
+    // Pinned sizes of the files still missing — the honest total for
+    // the byte bar (resume offsets and re-verified files skew single
+    // file totals slightly; the pins keep the bar monotonic).
+    let expected_total: u64 = MODEL_FILES
+        .iter()
+        .filter(|file| !dir.join(file.name).is_file())
+        .map(|file| file.size_bytes)
+        .sum();
+    eprintln!(
+        "[anymatter:embeddings] model fetch: downloading missing files ({expected_total} bytes)"
+    );
+    jobs::update(
+        app,
+        JobId::EmbeddingBackfill,
+        JobPhase::FetchingModel,
+        0,
+        expected_total,
+    );
+    let mut fetched_bytes = 0u64;
+    let mut last_file = String::new();
+    let mut last_file_total = 0u64;
+    let mut progress = |name: &str, done: u64, total: u64| {
+        if name != last_file {
+            fetched_bytes += last_file_total;
+            last_file = name.to_string();
+        }
+        last_file_total = total;
+        jobs::update(
+            app,
+            JobId::EmbeddingBackfill,
+            JobPhase::FetchingModel,
+            fetched_bytes + done,
+            expected_total,
+        );
+    };
+    match ensure_model(dir, &mut progress) {
+        Ok(FetchOutcome::AlreadyPresent) => Ok(()),
+        Ok(FetchOutcome::Fetched) => {
+            eprintln!("[anymatter:embeddings] model fetch complete");
+            Ok(())
+        }
+        Err(error) => {
+            eprintln!(
+                "[anymatter:embeddings] model fetch failed (code={})",
+                error.log_detail()
+            );
+            Err(error.to_string())
+        }
+    }
 }
 
 /// The failure budget's trip check, extracted so the threshold

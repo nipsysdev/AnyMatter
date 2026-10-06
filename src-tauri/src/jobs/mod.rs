@@ -4,9 +4,10 @@
 //! a `jobs://status` event (full snapshot, change-only) and the
 //! `jobs_status` command expose it.
 //!
-//! PRIVACY: slots carry phases, aggregate counts, and static ids only —
-//! never message-derived data. A job that hasn't advanced doesn't
-//! re-emit; a timestamp-only touch is not an advance.
+//! PRIVACY: slots carry phases, aggregate counts, static ids, and
+//! fixed-string messages (fetch failures) only — never
+//! message-derived data. A job that hasn't advanced doesn't re-emit;
+//! a timestamp-only touch is not an advance.
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,11 +43,14 @@ impl JobId {
 pub enum JobPhase {
     Idle,
     Running,
+    /// The embedding job is downloading the model weights; the slot's
+    /// processed/total carry byte counts for this phase.
+    FetchingModel,
     Done,
     Error,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {
     pub id: JobId,
@@ -54,6 +58,11 @@ pub struct JobProgress {
     pub processed: u64,
     pub total: u64,
     pub updated_at_unix_ms: u64,
+    /// Plain-language error detail for Error phases that carry one
+    /// (fixed strings, e.g. the model-fetch failures); absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -93,6 +102,7 @@ fn initial_slots() -> [JobProgress; 4] {
         processed: 0,
         total: 0,
         updated_at_unix_ms: 0,
+        message: None,
     })
 }
 
@@ -106,7 +116,7 @@ fn status_of(slots: &[JobProgress; 4]) -> JobsStatus {
 
 /// Pure slot update: mutate one job's slot, refreshing its timestamp
 /// from `now_ms`, and return the full snapshot only when
-/// (phase, processed, total) actually moved.
+/// (phase, processed, total, message) actually moved.
 fn apply_slot(
     slots: &mut [JobProgress; 4],
     id: JobId,
@@ -115,13 +125,30 @@ fn apply_slot(
     total: u64,
     now_ms: u64,
 ) -> Option<JobsStatus> {
+    apply_slot_with_message(slots, id, phase, processed, total, None, now_ms)
+}
+
+fn apply_slot_with_message(
+    slots: &mut [JobProgress; 4],
+    id: JobId,
+    phase: JobPhase,
+    processed: u64,
+    total: u64,
+    message: Option<String>,
+    now_ms: u64,
+) -> Option<JobsStatus> {
     let slot = &mut slots[id as usize];
-    if slot.phase == phase && slot.processed == processed && slot.total == total {
+    if slot.phase == phase
+        && slot.processed == processed
+        && slot.total == total
+        && slot.message == message
+    {
         return None;
     }
     slot.phase = phase;
     slot.processed = processed;
     slot.total = total;
+    slot.message = message;
     slot.updated_at_unix_ms = now_ms;
     Some(status_of(slots))
 }
@@ -146,9 +173,18 @@ fn slot_write(
     phase: JobPhase,
     processed: u64,
     total: u64,
+    message: Option<String>,
 ) {
     let mut g = server.0.lock().unwrap();
-    if let Some(status) = apply_slot(&mut g.slots, id, phase, processed, total, now_unix_ms()) {
+    if let Some(status) = apply_slot_with_message(
+        &mut g.slots,
+        id,
+        phase,
+        processed,
+        total,
+        message,
+        now_unix_ms(),
+    ) {
         eprintln!("[anymatter:jobs] {id} {phase} {processed}/{total}");
         let _ = app.emit(JOBS_EVENT, status);
     }
@@ -156,11 +192,12 @@ fn slot_write(
 
 pub fn update(app: &AppHandle, id: JobId, phase: JobPhase, processed: u64, total: u64) {
     if let Some(server) = app.try_state::<JobsServer>() {
-        slot_write(app, &server, id, phase, processed, total);
+        slot_write(app, &server, id, phase, processed, total, None);
     }
 }
 
-/// Sticky error: the phase flips, the last counts stay.
+/// Sticky error: the phase flips, the last counts stay, any earlier
+/// message clears.
 pub fn report_error(app: &AppHandle, id: JobId) {
     let Some(server) = app.try_state::<JobsServer>() else {
         return;
@@ -170,7 +207,29 @@ pub fn report_error(app: &AppHandle, id: JobId) {
         let slot = &g.slots[id as usize];
         (slot.processed, slot.total)
     };
-    slot_write(app, &server, id, JobPhase::Error, processed, total);
+    slot_write(app, &server, id, JobPhase::Error, processed, total, None);
+}
+
+/// Sticky error carrying a fixed-string message the UI can show
+/// verbatim (e.g. why the model fetch gave up until next launch).
+pub fn report_error_with_message(app: &AppHandle, id: JobId, message: &str) {
+    let Some(server) = app.try_state::<JobsServer>() else {
+        return;
+    };
+    let (processed, total) = {
+        let g = server.0.lock().unwrap();
+        let slot = &g.slots[id as usize];
+        (slot.processed, slot.total)
+    };
+    slot_write(
+        app,
+        &server,
+        id,
+        JobPhase::Error,
+        processed,
+        total,
+        Some(message.to_string()),
+    );
 }
 
 /// Registry-wide reset for a wiped store: the slots described data
@@ -210,6 +269,7 @@ impl std::fmt::Display for JobPhase {
         f.write_str(match self {
             JobPhase::Idle => "idle",
             JobPhase::Running => "running",
+            JobPhase::FetchingModel => "fetching_model",
             JobPhase::Done => "done",
             JobPhase::Error => "error",
         })
@@ -416,6 +476,99 @@ mod tests {
         let snap = apply_reset(&mut slots, 200).unwrap();
         assert_eq!(snap.jobs[3].phase, JobPhase::Idle);
         assert_eq!((snap.jobs[3].processed, snap.jobs[3].total), (0, 0));
+    }
+
+    #[test]
+    fn fetching_model_carries_bytes_and_serializes_additively() {
+        let mut slots = initial_slots();
+        let snap = apply_slot(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::FetchingModel,
+            100,
+            470_268_510,
+            100,
+        )
+        .unwrap();
+        assert_eq!(snap.jobs[3].phase, JobPhase::FetchingModel);
+        assert_eq!(
+            (snap.jobs[3].processed, snap.jobs[3].total),
+            (100, 470_268_510)
+        );
+        let wire = serde_json::to_string(&JobsStatus {
+            jobs: slots.to_vec(),
+        })
+        .unwrap();
+        assert!(
+            wire.contains(r#""id":"embedding_backfill","phase":"fetching_model","processed":100,"total":470268510,"updatedAtUnixMs":100"#),
+            "wire shape: {wire}"
+        );
+        assert!(
+            !wire.contains("message"),
+            "no message key when unset: {wire}"
+        );
+    }
+
+    #[test]
+    fn error_message_round_trips_and_clears_on_plain_error() {
+        let mut slots = initial_slots();
+        let snap = apply_slot_with_message(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::FetchingModel,
+            10,
+            100,
+            None,
+            100,
+        )
+        .unwrap();
+        assert!(snap.jobs[3].message.is_none());
+
+        let snap = apply_slot_with_message(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::Error,
+            10,
+            100,
+            Some("couldn't reach the server — we'll try again next launch".to_string()),
+            200,
+        )
+        .unwrap();
+        assert_eq!(
+            snap.jobs[3].message.as_deref(),
+            Some("couldn't reach the server — we'll try again next launch")
+        );
+        let wire = serde_json::to_string(&JobsStatus {
+            jobs: slots.to_vec(),
+        })
+        .unwrap();
+        assert!(
+            wire.contains(r#""phase":"error","processed":10,"total":100,"updatedAtUnixMs":200,"message":"couldn't reach the server — we'll try again next launch"}"#),
+            "wire shape: {wire}"
+        );
+
+        // Same error twice emits nothing; a later plain update clears
+        // the message.
+        assert!(apply_slot_with_message(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::Error,
+            10,
+            100,
+            Some("couldn't reach the server — we'll try again next launch".to_string()),
+            300,
+        )
+        .is_none());
+        let snap = apply_slot(
+            &mut slots,
+            JobId::EmbeddingBackfill,
+            JobPhase::Running,
+            0,
+            50,
+            400,
+        )
+        .unwrap();
+        assert_eq!(snap.jobs[3].message, None);
     }
 
     /// A derivation wipe runs inside `ensure_open` with no jobs

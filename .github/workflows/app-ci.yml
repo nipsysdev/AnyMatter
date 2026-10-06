@@ -73,12 +73,11 @@ jobs:
       - name: Wait for the host to be free
         timeout-minutes: 65
         run: ${{ env.WAIT_FOR_HOST }}
-      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib, e5-small model)
-      # is gitignored and machine-local, but tauri-build validates its
+      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
+      # gitignored and machine-local, but tauri-build validates its
       # existence even for plain bin builds. Empty stubs satisfy the check.
       - run: |
           mkdir -p resources/swiftlm
-          mkdir -p resources/e5-small
           touch resources/mlx.metallib
         working-directory: src-tauri
       - name: App Rust tests
