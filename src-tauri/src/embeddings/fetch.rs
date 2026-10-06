@@ -110,7 +110,15 @@ pub enum FetchError {
 
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+        f.write_str(self.user_message())
+    }
+}
+
+impl FetchError {
+    /// The plain-language copy the user reads in the job error slot —
+    /// fixed vocabulary, so callers can pin it.
+    pub(crate) fn user_message(&self) -> &'static str {
+        match self {
             FetchError::NetworkFailure(_) => {
                 "couldn't reach the server — we'll try again next launch"
             }
@@ -118,11 +126,9 @@ impl std::fmt::Display for FetchError {
                 "the model file changed upstream — this app needs an update"
             }
             FetchError::Io(_) => "couldn't save the model files — check available disk space",
-        })
+        }
     }
-}
 
-impl FetchError {
     /// Fixed code plus diagnostic for the log line (user copy comes
     /// from Display; diagnostics are fixed vocabulary, never PII).
     pub(crate) fn log_detail(&self) -> String {
@@ -157,7 +163,7 @@ pub(crate) fn ensure_files(
     std::fs::create_dir_all(dir).map_err(io_error)?;
     let _lock = match DownloadLock::acquire(dir) {
         Ok(lock) => lock,
-        Err(AcquireError::Held) => return Ok(FetchOutcome::Busy),
+        Err(AcquireError::Held) => return Ok(held_dir_outcome(files, dir)),
         Err(AcquireError::Io(error)) => return Err(io_error(error)),
     };
     for file in files {
@@ -171,6 +177,17 @@ pub(crate) fn ensure_files(
         download_file(file, base_url, dir, progress)?;
     }
     Ok(FetchOutcome::Fetched)
+}
+
+/// The re-check on a held lock: the holder may have finished the set
+/// between this run's first completeness check and the lock attempt,
+/// so a now-complete model reports as present instead of busy.
+fn held_dir_outcome(files: &[ModelFile], dir: &Path) -> FetchOutcome {
+    if dir_complete(files, dir) {
+        FetchOutcome::AlreadyPresent
+    } else {
+        FetchOutcome::Busy
+    }
 }
 
 /// Every file present and every sha256 equal to its pin — stricter
@@ -230,15 +247,14 @@ impl DownloadLock {
         {
             return Err(AcquireError::Io(std::io::Error::last_os_error()));
         }
-        let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        if held {
+        let acquired = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        if acquired {
             return Ok(Self { _file: file });
         }
-        match std::io::Error::last_os_error().raw_os_error() {
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
             Some(libc::EWOULDBLOCK) => Err(AcquireError::Held),
-            error => Err(AcquireError::Io(std::io::Error::from_raw_os_error(
-                error.unwrap_or(0),
-            ))),
+            _ => Err(AcquireError::Io(error)),
         }
     }
 }
@@ -966,6 +982,45 @@ mod tests {
             vec!["download.lock".to_string()],
             "no part or dest writes while another window owns the fetch"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn held_lock_with_a_complete_dir_returns_already_present() {
+        let (files, bodies) = tiny_pins();
+        let dir = scratch("locked-complete");
+        let _held = DownloadLock::acquire(&dir).expect("test process holds the lock");
+        for (name, body) in &bodies {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        // Nothing listens: the finished set must resolve without a
+        // network attempt even while the lock is still held.
+        let dead = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let outcome = ensure_files(&files, &base_url(dead_port), &dir, &mut |_, _, _| {}).unwrap();
+        assert!(
+            matches!(outcome, FetchOutcome::AlreadyPresent),
+            "{outcome:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn held_lock_recheck_reports_a_set_completed_by_the_holder() {
+        let (files, bodies) = tiny_pins();
+        let dir = scratch("locked-recheck");
+        let _held = DownloadLock::acquire(&dir).expect("test process holds the lock");
+        // The first check ran against an empty dir; the holder then
+        // finished writing the set before the re-check.
+        assert!(matches!(held_dir_outcome(&files, &dir), FetchOutcome::Busy));
+        for (name, body) in &bodies {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        assert!(matches!(
+            held_dir_outcome(&files, &dir),
+            FetchOutcome::AlreadyPresent
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
