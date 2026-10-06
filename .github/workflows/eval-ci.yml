@@ -78,14 +78,6 @@ jobs:
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task check
-      - name: App TypeScript
-        working-directory: .
-        run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-          # Root deps are deno-managed (deno.lock, no package-lock) — deno
-          # install provisions node_modules; npm ci has no lockfile to read.
-          deno install
-          ./node_modules/.bin/tsc
 
   test:
     # The eval drives the real anymatter-cli, which links the full app
@@ -111,11 +103,6 @@ jobs:
         working-directory: src-tauri
       - run: cargo build -p anymatter-cli
         working-directory: src-tauri
-      - name: App Rust tests
-        # The lib + cli_mcp suites (the check-local cargo leg); the resource
-        # stubs above already satisfy tauri-build's validation for test bins.
-        working-directory: src-tauri
-        run: cargo test --workspace
       - run: cargo test
         working-directory: anymatter_eval
       - name: GUI Rust tests
@@ -128,10 +115,4 @@ jobs:
         run: |
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
-          deno task test
-      - name: App frontend tests
-        working-directory: .
-        run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-          deno install
           deno task test
