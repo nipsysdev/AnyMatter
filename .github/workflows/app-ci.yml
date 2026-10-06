@@ -1,0 +1,92 @@
+name: app-ci
+
+# The app's own gates (repo root + src-tauri). Deliberately its own workflow,
+# not steps inside eval-ci: the codebase splits into separate repos (#104),
+# and each workflow file follows its future repo out unchanged.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Same lane discipline as eval-ci: a new push to the same ref supersedes its
+# in-flight run; the event name keeps PR runs and main runs in separate lanes.
+concurrency:
+  group: app-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Same self-hosted runner + host-busy discipline as eval-ci (the runner takes
+# one job at a time; jobs park while model workloads hold the 16GB machine).
+env:
+  WAIT_FOR_HOST: |
+    page_size=$(sysctl -n hw.pagesize)
+    for i in $(seq 1 120); do
+      busy=""
+      pgrep -x swiftlm >/dev/null 2>&1 && busy="${busy:+$busy; }model sidecar running"
+      pgrep -x anymatter_eval >/dev/null 2>&1 && busy="${busy:+$busy; }eval run active"
+      pgrep -x anymatter-cli >/dev/null 2>&1 && busy="${busy:+$busy; }CLI active"
+      pgrep -x anymatter-eval-gui >/dev/null 2>&1 && busy="${busy:+$busy; }eval GUI running"
+      free_mb=$(vm_stat | awk -v ps="$page_size" '
+        /Pages free/        {gsub(/\./,""); f=$3}
+        /Pages speculative/ {gsub(/\./,""); s=$3}
+        /Pages purgeable/   {gsub(/\./,""); p=$3}
+        /Pages inactive/    {gsub(/\./,""); i=$3}
+        END {printf "%d", (f+s+p+i)*ps/1048576}')
+      if [ -n "$busy" ]; then
+        reason="host busy ($busy)"
+      elif [ "$free_mb" -lt 4096 ]; then
+        reason="host low on memory (${free_mb}MB disposable)"
+      else
+        echo "host free (${free_mb}MB disposable) — proceeding"
+        exit 0
+      fi
+      echo "$reason — waiting 30s"
+      sleep 30
+    done
+    echo "host still busy after 60 minutes — $reason"
+    exit 1
+
+# Job names are app-lint / app-test (not lint / test) so branch-protection
+# required checks stay unambiguous against eval-ci's identically named jobs.
+jobs:
+  app-lint:
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - name: Wait for the host to be free
+        timeout-minutes: 65
+        run: ${{ env.WAIT_FOR_HOST }}
+      - name: App TypeScript
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          # Root deps are deno-managed (deno.lock, no package-lock) — deno
+          # install provisions node_modules; npm ci has no lockfile to read.
+          deno install
+          ./node_modules/.bin/tsc
+
+  app-test:
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - name: Wait for the host to be free
+        timeout-minutes: 65
+        run: ${{ env.WAIT_FOR_HOST }}
+      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib, e5-small model)
+      # is gitignored and machine-local, but tauri-build validates its
+      # existence even for plain bin builds. Empty stubs satisfy the check.
+      - run: |
+          mkdir -p resources/swiftlm
+          mkdir -p resources/e5-small
+          touch resources/mlx.metallib
+        working-directory: src-tauri
+      - name: App Rust tests
+        # The lib + cli_mcp suites (the check-local cargo leg).
+        working-directory: src-tauri
+        run: cargo test --workspace
+      - name: App frontend tests
+        run: |
+          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+          deno install
+          deno task test
