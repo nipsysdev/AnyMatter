@@ -517,7 +517,12 @@ fn spawn_embedding_backfill(app: AppHandle) {
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root = app.path().app_data_dir().ok().map(|dir| dir.join("models"));
+    let cache_root = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .as_deref()
+        .map(crate::embeddings::models_home);
     thread::spawn(move || {
         let mut embedder = match crate::embeddings::model_resolution(
             resource_root.as_deref(),
@@ -612,23 +617,75 @@ fn spawn_embedding_backfill(app: AppHandle) {
     });
 }
 
+/// Fixed copy for the busy outcome: another window owns the fetch, so
+/// this one waits for a later launch. Flows through the jobs error
+/// message field — no frontend change.
+const MODEL_FETCH_BUSY_MESSAGE: &str =
+    "another AnyMatter window is downloading the search model — it will finish there";
+
+/// Pure byte-bar accumulator for the model fetch. Files contribute
+/// segments (a resume offset and an already-verified file count as
+/// done the moment they are observed), `processed` never dips below a
+/// prior emit, and `observe` returns `Some` only when the integer
+/// percent or the file name advanced — callers throttle their
+/// jobs::update on exactly that.
+struct ByteBar {
+    expected_total: u64,
+    /// Bytes credited to every file observed before the current one.
+    completed: u64,
+    current_file: Option<String>,
+    current_done: u64,
+    last_emitted: u64,
+    last_percent: u64,
+}
+
+impl ByteBar {
+    fn new(expected_total: u64) -> Self {
+        Self {
+            expected_total,
+            completed: 0,
+            current_file: None,
+            current_done: 0,
+            last_emitted: 0,
+            last_percent: 0,
+        }
+    }
+
+    fn observe(&mut self, file: &str, done: u64) -> Option<(u64, u64)> {
+        let rollover = match &self.current_file {
+            Some(current) if current == file => false,
+            _ => {
+                self.completed += self.current_done;
+                self.current_file = Some(file.to_string());
+                true
+            }
+        };
+        self.current_done = done;
+        let processed = self.completed.saturating_add(done).max(self.last_emitted);
+        // A zero expected total has no percent scale; only file-name
+        // advances may emit.
+        let percent = (self.expected_total > 0).then(|| processed * 100 / self.expected_total);
+        if !(rollover || percent.is_some_and(|p| p > self.last_percent)) {
+            return None;
+        }
+        if let Some(p) = percent {
+            self.last_percent = p;
+        }
+        self.last_emitted = processed;
+        Some((processed, self.expected_total))
+    }
+}
+
 /// First-run model fetch, reported through the embedding job slot:
 /// phase `fetching_model` with byte counts in processed/total. On
 /// failure the slot flips to Error carrying the plain-language copy;
 /// the diagnostic goes only to stderr.
 fn fetch_model(app: &AppHandle, dir: &Path) -> Result<(), String> {
-    use crate::embeddings::{ensure_model, FetchOutcome, MODEL_FILES};
+    use crate::embeddings::{ensure_model, FetchOutcome, PINNED_TOTAL_BYTES};
 
-    // Pinned sizes of the files still missing — the honest total for
-    // the byte bar (resume offsets and re-verified files skew single
-    // file totals slightly; the pins keep the bar monotonic).
-    let expected_total: u64 = MODEL_FILES
-        .iter()
-        .filter(|file| !dir.join(file.name).is_file())
-        .map(|file| file.size_bytes)
-        .sum();
+    let expected_total = PINNED_TOTAL_BYTES;
     eprintln!(
-        "[anymatter:embeddings] model fetch: downloading missing files ({expected_total} bytes)"
+        "[anymatter:embeddings] model fetch: downloading the pinned set ({expected_total} bytes)"
     );
     jobs::update(
         app,
@@ -637,28 +694,27 @@ fn fetch_model(app: &AppHandle, dir: &Path) -> Result<(), String> {
         0,
         expected_total,
     );
-    let mut fetched_bytes = 0u64;
-    let mut last_file = String::new();
-    let mut last_file_total = 0u64;
-    let mut progress = |name: &str, done: u64, total: u64| {
-        if name != last_file {
-            fetched_bytes += last_file_total;
-            last_file = name.to_string();
+    let mut bar = ByteBar::new(expected_total);
+    let mut progress = |name: &str, done: u64, _total: u64| {
+        if let Some((processed, total)) = bar.observe(name, done) {
+            jobs::update(
+                app,
+                JobId::EmbeddingBackfill,
+                JobPhase::FetchingModel,
+                processed,
+                total,
+            );
         }
-        last_file_total = total;
-        jobs::update(
-            app,
-            JobId::EmbeddingBackfill,
-            JobPhase::FetchingModel,
-            fetched_bytes + done,
-            expected_total,
-        );
     };
     match ensure_model(dir, &mut progress) {
         Ok(FetchOutcome::AlreadyPresent) => Ok(()),
         Ok(FetchOutcome::Fetched) => {
             eprintln!("[anymatter:embeddings] model fetch complete");
             Ok(())
+        }
+        Ok(FetchOutcome::Busy) => {
+            eprintln!("[anymatter:embeddings] model fetch deferred (code=download-lock-held)");
+            Err(MODEL_FETCH_BUSY_MESSAGE.to_string())
         }
         Err(error) => {
             eprintln!(
@@ -793,6 +849,67 @@ mod tests {
         assert!(!embedding_backfill_should_halt(0));
         assert!(!embedding_backfill_should_halt(limit - 1));
         assert!(embedding_backfill_should_halt(limit));
+    }
+
+    /// First callback, resume offsets, and file rollover: the first
+    /// observation of any file emits, a resume offset counts as done,
+    /// and a rollover credits the previous file's final position.
+    #[test]
+    fn byte_bar_emits_first_callback_resume_offsets_and_rollover() {
+        let mut bar = ByteBar::new(1000);
+        assert_eq!(bar.observe("model.onnx", 500), Some((500, 1000)));
+        assert_eq!(bar.observe("model.onnx", 640), Some((640, 1000)));
+        assert_eq!(bar.observe("model.onnx", 1000), Some((1000, 1000)));
+        // New file: the model's full 1000 is credited, then the
+        // tokenizer's position lands on top of it.
+        assert_eq!(bar.observe("tokenizer.json", 40), Some((1040, 1000)));
+        assert_eq!(
+            bar.observe("tokenizer.json", 40),
+            None,
+            "no advance, no emit"
+        );
+    }
+
+    /// A per-file restart (from-zero retry) must never emit a lower
+    /// processed than the last emit — the bar holds its high-water
+    /// mark until the re-download climbs past it.
+    #[test]
+    fn byte_bar_clamps_the_restart_dip() {
+        let mut bar = ByteBar::new(1000);
+        bar.observe("model.onnx", 0);
+        assert_eq!(bar.observe("model.onnx", 800), Some((800, 1000)));
+        // The from-zero retry restarts the same file.
+        assert_eq!(bar.observe("model.onnx", 0), None);
+        assert_eq!(
+            bar.observe("model.onnx", 799),
+            None,
+            "still under the high-water mark"
+        );
+        assert_eq!(bar.observe("model.onnx", 810), Some((810, 1000)));
+    }
+
+    /// Emission throttles to integer-percent steps: a byte advance
+    /// inside the same percent bucket emits nothing.
+    #[test]
+    fn byte_bar_throttles_to_integer_percent_steps() {
+        let mut bar = ByteBar::new(1000);
+        assert_eq!(bar.observe("model.onnx", 0), Some((0, 1000)));
+        assert_eq!(bar.observe("model.onnx", 100), Some((100, 1000)));
+        assert_eq!(bar.observe("model.onnx", 109), None, "same 10% bucket");
+        assert_eq!(bar.observe("model.onnx", 110), Some((110, 1000)));
+        assert_eq!(bar.observe("model.onnx", 119), None);
+        assert_eq!(bar.observe("model.onnx", 120), Some((120, 1000)));
+    }
+
+    /// A zero expected total has no percent scale; only file-name
+    /// changes emit, and nothing divides by zero.
+    #[test]
+    fn byte_bar_with_zero_expected_total_emits_only_name_changes() {
+        let mut bar = ByteBar::new(0);
+        assert_eq!(bar.observe("model.onnx", 0), Some((0, 0)));
+        assert_eq!(bar.observe("model.onnx", 5000), None);
+        // The rollover emits with the credited bytes carried over.
+        assert_eq!(bar.observe("tokenizer.json", 0), Some((5000, 0)));
     }
 
     fn decided_rows(store: &Store) -> i64 {

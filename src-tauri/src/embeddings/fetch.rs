@@ -7,10 +7,15 @@
 //! Transfer contract: bytes stream into `<file>.part` (HTTP Range
 //! resume when one survives), the finished part's sha256 must equal
 //! the pin, and only then does an atomic rename put the file in
-//! place. A transfer that drops keeps its part; bytes that fail the
-//! pin are deleted so the next run starts that file fresh.
+//! place. A transfer that drops keeps its part; a full-length sha
+//! mismatch deletes the part and retries the file once from zero
+//! before the pin is declared drifted. An exclusive flock on
+//! `<dir>/download.lock` spans the whole run so two app windows
+//! never interleave part writes.
 
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::sha256::Sha256;
@@ -67,10 +72,28 @@ pub(crate) const MODEL_FILES: [ModelFile; 5] = [
     },
 ];
 
+/// Sum of the pinned file sizes — the byte bar's expected total,
+/// derived from the pins rather than disk presence so a corrupt
+/// final file still leaves the bar a real total.
+pub const PINNED_TOTAL_BYTES: u64 = pinned_total_bytes();
+
+const fn pinned_total_bytes() -> u64 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < MODEL_FILES.len() {
+        total += MODEL_FILES[i].size_bytes;
+        i += 1;
+    }
+    total
+}
+
 #[derive(Debug)]
 pub enum FetchOutcome {
     AlreadyPresent,
     Fetched,
+    /// Another process holds the download lock; it owns the fetch, and
+    /// this window picks the result up on a later launch.
+    Busy,
 }
 
 #[derive(Debug)]
@@ -132,11 +155,17 @@ pub(crate) fn ensure_files(
         return Ok(FetchOutcome::AlreadyPresent);
     }
     std::fs::create_dir_all(dir).map_err(io_error)?;
+    let _lock = match DownloadLock::acquire(dir) {
+        Ok(lock) => lock,
+        Err(AcquireError::Held) => return Ok(FetchOutcome::Busy),
+        Err(AcquireError::Io(error)) => return Err(io_error(error)),
+    };
     for file in files {
         if file_present_and_verified(file, dir)? {
             // A stray part next to a verified file is debris from an
             // interrupted session for some other file order.
             let _ = std::fs::remove_file(part_path(dir, file.name));
+            progress(file.name, file.size_bytes, file.size_bytes);
             continue;
         }
         download_file(file, base_url, dir, progress)?;
@@ -144,9 +173,9 @@ pub(crate) fn ensure_files(
     Ok(FetchOutcome::Fetched)
 }
 
-/// Every file present and the model graph's sha256 equal to its pin —
-/// the same verification `FastEmbedEmbedder::open` applies on top of
-/// file presence.
+/// Every file present and every sha256 equal to its pin — stricter
+/// than the loader's own check so a rotted sidecar re-fetches
+/// instead of loading forever.
 pub fn model_complete(dir: &Path) -> bool {
     dir_complete(&MODEL_FILES, dir)
 }
@@ -159,11 +188,59 @@ pub fn files_present(dir: &Path) -> bool {
 }
 
 pub(crate) fn dir_complete(files: &[ModelFile], dir: &Path) -> bool {
-    let Some(model) = files.iter().find(|f| f.name == MODEL_FILE_NAME) else {
-        return false;
-    };
-    files.iter().all(|f| dir.join(f.name).is_file())
-        && file_sha256(&dir.join(model.name)).is_ok_and(|hashed| hashed == model.sha256)
+    files.iter().all(|f| {
+        let path = dir.join(f.name);
+        path.is_file() && file_sha256(&path).is_ok_and(|hashed| hashed == f.sha256)
+    })
+}
+
+/// Cross-process fetch guard: an exclusive, non-blocking flock on
+/// `<dir>/download.lock`, held for the whole ensure run. Two app
+/// windows interleaving `.part` writes corrupt data (an append fd
+/// follows the inode, so even a renamed file stays corrupted); the
+/// kernel releases the flock when the holder dies, and the lockfile
+/// is never unlinked (a re-created inode would hand later openers an
+/// independent lock).
+struct DownloadLock {
+    _file: std::fs::File,
+}
+
+#[derive(Debug)]
+enum AcquireError {
+    Held,
+    Io(std::io::Error),
+}
+
+impl DownloadLock {
+    fn acquire(dir: &Path) -> Result<Self, AcquireError> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(dir.join("download.lock"))
+            .map_err(AcquireError::Io)?;
+        // .mode(0o600) applies only at creation; a lockfile left by an
+        // earlier run keeps its old permissions, so every acquire
+        // re-tightens it to owner-only.
+        if file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .is_err()
+        {
+            return Err(AcquireError::Io(std::io::Error::last_os_error()));
+        }
+        let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        if held {
+            return Ok(Self { _file: file });
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EWOULDBLOCK) => Err(AcquireError::Held),
+            error => Err(AcquireError::Io(std::io::Error::from_raw_os_error(
+                error.unwrap_or(0),
+            ))),
+        }
+    }
 }
 
 fn file_present_and_verified(file: &ModelFile, dir: &Path) -> Result<bool, FetchError> {
@@ -177,6 +254,26 @@ fn file_present_and_verified(file: &ModelFile, dir: &Path) -> Result<bool, Fetch
 }
 
 fn download_file(
+    file: &ModelFile,
+    base_url: &str,
+    dir: &Path,
+    progress: &mut dyn FnMut(&str, u64, u64),
+) -> Result<(), FetchError> {
+    match transfer_file(file, base_url, dir, progress) {
+        Err(FetchError::UpstreamChanged { .. }) => {
+            // Flaky-transfer corruption and a real upstream change both
+            // end in a full-length sha mismatch; one from-zero retry
+            // separates them. The mismatch already deleted the part,
+            // and a stale dest from an earlier corrupt session must
+            // not survive a second failure either.
+            let _ = std::fs::remove_file(dir.join(file.name));
+            transfer_file(file, base_url, dir, progress)
+        }
+        outcome => outcome,
+    }
+}
+
+fn transfer_file(
     file: &ModelFile,
     base_url: &str,
     dir: &Path,
@@ -215,7 +312,11 @@ fn download_file(
                 return Err(FetchError::NetworkFailure(format!("http status {status}")))
             }
             Err(ureq::Error::Transport(transport)) => Err(FetchError::NetworkFailure(format!(
-                "transport: {transport}"
+                // The transport's full Display embeds the failing URL,
+                // which after a HF redirect is a signed CDN link — the
+                // fixed kind vocabulary is all that may reach the log.
+                "transport: {}",
+                transport.kind()
             )))?,
         };
         match response.status() {
@@ -739,11 +840,56 @@ mod tests {
     }
 
     #[test]
+    fn sha_mismatch_retries_once_from_zero_and_recovers() {
+        let (files, bodies) = tiny_pins();
+        let dir = scratch("mismatch-retry");
+        let mut wrong = bodies[0].1.clone();
+        let last = wrong.len() - 1;
+        wrong[last] = wrong[last].wrapping_add(1);
+        let good = bodies[0].1.clone();
+        let tokenizer = bodies[1].clone();
+        let config = bodies[2].clone();
+        let attempts = Arc::new(Mutex::new(0u32));
+        let (port, recorded) = spawn_file_server(move |path, _| {
+            if path.ends_with("tokenizer.json") {
+                return ok_response(&tokenizer.1);
+            }
+            if path.ends_with("config.json") {
+                return ok_response(&config.1);
+            }
+            assert!(path.ends_with("onnx/model.onnx"));
+            let mut attempts = attempts.lock().unwrap();
+            *attempts += 1;
+            // First attempt corrupt, retry honest.
+            if *attempts == 1 {
+                ok_response(&wrong)
+            } else {
+                ok_response(&good)
+            }
+        });
+        let outcome = ensure_files(&files, &base_url(port), &dir, &mut |_, _, _| {}).unwrap();
+        assert!(matches!(outcome, FetchOutcome::Fetched), "{outcome:?}");
+        assert_eq!(std::fs::read(dir.join("model.onnx")).unwrap(), bodies[0].1);
+        let requests = recorded.lock().unwrap();
+        let model_requests: Vec<_> = requests
+            .iter()
+            .filter(|r| r.path.ends_with("onnx/model.onnx"))
+            .collect();
+        assert_eq!(model_requests.len(), 2, "exactly one from-zero retry");
+        assert!(
+            model_requests.iter().all(|r| r.range.is_none()),
+            "the retry re-downloads from zero"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn sha_mismatch_reports_upstream_changed_and_next_run_starts_fresh() {
         let (files, bodies) = tiny_pins();
         let dir = scratch("mismatch");
-        // First serving: the model's bytes with the last byte flipped,
-        // so length matches but the sha cannot.
+        // Every serving: the model's bytes with the last byte flipped,
+        // so length matches but the sha cannot — even the from-zero
+        // retry must fail before the pin is declared drifted.
         let mut wrong = bodies[0].1.clone();
         let last = wrong.len() - 1;
         wrong[last] = wrong[last].wrapping_add(1);
@@ -756,7 +902,7 @@ mod tests {
             let wrong = wrong.clone();
             let tokenizer = bodies[1].clone();
             let config = bodies[2].clone();
-            let (port, _) = spawn_file_server(move |path, _| {
+            let (port, recorded) = spawn_file_server(move |path, _| {
                 if path.ends_with("onnx/model.onnx") {
                     ok_response(&wrong)
                 } else if path.ends_with("tokenizer.json") {
@@ -765,15 +911,26 @@ mod tests {
                     ok_response(&config.1)
                 }
             });
-            port
+            (port, recorded)
         };
 
         let error =
-            ensure_files(&files, &base_url(wrong_port), &dir, &mut |_, _, _| {}).unwrap_err();
+            ensure_files(&files, &base_url(wrong_port.0), &dir, &mut |_, _, _| {}).unwrap_err();
         let FetchError::UpstreamChanged { file } = error else {
             panic!("expected UpstreamChanged, got {error:?}");
         };
         assert_eq!(file, "model.onnx");
+        let model_gets = wrong_port
+            .1
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.path.ends_with("onnx/model.onnx"))
+            .count();
+        assert_eq!(
+            model_gets, 2,
+            "the mismatch retried once from zero before declaring the pin drifted"
+        );
         assert!(
             !dir.join("model.onnx").exists() && !dir.join("model.onnx.part").exists(),
             "no partial may masquerade as complete state"
@@ -785,6 +942,30 @@ mod tests {
         for (name, body) in &bodies {
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), *body);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn held_download_lock_returns_busy_without_writes() {
+        let (files, _bodies) = tiny_pins();
+        let dir = scratch("locked");
+        let _held = DownloadLock::acquire(&dir).expect("test process holds the lock");
+        // Nothing listens: a busy outcome must be decided before any
+        // network attempt.
+        let dead = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let outcome = ensure_files(&files, &base_url(dead_port), &dir, &mut |_, _, _| {}).unwrap();
+        assert!(matches!(outcome, FetchOutcome::Busy), "{outcome:?}");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["download.lock".to_string()],
+            "no part or dest writes while another window owns the fetch"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -841,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn dir_complete_requires_every_file_and_the_model_sha() {
+    fn dir_complete_requires_every_file_and_every_pin() {
         let (files, bodies) = tiny_pins();
         let dir = scratch("complete-check");
         assert!(!dir_complete(&files, &dir));
@@ -852,12 +1033,25 @@ mod tests {
         std::fs::remove_file(dir.join("config.json")).unwrap();
         assert!(!dir_complete(&files, &dir));
         std::fs::write(dir.join("config.json"), &bodies[2].1).unwrap();
-        let mut tampered = bodies[0].1.clone();
-        let last = tampered.len() - 1;
-        tampered[last] = tampered[last].wrapping_add(1);
-        std::fs::write(dir.join("model.onnx"), &tampered).unwrap();
-        assert!(!dir_complete(&files, &dir), "model sha drives completeness");
+        for tamper_index in [0, 1] {
+            let mut tampered = bodies[tamper_index].1.clone();
+            let last = tampered.len() - 1;
+            tampered[last] = tampered[last].wrapping_add(1);
+            std::fs::write(dir.join(bodies[tamper_index].0), &tampered).unwrap();
+            assert!(
+                !dir_complete(&files, &dir),
+                "{} sha drives completeness",
+                bodies[tamper_index].0
+            );
+            std::fs::write(dir.join(bodies[tamper_index].0), &bodies[tamper_index].1).unwrap();
+        }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pinned_total_is_the_sum_of_the_file_pins() {
+        let sum: u64 = MODEL_FILES.iter().map(|f| f.size_bytes).sum();
+        assert_eq!(PINNED_TOTAL_BYTES, sum);
     }
 
     #[test]

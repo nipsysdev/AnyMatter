@@ -18,8 +18,14 @@ pub use embedder::{
     FakeEmbedder, ModelResolution, ENV_MODEL_DIR, MODEL_DIR_NAME,
 };
 pub use fastembed_model::{FastEmbedEmbedder, E5_DIMS};
-pub(crate) use fetch::MODEL_FILES;
-pub use fetch::{ensure_model, FetchError, FetchOutcome};
+pub use fetch::{ensure_model, FetchError, FetchOutcome, PINNED_TOTAL_BYTES};
+
+/// The one model home under an app-data root: every current and
+/// future embedder (and the dims-migration story) resolves its cache
+/// under this path instead of re-joining "models".
+pub fn models_home(app_data: &std::path::Path) -> std::path::PathBuf {
+    app_data.join("models")
+}
 
 /// Env mutation is process-global: tests that touch ENV_MODEL_DIR
 /// serialize on this lock so parallel test threads never see each

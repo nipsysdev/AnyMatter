@@ -376,4 +376,26 @@ mod tests {
         ));
         std::fs::remove_dir_all(&scratch).unwrap();
     }
+
+    /// Pins the ingest-resolution wiring against the REAL pins: all
+    /// five files staged as junk match no sha, so the dir stays
+    /// FetchableCache and re-fetches. A swap to the presence-only
+    /// check would resolve this Ready and error forever instead.
+    #[test]
+    fn junk_staged_cache_dir_resolves_fetchable_not_ready() {
+        let _guard = crate::embeddings::ENV_LOCK.lock().unwrap();
+        std::env::remove_var(ENV_MODEL_DIR);
+        let scratch =
+            std::env::temp_dir().join(format!("anymatter-embed-junk-{}", std::process::id()));
+        let dir = scratch.join(MODEL_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in super::super::fetch::MODEL_FILES {
+            std::fs::write(dir.join(file.name), b"junk bytes that match no pin").unwrap();
+        }
+        assert_eq!(
+            model_resolution(None, Some(&scratch)),
+            ModelResolution::FetchableCache(dir.clone())
+        );
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
 }
