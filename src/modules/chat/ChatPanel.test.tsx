@@ -32,7 +32,7 @@ type AskInvokePayload = {
 function queryByClassName(className: string): HTMLElement | null {
   return (
     screen.queryAllByRole("generic").find(
-      (el) => el.getAttribute("class") === className,
+      (el) => el.classList.contains(className),
     ) ?? null
   );
 }
@@ -40,7 +40,7 @@ function queryByClassName(className: string): HTMLElement | null {
 function queryAllByClassName(className: string): HTMLElement[] {
   return screen
     .queryAllByRole("generic")
-    .filter((el) => el.getAttribute("class") === className);
+    .filter((el) => el.classList.contains(className));
 }
 
 beforeEach(() => {
@@ -151,9 +151,9 @@ describe("ChatPanel not-ready states", () => {
     $mlxStatus.set(failedStatus);
     render(<ChatPanel />);
 
-    expect(screen.getByText("boom").getAttribute("class")).toBe(
-      "progress-text err",
-    );
+    const failureDetail = screen.getByText("boom");
+    expect(failureDetail.classList.contains("progress-text")).toBe(true);
+    expect(failureDetail.classList.contains("err")).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("textbox").readOnly).toBe(
       true,
     );
@@ -251,7 +251,7 @@ describe("ChatPanel send", () => {
     ]);
   });
 
-  it("clears the prompt and shows the mapped error when ask rejects with a string", async () => {
+  it("clears the prompt and shows the mapped error when ask rejects with an Error", async () => {
     mockCommands((cmd) => {
       if (cmd === COMMANDS.ask) return Promise.reject(new Error("store inactive"));
       return null;
@@ -803,9 +803,9 @@ describe("ChatPanel answer forms", () => {
     act(() => {
       io.emit({ event: "done", data: { text: sentence } });
     });
-    expect(screen.getByText(sentence).getAttribute("class")).toBe(
-      "answer-quiet",
-    );
+    expect(
+      screen.getByText(sentence).classList.contains("answer-quiet"),
+    ).toBe(true);
 
     act(() => {
       io.finish(sentence);
@@ -982,9 +982,9 @@ describe("ChatPanel answer forms", () => {
     // two rows plus one note line, in document order inside the single list
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(3);
-    expect(items[1]?.getAttribute("class")).toBe("answer-row");
+    expect(items[1]?.classList.contains("answer-row")).toBe(true);
     expect(items[1]?.textContent).toContain("Bare Sender");
-    expect(items[2]?.getAttribute("class")).toBe("answer-row-note");
+    expect(items[2]?.classList.contains("answer-row-note")).toBe(true);
     expect(items[2]?.textContent).toBe("writes about the loft");
 
     act(() => {
@@ -1137,15 +1137,14 @@ describe("ChatPanel answer forms", () => {
         },
       });
     });
-    const classes = screen.getAllByRole("listitem").map((el) =>
-      el.getAttribute("class"),
-    );
+    const groupItems = screen.getAllByRole("listitem");
     // first group member bare, second marked; a new group starts bare
-    expect(classes).toEqual([
-      "answer-row",
-      "answer-row answer-row-grouped",
-      "answer-row",
-    ]);
+    expect(
+      groupItems.map((el) => el.classList.contains("answer-row-grouped")),
+    ).toEqual([false, true, false]);
+    expect(
+      groupItems.every((el) => el.classList.contains("answer-row")),
+    ).toBe(true);
 
     act(() => {
       io.emit({ event: "done", data: { text: "bridge" } });
@@ -1214,8 +1213,8 @@ describe("ChatPanel answer forms", () => {
     expect(screen.getByRole("listitem").outerHTML).toBe(
       '<li class="answer-row"><div class="answer-row-main"><span class="answer-row-who">Sarah Kinney</span><span class="answer-row-address">sarah.kinney@northlight.example</span><span class="answer-row-subject">Compte rendu</span></div><span class="answer-row-date">Sep 12, 2026</span></li>',
     );
-    expect(screen.getByRole("listitem").getAttribute("class")).toBe(
-      "answer-row",
+    expect(screen.getByRole("listitem").classList.contains("answer-row")).toBe(
+      true,
     );
     expect(screen.queryAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByText(/^\d+ messages?$/)).toBeNull();

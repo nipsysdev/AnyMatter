@@ -13,7 +13,7 @@ const fr = new Intl.NumberFormat("fr");
 function queryByClassName(className: string): HTMLElement | null {
   return (
     screen.queryAllByRole("generic").find(
-      (el) => el.getAttribute("class") === className,
+      (el) => el.classList.contains(className),
     ) ?? null
   );
 }

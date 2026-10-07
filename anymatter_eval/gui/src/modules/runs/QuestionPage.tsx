@@ -18,10 +18,6 @@ export default function QuestionPage() {
   const [state, setState] = useState<ReportState>({ status: "loading" });
   const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
 
-  // BEHAVIOR: on a run→run navigation the Loading state now lands in
-  // the same render as the new run id, instead of one post-paint
-  // effect later — the old code could briefly paint the previous
-  // run's report before switching to Loading.
   // A new run must show Loading right away, before the effect below
   // refetches — resetting derived state during render (guarded by the
   // previously-loaded id) is the React-endorsed shape for this.

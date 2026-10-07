@@ -216,6 +216,8 @@ function ChartTooltipContent({
                     item.name,
                     item,
                     index,
+                    // Typed as a payload-entry array, but the runtime value
+                    // is the single row datum (inherited shadcn shape).
                     item.payload as ReadonlyArray<RechartsPrimitive.TooltipPayloadEntry>
                   )
                 ) : (

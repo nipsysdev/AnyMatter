@@ -11,6 +11,10 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -
 cargo test --manifest-path src-tauri/Cargo.toml --workspace || exit 1
 ./node_modules/.bin/tsc || exit 1
 deno task lint || exit 1
+pushd anymatter_eval/gui >/dev/null || exit 1
+./node_modules/.bin/tsc || exit 1
+./node_modules/.bin/eslint . || exit 1
+popd >/dev/null || exit 1
 deno task test || exit 1
 deno task smoke
 rc=$?

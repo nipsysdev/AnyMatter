@@ -37,7 +37,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.test.{ts,tsx}', 'src/testing/**'],
     ...testingLibrary.configs['flat/react'],
+    files: ['src/**/*.test.{ts,tsx}', 'src/testing/**'],
   },
 ];

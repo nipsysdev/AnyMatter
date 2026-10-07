@@ -83,12 +83,12 @@ function JobsRow() {
   const [now, refreshNow] = useState(() => Date.now());
 
   // Auto-hide is level-triggered: stale done jobs are filtered at render
-  // time, so the window reopened later never shows an old completion. The
-  // timer re-arms on every expiry until no fresh done job remains — done
-  // jobs landing less than DWELL_MS apart each get their own hide.
-  // Freshness is closed at the boundary (<= DWELL_MS), so the first
-  // instant a job can read stale is expiry + 1ms — the re-evaluation is
-  // scheduled there, never at the boundary itself.
+  // time against the mount-seeded `now`, which the timer refreshes at
+  // expiry + 1ms (freshness closes at <= DWELL_MS, so that is the first
+  // instant a job can read stale) until no fresh done job remains — done
+  // jobs landing less than DWELL_MS apart each get their own hide. The
+  // re-arm is event-driven, so a long hidden-period timer suspension can
+  // leave one stale frame on screen until the refresh fires.
   useEffect(() => {
     if (status === null) return;
     const expiry = nextDwellExpiryMs(status, now);
