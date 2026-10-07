@@ -53,9 +53,16 @@ function ChatPanel() {
 
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
+  const waking = !ready && !failed;
 
   useEffect(() => {
     if (ready) void loadGreeting();
+  }, [ready]);
+
+  // The input mounts disabled while the model wakes, so focus follows
+  // readiness, not mount.
+  useEffect(() => {
+    if (ready) inputRef.current?.focus();
   }, [ready]);
 
   // Focus-after-settle is a DOM concern: it stays out of the store.
@@ -90,22 +97,13 @@ function ChatPanel() {
 
   return (
     <>
-      {!ready && !failed && (
-        <div className="progress">
-          <div className="spinner" />
-          <div className="progress-text">
-            {status?.detail ?? "Starting…"}
-          </div>
-        </div>
-      )}
-
       {failed && (
         <div className="progress">
           <div className="progress-text err">{status?.detail ?? "Failed"}</div>
         </div>
       )}
 
-      {ready && (
+      {(ready || waking) && (
         <>
           <div className="response">
             {error ? (
@@ -130,6 +128,9 @@ function ChatPanel() {
           {reply && !form && sending && (
             <div className="generating">{statusText ?? "Generating…"}</div>
           )}
+          {waking && (
+            <div className="generating">{status?.detail ?? "Starting…"}</div>
+          )}
           <div className="input-row">
             <input
               ref={inputRef}
@@ -137,7 +138,7 @@ function ChatPanel() {
               onChange={onChange}
               onKeyDown={onKey}
               placeholder="Message…  (↵)"
-              autoFocus
+              disabled={waking}
             />
             {sending ? (
               <button
@@ -152,7 +153,7 @@ function ChatPanel() {
               <button
                 className="send"
                 onClick={onSend}
-                disabled={!input.trim()}
+                disabled={waking || !input.trim()}
                 aria-label="Send"
               >
                 ➤

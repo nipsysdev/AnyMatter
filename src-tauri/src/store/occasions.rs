@@ -318,8 +318,7 @@ struct MatterCandidate {
 }
 
 /// Matters with at least one dated message, representative date =
-/// MAX(date_received) over their member conversations (the
-/// MAX-per-conversation rollup shape).
+/// MAX(date_received) over their member conversations.
 fn dated_matters(conn: &Connection) -> rusqlite::Result<Vec<MatterCandidate>> {
     let mut stmt = conn.prepare(
         "SELECT m.entity_id, m.name, MAX(msg.date_received) AS representative

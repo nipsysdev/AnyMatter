@@ -1410,8 +1410,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// v9 adds the recency index behind the briefing reads: an
-    /// upgraded store keeps its rows and the index arrives.
+    /// v9 adds the recency index the search, ask, and filing reads
+    /// use: an upgraded store keeps its rows and the index arrives.
     #[test]
     fn v8_upgrade_adds_date_received_index() {
         let dir = scratch("v8-upgrade-date-index");
