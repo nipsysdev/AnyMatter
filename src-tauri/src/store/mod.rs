@@ -7,7 +7,6 @@
 //! never message-derived text.
 
 pub(crate) mod body_sync;
-pub(crate) mod briefing;
 pub(crate) mod embedding_sync;
 pub(crate) mod facts;
 pub(crate) mod filing;
@@ -260,23 +259,6 @@ pub async fn store_reset(
     let status = state.reset(now_unix_ms())?;
     crate::jobs::reset(&app);
     Ok(status)
-}
-
-/// FTS search over the mirror. Error strings are fixed on purpose:
-/// rusqlite messages can embed SQL, and the query itself must never
-/// leak into logs or payloads.
-#[tauri::command]
-pub async fn store_search(
-    state: tauri::State<'_, Store>,
-    query: String,
-    limit: Option<u32>,
-) -> Result<Vec<search::SearchHit>, String> {
-    let query: String = query.chars().take(512).collect();
-    let guard = state.lock_inner();
-    let Some(conn) = guard.conn.as_ref() else {
-        return Err("store inactive".to_string());
-    };
-    search::search(conn, &query, limit.unwrap_or(20)).map_err(|_| "search failed".to_string())
 }
 
 #[cfg(test)]

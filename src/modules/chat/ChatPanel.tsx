@@ -53,9 +53,16 @@ function ChatPanel() {
 
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
+  const waking = !ready && !failed;
 
   useEffect(() => {
     if (ready) void loadGreeting();
+  }, [ready]);
+
+  // The input stays focusable while the model wakes so a draft can be
+  // typed early; focus returns once the model is ready.
+  useEffect(() => {
+    if (ready) inputRef.current?.focus();
   }, [ready]);
 
   // Focus-after-settle is a DOM concern: it stays out of the store.
@@ -77,7 +84,9 @@ function ChatPanel() {
   }, []);
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
-    // Enter sends; guard against IME composition confirmations.
+    // Enter sends once the model is ready; guard against IME
+    // composition confirmations.
+    if (!ready) return;
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();
@@ -90,22 +99,13 @@ function ChatPanel() {
 
   return (
     <>
-      {!ready && !failed && (
-        <div className="progress">
-          <div className="spinner" />
-          <div className="progress-text">
-            {status?.detail ?? "Starting…"}
-          </div>
-        </div>
-      )}
-
       {failed && (
         <div className="progress">
           <div className="progress-text err">{status?.detail ?? "Failed"}</div>
         </div>
       )}
 
-      {ready && (
+      {(ready || waking || failed) && (
         <>
           <div className="response">
             {error ? (
@@ -123,12 +123,19 @@ function ChatPanel() {
               <span className="muted">Looking through what I know…</span>
             ) : sending ? (
               <span className="muted">…</span>
-            ) : (
+            ) : failed ? null : (
               <GreetingBlock />
             )}
           </div>
           {reply && !form && sending && (
-            <div className="generating">{statusText ?? "Generating…"}</div>
+            <div className="generating" role="status">
+              {statusText ?? "Generating…"}
+            </div>
+          )}
+          {waking && !sending && (
+            <div className="generating" role="status">
+              {status?.detail ?? "Starting…"}
+            </div>
           )}
           <div className="input-row">
             <input
@@ -137,6 +144,7 @@ function ChatPanel() {
               onChange={onChange}
               onKeyDown={onKey}
               placeholder="Message…  (↵)"
+              readOnly={failed}
               autoFocus
             />
             {sending ? (
@@ -152,7 +160,7 @@ function ChatPanel() {
               <button
                 className="send"
                 onClick={onSend}
-                disabled={!input.trim()}
+                disabled={!ready || !input.trim()}
                 aria-label="Send"
               >
                 ➤
