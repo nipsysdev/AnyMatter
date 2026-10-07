@@ -1,6 +1,6 @@
 //! Sender classification and the uncapped human-sender rollup for
 //! ask. The classification cascade here is the ONE implementation
-//! shared with the briefing and the listing path: an effective
+//! shared with the listing path: an effective
 //! sender_class fact outranks the address heuristic, which outranks
 //! the volume-without-replies cadence probe. On top of it, the
 //! `rollup` module gives every distinct human sender in a time window

@@ -1,5 +1,5 @@
 //! mbox import provider: an mboxrd file becomes the same store rows
-//! the Apple mirror writes, so downstream (extraction, ask, briefing)
+//! the Apple mirror writes, so downstream (extraction, ask)
 //! cannot tell the rows apart. Threading is computed in-app at import
 //! time and spans imports: a batch mid matching a message already in
 //! the store (origin='import' only) joins that message's

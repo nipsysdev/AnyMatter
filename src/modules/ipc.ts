@@ -20,9 +20,6 @@ export const COMMANDS = {
   jobsStatus: "jobs_status",
   storeStatus: "store_status",
   storeReset: "store_reset",
-  storeSearch: "store_search",
-  briefing: "briefing",
-  conversations: "conversations",
 } as const;
 
 const inited = new Set<string>();

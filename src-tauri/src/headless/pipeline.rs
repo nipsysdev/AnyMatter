@@ -1793,8 +1793,8 @@ mod tests {
             1,
             "a second settle inside the throttle interval prints nothing"
         );
-        // The briefing watermark tests' store-failure pattern: with
-        // the messages table gone, the denominator read fails.
+        // With the messages table gone, the denominator read fails —
+        // the store-failure probe must degrade, not panic.
         store
             .with_conn(|conn| conn.execute("DROP TABLE messages", []))
             .unwrap()
