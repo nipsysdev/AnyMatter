@@ -1,8 +1,8 @@
 import { $runsList } from "./list-store";
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { $page } from "../nav/store";
 import RunsList from "./RunsList";
 import { historyRunsFixture, runsListFixture } from "./fixtures";
@@ -12,7 +12,7 @@ import { historyRunsFixture, runsListFixture } from "./fixtures";
 function mockEngineDocs(docs: Record<string, unknown>) {
   mockIPC((cmd, args) => {
     if (cmd !== "engine_cmd") return null;
-    const subcommand = (args as { args: string[] }).args[0];
+    const subcommand = (args as { args: string[] }).args[0] ?? "";
     if (!(subcommand in docs)) {
       throw new Error(`unexpected engine command: ${subcommand}`);
     }
@@ -20,10 +20,15 @@ function mockEngineDocs(docs: Record<string, unknown>) {
   });
 }
 
-afterEach(() => {
+// Reset before each test, not after: the shared cleanup runs last, so
+// an afterEach reset would fire the still-mounted list's load effect
+// through the previous test's mock and leak stale rows forward.
+beforeEach(() => {
   $runsList.set({ status: "loading" });
-  cleanup();
   $page.set({ kind: "dashboard" });
+});
+
+afterEach(() => {
   vi.restoreAllMocks();
 });
 
@@ -52,7 +57,9 @@ describe("RunsList", () => {
     render(<RunsList />);
 
     const rows = await screen.findAllByTestId("run-row");
-    await userEvent.click(rows[0]);
+    const first = rows[0];
+    if (first === undefined) throw new Error("expected at least one run row");
+    await userEvent.click(first);
     expect($page.get()).toEqual({
       kind: "run",
       runId: "north-20261002T120000Z-run1",
@@ -64,7 +71,7 @@ describe("RunsList", () => {
 
     render(<RunsList />);
 
-    expect((await screen.findAllByTestId("run-row")).length).toBe(20);
+    expect(await screen.findAllByTestId("run-row")).toHaveLength(20);
     await userEvent.click(screen.getByRole("button", { name: "Show more history" }));
     expect(screen.getAllByTestId("run-row")).toHaveLength(25);
     expect(

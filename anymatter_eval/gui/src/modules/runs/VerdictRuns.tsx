@@ -3,7 +3,7 @@ import { verdictClass } from "./format";
 
 // One question's per-repeat verdict words: dotted, colored green for
 // correct, red for incorrect, muted for every other outcome.
-export function VerdictRuns({ verdicts }: { verdicts: string[] }) {
+export function VerdictRuns({ verdicts }: { readonly verdicts: string[] }) {
   return (
     <span className="flex flex-1 flex-wrap items-center gap-x-2 text-sm">
       {verdicts.map((verdict, index) => (

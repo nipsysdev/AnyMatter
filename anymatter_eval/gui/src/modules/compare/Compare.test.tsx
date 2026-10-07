@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,18 +15,26 @@ function mockEngineDocs(docs: Record<string, unknown>) {
   mockIPC((cmd, args) => {
     if (cmd !== "engine_cmd") return null;
     const argv = (args as { args: string[] }).args;
-    if (argv[0] === "compare") {
+    const [subcommand, runA, runB] = argv;
+    if (subcommand === "compare") {
+      if (runA === undefined || runB === undefined) {
+        return { exit: 1, stdout: "", stderr: "compare requires two run ids" };
+      }
       compareCalls.push(argv.slice(1));
-      const doc = docs[`${argv[1]}>${argv[2]}`];
+      const doc = docs[`${runA}>${runB}`];
       if (!doc) {
-        return { exit: 1, stdout: "", stderr: `no compare fixture for ${argv[1]}>${argv[2]}` };
+        return {
+          exit: 1,
+          stdout: "",
+          stderr: `no compare fixture for ${runA}>${runB}`,
+        };
       }
       return { exit: 0, stdout: JSON.stringify(doc), stderr: "" };
     }
-    if (!(argv[0] in docs)) {
-      throw new Error(`unexpected engine command: ${argv[0]}`);
+    if (subcommand === undefined || !(subcommand in docs)) {
+      throw new Error(`unexpected engine command: ${String(subcommand)}`);
     }
-    return { exit: 0, stdout: JSON.stringify(docs[argv[0]]), stderr: "" };
+    return { exit: 0, stdout: JSON.stringify(docs[subcommand]), stderr: "" };
   });
   return { compareCalls };
 }
@@ -36,7 +44,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.restoreAllMocks();
 });
 
@@ -61,10 +68,10 @@ describe("Compare", () => {
     // lower-is-better, so down is good); ask regressed after.
     const rows = screen.getAllByTestId("dim-row");
     expect(rows).toHaveLength(3);
-    expect(rows[0].textContent).toContain("Email Classification");
-    expect(rows[1].textContent).toContain("Never invents");
-    expect(rows[1].textContent).toContain("↑ -1");
-    expect(rows[2].textContent).toContain("Ask Answers");
+    expect(rows[0]?.textContent).toContain("Email Classification");
+    expect(rows[1]?.textContent).toContain("Never invents");
+    expect(rows[1]?.textContent).toContain("↑ -1");
+    expect(rows[2]?.textContent).toContain("Ask Answers");
 
     // Unchanged collapses behind a toggle.
     expect(screen.queryByText("Thread Grouping")).not.toBeInTheDocument();

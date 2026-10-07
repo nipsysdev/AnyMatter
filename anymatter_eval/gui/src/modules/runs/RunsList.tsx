@@ -40,6 +40,7 @@ export default function RunsList() {
   }
   const unreadable = state.runs.unreadable.length;
   if (state.runs.runs.length === 0) {
+    const plural = unreadable === 1 ? "" : "s";
     return (
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
         {unreadable > 0 && <UnreadableBanner count={unreadable} />}
@@ -50,7 +51,7 @@ export default function RunsList() {
             </EmptyTitle>
             <EmptyDescription>
               {unreadable > 0
-                ? `${unreadable} record${unreadable === 1 ? "" : "s"} exist but could not be read.`
+                ? `${String(unreadable)} record${plural} exist but could not be read.`
                 : "Run the eval once to build history."}
             </EmptyDescription>
           </EmptyHeader>
@@ -82,7 +83,9 @@ export default function RunsList() {
               key={run.id}
               data-testid="run-row"
               className="cursor-pointer"
-              onClick={() => go({ kind: "run", runId: run.id })}
+              onClick={() => {
+                go({ kind: "run", runId: run.id });
+              }}
             >
               <TableCell className="tabular-nums">{whenLabel(run.created)}</TableCell>
               <TableCell>{run.scenario}</TableCell>
@@ -113,7 +116,13 @@ export default function RunsList() {
         </TableBody>
       </Table>
       {visible < state.runs.runs.length && (
-        <Button variant="outline" className="mx-auto" onClick={() => setVisible((v) => v + PAGE_SIZE)}>
+        <Button
+          variant="outline"
+          className="mx-auto"
+          onClick={() => {
+            setVisible((v) => v + PAGE_SIZE);
+          }}
+        >
           Show more history
         </Button>
       )}
@@ -121,7 +130,7 @@ export default function RunsList() {
   );
 }
 
-function UnreadableBanner({ count }: { count: number }) {
+function UnreadableBanner({ count }: { readonly count: number }) {
   return (
     <p className="text-xs text-amber-600 dark:text-amber-400">
       {count} record{count === 1 ? "" : "s"} could not be read (corrupt or from

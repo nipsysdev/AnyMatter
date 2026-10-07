@@ -32,11 +32,11 @@ import type {
 } from "../engine/types";
 import { $compareRuns, loadCompareRuns } from "./store";
 
-type CompareLoad =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "ready"; doc: CompareDoc }
-  | { status: "error"; message: string };
+// The loaded comparison, keyed by the run pair it answers so a
+// stale doc can never pose as the answer to the current selection.
+type CompareResult =
+  | { status: "ready"; runA: string; runB: string; doc: CompareDoc }
+  | { status: "error"; runA: string; runB: string; message: string };
 
 type Movement = "improved" | "regressed" | "unchanged";
 
@@ -53,35 +53,37 @@ export default function Compare() {
   const data = useStore($compareRuns);
   const [runA, setRunA] = useState<string | null>(null);
   const [runB, setRunB] = useState<string | null>(null);
-  const [defaultsSet, setDefaultsSet] = useState(false);
-  const [compare, setCompare] = useState<CompareLoad>({ status: "idle" });
+  const [result, setResult] = useState<CompareResult | null>(null);
   const [showUnchanged, setShowUnchanged] = useState(false);
 
   useEffect(() => {
     if (data.status === "loading") void loadCompareRuns();
   }, [data.status]);
 
-  // Default the pickers to the two newest graded runs.
-  useEffect(() => {
-    if (data.status !== "ready" || defaultsSet) return;
-    setDefaultsSet(true);
-    const graded = newestGradedRuns(data.runs);
-    if (graded[0]) setRunA(graded[0].id);
-    if (graded[1]) setRunB(graded[1].id);
-  }, [data, defaultsSet]);
+  // Pickers default to the two newest graded runs until the user
+  // picks; a pick survives anything short of a remount.
+  const runs = data.status === "ready" ? data.runs : null;
+  const graded = runs === null ? [] : newestGradedRuns(runs);
+  const selectedA = runA ?? graded[0]?.id ?? null;
+  const selectedB = runB ?? graded[1]?.id ?? null;
 
   useEffect(() => {
-    if (!runA || !runB || runA === runB) return;
+    if (selectedA === null || selectedB === null || selectedA === selectedB) {
+      return;
+    }
+    const a = selectedA;
+    const b = selectedB;
     let cancelled = false;
-    setCompare({ status: "loading" });
-    readCompare(runA, runB)
+    readCompare(a, b)
       .then((doc) => {
-        if (!cancelled) setCompare({ status: "ready", doc });
+        if (!cancelled) setResult({ status: "ready", runA: a, runB: b, doc });
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setCompare({
+          setResult({
             status: "error",
+            runA: a,
+            runB: b,
             message: error instanceof Error ? error.message : String(error),
           });
         }
@@ -89,7 +91,7 @@ export default function Compare() {
     return () => {
       cancelled = true;
     };
-  }, [runA, runB]);
+  }, [selectedA, selectedB]);
 
   if (data.status === "loading") {
     return <p className="text-sm text-neutral-500">Loading…</p>;
@@ -98,7 +100,6 @@ export default function Compare() {
     return <p className="text-sm text-red-600">{data.message}</p>;
   }
 
-  const graded = newestGradedRuns(data.runs);
   if (graded.length < 2) {
     return (
       <Empty className="mx-auto max-w-md py-16">
@@ -113,6 +114,17 @@ export default function Compare() {
   }
 
   const items = graded.map((run) => ({ value: run.id, label: runLabel(run) }));
+  const sameRun = selectedA !== null && selectedA === selectedB;
+  const answersSelection =
+    result !== null && result.runA === selectedA && result.runB === selectedB;
+  // While both pickers sit on one run the previous comparison stays
+  // on screen beside the "pick two different runs" nudge.
+  const current = answersSelection || sameRun ? result : null;
+  const loading =
+    current === null &&
+    selectedA !== null &&
+    selectedB !== null &&
+    selectedA !== selectedB;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
@@ -121,25 +133,25 @@ export default function Compare() {
           <CardTitle className="text-sm font-medium">Compare</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-4">
-          <Picker label="Run A" value={runA} items={items} onChange={setRunA} />
-          <Picker label="Run B" value={runB} items={items} onChange={setRunB} />
-          {runA !== null && runA === runB && (
+          <Picker label="Run A" value={selectedA} items={items} onChange={setRunA} />
+          <Picker label="Run B" value={selectedB} items={items} onChange={setRunB} />
+          {sameRun && (
             <p className="text-sm text-neutral-500">Pick two different runs.</p>
           )}
         </CardContent>
       </Card>
 
-      {compare.status === "loading" && (
-        <p className="text-sm text-neutral-500">Loading…</p>
+      {loading && <p className="text-sm text-neutral-500">Loading…</p>}
+      {current?.status === "error" && (
+        <p className="text-sm text-red-600">{current.message}</p>
       )}
-      {compare.status === "error" && (
-        <p className="text-sm text-red-600">{compare.message}</p>
-      )}
-      {compare.status === "ready" && (
+      {current?.status === "ready" && (
         <CompareBody
-          doc={compare.doc}
+          doc={current.doc}
           showUnchanged={showUnchanged}
-          onToggleUnchanged={() => setShowUnchanged((value) => !value)}
+          onToggleUnchanged={() => {
+            setShowUnchanged((value) => !value);
+          }}
         />
       )}
     </div>
@@ -151,9 +163,9 @@ function CompareBody({
   showUnchanged,
   onToggleUnchanged,
 }: {
-  doc: CompareDoc;
-  showUnchanged: boolean;
-  onToggleUnchanged: () => void;
+  readonly doc: CompareDoc;
+  readonly showUnchanged: boolean;
+  readonly onToggleUnchanged: () => void;
 }) {
   const honestIssue = doc.not_honest ?? doc.vintage_mismatch;
   const improved = doc.dimensions.filter((d) => movementOf(d) === "improved");
@@ -185,7 +197,7 @@ function CompareBody({
               >
                 {showUnchanged
                   ? "Hide unchanged"
-                  : `Show ${unchanged.length} unchanged`}
+                  : `Show ${String(unchanged.length)} unchanged`}
               </Button>
               {showUnchanged && <Group title="Unchanged" rows={unchanged} />}
             </div>
@@ -232,7 +244,13 @@ function CompareBody({
   );
 }
 
-function Group({ title, rows }: { title: string; rows: CompareDimensionDoc[] }) {
+function Group({
+  title,
+  rows,
+}: {
+  readonly title: string;
+  readonly rows: CompareDimensionDoc[];
+}) {
   return (
     <section className="flex flex-col gap-1">
       <h3 className="text-xs font-semibold tracking-wide text-neutral-500 uppercase">
@@ -245,16 +263,12 @@ function Group({ title, rows }: { title: string; rows: CompareDimensionDoc[] }) 
   );
 }
 
-function DimensionRow({ dimension }: { dimension: CompareDimensionDoc }) {
+function DimensionRow({
+  dimension,
+}: {
+  readonly dimension: CompareDimensionDoc;
+}) {
   const movement = movementOf(dimension);
-  const tone =
-    movement === "improved"
-      ? "text-green-700 dark:text-green-400"
-      : movement === "regressed"
-        ? "text-red-700 dark:text-red-400"
-        : "text-neutral-500";
-  const arrow =
-    movement === "improved" ? "↑" : movement === "regressed" ? "↓" : "→";
   return (
     <div
       data-testid="dim-row"
@@ -265,12 +279,24 @@ function DimensionRow({ dimension }: { dimension: CompareDimensionDoc }) {
         <span className="text-neutral-500">
           {formatScore(dimension.score_a)} → {formatScore(dimension.score_b)}
         </span>
-        <span className={tone}>
-          {arrow} {formatDelta(dimension.delta)}
+        <span className={toneOf(movement)}>
+          {arrowOf(movement)} {formatDelta(dimension.delta)}
         </span>
       </span>
     </div>
   );
+}
+
+function toneOf(movement: Movement): string {
+  if (movement === "improved") return "text-green-700 dark:text-green-400";
+  if (movement === "regressed") return "text-red-700 dark:text-red-400";
+  return "text-neutral-500";
+}
+
+function arrowOf(movement: Movement): string {
+  if (movement === "improved") return "↑";
+  if (movement === "regressed") return "↓";
+  return "→";
 }
 
 function verdictCell(verdicts: string[], other: string[]) {
@@ -299,10 +325,10 @@ function Picker({
   items,
   onChange,
 }: {
-  label: string;
-  value: string | null;
-  items: { value: string; label: string }[];
-  onChange: (value: string) => void;
+  readonly label: string;
+  readonly value: string | null;
+  readonly items: { value: string; label: string }[];
+  readonly onChange: (value: string) => void;
 }) {
   return (
     <div className="flex items-center gap-2">

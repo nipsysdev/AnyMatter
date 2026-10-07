@@ -82,7 +82,9 @@ export default function App() {
       setCloseAsk(true);
     });
     return () => {
-      void subscription.then((unlisten) => unlisten());
+      void subscription.then((unlisten) => {
+        unlisten();
+      });
     };
   }, []);
 
@@ -96,13 +98,16 @@ export default function App() {
   // and a mid-start spawn has no store presence at all.
   useEffect(() => {
     if (!closeAsk || runLive || queueActive) return;
-    let cancelled = false;
+    // Holder instead of a bare `let` flag: the literal initializer
+    // narrows a plain boolean to `false` inside the async loop, which
+    // would hide the cleanup's cancellation from the type checker.
+    const cancelled = { current: false };
     void (async () => {
       for (let attempt = 0; attempt < 40; attempt++) {
         // A transient IPC failure must read as "still busy" — closing
         // on an error could cut a live run off from its window.
         const busy = await invoke<boolean>("run_status").catch(() => true);
-        if (cancelled) return;
+        if (cancelled.current) return;
         if (!busy) {
           void getCurrentWindow().close();
           return;
@@ -111,7 +116,7 @@ export default function App() {
       }
     })();
     return () => {
-      cancelled = true;
+      cancelled.current = true;
     };
   }, [closeAsk, runLive, queueActive]);
 
@@ -133,7 +138,9 @@ export default function App() {
                         ? "bg-neutral-100 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100"
                         : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
                     }`}
-                    onClick={() => go(item.page)}
+                    onClick={() => {
+                      go(item.page);
+                    }}
                   >
                     <Icon className="h-4 w-4" />
                   </TooltipTrigger>
@@ -156,7 +163,9 @@ export default function App() {
             <RunControl
               live={live}
               queueActive={queueActive}
-              onStop={() => setStopAsk(true)}
+              onStop={() => {
+                setStopAsk(true);
+              }}
             />
           </div>
         </header>
@@ -186,7 +195,11 @@ export default function App() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setStopAsk(false)}>
+            <AlertDialogCancel
+              onClick={() => {
+                setStopAsk(false);
+              }}
+            >
               Keep running
             </AlertDialogCancel>
             <AlertDialogAction
@@ -220,7 +233,11 @@ export default function App() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setCloseAsk(false)}>
+            <AlertDialogCancel
+              onClick={() => {
+                setCloseAsk(false);
+              }}
+            >
               Keep running
             </AlertDialogCancel>
             <AlertDialogAction
@@ -246,9 +263,9 @@ function RunControl({
   queueActive,
   onStop,
 }: {
-  live: ReturnType<typeof $liveRun.get>;
-  queueActive: boolean;
-  onStop: () => void;
+  readonly live: ReturnType<typeof $liveRun.get>;
+  readonly queueActive: boolean;
+  readonly onStop: () => void;
 }) {
   if (live.status === "running") {
     return (
@@ -257,9 +274,10 @@ function RunControl({
           {live.scenario}
         </span>
         <span>
-          {live.repeats > 1 && `repeat ${live.repeat + 1}/${live.repeats} · `}
+          {live.repeats > 1 &&
+            `repeat ${String(live.repeat + 1)}/${String(live.repeats)} · `}
           {live.phase}
-          {live.total > 0 && ` · ${live.done}/${live.total}`}
+          {live.total > 0 && ` · ${String(live.done)}/${String(live.total)}`}
         </span>
         <Button size="sm" variant="destructive" onClick={onStop}>
           Stop run
@@ -284,7 +302,12 @@ function RunControl({
     );
   }
   return (
-    <Button size="sm" onClick={() => go({ kind: "launch" })}>
+    <Button
+      size="sm"
+      onClick={() => {
+        go({ kind: "launch" });
+      }}
+    >
       Start a run
     </Button>
   );

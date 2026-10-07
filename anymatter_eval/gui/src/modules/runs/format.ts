@@ -17,7 +17,7 @@ export function durationLabel(durationMs: number | null): string {
   if (durationMs === null) return "—";
   const minutes = durationMs / 60_000;
   if (minutes < 1) return "< 1 min";
-  if (minutes < 90) return `${Math.round(minutes)} min`;
+  if (minutes < 90) return `${String(Math.round(minutes))} min`;
   return `${(durationMs / 3_600_000).toFixed(1)} h`;
 }
 

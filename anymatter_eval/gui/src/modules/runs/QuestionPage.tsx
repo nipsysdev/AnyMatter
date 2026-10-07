@@ -14,13 +14,26 @@ type ReportState =
 export default function QuestionPage() {
   const page = useStore($page);
   const active = page.kind === "question" ? page : null;
+  const runId = active?.runId ?? null;
   const [state, setState] = useState<ReportState>({ status: "loading" });
+  const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
+
+  // BEHAVIOR: on a run→run navigation the Loading state now lands in
+  // the same render as the new run id, instead of one post-paint
+  // effect later — the old code could briefly paint the previous
+  // run's report before switching to Loading.
+  // A new run must show Loading right away, before the effect below
+  // refetches — resetting derived state during render (guarded by the
+  // previously-loaded id) is the React-endorsed shape for this.
+  if (runId !== null && loadedRunId !== runId) {
+    setLoadedRunId(runId);
+    setState({ status: "loading" });
+  }
 
   useEffect(() => {
-    if (active === null) return;
+    if (runId === null) return;
     let cancelled = false;
-    setState({ status: "loading" });
-    readReport(active.runId, true)
+    readReport(runId, true)
       .then((report) => {
         if (!cancelled) setState({ status: "ready", report });
       })
@@ -35,7 +48,7 @@ export default function QuestionPage() {
     return () => {
       cancelled = true;
     };
-  }, [active?.runId]);
+  }, [runId]);
 
   if (active === null) return null;
   if (state.status === "loading") {
@@ -86,7 +99,7 @@ export default function QuestionPage() {
               {question.per_repeat_answers.map((answer, index) => (
                 <div key={index} className="flex gap-3 py-1.5">
                   <span className="w-20 shrink-0 text-xs tabular-nums text-neutral-500">
-                    {`Repeat ${index + 1}`}
+                    {`Repeat ${String(index + 1)}`}
                   </span>
                   {answer === null ? (
                     <span className="text-sm text-neutral-500">no answer</span>

@@ -150,7 +150,7 @@ describe("movementsOf", () => {
     ];
     const all = movementsOf(points, ["ask", "trust"]);
     expect(all.map((m) => m.key)).toEqual(["ask", "trust"]);
-    expect(all[0].word).toBe("improving");
-    expect(all[1].word).toBe("slipping");
+    expect(all[0]?.word).toBe("improving");
+    expect(all[1]?.word).toBe("slipping");
   });
 });
