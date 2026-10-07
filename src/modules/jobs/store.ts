@@ -7,7 +7,7 @@ export type JobId =
   | "extraction_backfill"
   | "embedding_backfill";
 
-export type JobPhase = "idle" | "running" | "done" | "error";
+export type JobPhase = "idle" | "running" | "fetching_model" | "done" | "error";
 
 export type JobProgress = {
   id: JobId;
@@ -15,6 +15,7 @@ export type JobProgress = {
   processed: number;
   total: number;
   updatedAtUnixMs: number;
+  message?: string;
 };
 
 export type JobsStatus = { jobs: JobProgress[] };

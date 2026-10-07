@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "deno task dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "deno task build && deno task build:swift && deno task build:e5",
+    "beforeBuildCommand": "deno task build && deno task build:swift",
     "frontendDist": "../dist"
   },
   "app": {
@@ -57,7 +57,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ws://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+      "devCsp": "default-src 'self'; connect-src 'self' ws://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {
@@ -70,7 +71,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["resources/swiftlm", "resources/mlx.metallib", "resources/e5-small/"],
+    "resources": ["resources/swiftlm", "resources/mlx.metallib"],
     "macOS": {
       "minimumSystemVersion": "13.5",
       "infoPlist": "Info.plist"

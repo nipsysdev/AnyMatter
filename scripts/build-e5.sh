@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Stages the pinned multilingual-e5-small embedding model (intfloat, MIT)
-# into src-tauri/resources/e5-small/ for `tauri dev` and bundled builds.
+# into src-tauri/resources/e5-small/ — dev-machine staging for `tauri dev`
+# and offline work. Bundled builds ship no weights: the app downloads the
+# same pinned set on first run into its app-data cache.
+#
+# This script is the pin source of truth: the fetch.rs drift-guard test
+# parses the variable block below, so keep its VAR="value" format
+# byte-compatible.
 #
 # Five files fetched from huggingface.co/intfloat/multilingual-e5-small with
 # pinned sha256s. fastembed's user-defined loader also needs config.json on
@@ -12,7 +18,7 @@
 #   config.json
 #
 # Idempotent: files already present with a matching hash are skipped.
-# Run after a fresh clone (and before `tauri build`):  deno task build:e5
+# Run after a fresh clone:  deno task build:e5
 set -euo pipefail
 
 BASE_URL="https://huggingface.co/intfloat/multilingual-e5-small/resolve/main"

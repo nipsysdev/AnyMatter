@@ -30,7 +30,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::jobs::{self, JobId};
+use crate::embeddings::{ensure_model, FetchError, FetchOutcome, PINNED_TOTAL_BYTES};
+use crate::jobs::{self, JobId, JobPhase};
 use crate::mlx::priority::{extraction_may_proceed, BusyClaim};
 use crate::mlx::runtime::FrontDoor;
 use crate::store::facts::extraction::{
@@ -504,22 +505,58 @@ fn filing_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
 }
 
-/// Embedding backfill loop: the e5 model is staged under the same
-/// bundled resource base as the SwiftLM sidecar (`<resource>/resources`),
-/// resolved once at spawn; no model means one log line, an error slot
-/// (the UI must see why the sweep will never run), and a parked
-/// thread. The embedder is constructed inside the thread so nothing
-/// model-shaped crosses a thread boundary.
+/// Embedding backfill loop: the e5 model resolves env override →
+/// bundled resource (when it verifies complete) → the app-data cache
+/// (`<app-data>/models/e5-small`). An incomplete cache triggers the
+/// app-managed first-run fetch before the sweep starts; ask-time
+/// resolution never fetches, so the two paths share `model_resolution`
+/// and differ only in what they do with `FetchableCache`. The embedder
+/// is constructed inside the thread so nothing model-shaped crosses a
+/// thread boundary.
 fn spawn_embedding_backfill(app: AppHandle) {
     let resource_root = app
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
+    let cache_root = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .as_deref()
+        .map(crate::embeddings::models_home);
     thread::spawn(move || {
-        let mut embedder = match crate::embeddings::embedder_source(resource_root.as_deref()) {
-            crate::embeddings::EmbedderSource::Available(embedder) => embedder,
-            // embedder_source logged the fixed reason already.
-            crate::embeddings::EmbedderSource::Unavailable => {
+        let mut embedder = match crate::embeddings::model_resolution(
+            resource_root.as_deref(),
+            cache_root.as_deref(),
+        ) {
+            crate::embeddings::ModelResolution::Ready(dir) => {
+                match crate::embeddings::open_embedder(&dir) {
+                    crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+                    crate::embeddings::EmbedderSource::Unavailable => {
+                        jobs::report_error(&app, JobId::EmbeddingBackfill);
+                        return;
+                    }
+                }
+            }
+            crate::embeddings::ModelResolution::FetchableCache(dir) => {
+                match fetch_model(&app, &dir) {
+                    Ok(()) => match crate::embeddings::open_embedder(&dir) {
+                        crate::embeddings::EmbedderSource::Available(embedder) => embedder,
+                        crate::embeddings::EmbedderSource::Unavailable => {
+                            jobs::report_error(&app, JobId::EmbeddingBackfill);
+                            return;
+                        }
+                    },
+                    Err(message) => {
+                        // No in-session retry: the retained .part (when
+                        // any) resumes on the next launch.
+                        jobs::report_error_with_message(&app, JobId::EmbeddingBackfill, &message);
+                        return;
+                    }
+                }
+            }
+            // model_resolution logged the fixed reason already.
+            crate::embeddings::ModelResolution::Unavailable => {
                 jobs::report_error(&app, JobId::EmbeddingBackfill);
                 return;
             }
@@ -579,6 +616,133 @@ fn spawn_embedding_backfill(app: AppHandle) {
             }
         }
     });
+}
+
+/// Fixed copy for the busy outcome: another window owns the fetch; it
+/// may fail there, so this window only promises to pick the model up
+/// on its next launch. Flows through the jobs error message field —
+/// no frontend change.
+const MODEL_FETCH_BUSY_MESSAGE: &str =
+    "another AnyMatter window is downloading the search model — this window will pick it up on its next launch";
+
+/// Pure byte-bar accumulator for the model fetch. Files contribute
+/// segments (a resume offset and an already-verified file count as
+/// done the moment they are observed), `processed` never dips below a
+/// prior emit and never exceeds `expected_total` (a server body that
+/// outgrows its declared length is clamped), and `observe` returns
+/// `Some` only when the integer percent or the file name advanced —
+/// callers throttle their jobs::update on exactly that.
+struct ByteBar {
+    expected_total: u64,
+    /// Bytes credited to every file observed before the current one.
+    completed: u64,
+    current_file: Option<String>,
+    current_done: u64,
+    last_emitted: u64,
+    last_percent: u64,
+}
+
+impl ByteBar {
+    fn new(expected_total: u64) -> Self {
+        Self {
+            expected_total,
+            completed: 0,
+            current_file: None,
+            current_done: 0,
+            last_emitted: 0,
+            last_percent: 0,
+        }
+    }
+
+    fn observe(&mut self, file: &str, done: u64) -> Option<(u64, u64)> {
+        let rollover = match &self.current_file {
+            Some(current) if current == file => false,
+            _ => {
+                self.completed += self.current_done;
+                self.current_file = Some(file.to_string());
+                true
+            }
+        };
+        self.current_done = done;
+        let processed = self
+            .completed
+            .saturating_add(done)
+            .max(self.last_emitted)
+            .min(self.expected_total);
+        // A zero expected total has no percent scale; only file-name
+        // advances may emit.
+        let percent =
+            (self.expected_total > 0).then(|| (processed * 100 / self.expected_total).min(100));
+        if !(rollover || percent.is_some_and(|p| p > self.last_percent)) {
+            return None;
+        }
+        if let Some(p) = percent {
+            self.last_percent = p;
+        }
+        self.last_emitted = processed;
+        Some((processed, self.expected_total))
+    }
+}
+
+/// Outcome→user-copy mapping for the model fetch: which outcomes
+/// become job errors and the exact string the user reads. Tested
+/// directly — the strings are the contract.
+fn fetch_failure_message(outcome: &Result<FetchOutcome, FetchError>) -> Option<&'static str> {
+    match outcome {
+        Ok(FetchOutcome::Busy) => Some(MODEL_FETCH_BUSY_MESSAGE),
+        Ok(FetchOutcome::AlreadyPresent | FetchOutcome::Fetched) => None,
+        Err(error) => Some(error.user_message()),
+    }
+}
+
+/// First-run model fetch, reported through the embedding job slot:
+/// phase `fetching_model` with byte counts in processed/total. On
+/// failure the slot flips to Error carrying the plain-language copy;
+/// the diagnostic goes only to stderr.
+fn fetch_model(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    let expected_total = PINNED_TOTAL_BYTES;
+    eprintln!(
+        "[anymatter:embeddings] model fetch: downloading the pinned set ({expected_total} bytes)"
+    );
+    jobs::update(
+        app,
+        JobId::EmbeddingBackfill,
+        JobPhase::FetchingModel,
+        0,
+        expected_total,
+    );
+    let mut bar = ByteBar::new(expected_total);
+    let mut progress = |name: &str, done: u64, _total: u64| {
+        if let Some((processed, total)) = bar.observe(name, done) {
+            jobs::update(
+                app,
+                JobId::EmbeddingBackfill,
+                JobPhase::FetchingModel,
+                processed,
+                total,
+            );
+        }
+    };
+    let result = ensure_model(dir, &mut progress);
+    match &result {
+        Ok(FetchOutcome::AlreadyPresent) => return Ok(()),
+        Ok(FetchOutcome::Fetched) => {
+            eprintln!("[anymatter:embeddings] model fetch complete");
+            return Ok(());
+        }
+        Ok(FetchOutcome::Busy) => {
+            eprintln!("[anymatter:embeddings] model fetch deferred (code=download-lock-held)");
+        }
+        Err(error) => {
+            eprintln!(
+                "[anymatter:embeddings] model fetch failed (code={})",
+                error.log_detail()
+            );
+        }
+    }
+    Err(fetch_failure_message(&result)
+        .expect("every fetch failure carries a user message")
+        .to_string())
 }
 
 /// The failure budget's trip check, extracted so the threshold
@@ -704,6 +868,117 @@ mod tests {
         assert!(!embedding_backfill_should_halt(0));
         assert!(!embedding_backfill_should_halt(limit - 1));
         assert!(embedding_backfill_should_halt(limit));
+    }
+
+    /// First callback, resume offsets, and file rollover: the first
+    /// observation of any file emits, a resume offset counts as done,
+    /// and a rollover credits the previous file's final position.
+    #[test]
+    fn byte_bar_emits_first_callback_resume_offsets_and_rollover() {
+        let mut bar = ByteBar::new(2000);
+        assert_eq!(bar.observe("model.onnx", 500), Some((500, 2000)));
+        assert_eq!(bar.observe("model.onnx", 640), Some((640, 2000)));
+        assert_eq!(bar.observe("model.onnx", 1000), Some((1000, 2000)));
+        // New file: the model's full 1000 is credited, then the
+        // tokenizer's position lands on top of it.
+        assert_eq!(bar.observe("tokenizer.json", 40), Some((1040, 2000)));
+        assert_eq!(
+            bar.observe("tokenizer.json", 40),
+            None,
+            "no advance, no emit"
+        );
+    }
+
+    /// A per-file restart (from-zero retry) must never emit a lower
+    /// processed than the last emit — the bar holds its high-water
+    /// mark until the re-download climbs past it.
+    #[test]
+    fn byte_bar_clamps_the_restart_dip() {
+        let mut bar = ByteBar::new(1000);
+        bar.observe("model.onnx", 0);
+        assert_eq!(bar.observe("model.onnx", 800), Some((800, 1000)));
+        // The from-zero retry restarts the same file.
+        assert_eq!(bar.observe("model.onnx", 0), None);
+        assert_eq!(
+            bar.observe("model.onnx", 799),
+            None,
+            "still under the high-water mark"
+        );
+        assert_eq!(bar.observe("model.onnx", 810), Some((810, 1000)));
+    }
+
+    /// Emission throttles to integer-percent steps: a byte advance
+    /// inside the same percent bucket emits nothing.
+    #[test]
+    fn byte_bar_throttles_to_integer_percent_steps() {
+        let mut bar = ByteBar::new(1000);
+        assert_eq!(bar.observe("model.onnx", 0), Some((0, 1000)));
+        assert_eq!(bar.observe("model.onnx", 100), Some((100, 1000)));
+        assert_eq!(bar.observe("model.onnx", 109), None, "same 10% bucket");
+        assert_eq!(bar.observe("model.onnx", 110), Some((110, 1000)));
+        assert_eq!(bar.observe("model.onnx", 119), None);
+        assert_eq!(bar.observe("model.onnx", 120), Some((120, 1000)));
+    }
+
+    /// A zero expected total has no percent scale; only file-name
+    /// changes emit, nothing divides by zero, and every byte count is
+    /// an overrun clamped to the cap.
+    #[test]
+    fn byte_bar_with_zero_expected_total_emits_only_name_changes() {
+        let mut bar = ByteBar::new(0);
+        assert_eq!(bar.observe("model.onnx", 0), Some((0, 0)));
+        assert_eq!(bar.observe("model.onnx", 5000), None);
+        // The rollover still emits on the name change, pinned at the
+        // cap a zero total imposes.
+        assert_eq!(bar.observe("tokenizer.json", 0), Some((0, 0)));
+    }
+
+    /// A server body larger than its declared length drives done past
+    /// the pin; the emitted (processed, total) must never exceed
+    /// (expected_total, expected_total), including after rollover
+    /// credits the oversized file.
+    #[test]
+    fn byte_bar_clamps_total_overruns_to_the_expected_total() {
+        let mut bar = ByteBar::new(1000);
+        assert_eq!(
+            bar.observe("model.onnx", 1200),
+            Some((1000, 1000)),
+            "done past the pin pins at the total"
+        );
+        assert_eq!(bar.observe("model.onnx", 5000), None, "held at the cap");
+        assert_eq!(
+            bar.observe("tokenizer.json", 800),
+            Some((1000, 1000)),
+            "credited overrun plus the next file's position stays capped"
+        );
+        assert_eq!(bar.observe("tokenizer.json", 900), None);
+    }
+
+    /// The outcome→user-copy mapping is pinned: the busy copy and the
+    /// fetch-error messages are the user-visible contract.
+    #[test]
+    fn fetch_failure_messages_pin_the_user_copy() {
+        assert_eq!(
+            fetch_failure_message(&Ok(FetchOutcome::Busy)),
+            Some(MODEL_FETCH_BUSY_MESSAGE)
+        );
+        assert_eq!(
+            fetch_failure_message(&Ok(FetchOutcome::AlreadyPresent)),
+            None
+        );
+        assert_eq!(fetch_failure_message(&Ok(FetchOutcome::Fetched)), None);
+        assert_eq!(
+            fetch_failure_message(&Err(FetchError::NetworkFailure("status 503".into()))),
+            Some("couldn't reach the server — we'll try again next launch")
+        );
+        assert_eq!(
+            fetch_failure_message(&Err(FetchError::UpstreamChanged { file: "model.onnx" })),
+            Some("the model file changed upstream — this app needs an update")
+        );
+        assert_eq!(
+            fetch_failure_message(&Err(FetchError::Io("disk full".into()))),
+            Some("couldn't save the model files — check available disk space")
+        );
     }
 
     fn decided_rows(store: &Store) -> i64 {

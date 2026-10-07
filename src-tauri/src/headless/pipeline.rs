@@ -918,7 +918,7 @@ fn drain_embeddings(
     let started = Instant::now();
     let mut embedder: Box<dyn Embedder> = match plan {
         EmbedderPlan::Injected(embedder) => embedder,
-        EmbedderPlan::EnvResolved => match embedder_source(None) {
+        EmbedderPlan::EnvResolved => match embedder_source(None, None) {
             EmbedderSource::Available(embedder) => embedder,
             EmbedderSource::Unavailable => {
                 eprintln!("[anymatter:cli] embeddings skipped (code=no-model)");
