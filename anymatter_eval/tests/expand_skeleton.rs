@@ -1331,12 +1331,12 @@ fn org_participates(email: &anymatter_eval::schema::Email, org_id: &str) -> bool
 }
 
 /// A matter name carrying a client org's surface ("Fondation Riviere
-/// annual report") makes every linked email name that org through the
-/// matter: the org must land in the linked emails' mentions (entity
-/// ground truth + designation for the leakage validator) while
-/// automated mail OUTSIDE the matter never gains it. Automated mail is
-/// the clean probe — the positive-mention pass only mints on
-/// personal/calendar classes.
+/// annual report") makes every member email that names the matter
+/// (name-evidenced members whose reference-form directive embeds the
+/// matter name) name that org through the matter: the org must land in
+/// those mentions (entity ground truth + designation for the leakage
+/// validator), while members the evidence dial left un-name-bearing
+/// never mint it and automated mail OUTSIDE the matter never gains it.
 #[test]
 fn matter_named_entities_join_mentions() {
     let roster = matter_names_roster();
@@ -1352,6 +1352,38 @@ fn matter_named_entities_join_mentions() {
     let linked = linked_email_ids(world, "Fondation Riviere annual report");
     assert!(!linked.is_empty(), "the org-named matter claims emails");
 
+    // The completion pass follows the evidence dial: only members
+    // whose note names the matter mint the entity surfaces the matter
+    // name carries — the name-evidenced members, whose reference-form
+    // directive embeds the matter name. Content, chain, and
+    // un-evidenced members never name the entity through the matter;
+    // a crosslink pivot names its OTHER matter only.
+    let note_names = |email_id: &str| -> bool {
+        let email = world
+            .emails
+            .iter()
+            .find(|e| e.id == email_id)
+            .expect("linked email resolves");
+        email
+            .notes
+            .as_deref()
+            .and_then(|token| {
+                token
+                    .strip_prefix("{{k:")
+                    .and_then(|rest| rest.strip_suffix("}}"))
+                    .and_then(|key| {
+                        skeleton
+                            .slots
+                            .iter()
+                            .find(|(slot_key, _, _)| slot_key == key)
+                    })
+            })
+            .is_some_and(|(_, _, context)| {
+                context
+                    .to_lowercase()
+                    .contains(&"fondation riviere annual report".to_lowercase())
+            })
+    };
     let mut minted = 0usize;
     for id in &linked {
         let email = world
@@ -1359,27 +1391,25 @@ fn matter_named_entities_join_mentions() {
             .iter()
             .find(|e| &e.id == id)
             .expect("linked email resolves");
-        assert!(
-            email.mentions.contains(&org_id) || org_participates(email, &org_id),
-            "linked {} carries the org mention or the org participates",
-            email.id
-        );
-        if email.mentions.contains(&org_id) && !org_participates(email, &org_id) {
-            minted += 1;
+        let carries = email.mentions.contains(&org_id);
+        if note_names(id) {
+            assert!(
+                carries || org_participates(email, &org_id),
+                "name-bearing {} carries the org mention or the org participates",
+                email.id
+            );
+            if carries && !org_participates(email, &org_id) {
+                minted += 1;
+            }
+        } else {
+            assert!(
+                !carries || org_participates(email, &org_id),
+                "non-name-bearing {} must not mint the org mention through the matter name",
+                email.id
+            );
         }
     }
     assert!(minted > 0, "the completion pass minted mentions");
-
-    let linked_automated_minted = world
-        .emails
-        .iter()
-        .filter(|e| linked.contains(&e.id) && e.class.is_automated())
-        .filter(|e| e.mentions.contains(&org_id))
-        .count();
-    assert!(
-        linked_automated_minted > 0,
-        "an automated linked email carries the mention — only the structural pass mints there"
-    );
 
     for email in &world.emails {
         if email.class.is_automated() && !linked.contains(&email.id) {

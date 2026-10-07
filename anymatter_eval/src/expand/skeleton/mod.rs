@@ -9,13 +9,14 @@ mod gold;
 mod queries;
 mod service_mail;
 mod stress_threads;
+pub mod vocabulary;
 pub(crate) mod voice;
 
 use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
     apply_event_horizons, apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces,
-    complete_matter_mentions, crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms,
-    enrich_calendar_and_otp, mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
+    crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms, enrich_calendar_and_otp,
+    mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
@@ -80,6 +81,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             ),
             emails: Vec::new(),
             threads: Vec::new(),
+            evidence_profile: None,
         });
     }
 
@@ -443,14 +445,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // per-category fill notes ----
     assign_positive_mentions(roster, &person_ids, &org_ids, &mut emails, &mut slots);
 
-    // ---- matter-name mention completion: linked emails name whatever
-    // cast surface a matter name carries, so the ground truth (and the
-    // generate layer's designation) must record it — unambiguous,
-    // non-trap surfaces only. Runs after positive mentions so their
-    // eligibility window (mentions still empty) is untouched, and
-    // before queries mint ----
-    complete_matter_mentions(roster, &person_ids, &org_ids, &world, &mut emails);
-
     // ---- alias pins for the owner and the client core: the pinned
     // surface forms (canonical + initials) mark exactly which emails
     // must carry them verbatim ----
@@ -505,6 +499,14 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     if name == "northlight-machine" {
         gold::apply(&mut world)?;
     }
+    // The evidence dial runs over the FINAL matters: the gold layer
+    // replaces world.matters wholesale, so per-matter profiles and
+    // per-member evidence must land after it. The mention pass
+    // follows the dial — name-bearing members mint their entity
+    // mentions against the final matter names, and members the dial
+    // left non-evidenced never do.
+    enrichment::apply_evidence_dial(&mut world, &mut slots);
+    enrichment::complete_matter_mentions(roster, &person_ids, &org_ids, &mut world, &slots);
     Ok(Skeleton { world, slots })
 }
 
@@ -751,6 +753,7 @@ pub(super) fn base_email(
         attachments: Vec::new(),
         method: None,
         otp: None,
+        evidence: None,
         notes,
     }
 }

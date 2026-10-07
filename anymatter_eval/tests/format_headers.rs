@@ -319,6 +319,7 @@ fn table_world() -> World {
                 attachments: spec.attachments.clone(),
                 method: spec.method,
                 otp: spec.otp.clone(),
+                evidence: None,
                 notes: None,
             }
         })

@@ -453,23 +453,27 @@ fn bounded_ranges(haystack: &[char], needle: &[char]) -> Vec<(usize, usize)> {
 
 /// Matter-name mention completion. Roster-drawn matter names often
 /// carry a cast entity's surface ("Fondation Rivière annual report"
-/// names the client org), and the content-first notes thread the
-/// matter name into the prose — so every email linked to such a
-/// matter will name that entity. The mention must therefore exist in
-/// the manifest ground truth, and designation lifts the cast-leakage
-/// ban the note's own matter reference would otherwise trip. Only
-/// unambiguous surfaces mint: forms claimed by several entities
-/// (collision twins, cross-kind homonyms) and traps are skipped —
-/// never guess. Skeleton surface forms are fill tokens, so the scan
-/// matches roster names (the strings the fill pins verbatim) against
-/// the literal matter names, participants and existing mentions are
-/// never duplicated, and new ids append sorted for determinism.
+/// names the client org), and name-evidenced member notes thread the
+/// matter name into the prose — so such an email will name that
+/// entity. The mention must therefore exist in the manifest ground
+/// truth, and designation lifts the cast-leakage ban the note's own
+/// matter reference would otherwise trip. Runs over the FINAL matters
+/// (after the evidence dial) and mints only for members whose note
+/// names the matter: a member evidenced by content or chain — or not
+/// evidenced at all — never writes the matter name, so it never names
+/// the entity through it. Only unambiguous surfaces mint: forms
+/// claimed by several entities (collision twins, cross-kind homonyms)
+/// and traps are skipped — never guess. Skeleton surface forms are
+/// fill tokens, so the scan matches roster names (the strings the fill
+/// pins verbatim) against the literal matter names, participants and
+/// existing mentions are never duplicated, and new ids append sorted
+/// for determinism.
 pub(super) fn complete_matter_mentions(
     roster: &Roster,
     person_ids: &HashMap<(String, String), String>,
     org_ids: &HashMap<String, String>,
-    world: &World,
-    emails: &mut [Email],
+    world: &mut World,
+    slots: &[(String, String, String)],
 ) {
     let mut claims: Vec<(String, Vec<String>)> = Vec::new();
     for org in &roster.organizations {
@@ -482,8 +486,13 @@ pub(super) fn complete_matter_mentions(
             push_claim(&mut claims, person.name.to_lowercase(), id.clone());
         }
     }
-    let trap_ids: HashSet<&str> = world
-        .cast
+    let World {
+        cast,
+        matters,
+        emails,
+        ..
+    } = world;
+    let trap_ids: HashSet<&str> = cast
         .people
         .iter()
         .filter(|p| p.trap)
@@ -496,10 +505,10 @@ pub(super) fn complete_matter_mentions(
         .collect();
     for email in emails.iter_mut() {
         let mut additions: Vec<String> = Vec::new();
-        for matter in &world.matters {
+        for matter in matters.iter() {
             let linked = matter.threads.iter().any(|t| t == &email.thread)
                 || matter.emails.iter().any(|link| link.email == email.id);
-            if !linked {
+            if !linked || !note_names_matter(slots, &email.notes, &matter.name) {
                 continue;
             }
             let hay: Vec<char> = matter.name.to_lowercase().chars().collect();
@@ -530,6 +539,456 @@ pub(super) fn complete_matter_mentions(
         additions.sort();
         additions.dedup();
         email.mentions.extend(additions);
+    }
+}
+
+// -- corpus-v2 evidence dial (docs/spec-112-corpus-v2.md §5, docs/
+//    style-guide-realism.md §2) --
+
+/// Shares of the matters per evidence profile.
+const PROFILE_QUOTAS: [(EvidenceProfile, f64); 3] = [
+    (EvidenceProfile::FullyEvidenced, 0.25),
+    (EvidenceProfile::Loose, 0.60),
+    (EvidenceProfile::NearlyMute, 0.15),
+];
+/// Member-evidence rate inside a loose matter (band 0.65–0.80).
+const LOOSE_MEMBER_RATE: f64 = 0.72;
+/// Member-evidence rate inside a nearly-mute matter (band 0.10–0.30).
+const NEARLY_MUTE_MEMBER_RATE: f64 = 0.20;
+/// Form mix among a matter's evidenced members.
+const FORM_QUOTAS: [(Evidence, f64); 3] = [
+    (Evidence::Name, 0.40),
+    (Evidence::Chain, 0.30),
+    (Evidence::Content, 0.30),
+];
+/// A fully-evidenced matter with at least this many members must
+/// carry all three evidence forms.
+const ALL_FORMS_FLOOR: usize = 6;
+
+fn profile_label(profile: EvidenceProfile) -> &'static str {
+    match profile {
+        EvidenceProfile::FullyEvidenced => "fully_evidenced",
+        EvidenceProfile::Loose => "loose",
+        EvidenceProfile::NearlyMute => "nearly_mute",
+    }
+}
+
+fn label_profile(label: &str) -> EvidenceProfile {
+    match label {
+        "fully_evidenced" => EvidenceProfile::FullyEvidenced,
+        "nearly_mute" => EvidenceProfile::NearlyMute,
+        _ => EvidenceProfile::Loose,
+    }
+}
+
+fn evidence_label(evidence: Evidence) -> &'static str {
+    match evidence {
+        Evidence::Name => "name",
+        Evidence::Chain => "chain",
+        Evidence::Content => "content",
+    }
+}
+
+fn evidence_slot(evidence: Evidence) -> usize {
+    match evidence {
+        Evidence::Name => 0,
+        Evidence::Chain => 1,
+        Evidence::Content => 2,
+    }
+}
+
+fn quota_count(label: &str, items: &[(String, f64)], count: usize) -> usize {
+    crate::census::exact_allocation(items, count)
+        .iter()
+        .filter(|draw| draw.as_str() == label)
+        .count()
+}
+
+/// The fill context of an email's note slot; None when the note is
+/// absent or already literal prose.
+fn note_context<'a>(
+    slots: &'a [(String, String, String)],
+    notes: &Option<String>,
+) -> Option<&'a str> {
+    let key = notes.as_deref()?.strip_prefix("{{k:")?.strip_suffix("}}")?;
+    slots
+        .iter()
+        .find(|(slot_key, _, _)| slot_key == key)
+        .map(|(_, _, context)| context.as_str())
+}
+
+/// Case-insensitive containment — the same surface semantics the
+/// probe and the generate layer's scans use for "the note names the
+/// matter".
+fn note_names_matter(
+    slots: &[(String, String, String)],
+    notes: &Option<String>,
+    matter_name: &str,
+) -> bool {
+    note_context(slots, notes)
+        .is_some_and(|context| context.to_lowercase().contains(&matter_name.to_lowercase()))
+}
+
+/// Matters counted by any strict-count query (emails-of-matter or
+/// threads-of-matter directly followed by count): their answers must
+/// be reader-derivable, so they are forced fully evidenced.
+fn strict_count_matters(queries: &[Query]) -> HashSet<String> {
+    let mut strict = HashSet::new();
+    for query in queries {
+        for pair in query.lookup.steps.windows(2) {
+            match pair {
+                [LookupStep::EmailsOfMatter { matter }, LookupStep::Count]
+                | [LookupStep::ThreadsOfMatter { matter }, LookupStep::Count] => {
+                    strict.insert(matter.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    strict
+}
+
+fn evidence_hash(matter_id: &str, email_id: &str) -> u64 {
+    mixed_hash(&format!("{matter_id}:{email_id}"))
+}
+
+/// Profile per matter: strict-count matters are forced fully
+/// evidenced, the rest draw the 25/60/15 quota (matters consumed
+/// sorted by id, shuffled allocation — deterministic).
+fn profile_assignments(
+    world: &World,
+    strict: &HashSet<String>,
+) -> HashMap<String, EvidenceProfile> {
+    let mut ids: Vec<String> = world.matters.iter().map(|m| m.id.clone()).collect();
+    ids.sort();
+    let flexible: Vec<&String> = ids.iter().filter(|id| !strict.contains(*id)).collect();
+    let weights: Vec<(String, f64)> = PROFILE_QUOTAS
+        .iter()
+        .map(|(profile, weight)| (profile_label(*profile).to_string(), *weight))
+        .collect();
+    let draws = shuffled_allocation(&weights, flexible.len(), "evidence-profile");
+    let mut out = HashMap::new();
+    let mut flexible_at = 0usize;
+    for id in ids {
+        if strict.contains(&id) {
+            out.insert(id, EvidenceProfile::FullyEvidenced);
+        } else {
+            let draw = draws
+                .get(flexible_at)
+                .cloned()
+                .unwrap_or_else(|| "loose".to_string());
+            flexible_at += 1;
+            out.insert(id, label_profile(&draw));
+        }
+    }
+    out
+}
+
+/// The anchoring dial, over the FINAL matters (it runs after the gold
+/// layer, which replaces world.matters wholesale): profiles land on
+/// the matters, each member draws its evidence form under the
+/// profile's dial and the 40/30/30 form mix, and every newly
+/// evidenced member's note gains the reference-form directive the
+/// model writes from. Members whose note already names the matter
+/// (the crosslink pivots) are name-evidenced by construction.
+pub(super) fn apply_evidence_dial(world: &mut World, slots: &mut [(String, String, String)]) {
+    let strict = strict_count_matters(&world.queries);
+    let profiles = profile_assignments(world, &strict);
+    let World {
+        matters, emails, ..
+    } = world;
+    for matter in matters.iter_mut() {
+        matter.evidence_profile = profiles.get(&matter.id).copied();
+    }
+    for matter in matters.iter() {
+        for link in &matter.emails {
+            let Some(email) = emails.iter_mut().find(|e| e.id == link.email) else {
+                continue;
+            };
+            if email.evidence.is_none() && note_names_matter(slots, &email.notes, &matter.name) {
+                email.evidence = Some(Evidence::Name);
+                brief_name_form(email, slots, matter);
+            }
+        }
+    }
+    let index_of: HashMap<String, usize> = emails
+        .iter()
+        .enumerate()
+        .map(|(index, email)| (email.id.clone(), index))
+        .collect();
+    let mut order: Vec<usize> = (0..matters.len()).collect();
+    order.sort_by(|&a, &b| matters[a].id.cmp(&matters[b].id));
+    for &matter_at in &order {
+        dial_matter_members(&matters[matter_at], &index_of, emails, slots);
+    }
+    // Members no matter evidenced keep their notes anchor-free; the
+    // directive holds the fill to that.
+    let matter_members: HashSet<&str> = matters
+        .iter()
+        .flat_map(|matter| matter.emails.iter().map(|link| link.email.as_str()))
+        .collect();
+    for email in emails.iter_mut() {
+        if email.evidence.is_none() && matter_members.contains(email.id.as_str()) {
+            extend_note(
+                email,
+                slots,
+                "this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit",
+            );
+        }
+    }
+}
+
+/// Brief a name-evidenced member: a sanctioned matter-referring shape
+/// (stable hash pick, the email's language) rendered with the matter
+/// name.
+fn brief_name_form(email: &Email, slots: &mut [(String, String, String)], matter: &Matter) {
+    let shapes = super::vocabulary::matter_shapes(email.language);
+    if shapes.is_empty() {
+        return;
+    }
+    let shape = shapes[(mixed_hash(&email.id) % shapes.len() as u64) as usize];
+    extend_note(
+        email,
+        slots,
+        &format!(
+            "refer to this work naturally using a phrase like '{}'",
+            super::vocabulary::render(shape, &matter.name)
+        ),
+    );
+}
+
+/// One matter's member dial: hit the profile's member-evidence quota
+/// by exact count (lowest salted hashes fire among the un-evidenced),
+/// split the evidenced members into name/chain/content under the
+/// structural chain rule, then brief each newly evidenced member with
+/// its reference form.
+fn dial_matter_members(
+    matter: &Matter,
+    index_of: &HashMap<String, usize>,
+    emails: &mut [Email],
+    slots: &mut [(String, String, String)],
+) {
+    let Some(profile) = matter.evidence_profile else {
+        return;
+    };
+    let mut member_ids: Vec<&str> = matter
+        .emails
+        .iter()
+        .map(|link| link.email.as_str())
+        .filter(|id| index_of.contains_key(*id))
+        .collect();
+    member_ids.sort_unstable();
+    member_ids.dedup();
+    if member_ids.is_empty() {
+        return;
+    }
+    let rate = match profile {
+        EvidenceProfile::FullyEvidenced => 1.0,
+        EvidenceProfile::Loose => LOOSE_MEMBER_RATE,
+        EvidenceProfile::NearlyMute => NEARLY_MUTE_MEMBER_RATE,
+    };
+    let member_weights = [
+        ("evidenced".to_string(), rate),
+        ("none".to_string(), 1.0 - rate),
+    ];
+    let target = quota_count("evidenced", &member_weights, member_ids.len());
+    let already: Vec<&str> = member_ids
+        .iter()
+        .copied()
+        .filter(|id| emails[index_of[*id]].evidence.is_some())
+        .collect();
+    let mut unranked: Vec<(u64, &str)> = member_ids
+        .iter()
+        .copied()
+        .filter(|id| emails[index_of[*id]].evidence.is_none())
+        .map(|id| (evidence_hash(&matter.id, id), id))
+        .collect();
+    unranked.sort_unstable();
+    let newly: Vec<&str> = unranked
+        .into_iter()
+        .take(target.saturating_sub(already.len()))
+        .map(|(_, id)| id)
+        .collect();
+    let mut evidenced = already;
+    evidenced.extend(newly.iter().copied());
+    assign_evidence_forms(matter, profile, &evidenced, &newly, index_of, emails);
+    let phrase = super::vocabulary::distinctive_phrase(&matter.summary);
+    for id in &newly {
+        let email = &mut emails[index_of[*id]];
+        match email.evidence {
+            Some(Evidence::Name) => brief_name_form(email, slots, matter),
+            Some(Evidence::Content) => extend_note(
+                email,
+                slots,
+                &format!(
+                    "refer to this work by its substance only (the {phrase} work) — do NOT use its name"
+                ),
+            ),
+            Some(Evidence::Chain) => extend_note(
+                email,
+                slots,
+                "refer to this work only through the thread ('following up', 'as discussed') — do NOT use its name",
+            ),
+            None => {}
+        }
+    }
+}
+
+/// Two-phase form assignment over one matter's evidenced members:
+/// chains land only on members sharing a thread with another
+/// evidenced member of the same matter (each thread keeps at least one
+/// name/content anchor), the rest split name/content by quota, and a
+/// fully-evidenced matter at or above ALL_FORMS_FLOOR members must
+/// show all three forms.
+fn assign_evidence_forms(
+    matter: &Matter,
+    profile: EvidenceProfile,
+    evidenced: &[&str],
+    newly: &[&str],
+    index_of: &HashMap<String, usize>,
+    emails: &mut [Email],
+) {
+    if newly.is_empty() {
+        return;
+    }
+    let mut fixed_counts = [0usize; 3];
+    for id in evidenced {
+        if !newly.contains(id) {
+            if let Some(evidence) = emails[index_of[*id]].evidence {
+                fixed_counts[evidence_slot(evidence)] += 1;
+            }
+        }
+    }
+    let form_weights: Vec<(String, f64)> = FORM_QUOTAS
+        .iter()
+        .map(|(evidence, weight)| (evidence_label(*evidence).to_string(), *weight))
+        .collect();
+    let name_target = quota_count("name", &form_weights, evidenced.len());
+    let chain_target = quota_count("chain", &form_weights, evidenced.len());
+    let mut thread_peers: HashMap<String, usize> = HashMap::new();
+    for &id in evidenced {
+        *thread_peers
+            .entry(emails[index_of[id]].thread.clone())
+            .or_default() += 1;
+    }
+    let mut chain_picks: Vec<&str> = Vec::new();
+    if chain_target > fixed_counts[1] {
+        let mut chains_in_thread: HashMap<String, usize> = HashMap::new();
+        for &id in evidenced {
+            if emails[index_of[id]].evidence == Some(Evidence::Chain) {
+                *chains_in_thread
+                    .entry(emails[index_of[id]].thread.clone())
+                    .or_default() += 1;
+            }
+        }
+        let mut candidates: Vec<(u64, &str)> = newly
+            .iter()
+            .copied()
+            .filter(|id| {
+                thread_peers
+                    .get(&emails[index_of[*id]].thread)
+                    .copied()
+                    .unwrap_or(0)
+                    >= 2
+            })
+            .map(|id| (evidence_hash(&matter.id, id), id))
+            .collect();
+        candidates.sort_unstable();
+        for (_, id) in candidates {
+            if fixed_counts[1] + chain_picks.len() >= chain_target {
+                break;
+            }
+            let thread = emails[index_of[id]].thread.clone();
+            let peers = thread_peers.get(&thread).copied().unwrap_or(0);
+            let chains = chains_in_thread.get(&thread).copied().unwrap_or(0);
+            if chains < peers.saturating_sub(1) {
+                chain_picks.push(id);
+                *chains_in_thread.entry(thread).or_default() += 1;
+            }
+        }
+    }
+    let mut rest: Vec<&str> = newly
+        .iter()
+        .copied()
+        .filter(|id| !chain_picks.contains(id))
+        .collect();
+    rest.sort_by_key(|id| evidence_hash(&matter.id, id));
+    let name_need = name_target.saturating_sub(fixed_counts[0]);
+    for (position, id) in rest.iter().enumerate() {
+        let form = if position < name_need {
+            Evidence::Name
+        } else {
+            Evidence::Content
+        };
+        emails[index_of[*id]].evidence = Some(form);
+    }
+    for id in &chain_picks {
+        emails[index_of[*id]].evidence = Some(Evidence::Chain);
+    }
+    if profile == EvidenceProfile::FullyEvidenced && evidenced.len() >= ALL_FORMS_FLOOR {
+        enforce_all_forms(
+            matter,
+            evidenced,
+            newly,
+            &chain_picks,
+            &thread_peers,
+            index_of,
+            emails,
+        );
+    }
+}
+
+/// All-three-forms guarantee for a big fully-evidenced matter: when a
+/// form is missing, flip the lowest-hash newly-evidenced member from
+/// the best-stocked other form; a forced chain additionally requires a
+/// thread with two evidenced members.
+fn enforce_all_forms(
+    matter: &Matter,
+    evidenced: &[&str],
+    newly: &[&str],
+    chain_picks: &[&str],
+    thread_peers: &HashMap<String, usize>,
+    index_of: &HashMap<String, usize>,
+    emails: &mut [Email],
+) {
+    let mut by_hash: Vec<&str> = newly.to_vec();
+    by_hash.sort_by_key(|id| evidence_hash(&matter.id, id));
+    let form_counts = |emails: &[Email]| -> [usize; 3] {
+        let mut counts = [0usize; 3];
+        for &id in evidenced {
+            if let Some(evidence) = emails[index_of[id]].evidence {
+                counts[evidence_slot(evidence)] += 1;
+            }
+        }
+        counts
+    };
+    let flip_lowest = |emails: &mut [Email], from: Evidence, to: Evidence| -> bool {
+        for &id in &by_hash {
+            if emails[index_of[id]].evidence == Some(from) {
+                emails[index_of[id]].evidence = Some(to);
+                return true;
+            }
+        }
+        false
+    };
+    if form_counts(emails)[1] == 0 {
+        let candidate = by_hash.iter().copied().find(|&id| {
+            !chain_picks.contains(&id)
+                && thread_peers
+                    .get(&emails[index_of[id]].thread)
+                    .copied()
+                    .unwrap_or(0)
+                    >= 2
+        });
+        if let Some(id) = candidate {
+            emails[index_of[id]].evidence = Some(Evidence::Chain);
+        }
+    }
+    if form_counts(emails)[0] == 0 && !flip_lowest(emails, Evidence::Content, Evidence::Name) {
+        flip_lowest(emails, Evidence::Chain, Evidence::Name);
+    }
+    if form_counts(emails)[2] == 0 && !flip_lowest(emails, Evidence::Name, Evidence::Content) {
+        flip_lowest(emails, Evidence::Chain, Evidence::Content);
     }
 }
 
@@ -1698,6 +2157,7 @@ mod style_tests {
             attachments: Vec::new(),
             method: None,
             otp: None,
+            evidence: None,
             notes: None,
         }
     }
@@ -2014,5 +2474,484 @@ mod style_tests {
         );
         let reply = emails.iter().find(|e| e.id == "C-reply").unwrap();
         assert_eq!(reply.style_slot.subject_shape, "words_3_5");
+    }
+}
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+    use crate::schema::{
+        Evidence, EvidenceProfile, Lookup, LookupStep, Query, TieBreak, TieBreakRule,
+    };
+    use chrono::TimeZone;
+
+    fn empty_dial_world() -> World {
+        let start = chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let end = chrono::NaiveDate::from_ymd_opt(2025, 6, 30).unwrap();
+        super::super::empty_world("evidence-dial-test", 11, &start, &end)
+    }
+
+    fn member_email(
+        id: &str,
+        thread: &str,
+        day: u32,
+        slots: &mut Vec<(String, String, String)>,
+        note_context: &str,
+    ) -> Email {
+        Email {
+            notes: Some(super::super::filler::slot(slots, "note", note_context)),
+            ..super::super::base_email(
+                id,
+                thread,
+                chrono::Utc.with_ymd_and_hms(2025, 3, day, 9, 0, 0).unwrap(),
+                EmailClass::Personal,
+                Participant {
+                    person: Some("P01".to_string()),
+                    organization: None,
+                    alias: "sender".to_string(),
+                    address: "sender@x.example".to_string(),
+                },
+                Vec::new(),
+                None,
+            )
+        }
+    }
+
+    fn matter(id: &str, name: &str, summary: &str, members: &[&str]) -> Matter {
+        Matter {
+            id: id.to_string(),
+            name: name.to_string(),
+            summary: summary.to_string(),
+            emails: members
+                .iter()
+                .map(|email| MatterEmail {
+                    email: (*email).to_string(),
+                    primary: false,
+                })
+                .collect(),
+            threads: Vec::new(),
+            evidence_profile: None,
+        }
+    }
+
+    fn strict_query(matter_id: &str, threads: bool) -> Query {
+        let source = if threads {
+            LookupStep::ThreadsOfMatter {
+                matter: matter_id.to_string(),
+            }
+        } else {
+            LookupStep::EmailsOfMatter {
+                matter: matter_id.to_string(),
+            }
+        };
+        Query {
+            id: format!("Q-{matter_id}"),
+            question: String::new(),
+            lookup: Lookup {
+                steps: vec![source, LookupStep::Count],
+            },
+            tie_break: TieBreak {
+                rule: TieBreakRule::None,
+                entity: None,
+            },
+            answer_shape: None,
+            expected_refusal: false,
+        }
+    }
+
+    #[test]
+    fn profile_quota_lands_in_band_and_forces_strict_matters() {
+        let mut world = empty_dial_world();
+        let mut slots = Vec::new();
+        for index in 1..=61 {
+            let email_id = format!("E{index:03}");
+            let thread_id = format!("T{index:03}");
+            world.emails.push(member_email(
+                &email_id,
+                &thread_id,
+                1 + (index % 27) as u32,
+                &mut slots,
+                &format!("note {index}"),
+            ));
+            world.matters.push(matter(
+                &format!("M{index:02}"),
+                &format!("Work {index}"),
+                &format!("Summary {index} for the studio."),
+                &[&email_id],
+            ));
+        }
+        world.queries = vec![strict_query("M01", false), strict_query("M02", true)];
+        apply_evidence_dial(&mut world, &mut slots);
+        let count = |profile: EvidenceProfile| {
+            world
+                .matters
+                .iter()
+                .filter(|m| m.evidence_profile == Some(profile))
+                .count()
+        };
+        assert_eq!(count(EvidenceProfile::FullyEvidenced), 17);
+        assert_eq!(count(EvidenceProfile::Loose), 35);
+        assert_eq!(count(EvidenceProfile::NearlyMute), 9);
+        let total = world.matters.len() as f64;
+        let fully = count(EvidenceProfile::FullyEvidenced) as f64 / total;
+        let loose = count(EvidenceProfile::Loose) as f64 / total;
+        let mute = count(EvidenceProfile::NearlyMute) as f64 / total;
+        assert!((0.20..=0.30).contains(&fully), "{fully}");
+        assert!((0.50..=0.65).contains(&loose), "{loose}");
+        assert!((0.10..=0.20).contains(&mute), "{mute}");
+        for matter in &world.matters {
+            let expected = if matter.id == "M01" || matter.id == "M02" {
+                EvidenceProfile::FullyEvidenced
+            } else {
+                matter.evidence_profile.unwrap()
+            };
+            assert_eq!(matter.evidence_profile, Some(expected), "{}", matter.id);
+        }
+        // Deterministic: the same world draws the same profiles.
+        let first: Vec<Option<EvidenceProfile>> =
+            world.matters.iter().map(|m| m.evidence_profile).collect();
+        let mut rerun = empty_dial_world();
+        let mut rerun_slots = Vec::new();
+        for index in 1..=61 {
+            let email_id = format!("E{index:03}");
+            let thread_id = format!("T{index:03}");
+            rerun.emails.push(member_email(
+                &email_id,
+                &thread_id,
+                1 + (index % 27) as u32,
+                &mut rerun_slots,
+                &format!("note {index}"),
+            ));
+            rerun.matters.push(matter(
+                &format!("M{index:02}"),
+                &format!("Work {index}"),
+                &format!("Summary {index} for the studio."),
+                &[&email_id],
+            ));
+        }
+        rerun.queries = vec![strict_query("M01", false), strict_query("M02", true)];
+        apply_evidence_dial(&mut rerun, &mut rerun_slots);
+        let second: Vec<Option<EvidenceProfile>> =
+            rerun.matters.iter().map(|m| m.evidence_profile).collect();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn member_dial_hits_each_profile_rate() {
+        let mut world = empty_dial_world();
+        let mut slots = Vec::new();
+        let profiles = [
+            ("M01", EvidenceProfile::FullyEvidenced),
+            ("M02", EvidenceProfile::Loose),
+            ("M03", EvidenceProfile::NearlyMute),
+        ];
+        let mut member_index = 0usize;
+        for (matter_id, profile) in profiles {
+            let mut members: Vec<&str> = Vec::new();
+            for _ in 0..10 {
+                member_index += 1;
+                let email_id = format!("E{member_index:03}");
+                let thread_id = format!("T{member_index:03}");
+                world
+                    .emails
+                    .push(member_email(&email_id, &thread_id, 1, &mut slots, "note"));
+                members.push(leak_str(&email_id));
+            }
+            let mut row = matter(matter_id, "Work", "Summary for the studio.", &members);
+            row.evidence_profile = Some(profile);
+            world.matters.push(row);
+        }
+        let index_of: HashMap<String, usize> = world
+            .emails
+            .iter()
+            .enumerate()
+            .map(|(index, email)| (email.id.clone(), index))
+            .collect();
+        let mut owned = std::mem::take(&mut world.emails);
+        for matter in &world.matters {
+            dial_matter_members(matter, &index_of, &mut owned, &mut slots);
+        }
+        world.emails = owned;
+        for (matter_id, expected_rate) in [("M01", 1.0f64), ("M02", 0.7f64), ("M03", 0.2f64)] {
+            let matter = world.matters.iter().find(|m| m.id == matter_id).unwrap();
+            let evidenced = matter
+                .emails
+                .iter()
+                .filter(|link| {
+                    world
+                        .emails
+                        .iter()
+                        .find(|e| e.id == link.email)
+                        .unwrap()
+                        .evidence
+                        .is_some()
+                })
+                .count();
+            assert_eq!(evidenced as f64 / 10.0, expected_rate, "{matter_id}");
+        }
+        let loose_rate = {
+            let matter = world.matters.iter().find(|m| m.id == "M02").unwrap();
+            let evidenced = matter
+                .emails
+                .iter()
+                .filter(|link| {
+                    world
+                        .emails
+                        .iter()
+                        .find(|e| e.id == link.email)
+                        .unwrap()
+                        .evidence
+                        .is_some()
+                })
+                .count();
+            evidenced as f64 / 10.0
+        };
+        assert!((0.65..=0.80).contains(&loose_rate));
+    }
+
+    fn leak_str(text: &str) -> &'static str {
+        Box::leak(text.to_string().into_boxed_str())
+    }
+
+    #[test]
+    fn form_quota_and_all_three_forms_on_a_big_fully_matter() {
+        let mut world = empty_dial_world();
+        let mut slots = Vec::new();
+        // 12 members over six 2-email threads: every member shares a
+        // thread, so chain candidates are unconstrained.
+        let mut members: Vec<&str> = Vec::new();
+        for index in 0..12 {
+            let email_id = format!("E{index:03}");
+            let pair_thread = (index / 2) + 1;
+            let thread_id = format!("T{pair_thread:03}");
+            world.emails.push(member_email(
+                &email_id,
+                &thread_id,
+                1 + (index % 27) as u32,
+                &mut slots,
+                "note",
+            ));
+            members.push(leak_str(&email_id));
+        }
+        world.matters.push(matter(
+            "M01",
+            "Halcyon rebrand",
+            "Refreshing the seasonal menu collateral and window signage for the café.",
+            &members,
+        ));
+        world.queries = vec![strict_query("M01", false)];
+        apply_evidence_dial(&mut world, &mut slots);
+        let matter = &world.matters[0];
+        assert_eq!(
+            matter.evidence_profile,
+            Some(EvidenceProfile::FullyEvidenced)
+        );
+        let evidence_of = |id: &str| {
+            world
+                .emails
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .evidence
+                .unwrap()
+        };
+        let mut counts = [0usize; 3];
+        for link in &matter.emails {
+            counts[evidence_slot(evidence_of(&link.email))] += 1;
+        }
+        assert_eq!(counts, [5, 4, 3], "name/chain/content over 12 members");
+        // Every chain member shares its thread with a name/content
+        // member of the same matter.
+        for link in &matter.emails {
+            if evidence_of(&link.email) != Evidence::Chain {
+                continue;
+            }
+            let thread = &world
+                .emails
+                .iter()
+                .find(|e| e.id == link.email)
+                .unwrap()
+                .thread;
+            assert!(
+                matter.emails.iter().any(|other| {
+                    other.email != link.email
+                        && evidence_of(&other.email) != Evidence::Chain
+                        && world
+                            .emails
+                            .iter()
+                            .find(|e| e.id == other.email)
+                            .unwrap()
+                            .thread
+                            == *thread
+                }),
+                "chain member {} has a name/content mate",
+                link.email
+            );
+        }
+    }
+
+    #[test]
+    fn chains_need_thread_mates_and_singleton_matters_carry_none() {
+        let mut world = empty_dial_world();
+        let mut slots = Vec::new();
+        // M01: five members on singleton threads — chains impossible.
+        // M02: four singletons plus one sharing pair — chains only on
+        // the pair, capped at one.
+        let mut m01: Vec<&str> = Vec::new();
+        for index in 0..5 {
+            let email_id = format!("E{index:03}");
+            world.emails.push(member_email(
+                &email_id,
+                &format!("T{index:03}"),
+                1,
+                &mut slots,
+                "note",
+            ));
+            m01.push(leak_str(&email_id));
+        }
+        let mut m02: Vec<&str> = Vec::new();
+        for index in 5..11 {
+            let thread = if index < 9 {
+                format!("T{index:03}")
+            } else {
+                "T-pair".to_string()
+            };
+            let email_id = format!("E{index:03}");
+            world
+                .emails
+                .push(member_email(&email_id, &thread, 2, &mut slots, "note"));
+            m02.push(leak_str(&email_id));
+        }
+        world.matters.push(matter(
+            "M01",
+            "Alpha work",
+            "Alpha summary for the studio.",
+            &m01,
+        ));
+        world.matters.push(matter(
+            "M02",
+            "Beta work",
+            "Beta summary for the studio.",
+            &m02,
+        ));
+        world.queries = vec![strict_query("M01", false), strict_query("M02", true)];
+        apply_evidence_dial(&mut world, &mut slots);
+        let evidence_of =
+            |world: &World, id: &str| world.emails.iter().find(|e| e.id == id).unwrap().evidence;
+        for matter in &world.matters {
+            let chains = matter
+                .emails
+                .iter()
+                .filter(|link| evidence_of(&world, &link.email) == Some(Evidence::Chain))
+                .count();
+            if matter.id == "M01" {
+                assert_eq!(chains, 0, "no thread mates, no chains");
+            } else {
+                assert_eq!(chains, 1, "only the pair can chain, capped at one");
+                for link in &matter.emails {
+                    if evidence_of(&world, &link.email) == Some(Evidence::Chain) {
+                        let thread = &world
+                            .emails
+                            .iter()
+                            .find(|e| e.id == link.email)
+                            .unwrap()
+                            .thread;
+                        assert!(
+                            matter.emails.iter().any(|other| {
+                                other.email != link.email
+                                    && evidence_of(&world, &other.email)
+                                        .is_some_and(|evidence| evidence != Evidence::Chain)
+                                    && world
+                                        .emails
+                                        .iter()
+                                        .find(|e| e.id == other.email)
+                                        .unwrap()
+                                        .thread
+                                        == *thread
+                            }),
+                            "chain has a name/content mate in its thread"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn briefings_follow_the_assigned_forms() {
+        let mut world = empty_dial_world();
+        let mut slots = Vec::new();
+        // One matter (a single matter draws the loose profile), four
+        // members: one names the matter already (Name-forced), the dial
+        // evidences two more, one stays bare and gets the anchor-free
+        // directive.
+        let mut members: Vec<&str> = Vec::new();
+        for index in 0..4 {
+            let email_id = format!("E{index:03}");
+            let context = if index == 0 {
+                "a note that names the Fondation Rivière annual report already"
+            } else {
+                "a plain note"
+            };
+            world.emails.push(member_email(
+                &email_id,
+                &format!("T{index:03}"),
+                1,
+                &mut slots,
+                context,
+            ));
+            members.push(leak_str(&email_id));
+        }
+        world.matters.push(matter(
+            "M01",
+            "Fondation Rivière annual report",
+            "Annual report layout and river cleanup campaign visuals pending sign-off.",
+            &members,
+        ));
+        apply_evidence_dial(&mut world, &mut slots);
+        assert_eq!(
+            world.matters[0].evidence_profile,
+            Some(EvidenceProfile::Loose)
+        );
+        let mut seen = [false; 3];
+        for link in &world.matters[0].emails {
+            let email = world.emails.iter().find(|e| e.id == link.email).unwrap();
+            let context = note_context(&slots, &email.notes).unwrap();
+            match email.evidence {
+                Some(Evidence::Name) => {
+                    seen[0] = true;
+                    assert!(
+                        context.contains("using a phrase like")
+                            && context.contains("Fondation Rivière annual report"),
+                        "name briefing names the matter: {context}"
+                    );
+                }
+                Some(Evidence::Content) => {
+                    seen[2] = true;
+                    assert!(
+                        context.contains("by its substance only")
+                            && context.contains("the Annual report layout work")
+                            && context.contains("do NOT use its name"),
+                        "content briefing carries the phrase: {context}"
+                    );
+                }
+                Some(Evidence::Chain) => {
+                    seen[1] = true;
+                    assert!(
+                        context.contains("through the thread"),
+                        "chain briefing: {context}"
+                    );
+                }
+                None => assert!(
+                    context.contains("never names the ongoing work"),
+                    "un-evidenced briefing: {context}"
+                ),
+            }
+        }
+        assert_eq!(
+            seen,
+            [true, false, true],
+            "name forced, two content, one bare"
+        );
     }
 }

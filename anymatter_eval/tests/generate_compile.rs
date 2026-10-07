@@ -1601,6 +1601,7 @@ emails:
       - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
     language: en
     style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    evidence: name
     notes: "Courriel dans un fil en français; filler"
   - id: E12
     thread: T03
@@ -1791,7 +1792,21 @@ fn personal_subject_briefs_keep_clean_clauses_and_fall_back_on_annotation() {
     assert_eq!(
         job(&jobs, "E11").spec.subject_brief,
         "a short note about Halcyon rebrand",
-        "an annotation clause falls back to the email's first linked matter"
+        "an annotation clause falls back to the email's first linked matter when the evidence is the name"
+    );
+    let content_world =
+        parse_world(&SUBJECT_WORLD.replace("evidence: name", "evidence: content")).unwrap();
+    assert_eq!(
+        job(&compile(&content_world), "E11").spec.subject_brief,
+        "a short note about the Café rebrand tracking work",
+        "content evidence refers to the work's substance, never the matter name"
+    );
+    let chain_world =
+        parse_world(&SUBJECT_WORLD.replace("evidence: name", "evidence: chain")).unwrap();
+    assert_eq!(
+        job(&compile(&chain_world), "E11").spec.subject_brief,
+        "a short follow-up note in an ongoing thread",
+        "chain evidence keeps the subject to a plain follow-up"
     );
     assert_eq!(
         job(&jobs, "E12").spec.subject_brief,

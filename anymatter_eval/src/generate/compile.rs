@@ -5,8 +5,8 @@ use super::spec::{
 use super::stable_hash;
 use super::validate::is_annotation_clause;
 use crate::schema::{
-    Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat,
-    Participant, Person, Thread, ValueTable, World,
+    Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Evidence, Language, Organization,
+    OtpFormat, Participant, Person, Thread, ValueTable, World,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -853,9 +853,12 @@ fn automated_subject_brief(index: &WorldIndex, email: &Email) -> String {
 
 /// The first matter the email informs — the one listing its thread or
 /// linking the email directly — names the topic when the note's clause
-/// is unusable. A matter whose name would quote a forbidden surface is
-/// skipped: the brief rides inside the spec section, and the subject it
-/// seeds must stay legal for this email.
+/// is unusable, gated by the email's evidence form: only name evidence
+/// may carry the matter name; content evidence refers to the work's
+/// substance, and chain-or-no evidence stays a plain thread follow-up.
+/// A matter whose name would quote a forbidden surface is skipped: the
+/// brief rides inside the spec section, and the subject it seeds must
+/// stay legal for this email.
 fn fallback_subject_brief(
     index: &WorldIndex,
     email: &Email,
@@ -869,7 +872,14 @@ fn fallback_subject_brief(
             matter.threads.iter().any(|thread| thread == &email.thread)
                 || matter.emails.iter().any(|link| link.email == email.id)
         })
-        .map(|matter| format!("a short note about {}", matter.name))
+        .map(|matter| match email.evidence {
+            Some(Evidence::Name) => format!("a short note about {}", matter.name),
+            Some(Evidence::Content) => format!(
+                "a short note about the {} work",
+                crate::expand::skeleton::vocabulary::distinctive_phrase(&matter.summary)
+            ),
+            _ => "a short follow-up note in an ongoing thread".to_string(),
+        })
         .find(|brief| !forbidden.iter().any(|f| brief.contains(&f.surface)))
         .unwrap_or_else(|| "a short personal note".to_string())
 }

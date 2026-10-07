@@ -39,9 +39,30 @@ pub struct Email {
     /// format and where it appears); requires flags.is_otp.
     #[serde(default)]
     pub otp: Option<OtpShape>,
+    /// The sanctioned anchoring form this email carries for the work it
+    /// belongs to: the matter's name, its unmistakable substance, or a
+    /// thread back-reference. None = the email anchors nothing (the
+    /// matter stays loose there). World-authored by the evidence dial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
     /// Free-form authoring note; never manifest material.
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+/// How a member email evidences the matters it informs (the corpus-v2
+/// anchoring classification; docs/reference-vocabulary.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Evidence {
+    /// Carries the matter name (or a sanctioned short form) in a
+    /// sanctioned matter-referring shape.
+    Name,
+    /// Carries the work's unmistakable substance without the name.
+    Content,
+    /// Anchors only through its thread (a reply to an evidenced
+    /// message).
+    Chain,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]

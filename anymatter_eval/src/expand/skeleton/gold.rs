@@ -501,6 +501,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
                 })
                 .collect(),
             threads: row.threads.iter().map(|t| (*t).to_string()).collect(),
+            evidence_profile: None,
         })
         .collect();
     Ok(())
