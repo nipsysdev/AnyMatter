@@ -308,10 +308,11 @@ choose_tray_menu_item() { # label
 }
 
 tray_menu_names() {
-    # Menu item names are compile-time literals in lib.rs — echoing
-    # them is PII-safe. A future message-derived menu entry (e.g.
-    # recent matters) would make the fail lines that interpolate this
-    # output echo PII; rethink the probe then.
+    # Menu item names are compile-time literals in lib.rs (Quit) or
+    # state-derived words (Show/Hide Window) — echoing them is
+    # PII-safe. A future message-derived menu entry (e.g. recent
+    # matters) would make the fail lines that interpolate this output
+    # echo PII; rethink the probe then.
     ax -e 'tell application "System Events"
     tell process "anymatter"
         tell menu bar item 1 of menu bar 2
@@ -321,11 +322,33 @@ tray_menu_names() {
 end tell'
 }
 
-tray_menu_lists_both_items() {
+tray_menu_has_quit() {
     local names
     names="$(tray_menu_names)"
-    [[ "$names" == *"Open AnyMatter"* && "$names" == *"Quit AnyMatter"* ]]
+    [[ "$names" == *"Quit AnyMatter"* ]]
 }
+
+# The state-aware entry: menu item 1's title is rewritten at every
+# menu open — Hide Window while the main window is shown, Show
+# Window otherwise. Reading it while the menu is open verifies the
+# open-time refresh fired.
+tray_action_label() {
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            tell menu 1
+                try
+                    return name of menu item 1
+                on error
+                    return ""
+                end try
+            end tell
+        end tell
+    end tell
+end tell'
+}
+
+tray_action_label_is() { [[ "$(tray_action_label)" == "$1" ]] }
 
 click_tray_menu_item() { # label
     ax -e "tell application \"System Events\"

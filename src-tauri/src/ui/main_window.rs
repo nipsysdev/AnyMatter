@@ -22,6 +22,59 @@ pub(crate) fn raise(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
     let _ = win.set_focus();
 }
 
+/// Pure decision core: whether the main window is presented to the
+/// user right now. A ⌘W close-guard hide reads visible=false, a
+/// Dock-minimized window (⌘M) still reports visible=true, and an
+/// app hide (⌘H) never touches window visibility — all three
+/// signals are needed for the truth.
+pub(crate) fn is_shown(app_hidden: bool, visible: bool, minimized: bool) -> bool {
+    !app_hidden && visible && !minimized
+}
+
+pub(crate) fn main_is_shown(app: &tauri::AppHandle) -> bool {
+    let Some(win) = app.get_webview_window("main") else {
+        return false;
+    };
+    is_shown(
+        app_is_hidden(),
+        win.is_visible().unwrap_or(false),
+        win.is_minimized().unwrap_or(false),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn app_is_hidden() -> bool {
+    use objc2_app_kit::NSApplication;
+    objc2::MainThreadMarker::new()
+        .map(|mtm| NSApplication::sharedApplication(mtm).isHidden())
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_is_hidden() -> bool {
+    false
+}
+
+/// Tray menu action behind the state-aware entry. The menu label
+/// and this read agree because both sample the same state — the
+/// label at menu-open time, this at click time. Hide drops the
+/// window first, then the app, so focus lands on the app
+/// underneath instead of an active, windowless app.
+pub(crate) fn show_or_hide(app: &tauri::AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if main_is_shown(app) {
+        let _ = win.hide();
+        #[cfg(target_os = "macos")]
+        {
+            let _ = app.hide();
+        }
+    } else {
+        raise(app, &win);
+    }
+}
+
 /// Dock-icon reopen: raise main unconditionally — the raise sequence
 /// restores hidden, Cmd-H-hidden, and minimized alike, so there is no
 /// state worth checking first.
@@ -56,5 +109,13 @@ mod tests {
         assert!(hides_on_close("main"));
         assert!(hides_on_close("settings"));
         assert!(!hides_on_close("reply"));
+    }
+
+    #[test]
+    fn shown_requires_visible_unminimized_and_unhidden_app() {
+        assert!(is_shown(false, true, false));
+        assert!(!is_shown(true, true, false));
+        assert!(!is_shown(false, false, false));
+        assert!(!is_shown(false, true, true));
     }
 }

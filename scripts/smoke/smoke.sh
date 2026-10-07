@@ -7,12 +7,13 @@
 # E2E framework; runs local-only (the app-under-test cannot get TCC
 # grants on CI).
 #
-# Scenarios: S0 tray menu opens on left AND right click with the same
-#   two items; Open AnyMatter raises a visible-but-unfocused main
-#   window, S12 Open AnyMatter restores the main window from
-#   ⌘W-hidden, Dock-minimized, and ⌘H-app-hidden states, S13 settings
-#   window opens from the app menu and hides on ⌘W, then Quit
-#   AnyMatter exits the app through the tray menu's shutdown path.
+# Scenarios: S0 tray menu opens on left AND right click; the first
+#   entry is state-aware (Hide Window while the main window is shown)
+#   and choosing it hides the window, S12 the entry reads Show Window
+#   in every hidden state — tray-hidden, ⌘W, Dock-minimized, ⌘H —
+#   and choosing it restores the window, S13 settings window opens
+#   from the app menu and hides on ⌘W, then Quit AnyMatter exits
+#   the app through the tray menu's shutdown path.
 #
 # Exit: 0 pass, 1 fail (app log tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, display probe
@@ -56,14 +57,15 @@ main_is_raised() {
     [[ "$(frontmost_name)" == "anymatter" && "$(app_window_count)" == "1" ]]
 }
 
-# ---- S0: tray menu on both clicks; Open raises ------------------------------
+# ---- S0: tray menu on both clicks; state-aware first entry ----------------
 
 # Any tray click opens the same menu. The open-probe is the menu's
 # AXVisibleChildren count (0 while closed, live items while
-# tracking); contents are checked once while open. Choosing Open
-# AnyMatter then raises the main window, which Mail-frontmosting has
-# left visible but unfocused.
-step "S0: tray menu on left and right click; Open AnyMatter raises"
+# tracking). The first entry's title is rewritten at every open, so
+# with the main window shown (Mail frontmost leaves it visible but
+# unfocused) it must read Hide Window; the Quit entry is static.
+# Choosing Hide Window then hides the window.
+step "S0: tray menu on both clicks; Hide Window entry hides the main window"
 activate_mail
 sleep 0.5
 TRAY_X="$(tray_center_x)"
@@ -71,44 +73,59 @@ TRAY_X="$(tray_center_x)"
 events --fastclick "$TRAY_X" 10 || fail "S0: left click failed"
 wait_until 5 tray_menu_is_open \
     || fail "S0: menu did not open on left click (visible=[$(tray_menu_visible_count)])"
-tray_menu_lists_both_items \
-    || fail "S0: menu contents wrong on left click (items=[$(tray_menu_names)])"
+tray_action_label_is "Hide Window" \
+    || fail "S0: entry label wrong while shown (label=[$(tray_action_label)])"
+tray_menu_has_quit \
+    || fail "S0: menu missing Quit AnyMatter (items=[$(tray_menu_names)])"
 close_tray_menu
 wait_until 2 tray_menu_is_closed \
     || fail "S0: Escape did not close the menu (visible=[$(tray_menu_visible_count)])"
 events --rightclick "$TRAY_X" 10 || fail "S0: right click failed"
 wait_until 5 tray_menu_is_open \
     || fail "S0: menu did not open on right click (visible=[$(tray_menu_visible_count)])"
-click_tray_menu_item "Open AnyMatter" || fail "S0: could not click Open AnyMatter"
+tray_action_label_is "Hide Window" \
+    || fail "S0: entry label wrong on right-click open (label=[$(tray_action_label)])"
+click_tray_menu_item "Hide Window" || fail "S0: could not click Hide Window"
+wait_until 5 main_is_hidden \
+    || fail "S0: Hide Window did not hide the main window (windows=$(app_window_count))"
+note "S0: menu on both clicks, Hide-while-shown label, window hidden (windows=0)"
+
+# ---- S12: Show Window restores from every hidden state ---------------------
+
+# The main window starts hidden (S0's tray hide — same end state as
+# ⌘W's close guard). Each user gesture — ⌘W, ⌘M (Dock minimize),
+# ⌘H (app hide) — plus the tray hide leaves a different state; in
+# every one the first entry must read Show Window at open time, and
+# choosing it must raise the window.
+step "S12: Show Window restores from tray-hidden, ⌘W, ⌘M, and ⌘H states"
+choose_show_window() {
+    events --fastclick "$(tray_center_x)" 10 || return 1
+    wait_until 5 tray_menu_is_open || return 1
+    tray_action_label_is "Show Window" || return 1
+    click_tray_menu_item "Show Window"
+}
+
+# Tray-hidden: the flipped label itself proves the open-time refresh
+# fired — the item was constructed as Hide Window.
+choose_show_window || fail "S12: menu did not open with Show Window from tray-hidden (label=[$(tray_action_label)])"
 wait_until 5 main_is_raised \
-    || fail "S0: Open AnyMatter did not raise the main window (frontmost=$(frontmost_name) windows=$(app_window_count))"
-note "S0: menu opened on both clicks with both items; Open raised the main window (windows=1)"
+    || fail "S12: Show Window did not restore from tray-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
-# ---- S12: Open AnyMatter restores from every hidden state -------------------
-
-# The three ways the main window goes away — ⌘W (close-guard hide),
-# ⌘M (Dock minimize), ⌘H (app hide) — each leave a different state;
-# the menu's Open must recover all three (unminimize + show +
-# app.show + focus). Mail is made frontmost first so each restore
-# runs against a real app underneath.
-step "S12: Open AnyMatter restores from ⌘W, ⌘M, and ⌘H states"
 ax -e 'tell application "System Events" to keystroke "w" using command down' \
     || fail "S12: ⌘W keystroke failed"
 wait_until 5 main_is_hidden \
     || fail "S12: ⌘W did not hide the main window (windows=$(app_window_count))"
-activate_mail
-sleep 0.8
-choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘W state)"
+choose_show_window || fail "S12: menu did not open with Show Window from ⌘W-hidden (label=[$(tray_action_label)])"
 wait_until 5 main_is_raised \
-    || fail "S12: Open did not restore from ⌘W-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
+    || fail "S12: Show Window did not restore from ⌘W-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
 ax -e 'tell application "System Events" to keystroke "m" using command down' \
     || fail "S12: ⌘M keystroke failed"
 wait_until 5 main_is_minimized \
     || fail "S12: ⌘M did not minimize the main window"
-choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘M state)"
+choose_show_window || fail "S12: menu did not open with Show Window from Dock-minimized (label=[$(tray_action_label)])"
 wait_until 5 main_is_raised \
-    || fail "S12: Open did not restore from Dock-minimized (frontmost=$(frontmost_name) windows=$(app_window_count))"
+    || fail "S12: Show Window did not restore from Dock-minimized (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
 ax -e 'tell application "System Events" to keystroke "h" using command down' \
     || fail "S12: ⌘H keystroke failed"
@@ -116,10 +133,10 @@ wait_until 5 app_is_hidden \
     || fail "S12: ⌘H did not app-hide (visible=[$(app_visible)])"
 activate_mail
 sleep 0.8
-choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘H state)"
+choose_show_window || fail "S12: menu did not open with Show Window from ⌘H-app-hidden (label=[$(tray_action_label)])"
 wait_until 5 main_is_raised \
-    || fail "S12: Open did not restore from ⌘H-app-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
-note "S12: Open restored the main window from ⌘W, ⌘M, and ⌘H states"
+    || fail "S12: Show Window did not restore from ⌘H-app-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
+note "S12: Show Window restored the main window from all four hidden states"
 
 # ---- S13: settings window, ⌘W hide, and Quit AnyMatter ----------------------
 

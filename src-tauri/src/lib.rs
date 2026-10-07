@@ -195,11 +195,10 @@ pub fn run() {
             });
             let _ = std::fs::create_dir_all(&data_dir);
 
-            let open_main =
-                MenuItem::with_id(app, "open_main", "Open AnyMatter", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open_main, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
@@ -214,13 +213,15 @@ pub fn run() {
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
-                    } else if ev.id().as_ref() == "open_main" {
-                        ui::main_window::reopen(app);
+                    } else if ev.id().as_ref() == "toggle_main" {
+                        ui::main_window::show_or_hide(app);
                     } else if ev.id().as_ref() == "settings" {
                         open_settings_window(app);
                     }
                 })
                 .build(app)?;
+            #[cfg(target_os = "macos")]
+            ui::tray::install_state_aware_entry(&tray, app.handle().clone());
             std::mem::forget(tray);
 
             // Mail ingestion: consent-flag gating for Full Disk Access
