@@ -46,21 +46,16 @@ serde = { version = "1", features = ["derive"] }
 # claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
-tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
 ureq = { version = "2", features = ["json"] }
-window-vibrancy = "0.8"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-accessibility-sys = "0.2"
-block2 = "0.6"
-core-foundation = "0.10"
-core-graphics = "0.25"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSMenu", "NSMenuItem", "NSPanel", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSNotification", "NSString"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSMenu", "NSMenuItem"] }
+objc2-foundation = { version = "0.3", features = ["NSString"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

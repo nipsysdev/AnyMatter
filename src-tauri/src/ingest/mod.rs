@@ -1,8 +1,8 @@
 //! Mail ingestion: reads Apple Mail's Envelope Index SQLite database
 //! (live, read-only, WAL-concurrent) and exposes aggregate counts to
-//! the frontend. Feature-gated behind Full Disk Access with the same
-//! consent-flag pattern as detect: `ingest_start` writes a one-time
-//! flag file; later launches auto-start quietly from it.
+//! the frontend. Feature-gated behind Full Disk Access via a
+//! consent-flag file: `ingest_start` writes it once; later launches
+//! auto-start quietly from it.
 //!
 //! PRIVACY: the emitted status never carries message-derived PII —
 //! phases, a static detail string, and aggregate counts only.

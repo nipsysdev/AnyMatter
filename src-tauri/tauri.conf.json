@@ -10,7 +10,6 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -25,23 +24,6 @@
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "visible": true
-      },
-      {
-        "label": "overlay",
-        "url": "overlay.html",
-        "title": "",
-        "width": 48,
-        "height": 192,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": true,
-        "visible": false,
-        "focus": false,
-        "alwaysOnTop": true,
-        "visibleOnAllWorkspaces": true,
-        "skipTaskbar": true,
-        "hiddenTitle": true
       },
       {
         "label": "settings",

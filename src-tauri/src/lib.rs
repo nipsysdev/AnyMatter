@@ -1,13 +1,10 @@
-use std::sync::Mutex;
-use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
 mod ask;
 mod body;
-mod detect;
 pub mod embeddings;
-mod geometry;
 pub mod headless;
 mod import;
 pub mod ingest;
@@ -49,14 +46,6 @@ pub fn cli_startup_sweep() {
 fn quit(app: tauri::AppHandle) {
     shutdown(&app);
     app.exit(0);
-}
-
-/// Settings-gear counterpart of the tray checkbox: flips the same
-/// persisted enable gate (menu item check state stays in sync through
-/// toggle_enabled itself).
-#[tauri::command]
-fn overlay_toggle(app: tauri::AppHandle) {
-    ui::overlay::toggle_enabled(&app);
 }
 
 /// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
@@ -184,17 +173,6 @@ fn open_settings_window(app: &tauri::AppHandle) {
     }
 }
 
-/// Rail icon click: log the slot number only — never window/tab
-/// titles (PII). Clicks take window key status; the app never
-/// activates.
-#[tauri::command]
-fn rail_icon_clicked(window: tauri::WebviewWindow, slot: u8) {
-    eprintln!(
-        "[anymatter:overlay] rail icon clicked: slot={slot} window={}",
-        window.label()
-    );
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Panic payloads can embed message-derived text (std slicing
@@ -210,28 +188,18 @@ pub fn run() {
         .setup(|app| {
             build_app_menu(app)?;
 
-            // Data dir first: the overlay's enable flag (which seeds the
-            // tray checkbox below) and every server further down need it.
+            // Data dir first: every managed server below needs it.
             let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
                 eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
                 std::env::temp_dir().join("anymatter")
             });
             let _ = std::fs::create_dir_all(&data_dir);
 
-            // The tray checkbox is an enable gate (not a show/hide
-            // toggle): seed it from the persisted flag file.
-            let overlay_enabled = ui::overlay::load_enabled(&data_dir);
-            let overlay_item = CheckMenuItem::with_id(
-                app,
-                "toggle_overlay",
-                "Overlay Panel",
-                true,
-                overlay_enabled,
-                None::<&str>,
-            )?;
+            let open_main =
+                MenuItem::with_id(app, "open_main", "Open AnyMatter", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&overlay_item, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&open_main, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
@@ -247,8 +215,8 @@ pub fn run() {
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
-                    } else if ev.id().as_ref() == "toggle_overlay" {
-                        ui::overlay::toggle_enabled(app);
+                    } else if ev.id().as_ref() == "open_main" {
+                        ui::main_window::reopen(app);
                     } else if ev.id().as_ref() == "settings" {
                         open_settings_window(app);
                     }
@@ -266,27 +234,9 @@ pub fn run() {
                 .build(app)?;
             std::mem::forget(tray);
 
-            // Mail-client detection: the explicit main-window button writes a
-            // consent flag file; later launches auto-start quietly when it
-            // exists — no prompt, no click.
-            //
-            // The detector drives UI behavior only through these
-            // registered hooks (detect never imports ui); wired once
-            // here, before autostart can start the activation
-            // observer and the watcher threads.
-            detect::register_ui_hooks(
-                ui::overlay::drag_tick,
-                ui::overlay::rail_frame,
-                ui::overlay::on_app_activation,
-            );
-            app.manage(detect::DetectServer::new(
-                data_dir.join("detection.enabled"),
-            ));
-            detect::autostart(app.handle().clone());
-
-            // Mail ingestion: same consent-flag gating as detect, but
-            // for Full Disk Access (the Envelope Index read). `pub mod`
-            // so the envelope_probe dev bin can reach it.
+            // Mail ingestion: consent-flag gating for Full Disk Access
+            // (the Envelope Index read). `pub mod` so the
+            // envelope_probe dev bin can reach it.
             app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
 
             // The app-owned store (mail mirror + FTS + classification
@@ -306,31 +256,6 @@ pub fn run() {
 
             ingest::autostart(app.handle().clone());
 
-            // Overlay (after detect: visibility is driven by the detect
-            // feed). Managed with the flag-backed enable state; the
-            // listener's first event shows the window on its own when
-            // a mail client is frontmost and anchors it inside that
-            // window's frame.
-            app.manage(ui::overlay::OverlayState {
-                inner: Mutex::new(ui::overlay::OverlayInner {
-                    enabled: overlay_enabled,
-                    all_spaces: false,
-                    docked: false,
-                    rail_frame: None,
-                    user_slide: None,
-                    last_grip_at: None,
-                    drag: None,
-                    drag_gen: 0,
-                }),
-                data_dir: data_dir.clone(),
-            });
-            if let Some(window) = app.get_webview_window("overlay") {
-                ui::overlay::apply_overlay_treatment(&window);
-            }
-            ui::overlay::spawn_detect_listener(app.handle());
-            // Managed so toggle_enabled can sync the item's check state.
-            app.manage(overlay_item.clone());
-
             // MLX server lifecycle: acquire the shared SwiftLM sidecar through
             // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
             // external server instead of spawning. The sweep runs first so
@@ -343,21 +268,13 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             ui::main_window::handle_window_event(window, event);
-            ui::overlay::handle_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             quit,
-            overlay_toggle,
-            rail_icon_clicked,
-            ui::overlay::rail_grip_drag,
-            ui::overlay::rail_grip_nudge,
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,
             mlx::mlx_status,
-            detect::detect_status,
-            detect::detect_start,
-            detect::open_accessibility_settings,
             ingest::ingest_status,
             ingest::ingest_start,
             ingest::open_full_disk_access_settings,
@@ -371,9 +288,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| match event {
-            // Dock-icon click: bring the main window back when hidden
-            // (has_visible_windows lies here — the overlay may be the
-            // visible one).
+            // Dock-icon click: bring the main window back when hidden.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => ui::main_window::reopen(app),
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => shutdown(app),

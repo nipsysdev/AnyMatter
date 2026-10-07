@@ -66,19 +66,6 @@ function SettingsView() {
         )}
       </section>
       <section className="settings-row">
-        <span className="settings-row-title">Overlay panel</span>
-        <p className="settings-row-desc">
-          Show or hide the AnyMatter overlay that floats above your mail
-          client.
-        </p>
-        <button
-          className="settings-action"
-          onClick={() => invoke(COMMANDS.overlayToggle).catch(() => {})}
-        >
-          Toggle overlay
-        </button>
-      </section>
-      <section className="settings-row">
         <span className="settings-row-title">Quit</span>
         <p className="settings-row-desc">Exit AnyMatter and stop the local model.</p>
         <button
