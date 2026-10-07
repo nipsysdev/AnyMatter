@@ -150,6 +150,22 @@ pub struct StyleSlot {
     pub typo_budget: u32,
     #[serde(default)]
     pub phone_sent: bool,
+    /// One of the Style.subject_shapes keys; replies keep the default
+    /// because they inherit their thread's subject. The default never
+    /// serializes so pre-v2 worlds keep their exact bytes.
+    #[serde(
+        default = "default_subject_shape",
+        skip_serializing_if = "is_default_subject_shape"
+    )]
+    pub subject_shape: String,
+}
+
+fn default_subject_shape() -> String {
+    "words_3_5".to_string()
+}
+
+fn is_default_subject_shape(shape: &str) -> bool {
+    shape == "words_3_5"
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]

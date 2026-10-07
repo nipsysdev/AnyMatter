@@ -999,7 +999,287 @@ pub(super) fn attach_receipts_and_bounces(world: &World, emails: &mut [Email]) {
     }
 }
 
-pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
+/// Replies run longer than originals (measured 117 vs 85 median words);
+/// the multiplier scales the sampled original-length target.
+const REPLY_LENGTH_MULTIPLIER: f64 = 1.4;
+const LENGTH_CEILING: f64 = 700.0;
+const LENGTH_FLOOR: f64 = 20.0;
+
+/// Per-persona length factors (measured per-sender spread p90/p10 ≈
+/// 7x); symmetric around ~1.05 so the corpus median stays put while
+/// individual voices spread.
+const VOICE_FACTOR_LADDER: [f64; 7] = [0.5, 0.65, 0.85, 1.1, 1.4, 1.8, 2.2];
+/// Senders below this many personal emails carry no voice factor: with
+/// one or two mails there is no "voice" to establish.
+const VOICE_FACTOR_MIN_MAILS: usize = 3;
+
+/// Persona informality quota weights: markers concentrate on a messy
+/// minority instead of spreading uniformly (measured 6.6%-13.9% of
+/// mail carries slang/typo markers, unevenly by sender).
+const INFORMALITY_QUOTAS: [(&str, f64); 3] =
+    [("messy", 0.20), ("occasional", 0.45), ("never", 0.35)];
+/// Hash firing rates per informality class: messy personas carry
+/// markers on ~25% of their mail, occasional on ~4%.
+const MESSY_MARKER_INVERSE_RATE: u64 = 4;
+const OCCASIONAL_MARKER_INVERSE_RATE: u64 = 25;
+
+const FR_GREETING_FAMILIES: [&str; 1] = ["bonjour"];
+const FR_SIGNOFF_FAMILIES: [&str; 2] = ["merci", "bien_a_vous"];
+
+const FR_GREETING_WEIGHTS: [(&str, f64); 2] = [("bonjour", 0.75), ("none", 0.25)];
+const FR_SIGNOFF_WEIGHTS: [(&str, f64); 3] =
+    [("merci", 0.40), ("bien_a_vous", 0.30), ("none", 0.30)];
+
+const DEFAULT_SUBJECT_SHAPES: [(&str, f64); 4] = [
+    ("empty", 0.02),
+    ("le_2_words", 0.20),
+    ("words_3_5", 0.48),
+    ("words_6_plus", 0.30),
+];
+
+fn en_greeting_weights(style: &Style) -> Vec<(String, f64)> {
+    if !style.greeting_weights.is_empty() {
+        return style
+            .greeting_weights
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+    }
+    style
+        .greeting_families
+        .iter()
+        .filter(|family| !FR_GREETING_FAMILIES.contains(&family.as_str()))
+        .map(|family| (family.clone(), 1.0))
+        .collect()
+}
+
+fn en_signoff_weights(style: &Style) -> Vec<(String, f64)> {
+    if !style.signoff_weights.is_empty() {
+        return style
+            .signoff_weights
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+    }
+    style
+        .signoff_families
+        .iter()
+        .filter(|family| !FR_SIGNOFF_FAMILIES.contains(&family.as_str()))
+        .map(|family| (family.clone(), 1.0))
+        .collect()
+}
+
+fn subject_shape_weights(style: &Style) -> Vec<(String, f64)> {
+    if !style.subject_shapes.is_empty() {
+        return style
+            .subject_shapes
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+    }
+    DEFAULT_SUBJECT_SHAPES
+        .iter()
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect()
+}
+
+/// The reply set of the corpus: within every multi-email thread, every
+/// email except the earliest by date (thread order breaks date ties).
+fn thread_reply_ids(threads: &[Thread], emails: &[Email]) -> HashSet<String> {
+    let dates: HashMap<&str, chrono::DateTime<chrono::Utc>> =
+        emails.iter().map(|e| (e.id.as_str(), e.date)).collect();
+    let mut replies = HashSet::new();
+    for thread in threads {
+        if thread.emails.len() < 2 {
+            continue;
+        }
+        let earliest = thread
+            .emails
+            .iter()
+            .enumerate()
+            .min_by_key(|(position, id)| match dates.get(id.as_str()) {
+                Some(date) => (date.timestamp_millis(), *position),
+                None => (i64::MAX, *position),
+            })
+            .map(|(_, id)| id.clone());
+        if let Some(earliest) = earliest {
+            replies.extend(thread.emails.iter().filter(|id| **id != earliest).cloned());
+        }
+    }
+    replies
+}
+
+/// Length factor per sender: candidates (senders of three or more
+/// personal emails) are ordered heaviest first — ties broken by the
+/// stable hash of the person id — and draw factors alternating from
+/// the ladder's low and high ends, so the heaviest senders carry the
+/// extremes and the assigned spread spans at least the ladder's 4.4x.
+/// No RNG anywhere: the same roster always draws the same factors.
+fn persona_length_factors(emails: &[Email]) -> HashMap<String, f64> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for email in emails.iter().filter(|e| e.class == EmailClass::Personal) {
+        if let Some(person) = email.sender.person.as_deref() {
+            *counts.entry(person).or_default() += 1;
+        }
+    }
+    let mut candidates: Vec<(&str, usize)> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= VOICE_FACTOR_MIN_MAILS)
+        .collect();
+    candidates.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then(hash_seed(a.0).cmp(&hash_seed(b.0)))
+            .then(a.0.cmp(b.0))
+    });
+    let draw_order = [0usize, 6, 1, 5, 2, 4, 3];
+    candidates
+        .into_iter()
+        .enumerate()
+        .map(|(index, (person, _))| {
+            (
+                person.to_string(),
+                VOICE_FACTOR_LADDER[draw_order[index % draw_order.len()]],
+            )
+        })
+        .collect()
+}
+
+/// Informality class per persona. The quota is spread over MAIL
+/// weight, not persona count: personas are consumed heaviest-first
+/// and each takes the class whose share of assigned mail is furthest
+/// below its quota, so every class's share of mail tracks its quota
+/// share. A persona-count-only positional quota would land "messy" on
+/// whichever slice of the cast order sends the most mail and blow the
+/// email-level marker band. Deterministic: same world, same classes.
+fn informality_classes(world: &World, emails: &[Email]) -> HashMap<String, String> {
+    let person_persona: HashMap<&str, &str> = world
+        .cast
+        .people
+        .iter()
+        .filter_map(|person| {
+            person
+                .persona
+                .as_deref()
+                .map(|persona_id| (person.id.as_str(), persona_id))
+        })
+        .collect();
+    let mut mails: HashMap<&str, usize> = HashMap::new();
+    for email in emails.iter().filter(|e| e.class == EmailClass::Personal) {
+        if let Some(persona) = email
+            .sender
+            .person
+            .as_deref()
+            .and_then(|person| person_persona.get(person).copied())
+        {
+            *mails.entry(persona).or_default() += 1;
+        }
+    }
+    let mut personas: Vec<(&str, usize)> = mails.into_iter().collect();
+    personas.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut assigned_mail = [0f64; INFORMALITY_QUOTAS.len()];
+    let mut running = 0usize;
+    let mut classes = HashMap::new();
+    for (persona, persona_mails) in personas {
+        let after = (running + persona_mails) as f64;
+        let mut pick = 0usize;
+        let mut best = f64::MIN;
+        for (index, (_, weight)) in INFORMALITY_QUOTAS.iter().enumerate() {
+            let deficit = weight * after - assigned_mail[index];
+            if deficit > best {
+                best = deficit;
+                pick = index;
+            }
+        }
+        assigned_mail[pick] += persona_mails as f64;
+        classes.insert(persona.to_string(), INFORMALITY_QUOTAS[pick].0.to_string());
+        running += persona_mails;
+    }
+    classes
+}
+
+/// FNV-1a with a final avalanche step: the raw hash's low bits
+/// correlate across sequential ids, so small moduli drawn straight
+/// from it fire at the wrong rates.
+fn mixed_hash(text: &str) -> u64 {
+    let mut h = hash_seed(text);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h
+}
+
+/// Typo budgets for one informality class's personal emails: the
+/// firing quota is exact (lowest mixed hashes fire, mirroring the
+/// stranger-voice quota draws) so the email-level marker share lands
+/// on the class arithmetic instead of hash luck; whether a fired messy
+/// email carries one or two markers stays a hash pick.
+fn assign_typo_budgets(class: &str, indices: &[usize], emails: &mut [Email]) {
+    let rate = match class {
+        "messy" => 1.0 / MESSY_MARKER_INVERSE_RATE as f64,
+        "occasional" => 1.0 / OCCASIONAL_MARKER_INVERSE_RATE as f64,
+        _ => {
+            for &index in indices {
+                emails[index].style_slot.typo_budget = 0;
+            }
+            return;
+        }
+    };
+    let fires = (indices.len() as f64 * rate).round() as usize;
+    let mut ranked: Vec<(u64, usize)> = indices
+        .iter()
+        .map(|&index| (mixed_hash(&emails[index].id), index))
+        .collect();
+    ranked.sort_unstable();
+    for (rank, (seed, index)) in ranked.into_iter().enumerate() {
+        emails[index].style_slot.typo_budget = if rank < fires {
+            if class == "messy" {
+                1 + u32::try_from((seed >> 3) % 2).unwrap_or(0)
+            } else {
+                1
+            }
+        } else {
+            0
+        };
+    }
+}
+
+/// The exact quota units of an allocation, arranged by seeded draw
+/// instead of item blocks: a blocked arrangement hands the
+/// earliest-minted emails whichever family sorts first, and mint order
+/// correlates with who sends (cast mail mints late, one-off strangers
+/// early), which silently splits the corpus into per-group voices.
+/// Quotas stay exact — only the unit order changes, deterministically.
+fn shuffled_allocation(items: &[(String, f64)], count: usize, salt: &str) -> Vec<String> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let mut remaining: HashMap<String, usize> = HashMap::new();
+    for unit in crate::census::exact_allocation(items, count) {
+        *remaining.entry(unit).or_default() += 1;
+    }
+    let mut out = Vec::with_capacity(count);
+    for position in 0..count {
+        let seed = hash_seed(&format!("{salt}:{position}"));
+        let total: usize = remaining.values().sum();
+        let mut pick = &items[0].0;
+        if total > 0 {
+            let mut ticket = (seed % total as u64) as usize;
+            for (key, _) in items {
+                let have = remaining.get(key).copied().unwrap_or(0);
+                if ticket < have {
+                    pick = key;
+                    break;
+                }
+                ticket -= have;
+            }
+        }
+        *remaining.get_mut(pick).unwrap() -= 1;
+        out.push(pick.clone());
+    }
+    out
+}
+
+pub(super) fn apply_style_slots(world: &World, threads: &[Thread], emails: &mut [Email]) {
     let buckets: Vec<((u32, u32), f64)> = world
         .style
         .length_histogram
@@ -1015,71 +1295,146 @@ pub(super) fn apply_style_slots(world: &mut World, emails: &mut [Email]) {
         .iter()
         .map(|(k, v)| (k.clone(), *v))
         .collect();
-    let greetings: Vec<(String, f64)> = world
-        .style
-        .greeting_families
-        .iter()
-        .filter(|g| **g != "bonjour")
-        .map(|g| (g.clone(), 1.0))
-        .collect();
-    let signoffs: Vec<(String, f64)> = world
-        .style
-        .signoff_families
-        .iter()
-        .filter(|s| **s != "merci" && **s != "bien_a_vous")
-        .map(|s| (s.clone(), 1.0))
-        .collect();
+    let greet_weights = en_greeting_weights(&world.style);
+    let sign_weights = en_signoff_weights(&world.style);
+    let shape_weights = subject_shape_weights(&world.style);
     let personal: Vec<usize> = emails
         .iter()
         .enumerate()
         .filter(|(_, e)| e.class == EmailClass::Personal)
         .map(|(i, _)| i)
         .collect();
+    let replies = thread_reply_ids(threads, emails);
+    let factors = persona_length_factors(emails);
+    let informality = informality_classes(world, emails);
+    let person_persona: HashMap<&str, &str> = world
+        .cast
+        .people
+        .iter()
+        .filter_map(|person| {
+            person
+                .persona
+                .as_deref()
+                .map(|persona_id| (person.id.as_str(), persona_id))
+        })
+        .collect();
+    // Length buckets stay in exact_allocation's blocked order: mint
+    // order runs one-off strangers before the recurring cast, so the
+    // block split lands the short buckets on strangers and the long
+    // tail on the cast — the per-sender length split the voice ladder
+    // multiplies into the measured spread.
     let lengths = crate::census::exact_allocation(&buckets, personal.len());
-    let forms = crate::census::exact_allocation(&formalities, personal.len());
-    let greet_alloc = crate::census::exact_allocation(&greetings, personal.len());
-    let sign_alloc = crate::census::exact_allocation(&signoffs, personal.len());
-    for (slot_index, email_index) in personal.iter().enumerate() {
-        let email = &mut emails[*email_index];
+    let forms = shuffled_allocation(&formalities, personal.len(), "formality");
+    // Family quotas are exact per language, so the EN weights land
+    // even when the FR share shifts the overall personal mix.
+    let en_slots: Vec<usize> = personal
+        .iter()
+        .copied()
+        .filter(|&i| emails[i].language == Language::En)
+        .collect();
+    let fr_slots: Vec<usize> = personal
+        .iter()
+        .copied()
+        .filter(|&i| emails[i].language == Language::Fr)
+        .collect();
+    let greet_alloc = shuffled_allocation(&greet_weights, en_slots.len(), "en-greeting");
+    let sign_alloc = shuffled_allocation(&sign_weights, en_slots.len(), "en-signoff");
+    let fr_greet_weights: Vec<(String, f64)> = FR_GREETING_WEIGHTS
+        .iter()
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect();
+    let fr_sign_weights: Vec<(String, f64)> = FR_SIGNOFF_WEIGHTS
+        .iter()
+        .map(|(k, v)| (k.to_string(), *v))
+        .collect();
+    let fr_greet_alloc = shuffled_allocation(&fr_greet_weights, fr_slots.len(), "fr-greeting");
+    let fr_sign_alloc = shuffled_allocation(&fr_sign_weights, fr_slots.len(), "fr-signoff");
+    // Subject shapes belong to original mail only: replies inherit
+    // their thread's subject verbatim.
+    let original_slots: Vec<usize> = personal
+        .iter()
+        .copied()
+        .filter(|&i| !replies.contains(&emails[i].id))
+        .collect();
+    let shape_alloc = shuffled_allocation(&shape_weights, original_slots.len(), "subject-shape");
+    let mut en_position = 0usize;
+    let mut fr_position = 0usize;
+    let mut shape_position = 0usize;
+    let mut classes_by_email: Vec<&str> = Vec::with_capacity(personal.len());
+    for (slot_index, &email_index) in personal.iter().enumerate() {
+        let email = &mut emails[email_index];
         if let Some(&(lo, hi)) = lengths.get(slot_index) {
             // u64 before the midpoint divide: bucket edges parse from
             // YAML strings, so extreme values must not wrap u32.
-            let mid = ((u64::from(lo) + u64::from(hi)) / 2) as u32;
+            let mut target = ((u64::from(lo) + u64::from(hi)) / 2) as f64;
+            if replies.contains(&email.id) {
+                target = (target * REPLY_LENGTH_MULTIPLIER).min(LENGTH_CEILING);
+            }
+            if let Some(factor) = email
+                .sender
+                .person
+                .as_deref()
+                .and_then(|person| factors.get(person))
+            {
+                target = (target * factor).clamp(LENGTH_FLOOR, LENGTH_CEILING);
+            }
+            let mid = target.round() as u32;
             email.style_slot.length_words = (mid.saturating_sub(5), mid.saturating_add(5));
         }
         if let Some(form) = forms.get(slot_index).cloned() {
             email.style_slot.formality = form;
         }
-        // French mail takes the French families; the rest split over
-        // the remaining greeting/signoff families so the corpus never
-        // hardens into one voice.
         if email.language == Language::Fr {
-            email.style_slot.greeting_family = "bonjour".to_string();
-            email.style_slot.signoff_family = if slot_index % 2 == 0 {
-                "merci".to_string()
-            } else {
-                "bien_a_vous".to_string()
-            };
-        } else {
-            if let Some(greet) = greet_alloc.get(slot_index).cloned() {
+            if let Some(greet) = fr_greet_alloc.get(fr_position).cloned() {
                 email.style_slot.greeting_family = greet;
             }
-            if let Some(sign) = sign_alloc.get(slot_index).cloned() {
+            if let Some(sign) = fr_sign_alloc.get(fr_position).cloned() {
                 email.style_slot.signoff_family = sign;
             }
+            fr_position += 1;
+        } else {
+            if let Some(greet) = greet_alloc.get(en_position).cloned() {
+                email.style_slot.greeting_family = greet;
+            }
+            if let Some(sign) = sign_alloc.get(en_position).cloned() {
+                email.style_slot.signoff_family = sign;
+            }
+            en_position += 1;
         }
+        if !replies.contains(&email.id) {
+            if let Some(shape) = shape_alloc.get(shape_position).cloned() {
+                email.style_slot.subject_shape = shape;
+            }
+            shape_position += 1;
+        }
+        let informality_class = email
+            .sender
+            .person
+            .as_deref()
+            .and_then(|person| person_persona.get(person).copied())
+            .and_then(|persona_id| informality.get(persona_id))
+            .map(String::as_str)
+            .unwrap_or("never");
+        classes_by_email.push(informality_class);
     }
-    spread_stranger_voices(world, emails, &greetings, &signoffs);
+    let mut by_class: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (class, &email_index) in classes_by_email.iter().zip(personal.iter()) {
+        by_class.entry(class).or_default().push(email_index);
+    }
+    for (class, indices) in by_class {
+        assign_typo_budgets(class, &indices, emails);
+    }
+    spread_stranger_voices(world, emails, &greet_weights, &sign_weights);
 }
 
 /// One-off strangers each draw one (greeting, signoff) voice pair from
-/// a seeded weighted pick: hi-first carries twice any other family's
-/// weight (real-inbox dominance) via exact quotas, and the per-sender
-/// hash decides which quota unit each stranger takes. A re-draw when
-/// the pair would equal the previous (date-ordered) stranger's keeps
-/// consecutive strangers from sharing a voice, and the hash picks have
-/// no stride, so the sequence never shows a period. One pair per
-/// sender keeps a stranger's own mail voice-consistent. Only
+/// the corpus realism weight map via exact quotas, and the per-sender
+/// hash decides which quota unit each stranger takes — strangers and
+/// cast mail therefore carry the same greeting/sign-off mix. A re-draw
+/// when the pair would equal the previous (date-ordered) stranger's
+/// keeps consecutive strangers from sharing a voice, and the hash
+/// picks have no stride, so the sequence never shows a period. One
+/// pair per sender keeps a stranger's own mail voice-consistent. Only
 /// membership is lint-checked (not family distributions), so this
 /// cannot break the style targets; formality and length slots are
 /// untouched.
@@ -1094,6 +1449,14 @@ fn spread_stranger_voices(
     if greet_pool.len() < 2 || sign_pool.len() < 2 {
         return;
     }
+    let greet_quota: Vec<(&str, f64)> = greetings
+        .iter()
+        .map(|(g, weight)| (g.as_str(), *weight))
+        .collect();
+    let sign_quota: Vec<(&str, f64)> = signoffs
+        .iter()
+        .map(|(s, weight)| (s.as_str(), *weight))
+        .collect();
     let is_stranger =
         |person_id: &str| {
             world.cast.people.iter().any(|p| {
@@ -1138,18 +1501,15 @@ fn spread_stranger_voices(
         }
         pool.last().copied().unwrap()
     }
-    fn quota_left<'a>(pool: &[&'a str], dominant: &str, count: usize) -> HashMap<&'a str, usize> {
-        let weights: Vec<(&'a str, f64)> = pool
+    fn quota_left<'a>(weights: &[(&'a str, f64)], count: usize) -> HashMap<&'a str, usize> {
+        let allocated = crate::census::exact_allocation(weights, count);
+        weights
             .iter()
-            .map(|&item| (item, if item == dominant { 2.0 } else { 1.0 }))
-            .collect();
-        let allocated = crate::census::exact_allocation(&weights, count);
-        pool.iter()
-            .map(|&item| (item, allocated.iter().filter(|&&a| a == item).count()))
+            .map(|&(item, _)| (item, allocated.iter().filter(|&&a| a == item).count()))
             .collect()
     }
-    let mut greet_left = quota_left(&greet_pool, "hi_first", strangers.len());
-    let mut sign_left = quota_left(&sign_pool, "", strangers.len());
+    let mut greet_left = quota_left(&greet_quota, strangers.len());
+    let mut sign_left = quota_left(&sign_quota, strangers.len());
     let mut previous: Option<(&str, &str)> = None;
     for person_id in strangers.iter().map(|(_, id)| id) {
         let mut greet = draw(
@@ -1282,5 +1642,377 @@ pub(super) fn apply_event_horizons(world: &World, emails: &mut [Email]) {
             emails[index].event_refs.push(event_id.clone());
             *attached.entry(event_id).or_default() += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+    use chrono::TimeZone;
+    use std::collections::BTreeMap;
+
+    fn empty_test_world() -> World {
+        let start = chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let end = chrono::NaiveDate::from_ymd_opt(2025, 6, 30).unwrap();
+        super::super::empty_world("style-slots-test", 7, &start, &end)
+    }
+
+    fn person(id: &str) -> Person {
+        Person {
+            id: id.to_string(),
+            canonical: Canonical {
+                name: id.to_string(),
+                organization: None,
+                role: None,
+            },
+            addresses: Vec::new(),
+            aliases: Vec::new(),
+            persona: None,
+            collision_group: None,
+            trap: false,
+            appears_in: Vec::new(),
+        }
+    }
+
+    fn email(id: &str, thread: &str, day: u32, sender: &str, language: Language) -> Email {
+        Email {
+            id: id.to_string(),
+            thread: thread.to_string(),
+            date: chrono::Utc.with_ymd_and_hms(2025, 3, day, 9, 0, 0).unwrap(),
+            class: EmailClass::Personal,
+            flags: Flags::default(),
+            sender: Participant {
+                person: Some(sender.to_string()),
+                organization: None,
+                alias: sender.to_string(),
+                address: format!("{sender}@x.example"),
+            },
+            to: Vec::new(),
+            language,
+            style_slot: super::super::default_slot(),
+            event_refs: Vec::new(),
+            value_refs: Vec::new(),
+            mentions: Vec::new(),
+            cc: Vec::new(),
+            reply_to: None,
+            attachments: Vec::new(),
+            method: None,
+            otp: None,
+            notes: None,
+        }
+    }
+
+    fn singleton_thread(id: &str, email_id: &str) -> Thread {
+        Thread {
+            id: id.to_string(),
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![email_id.to_string()],
+            structure: None,
+        }
+    }
+
+    fn families<'a>(emails: &[&'a Email], pick: fn(&Email) -> &str) -> BTreeMap<String, usize> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for email in emails {
+            *counts.entry(pick(email).to_string()).or_default() += 1;
+        }
+        counts
+    }
+
+    fn quota_counts(weights: &[(String, f64)], count: usize) -> BTreeMap<String, usize> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for family in crate::census::exact_allocation(weights, count) {
+            *counts.entry(family).or_default() += 1;
+        }
+        counts
+    }
+
+    fn run(world: &World, threads: &[Thread], emails: &mut [Email]) {
+        apply_style_slots(world, threads, emails);
+    }
+
+    #[test]
+    fn en_family_allocations_hit_the_weight_quotas_exactly() {
+        let world = empty_test_world();
+        let mut emails = Vec::new();
+        let mut threads = Vec::new();
+        for index in 0..20 {
+            let id = format!("E{index:02}");
+            emails.push(email(
+                &id,
+                &format!("T{index:02}"),
+                1 + index,
+                "P01",
+                Language::En,
+            ));
+            threads.push(singleton_thread(&format!("T{index:02}"), &id));
+        }
+        for index in 20..30 {
+            let id = format!("E{index:02}");
+            emails.push(email(
+                &id,
+                &format!("T{index:02}"),
+                1 + index,
+                "P02",
+                Language::Fr,
+            ));
+            threads.push(singleton_thread(&format!("T{index:02}"), &id));
+        }
+        let en_count = emails.iter().filter(|e| e.language == Language::En).count();
+        let fr_count = emails.iter().filter(|e| e.language == Language::Fr).count();
+        run(&world, &threads, &mut emails);
+        let en_borrowed: Vec<&Email> = emails
+            .iter()
+            .filter(|e| e.language == Language::En)
+            .collect();
+        assert_eq!(en_borrowed.len(), en_count);
+        assert_eq!(
+            families(&en_borrowed, |e| &e.style_slot.greeting_family),
+            quota_counts(&en_greeting_weights(&world.style), en_count)
+        );
+        assert_eq!(
+            families(&en_borrowed, |e| &e.style_slot.signoff_family),
+            quota_counts(&en_signoff_weights(&world.style), en_count)
+        );
+        let fr_borrowed: Vec<&Email> = emails
+            .iter()
+            .filter(|e| e.language == Language::Fr)
+            .collect();
+        let fr_greet: Vec<(String, f64)> = FR_GREETING_WEIGHTS
+            .iter()
+            .map(|(k, v)| (k.to_string(), *v))
+            .collect();
+        let fr_sign: Vec<(String, f64)> = FR_SIGNOFF_WEIGHTS
+            .iter()
+            .map(|(k, v)| (k.to_string(), *v))
+            .collect();
+        assert_eq!(fr_borrowed.len(), fr_count);
+        assert_eq!(
+            families(&fr_borrowed, |e| &e.style_slot.greeting_family),
+            quota_counts(&fr_greet, fr_count)
+        );
+        assert_eq!(
+            families(&fr_borrowed, |e| &e.style_slot.signoff_family),
+            quota_counts(&fr_sign, fr_count)
+        );
+    }
+
+    #[test]
+    fn reply_multiplier_scales_non_earliest_thread_mail() {
+        let mut world = empty_test_world();
+        world.style.length_histogram = [("100-200".to_string(), 1.0)].into_iter().collect();
+        // Thread lists the later email first: earliest is decided by
+        // date, not list position.
+        let thread = Thread {
+            id: "T1".to_string(),
+            kind: ThreadKind::Chain,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec!["E-late".to_string(), "E-early".to_string()],
+            structure: None,
+        };
+        let mut emails = vec![
+            email("E-late", "T1", 10, "P01", Language::En),
+            email("E-early", "T1", 2, "P02", Language::En),
+        ];
+        run(&world, std::slice::from_ref(&thread), &mut emails);
+        assert_eq!(emails[1].style_slot.length_words, (145, 155));
+        assert_eq!(emails[0].style_slot.length_words, (205, 215));
+
+        // The multiplier clamps at the histogram ceiling.
+        world.style.length_histogram = [("500-700".to_string(), 1.0)].into_iter().collect();
+        let mut emails = vec![
+            email("E-early", "T1", 2, "P01", Language::En),
+            email("E-late", "T1", 10, "P02", Language::En),
+        ];
+        run(&world, std::slice::from_ref(&thread), &mut emails);
+        assert_eq!(emails[0].style_slot.length_words, (595, 605));
+        assert_eq!(emails[1].style_slot.length_words, (695, 705));
+    }
+
+    #[test]
+    fn persona_factors_give_heavy_senders_the_extremes() {
+        let mut world = empty_test_world();
+        world.style.length_histogram = [("100-200".to_string(), 1.0)].into_iter().collect();
+        let mut emails = Vec::new();
+        let mut threads = Vec::new();
+        let sends = [("P01", 6), ("P02", 5), ("P03", 4), ("P04", 1)];
+        let mut counter = 0;
+        for (sender, count) in sends {
+            for _ in 0..count {
+                let id = format!("E{counter:02}");
+                counter += 1;
+                emails.push(email(&id, &format!("T{id}"), 1, sender, Language::En));
+                threads.push(singleton_thread(&format!("T{id}"), &id));
+            }
+        }
+        let mut first = emails.clone();
+        run(&world, &threads, &mut first);
+        let mid = |emails: &[Email], sender: &str| {
+            let slot = &emails
+                .iter()
+                .find(|e| e.sender.person.as_deref() == Some(sender))
+                .unwrap()
+                .style_slot;
+            (u64::from(slot.length_words.0) + u64::from(slot.length_words.1)) / 2
+        };
+        // Heaviest sender draws the ladder floor, second-heaviest the
+        // ceiling: 150 * 0.5 vs 150 * 2.2.
+        assert_eq!(mid(&first, "P01"), 75);
+        assert_eq!(mid(&first, "P02"), 330);
+        let spread = mid(&first, "P02") as f64 / mid(&first, "P01") as f64;
+        assert!(spread >= 4.0, "assigned spread {spread} must reach 4x");
+        // Below the three-mail floor a sender carries no factor.
+        assert_eq!(mid(&first, "P04"), 150);
+        // Deterministic: the same inputs draw the same factors.
+        let mut second = emails.clone();
+        run(&world, &threads, &mut second);
+        assert_eq!(mid(&second, "P01"), 75);
+        assert_eq!(mid(&second, "P02"), 330);
+    }
+
+    #[test]
+    fn typo_quota_lands_in_band_on_a_skewed_cast() {
+        // One heavy 10-mail persona plus 1-2-mail personas: the cast
+        // shape that broke the persona-count-only quota.
+        let mail_counts: [usize; 10] = [10, 2, 2, 2, 1, 1, 1, 1, 1, 1];
+        let mut world = empty_test_world();
+        world.style.length_histogram = [("100-200".to_string(), 1.0)].into_iter().collect();
+        let mut emails = Vec::new();
+        let mut threads = Vec::new();
+        let mut counter = 0;
+        for (index, count) in mail_counts.iter().enumerate() {
+            let person_id = format!("P{index:02}");
+            let persona_id = format!("PER{index:02}");
+            world.cast.people.push(Person {
+                persona: Some(persona_id.clone()),
+                ..person(&person_id)
+            });
+            world.personas.push(Persona {
+                id: persona_id,
+                facts: Vec::new(),
+                relationships: Vec::new(),
+                writing_samples: Vec::new(),
+            });
+            for _ in 0..*count {
+                let id = format!("E{counter:03}");
+                counter += 1;
+                emails.push(email(&id, &format!("T{id}"), 1, &person_id, Language::En));
+                threads.push(singleton_thread(&format!("T{id}"), &id));
+            }
+        }
+        assert_eq!(
+            informality_classes(&world, &emails),
+            informality_classes(&world, &emails),
+            "class assignment is deterministic"
+        );
+        run(&world, &threads, &mut emails);
+        let classes = informality_classes(&world, &emails);
+        let class_of_person = |person_id: &str| -> String {
+            let persona_id = world
+                .cast
+                .people
+                .iter()
+                .find(|p| p.id == person_id)
+                .and_then(|p| p.persona.clone())
+                .unwrap();
+            classes[&persona_id].clone()
+        };
+        let never = classes.values().filter(|c| c.as_str() == "never").count();
+        assert!(
+            never as f64 / classes.len() as f64 >= 0.30,
+            "{never}/{} personas at never",
+            classes.len()
+        );
+        let mut expected_carriers = 0.0f64;
+        let mut class_emails: HashMap<&str, usize> = HashMap::new();
+        let mut class_carriers: HashMap<&str, usize> = HashMap::new();
+        for email in &emails {
+            let class = class_of_person(email.sender.person.as_deref().unwrap());
+            let budget = email.style_slot.typo_budget;
+            let class_key = match class.as_str() {
+                "messy" => "messy",
+                "occasional" => "occasional",
+                _ => "never",
+            };
+            match class_key {
+                "never" => assert_eq!(budget, 0, "{}: never senders carry no budget", email.id),
+                "occasional" => assert!(budget <= 1),
+                "messy" => assert!(budget <= 2),
+                other => panic!("unknown informality class {other}"),
+            }
+            let rate = match class_key {
+                "messy" => 1.0 / MESSY_MARKER_INVERSE_RATE as f64,
+                "occasional" => 1.0 / OCCASIONAL_MARKER_INVERSE_RATE as f64,
+                _ => 0.0,
+            };
+            expected_carriers += rate;
+            *class_emails.entry(class_key).or_default() += 1;
+            if budget >= 1 {
+                *class_carriers.entry(class_key).or_default() += 1;
+            }
+        }
+        let expected_share = expected_carriers / emails.len() as f64;
+        assert!(
+            (0.05..=0.07).contains(&expected_share),
+            "mail-weighted carrier share {expected_share} outside 0.05-0.07"
+        );
+        for (class, count) in &class_emails {
+            let rate = match *class {
+                "messy" => 1.0 / MESSY_MARKER_INVERSE_RATE as f64,
+                "occasional" => 1.0 / OCCASIONAL_MARKER_INVERSE_RATE as f64,
+                _ => 0.0,
+            };
+            let fires = (*count as f64 * rate).round() as usize;
+            assert_eq!(
+                class_carriers.get(class).copied().unwrap_or(0),
+                fires,
+                "{class} fires exactly its quota ({fires} of {count})"
+            );
+        }
+    }
+
+    #[test]
+    fn subject_shapes_skip_replies_and_hit_the_quotas() {
+        let world = empty_test_world();
+        let mut emails = Vec::new();
+        let mut threads = Vec::new();
+        for index in 0..10 {
+            let id = format!("E{index:02}");
+            emails.push(email(
+                &id,
+                &format!("T{index:02}"),
+                1 + index,
+                "P01",
+                Language::En,
+            ));
+            threads.push(singleton_thread(&format!("T{index:02}"), &id));
+        }
+        emails.push(email("F01", "TF1", 20, "P01", Language::Fr));
+        threads.push(singleton_thread("TF1", "F01"));
+        emails.push(email("F02", "TF2", 21, "P01", Language::Fr));
+        threads.push(singleton_thread("TF2", "F02"));
+        let chain = Thread {
+            id: "TC".to_string(),
+            kind: ThreadKind::Chain,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec!["C-root".to_string(), "C-reply".to_string()],
+            structure: None,
+        };
+        emails.push(email("C-root", "TC", 1, "P01", Language::En));
+        emails.push(email("C-reply", "TC", 5, "P01", Language::En));
+        threads.push(chain);
+        run(&world, &threads, &mut emails);
+        let originals: Vec<&Email> = emails.iter().filter(|e| e.id != "C-reply").collect();
+        assert_eq!(originals.len(), 13);
+        assert_eq!(
+            families(&originals, |e| &e.style_slot.subject_shape),
+            quota_counts(&subject_shape_weights(&world.style), originals.len())
+        );
+        let reply = emails.iter().find(|e| e.id == "C-reply").unwrap();
+        assert_eq!(reply.style_slot.subject_shape, "words_3_5");
     }
 }

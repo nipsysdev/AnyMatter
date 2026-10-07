@@ -9,6 +9,7 @@ mod gold;
 mod queries;
 mod service_mail;
 mod stress_threads;
+pub(crate) mod voice;
 
 use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
@@ -477,7 +478,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     attach_receipts_and_bounces(&world, &mut emails);
 
     // ---- style slots (exact allocation over personal mail) ----
-    apply_style_slots(&mut world, &mut emails);
+    apply_style_slots(&world, &threads, &mut emails);
 
     world.threads = threads;
     world.emails = emails;
@@ -587,10 +588,11 @@ fn empty_world(
 fn default_style() -> Style {
     Style {
         length_histogram: [
-            ("20-40".into(), 0.28),
-            ("40-80".into(), 0.45),
-            ("80-150".into(), 0.17),
-            ("150-300".into(), 0.10),
+            ("20-45".into(), 0.26),
+            ("45-100".into(), 0.27),
+            ("100-250".into(), 0.22),
+            ("250-500".into(), 0.13),
+            ("500-700".into(), 0.12),
         ]
         .into_iter()
         .collect(),
@@ -601,23 +603,65 @@ fn default_style() -> Style {
         ]
         .into_iter()
         .collect(),
-        greeting_families: ["hi_first", "hey", "dear_full", "none", "bonjour"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        greeting_weights: [
+            ("none".into(), 0.45),
+            ("bare_vocative".into(), 0.10),
+            ("hi".into(), 0.24),
+            ("hey".into(), 0.08),
+            ("dear".into(), 0.03),
+            ("other".into(), 0.10),
+        ]
+        .into_iter()
+        .collect(),
+        signoff_weights: [
+            ("none".into(), 0.45),
+            ("bare_name".into(), 0.15),
+            ("thanks".into(), 0.22),
+            ("best".into(), 0.08),
+            ("cheers".into(), 0.05),
+            ("regards".into(), 0.04),
+            ("other".into(), 0.01),
+        ]
+        .into_iter()
+        .collect(),
+        subject_shapes: [
+            ("empty".into(), 0.02),
+            ("le_2_words".into(), 0.20),
+            ("words_3_5".into(), 0.48),
+            ("words_6_plus".into(), 0.30),
+        ]
+        .into_iter()
+        .collect(),
+        // The families lists are the enumeration fallback (uniform
+        // weights) and the lint's declared-family universe: the EN
+        // weight keys plus the FR families.
+        greeting_families: [
+            "none",
+            "bare_vocative",
+            "hi",
+            "hey",
+            "dear",
+            "other",
+            "bonjour",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
         signoff_families: [
+            "none",
+            "bare_name",
             "thanks",
             "best",
             "cheers",
             "regards",
-            "none",
+            "other",
             "merci",
             "bien_a_vous",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect(),
-        typo_rate: 0.05,
+        typo_rate: 0.06,
     }
 }
 
@@ -625,10 +669,11 @@ fn default_slot() -> StyleSlot {
     StyleSlot {
         length_words: (45, 70),
         formality: "neutral".to_string(),
-        greeting_family: "hi_first".to_string(),
-        signoff_family: "best".to_string(),
+        greeting_family: "none".to_string(),
+        signoff_family: "none".to_string(),
         typo_budget: 0,
         phone_sent: false,
+        subject_shape: "words_3_5".to_string(),
     }
 }
 

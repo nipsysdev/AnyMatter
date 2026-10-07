@@ -782,7 +782,11 @@ pub(crate) fn own_list_address(address: &str) -> String {
 /// The subject line's brief: pinned subjects verbatim; automated mail
 /// gets a class-shaped notice brief; human mail keeps its note's
 /// content clause unless the clause is authoring annotation, in which
-/// case the linked matter names the topic instead.
+/// case the linked matter names the topic instead. A subject shape
+/// other than the clause-shaped default (words_3_5/empty) is directed
+/// by its own prompt directive, so the brief must not force the
+/// clause's shape on top of it — those shapes fall through to the
+/// matter-based brief.
 fn subject_brief(
     index: &WorldIndex,
     email: &Email,
@@ -795,6 +799,10 @@ fn subject_brief(
     if email.class.is_automated() {
         return automated_subject_brief(index, email);
     }
+    let shape_directed = matches!(
+        email.style_slot.subject_shape.as_str(),
+        "le_2_words" | "words_6_plus"
+    );
     let clause = email
         .notes
         .as_deref()
@@ -802,7 +810,9 @@ fn subject_brief(
         .filter(|notes| !notes.is_empty())
         .map(first_clause);
     match clause {
-        Some(clause) if !clause.is_empty() && !is_annotation_clause(clause) => clause.to_string(),
+        Some(clause) if !shape_directed && !clause.is_empty() && !is_annotation_clause(clause) => {
+            clause.to_string()
+        }
         _ => fallback_subject_brief(index, email, forbidden),
     }
 }

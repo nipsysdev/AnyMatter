@@ -77,7 +77,7 @@ subject_shapes:
 
 Reply share (measured RE: 0.316) is thread TOPOLOGY, frozen by the texture-only realism boundary (spec §5: topology unchanged) — the corpus keeps its existing thread structure, so reply share is not a v2 knob and is excluded from v2 conformance; revisit only alongside a topology-era change.
 
-Messiness rule: `typo_rate: 0.06` overall. Mechanism: persona informality classes assigned at roster build — messy ≈25% of personas (most of their human mail carries 1–2 markers), occasional ≈45% (sparse), never ≈30% (budget 0 always) (der). The email-level marker share must land 0.05–0.07; markers are never spread uniformly across personas.
+Messiness rule: `typo_rate: 0.06` overall (email-level marker share). Mechanism: persona informality classes assigned at roster build — messy ≈20% of personas (markers land on ~25–30% of their mail), occasional ≈45% (markers on ~3–5% of their mail), never ≥30% (budget 0 always) (der; calibrated so the email-level share = 0.20×0.27 + 0.45×0.04 ≈ 0.07). The email-level marker share must land 0.05–0.07; markers are never spread uniformly across personas.
 
 Voice-spread rule: assign per-persona length medians so p90/p10 across personas ≥4.0 (measured 7.3×, 42→307, m). Give each persona one punctuation fingerprint from ≥3 distinct classes, with per-100-word rates spanning ≈0–0.85 exclamations and ≈0.1–1.4 questions (m p10–p90).
 

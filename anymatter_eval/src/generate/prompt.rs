@@ -1,6 +1,7 @@
 use super::exemplars::Exemplar;
 use super::spec::{Anchor, BodyEnvelope, EmailJob, ParticipantRole};
 use super::validate::prose_dates;
+use crate::expand::skeleton::voice;
 use crate::schema::{Language, OtpFormat, OtpPlacement, Persona, World};
 
 /// Everything one render needs: the job (spec card plus context
@@ -79,7 +80,7 @@ fn user_prompt(inputs: &PromptInputs) -> String {
         &job.context.timeline,
     );
     thread_section(&mut out, inputs);
-    spec_section(&mut out, job);
+    spec_section(&mut out, job, inputs.sender_dossier);
     if let Some(dossier) = inputs.sender_dossier {
         voice_section(&mut out, dossier);
     }
@@ -128,7 +129,7 @@ fn thread_section(out: &mut String, inputs: &PromptInputs) {
     out.push('\n');
 }
 
-fn spec_section(out: &mut String, job: &EmailJob) {
+fn spec_section(out: &mut String, job: &EmailJob, dossier: Option<&Persona>) {
     let spec = &job.spec;
     let email = &job.email;
     out.push_str("## Your spec\n");
@@ -145,21 +146,37 @@ fn spec_section(out: &mut String, job: &EmailJob) {
         ));
     }
     out.push_str(&format!("Subject: {}\n", spec.subject_brief));
+    if let Some(directive) = subject_shape_directive(&email.style_slot.subject_shape) {
+        out.push_str(&format!("Subject shape: {directive}.\n"));
+    }
     out.push_str("Body guidance:\n");
     for line in &spec.body_guidance {
         out.push_str(&format!("- {line}\n"));
     }
     let slot = &email.style_slot;
-    out.push_str(&format!(
-        "Style: {}-{} words, {} formality, greeting family \"{}\", sign-off family \"{}\", typo budget {}, {}.\n",
-        slot.length_words.0,
-        slot.length_words.1,
-        slot.formality,
-        slot.greeting_family,
-        slot.signoff_family,
-        slot.typo_budget,
-        phone_sent(slot.phone_sent),
-    ));
+    let mut style = format!(
+        "{}-{} words, {} formality",
+        slot.length_words.0, slot.length_words.1, slot.formality
+    );
+    style.push_str(", ");
+    style.push_str(&greeting_directive(&slot.greeting_family));
+    style.push_str(", ");
+    style.push_str(&signoff_directive(&slot.signoff_family));
+    if slot.typo_budget >= 1 {
+        style.push_str(&format!(
+            ", you may include up to {} natural typos (dropped apostrophe, transposed letters) — never more",
+            slot.typo_budget
+        ));
+    }
+    if let Some(dossier) = dossier {
+        let fingerprint = voice::persona_voice_fingerprint(&dossier.id);
+        style.push_str(&format!(
+            ", voice: {}",
+            voice::fingerprint_instruction(fingerprint)
+        ));
+    }
+    style.push_str(&format!(", {}.\n", phone_sent(slot.phone_sent)));
+    out.push_str(&format!("Style: {style}"));
     out.push_str(&format!("Language: {}.\n", language_word(email.language)));
     if let Some(directive) = &spec.otp {
         out.push_str(&format!(
@@ -271,6 +288,52 @@ fn phone_sent(phone: bool) -> &'static str {
         "sent from a phone"
     } else {
         "sent from a desktop"
+    }
+}
+
+/// Greeting families rendered as instructions the model can follow
+/// directly; legacy family names from pre-v2 worlds fold onto the
+/// closest natural form, and unknown families fall back to naming the
+/// family so nothing degrades silently.
+fn greeting_directive(family: &str) -> String {
+    match family {
+        "none" => "no greeting: open directly with the message content".to_string(),
+        "bare_vocative" => {
+            "open with the recipient's name as a vocative (e.g. 'Name, here is ...')".to_string()
+        }
+        "hi" | "hi_first" | "hi_full" => "open with a 'Hi <name>,' greeting".to_string(),
+        "hey" => "open with a 'Hey <name>,' greeting".to_string(),
+        "dear" | "dear_full" => "open 'Dear <name>,'".to_string(),
+        "other" => "open with 'Hello'/'Good morning' style".to_string(),
+        "bonjour" => "open with a 'Bonjour <name>,' greeting".to_string(),
+        other => format!("greeting family \"{other}\""),
+    }
+}
+
+fn signoff_directive(family: &str) -> String {
+    match family {
+        "none" => "no sign-off: end on the last content line".to_string(),
+        "bare_name" => "end with just your first name on its own line".to_string(),
+        "thanks" => "end with 'Thanks,' plus your first name".to_string(),
+        "best" => "end with 'Best,' plus your first name".to_string(),
+        "cheers" => "end with 'Cheers,' plus your first name".to_string(),
+        "regards" => "end with 'Regards,' plus your first name".to_string(),
+        "other" => "end with a short uncommon closer plus your first name".to_string(),
+        "merci" => "end with 'Merci,' plus your first name".to_string(),
+        "bien_a_vous" => "end with 'Bien à vous,' plus your first name".to_string(),
+        other => format!("sign-off family \"{other}\""),
+    }
+}
+
+/// Shape directives for subjects that must NOT simply restate the
+/// note's first clause; words_3_5 (the default) carries no directive
+/// because the subject brief already shapes it.
+fn subject_shape_directive(shape: &str) -> Option<&'static str> {
+    match shape {
+        "le_2_words" => Some("at most two words, casual/throwaway (e.g. 'quick one')"),
+        "words_6_plus" => Some("a descriptive six-or-more-word summary"),
+        "empty" => Some("leave the subject empty"),
+        _ => None,
     }
 }
 

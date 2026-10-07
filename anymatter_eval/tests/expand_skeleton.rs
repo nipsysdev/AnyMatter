@@ -1019,11 +1019,12 @@ fn past_events_attach_to_at_most_two_emails() {
 }
 
 /// Stranger voices: ordered by their earliest email, no two consecutive
-/// one-off senders share the same (greeting, signoff) pair, the hi
-/// family dominates (at least every other family's count) without
+/// one-off senders share the same (greeting, signoff) pair, the
+/// greeting mix tracks the realism weight map ("none" is the modal
+/// family, matching the cast distribution) without any family
 /// exceeding 60%, and one stranger's own mail stays voice-consistent.
 #[test]
-fn consecutive_strangers_differ_in_voice_and_hi_dominates() {
+fn consecutive_strangers_differ_in_voice_and_follow_the_weight_map() {
     let roster = studio_roster();
     let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
     let world = &skeleton.world;
@@ -1089,14 +1090,14 @@ fn consecutive_strangers_differ_in_voice_and_hi_dominates() {
         *families.entry(greeting.as_str()).or_default() += 1;
     }
     let total = ordered.len();
-    let hi = families.get("hi_first").copied().unwrap_or(0);
+    let none = families.get("none").copied().unwrap_or(0);
     assert!(
-        families.values().all(|count| hi >= *count),
-        "hi_first ({hi}) dominates every other family: {families:?}"
+        families.values().all(|count| none >= *count),
+        "none ({none}) is the modal stranger family per the weight map: {families:?}"
     );
     assert!(
-        hi as f64 / total as f64 <= 0.60,
-        "hi_first holds {hi}/{total} of stranger voices"
+        none as f64 / total as f64 <= 0.60,
+        "none holds {none}/{total} of stranger voices"
     );
 }
 

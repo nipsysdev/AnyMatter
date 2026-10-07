@@ -29,6 +29,7 @@ fn style_slot() -> StyleSlot {
         signoff_family: "best".into(),
         typo_budget: 0,
         phone_sent: false,
+        subject_shape: "words_3_5".into(),
     }
 }
 
@@ -421,6 +422,9 @@ fn table_world() -> World {
             formality: BTreeMap::new(),
             greeting_families: vec![],
             signoff_families: vec![],
+            greeting_weights: BTreeMap::new(),
+            signoff_weights: BTreeMap::new(),
+            subject_shapes: BTreeMap::new(),
             typo_rate: 0.0,
         },
         queries: vec![],
