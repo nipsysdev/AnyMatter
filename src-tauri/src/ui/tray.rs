@@ -31,35 +31,51 @@ define_class!(
             } else {
                 "Show Window"
             };
+            // Item 0 is the state-aware entry by menu construction
+            // order; the current-title guard keeps a future menu
+            // reorder from silently retitling the wrong item.
             if let Some(item) = menu.itemAtIndex(0) {
-                item.setTitle(&NSString::from_str(title));
+                let current = item.title().to_string();
+                if current == "Hide Window" || current == "Show Window" {
+                    item.setTitle(&NSString::from_str(title));
+                }
             }
         }
     }
 );
 
-/// Attach the open-time refresh to the tray's native menu. The
-/// delegate outlives the call on purpose: NSMenu keeps its delegate
-/// weakly, so dropping it would silently disable the refresh.
+/// Attach the open-time refresh to the tray's native menu. NSMenu
+/// keeps its delegate weakly, so the delegate is retained for the
+/// process lifetime on purpose — dropping it would silently disable
+/// the refresh. Setting our delegate replaces the one muda installs
+/// (empty on muda 0.19 — clicks route by item id, not through it);
+/// re-check that on any muda upgrade.
 #[cfg(target_os = "macos")]
 pub(crate) fn install_state_aware_entry(
     tray: &tauri::tray::TrayIcon<tauri::Wry>,
     app: tauri::AppHandle,
 ) {
-    let _ = tray.with_inner_tray_icon(|inner| {
+    let outcome = tray.with_inner_tray_icon(|inner| {
         let Some(status_item) = inner.ns_status_item() else {
-            return;
+            return "no status item";
         };
         let Some(mtm) = objc2::MainThreadMarker::new() else {
-            return;
+            return "not on the main thread";
         };
         let Some(menu) = status_item.menu(mtm) else {
-            return;
+            return "status item has no menu";
         };
         let this = TrayMenuDelegate::alloc(mtm).set_ivars(TrayMenuIvars { app });
         let delegate: objc2::rc::Retained<TrayMenuDelegate> =
             unsafe { msg_send![super(this), init] };
         menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         std::mem::forget(delegate);
+        ""
     });
+    let miss = match outcome {
+        Ok("") => return,
+        Ok(reason) => reason,
+        Err(e) => return eprintln!("[anymatter:tray] state-aware entry not installed ({e:?})"),
+    };
+    eprintln!("[anymatter:tray] state-aware entry not installed ({miss})");
 }

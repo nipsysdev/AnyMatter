@@ -194,10 +194,11 @@ pub fn run() {
                 std::env::temp_dir().join("anymatter")
             });
             let _ = std::fs::create_dir_all(&data_dir);
-
             let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
+            // Item order matters: ui::tray's delegate retitles item 0
+            // (the state-aware entry) at every menu open.
             let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)

@@ -1,9 +1,11 @@
 //! The main window: AnyMatter's primary surface — a regular,
-//! decorated window. The tray icon opens a menu whose Open AnyMatter
-//! entry runs the raise sequence. Hiding never closes (CloseRequested
-//! is prevented) so the webview and its state live for the whole app
-//! session. The settings window shares both patterns: `raise` for
-//! its ⌘, menu handler, the same close guard for its own webview.
+//! decorated window. The tray icon opens a menu whose first entry is
+//! state-aware (Show Window / Hide Window, decided at menu-open
+//! time); Hide runs here, Show runs the raise sequence. Hiding never
+//! closes (CloseRequested is prevented) so the webview and its state
+//! live for the whole app session. The settings window shares both
+//! patterns: `raise` for its ⌘, menu handler, the same close guard
+//! for its own webview.
 
 use tauri::Manager;
 
@@ -58,7 +60,8 @@ fn app_is_hidden() -> bool {
 /// Tray menu action behind the state-aware entry. The menu label
 /// and this read agree because both sample the same state — the
 /// label at menu-open time, this at click time. Hide drops the
-/// window first, then the app, so focus lands on the app
+/// window first, then the app — but only when no other window (say,
+/// settings) is still on screen — so focus lands on the app
 /// underneath instead of an active, windowless app.
 pub(crate) fn show_or_hide(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
@@ -66,9 +69,15 @@ pub(crate) fn show_or_hide(app: &tauri::AppHandle) {
     };
     if main_is_shown(app) {
         let _ = win.hide();
-        #[cfg(target_os = "macos")]
-        {
-            let _ = app.hide();
+        let others_visible = app
+            .webview_windows()
+            .iter()
+            .any(|(label, w)| label != "main" && w.is_visible().unwrap_or(false));
+        if !others_visible {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.hide();
+            }
         }
     } else {
         raise(app, &win);
