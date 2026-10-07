@@ -16,8 +16,8 @@
 #
 # Exit: 0 pass, 1 fail (app log tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, display probe
-# failed). Behavioral waits are capped ≤5s; only stack readiness
-# gets 15s.
+# failed). Behavioral waits are capped ≤5s; stack readiness and
+# Quit shutdown get 15s.
 
 SMOKE_DIR="${0:A:h}"
 cd "${SMOKE_DIR:h:h}" || { print -u2 "smoke: cannot cd to repo root"; exit 1 }

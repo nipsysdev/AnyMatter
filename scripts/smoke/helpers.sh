@@ -399,7 +399,7 @@ teardown() {
     # reliable only app-dead. The pid is name-checked because S13's
     # green path leaves the app self-exited — a recycled pid must not
     # take the signal.
-    if [[ -n "$APP_PID" && "$(ps -p "$APP_PID" -o comm= 2>/dev/null)" == "anymatter" ]]; then
+    if [[ -n "$APP_PID" && "$(ps -p "$APP_PID" -o ucomm= 2>/dev/null)" == *"anymatter"* ]]; then
         kill "$APP_PID" 2>/dev/null
     fi
     pkill -x anymatter 2>/dev/null
