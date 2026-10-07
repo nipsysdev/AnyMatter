@@ -35,19 +35,25 @@ export function movementOf(points: TrendPointDoc[], key: string): Movement {
   if (scores.length < 2) {
     return { key, delta: null, word: null };
   }
+  const latestScore = scores[scores.length - 1];
+  if (latestScore === undefined) {
+    return { key, delta: null, word: null };
+  }
   const priorMean =
     scores.slice(0, -1).reduce((sum, score) => sum + score, 0) /
     (scores.length - 1);
-  const delta = scores[scores.length - 1] - priorMean;
+  const delta = latestScore - priorMean;
   const lowerIsBetter = LOWER_IS_BETTER_KEYS.has(key);
   const band = lowerIsBetter ? COUNT_SCALE_STEADY_BAND : STEADY_BAND;
   const improved = lowerIsBetter ? delta < -band : delta > band;
   const slipped = lowerIsBetter ? delta > band : delta < -band;
-  return {
-    key,
-    delta,
-    word: improved ? "improving" : slipped ? "slipping" : "steady",
-  };
+  let word: MovementWord = "steady";
+  if (improved) {
+    word = "improving";
+  } else if (slipped) {
+    word = "slipping";
+  }
+  return { key, delta, word };
 }
 
 export function movementsOf(points: TrendPointDoc[], keys: readonly string[]): Movement[] {
@@ -68,10 +74,14 @@ export function verdictSentence(
   const slipping = entries
     .filter((entry) => entry.word === "slipping")
     .map((entry) => entry.label);
-  const overall =
-    slipped > improved ? "slipping" : improved > 0 && slipped === 0 ? "improving" : "steady";
+  let overall: MovementWord = "steady";
+  if (slipped > improved) {
+    overall = "slipping";
+  } else if (improved > 0 && slipped === 0) {
+    overall = "improving";
+  }
   const named = slipping.length ? `: ${slipping.join(", ")}` : "";
-  return `Overall: ${overall} — ${improved} improving · ${steady} steady · ${slipped} slipping${named}`;
+  return `Overall: ${overall} — ${String(improved)} improving · ${String(steady)} steady · ${String(slipped)} slipping${named}`;
 }
 
 export interface VintageMarker {
@@ -87,8 +97,11 @@ export interface VintageMarker {
 export function vintageMarkers(points: TrendPointDoc[]): VintageMarker[] {
   const markers: VintageMarker[] = [];
   for (let i = 1; i < points.length; i++) {
-    if (points[i].world_hash !== points[i - 1].world_hash) {
-      markers.push({ atIndex: i, stamp: points[i].world_hash.slice(0, 6) });
+    const current = points[i];
+    const previous = points[i - 1];
+    if (!current || !previous) continue;
+    if (current.world_hash !== previous.world_hash) {
+      markers.push({ atIndex: i, stamp: current.world_hash.slice(0, 6) });
     }
   }
   return markers;
@@ -99,14 +112,16 @@ export function vintageMarkers(points: TrendPointDoc[]): VintageMarker[] {
 /// change between them and now, mostly) are named, never hidden.
 export function spanLabel(trend: TrendDoc): string {
   const { points } = trend;
-  if (!points.length) return "no runs";
-  const first = shortDate(points[0].created);
-  const last = shortDate(points[points.length - 1].created);
+  const firstPoint = points[0];
+  const lastPoint = points[points.length - 1];
+  if (!firstPoint || !lastPoint) return "no runs";
+  const first = shortDate(firstPoint.created);
+  const last = shortDate(lastPoint.created);
   const span = first === last ? first : `${first} → ${last}`;
   const skipped = trend.skipped.length
-    ? ` · ${trend.skipped.length} earlier runs not comparable`
+    ? ` · ${String(trend.skipped.length)} earlier runs not comparable`
     : "";
-  return `last ${points.length} runs on this inbox · ${span}${skipped}`;
+  return `last ${String(points.length)} runs on this inbox · ${span}${skipped}`;
 }
 
 function shortDate(created: string): string {

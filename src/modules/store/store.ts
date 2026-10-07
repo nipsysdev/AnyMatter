@@ -26,8 +26,12 @@ function pullStoreStatus(): void {
   if (pullInFlight) return;
   pullInFlight = true;
   invoke<StoreStatus>(COMMANDS.storeStatus)
-    .then((s) => $storeStatus.set(s))
-    .catch((e) => console.error(`[anymatter] ${COMMANDS.storeStatus} failed:`, e))
+    .then((s) => {
+      $storeStatus.set(s);
+    })
+    .catch((e: unknown) => {
+      console.error(`[anymatter] ${COMMANDS.storeStatus} failed:`, e);
+    })
     .finally(() => {
       pullInFlight = false;
     });
@@ -46,7 +50,7 @@ export function initStore(): void {
     .onFocusChanged(({ payload: focused }) => {
       if (focused) pullStoreStatus();
     })
-    .catch((e) =>
-      console.error("[anymatter] store focus listener failed:", e),
-    );
+    .catch((e: unknown) => {
+      console.error("[anymatter] store focus listener failed:", e);
+    });
 }

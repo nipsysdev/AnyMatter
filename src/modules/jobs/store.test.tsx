@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { mockCommands } from "../../testing/mock-commands";
@@ -7,7 +7,6 @@ import { EVENTS } from "../ipc";
 import { jobsStatus } from "./fixtures";
 
 afterEach(() => {
-  cleanup();
   clearMocks();
 });
 
@@ -34,8 +33,8 @@ describe("initJobs", () => {
       initJobs();
       await settle();
     });
-    const { container } = render(<JobsRow />);
-    expect(container.querySelector(".jobs")).toBeNull();
+    render(<JobsRow />);
+    expect(screen.queryByRole("status")).toBeNull();
 
     await act(async () => {
       await emit(
@@ -52,11 +51,10 @@ describe("initJobs", () => {
     });
 
     expect(calls).toContain("jobs_status");
-    expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("Semantic index 25%");
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
-    expect(dot.getAttribute("data-state")).toBe("loading");
+    expect(screen.getByText("Semantic index 25%")).toBeDefined();
+    expect(screen.getByRole("status").getAttribute("data-state")).toBe(
+      "loading",
+    );
   });
 
   it("renders the verbatim download failure from the event stream", async () => {
@@ -68,7 +66,7 @@ describe("initJobs", () => {
       initJobs();
       await settle();
     });
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
     await act(async () => {
       await emit(
@@ -85,8 +83,10 @@ describe("initJobs", () => {
     });
 
     expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("the model file changed upstream — this app needs an update");
+      screen.getByText(
+        "the model file changed upstream — this app needs an update",
+      ),
+    ).toBeDefined();
     expect(screen.queryByText("Semantic index error")).toBeNull();
   });
 });

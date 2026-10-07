@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import MainPanel from "./MainPanel";
 import { selectPill } from "./StatusPill";
@@ -18,7 +18,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
 });
 
@@ -40,10 +39,9 @@ describe("MainPanel composition", () => {
   it("keeps the toolbar to the title and status pill — no settings gear", () => {
     setup();
     $mlxStatus.set(readyStatus);
-    const { container } = render(<MainPanel />);
+    render(<MainPanel />);
 
-    const toolbar = container.querySelector(".toolbar") as HTMLElement;
-    const buttons = within(toolbar).getAllByRole("button");
+    const buttons = within(screen.getByRole("banner")).getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Status"]);
   });
 
@@ -59,10 +57,12 @@ describe("MainPanel composition", () => {
   it("opens the pill menu", () => {
     setup();
     $mlxStatus.set(readyStatus);
-    const { container } = render(<MainPanel />);
+    render(<MainPanel />);
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    expect(container.querySelector(".pill-menu")).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Status" }).getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 
   it("keeps Settings out of the main window — it lives in the menu bar's own window", () => {
@@ -75,10 +75,10 @@ describe("MainPanel composition", () => {
   it("leaves no navigation remnants", () => {
     setup();
     $mlxStatus.set(readyStatus);
-    const { container } = render(<MainPanel />);
+    render(<MainPanel />);
 
-    expect(container.querySelector(".sidebar")).toBeNull();
-    expect(container.querySelector("nav")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
     for (const label of [
       "Briefing",
       "Conversations",

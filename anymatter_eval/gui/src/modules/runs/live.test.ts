@@ -1,7 +1,6 @@
-import { cleanup } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseStreamLine } from "../engine/types";
+import { parseStreamLine, type RunStreamEvent } from "../engine/types";
 import { $liveRun, absorbEvent, resetLiveRun, startRun, stopRun } from "./live";
 
 const runStartLine = JSON.stringify({
@@ -28,8 +27,15 @@ function terminalLine(exit: number | null, stopped: boolean): string {
   });
 }
 
+function parseOrThrow(line: string): RunStreamEvent {
+  const event = parseStreamLine(line);
+  if (event === undefined) {
+    throw new Error(`stream line failed to parse: ${line}`);
+  }
+  return event;
+}
+
 afterEach(() => {
-  cleanup();
   resetLiveRun();
 });
 
@@ -83,12 +89,12 @@ describe("stopRun", () => {
 describe("absorbEvent", () => {
   it("moves through running states with the payload fields", () => {
     $liveRun.set({ status: "starting", scenario: "north" });
-    absorbEvent(parseStreamLine(runStartLine)!);
+    absorbEvent(parseOrThrow(runStartLine));
     let state = $liveRun.get();
     expect(state).toMatchObject({ status: "running", scenario: "north", repeats: 3 });
 
     absorbEvent(
-      parseStreamLine(
+      parseOrThrow(
         JSON.stringify({
           event: "progress",
           schema_version: 1,
@@ -101,7 +107,7 @@ describe("absorbEvent", () => {
           eta_ms: 60000,
           elapsed_ms: 1000,
         }),
-      )!,
+      ),
     );
     state = $liveRun.get();
     expect(state).toMatchObject({ status: "running", repeat: 1, phase: "extracting", total: 149 });
@@ -109,10 +115,10 @@ describe("absorbEvent", () => {
 
   it("ends once; a late duplicate terminal line is a no-op", () => {
     $liveRun.set({ status: "running", scenario: "north", repeats: 3, repeat: 2, phase: "ask", done: 9, total: 10, etaMs: null, recordPath: "/r.json", events: [] });
-    absorbEvent(parseStreamLine(terminalLine(0, false))!);
+    absorbEvent(parseOrThrow(terminalLine(0, false)));
     expect($liveRun.get()).toMatchObject({ status: "ended", exit: 0, stoppedByUser: false });
 
-    absorbEvent(parseStreamLine(terminalLine(9, true))!);
+    absorbEvent(parseOrThrow(terminalLine(9, true)));
     // The duplicate must not overwrite the first terminal record.
     expect($liveRun.get()).toMatchObject({ status: "ended", exit: 0, stoppedByUser: false });
   });

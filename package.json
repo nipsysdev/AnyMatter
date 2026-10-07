@@ -11,6 +11,7 @@
     "build:swift": "bash scripts/build-swift.sh",
     "build:e5": "bash scripts/build-e5.sh",
     "test": "vitest run",
+    "lint": "./node_modules/.bin/eslint .",
     "smoke": "zsh scripts/smoke/smoke.sh",
     "check-local": "zsh scripts/check-local.sh"
   },
@@ -22,14 +23,21 @@
     "@nanostores/react": "^1.1.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.0.5",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.4",
+    "eslint": "^10.12.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-sonarjs": "^4.2.2",
+    "eslint-plugin-testing-library": "^7.16.2",
+    "globals": "^17.13.0",
     "happy-dom": "^20.11.2",
     "typescript": "~6.0.3",
+    "typescript-eslint": "^8.71.1",
     "vite": "^8.2.1",
     "vitest": "^4.1.10",
     "@tauri-apps/cli": "^2.11.4"

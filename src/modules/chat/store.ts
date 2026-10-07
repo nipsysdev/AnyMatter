@@ -80,7 +80,8 @@ export const $greeting = atom<Greeting | null>(null);
 // window lifetime: a reload effectively never reuses an id whose
 // cancel tombstone still lives backend-side.
 let activeRequest: number | null = null;
-let requestSeq = Math.floor(Math.random() * 2 ** 31);
+const seedBuffer = crypto.getRandomValues(new Uint32Array(1));
+let requestSeq = (seedBuffer[0] ?? 0) % 2 ** 31;
 
 export function setInput(v: string): void {
   $input.set(v);
@@ -92,7 +93,7 @@ export function setInput(v: string): void {
 export async function loadGreeting(): Promise<void> {
   try {
     const greeting = await invoke<Greeting | null>(COMMANDS.askGreeting);
-    if (greeting?.examples?.length) $greeting.set(greeting);
+    if (greeting?.examples.length) $greeting.set(greeting);
   } catch {
     // A dead greeting is cosmetic: the empty state stays.
   }

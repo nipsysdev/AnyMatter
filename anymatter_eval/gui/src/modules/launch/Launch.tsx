@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/react";
-import { useEffect, useRef, useState } from "react";
+import { atom } from "nanostores";
+import { useEffect, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,19 +28,82 @@ import type {
 } from "../engine/types";
 import { go } from "../nav/store";
 import { $liveRun, type LiveRunState } from "../runs/live";
-import { $launchQueue, queueBusy, startQueue, stopQueue } from "./queue";
+import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
 
 type RunningLive = Extract<LiveRunState, { status: "running" }>;
+type EndedLive = Extract<LiveRunState, { status: "ended" }>;
+
+/// Presentation telemetry the live states themselves drop: the
+/// terminal state loses the record path, and no state carries the
+/// wall-clock start of the current repeat (the stream's elapsed
+/// fields are phase-scoped, so the whole-run estimate times the
+/// repeat from the window side). Derived in a store subscription so
+/// the component tree never mutates state or calls impure functions
+/// during render.
+/// BEHAVIOR: the clock survives Launch remounts — it times each
+/// repeat from when the live run actually entered it, so a page
+/// visited mid-run reports from the repeat's true start.
+interface RepeatClock {
+  scenario: string;
+  repeat: number;
+  startedAt: number;
+}
+
+interface RunTelemetry {
+  clock: RepeatClock | null;
+  recordPath: string | null;
+}
+
+let telemetry: RunTelemetry = { clock: null, recordPath: null };
+let streakClock: RepeatClock | null = null;
+
+const $runTelemetry = atom<RunTelemetry>(telemetry);
+
+$liveRun.subscribe((live) => {
+  if (live.status !== "running") {
+    streakClock = null;
+    return;
+  }
+  const clock =
+    streakClock !== null &&
+    streakClock.scenario === live.scenario &&
+    streakClock.repeat === live.repeat
+      ? streakClock
+      : { scenario: live.scenario, repeat: live.repeat, startedAt: Date.now() };
+  streakClock = clock;
+  const recordPath = live.recordPath ?? telemetry.recordPath;
+  if (clock === telemetry.clock && recordPath === telemetry.recordPath) return;
+  telemetry = { clock, recordPath };
+  $runTelemetry.set(telemetry);
+});
+
+/// Drops the latched record path, keeping only what the current live
+/// run still carries — used when a fresh mount must not show a path
+/// recorded by a previous visit, and when a new queue starts.
+function resetRecordPathLatch() {
+  const live = $liveRun.get();
+  const recordPath = live.status === "running" ? live.recordPath : null;
+  telemetry = { clock: telemetry.clock, recordPath };
+  $runTelemetry.set(telemetry);
+}
 
 export default function Launch() {
   const data = useStore($launchData);
   const queue = useStore($launchQueue);
   const live = useStore($liveRun);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [presetDone, setPresetDone] = useState(false);
+  const runTelemetry = useStore($runTelemetry);
+  const [picked, setPicked] = useState<string[] | null>(null);
   const [stopAsk, setStopAsk] = useState(false);
-  const [recordPath, setRecordPath] = useState<string | null>(null);
+
+  // The scenario of the newest graded run is the natural default pick,
+  // applied until the user touches the checkboxes.
+  const newestRun =
+    data.status === "ready"
+      ? data.runs.runs.find((run) => run.graded)
+      : undefined;
+  const selected = picked ?? (newestRun ? [newestRun.scenario] : []);
+  const recordPath = runTelemetry.recordPath;
 
   const liveActive =
     live.status === "starting" ||
@@ -50,21 +114,11 @@ export default function Launch() {
     if (data.status === "loading") void loadLaunch();
   }, [data.status]);
 
-  // The scenario of the newest graded run is the natural default pick.
+  // A fresh mount must not show a record path latched by a previous
+  // visit; re-latch only what the current live run still carries.
   useEffect(() => {
-    if (data.status !== "ready" || presetDone) return;
-    setPresetDone(true);
-    const newest = data.runs.runs.find((run) => run.graded);
-    if (newest) setSelected([newest.scenario]);
-  }, [data, presetDone]);
-
-  // run_end carries the record path but the terminal live state drops
-  // it, so keep the last seen value around for the "recorded" line.
-  useEffect(() => {
-    if (live.status === "running" && live.recordPath) {
-      setRecordPath(live.recordPath);
-    }
-  }, [live]);
+    resetRecordPathLatch();
+  }, []);
 
   if (data.status === "loading") {
     return <p className="text-sm text-neutral-500">Loading…</p>;
@@ -82,15 +136,16 @@ export default function Launch() {
   const lastStopped = queue.done.at(-1)?.stoppedByUser ?? false;
 
   function toggle(scenario: string, checked: boolean) {
-    setSelected((current) =>
-      checked
-        ? [...new Set([...current, scenario])]
-        : current.filter((id) => id !== scenario),
-    );
+    setPicked((current) => {
+      const base = current ?? selected;
+      return checked
+        ? [...new Set([...base, scenario])]
+        : base.filter((id) => id !== scenario);
+    });
   }
 
   function start() {
-    setRecordPath(null);
+    resetRecordPathLatch();
     startQueue(selected);
   }
 
@@ -121,7 +176,9 @@ export default function Launch() {
             >
               <Checkbox
                 checked={selected.includes(scenario.id)}
-                onCheckedChange={(checked) => toggle(scenario.id, checked === true)}
+                onCheckedChange={(checked) => {
+                  toggle(scenario.id, checked);
+                }}
               />
               <span className="flex-1">
                 <span className="block text-sm font-medium">
@@ -152,29 +209,26 @@ export default function Launch() {
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-base">
               {lastStopped
-                ? `Stopped — ${recordedCount} ${plural(recordedCount, "run")} recorded`
-                : `Done — ${recordedCount} ${plural(recordedCount, "run")} recorded`}
+                ? `Stopped — ${String(recordedCount)} ${plural(recordedCount, "run")} recorded`
+                : `Done — ${String(recordedCount)} ${plural(recordedCount, "run")} recorded`}
             </CardTitle>
-            <Button variant="outline" onClick={() => go({ kind: "dashboard" })}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                go({ kind: "dashboard" });
+              }}
+            >
               Back to dashboard
             </Button>
           </CardHeader>
           <CardContent className="flex flex-col gap-1">
             {queue.done.map((entry, index) => (
               <p
-                key={`${entry.scenario}-${index}`}
+                key={`${entry.scenario}-${String(index)}`}
                 className="text-sm text-neutral-600 dark:text-neutral-400"
               >
                 {entry.scenario} —{" "}
-                {entry.stoppedByUser
-                  ? "stopped, recorded nothing"
-                  : entry.skipped
-                    ? "skipped — another run was active"
-                    : entry.timedOut
-                      ? "no end signal — check this run"
-                      : entry.exit === 0
-                        ? "recorded"
-                        : "failed, recorded nothing"}
+                {entryOutcome(entry)}
               </p>
             ))}
           </CardContent>
@@ -184,7 +238,12 @@ export default function Launch() {
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-medium">Live</CardTitle>
             {liveActive && (
-              <Button variant="destructive" onClick={() => setStopAsk(true)}>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setStopAsk(true);
+                }}
+              >
                 Stop
               </Button>
             )}
@@ -220,19 +279,7 @@ export default function Launch() {
             )}
             {live.status === "ended" && (
               <div className="flex flex-col gap-1">
-                {live.stoppedByUser ? (
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                    Stopped by user.
-                  </p>
-                ) : live.exit !== null && live.exit !== 0 ? (
-                  <p className="text-sm text-red-600">
-                    {live.stderrTail || `Run failed with exit ${live.exit}`}
-                  </p>
-                ) : (
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                    Run finished.
-                  </p>
-                )}
+                <EndedSummary live={live} />
                 {queue.remaining.length > 0 && (
                   <p className="text-xs text-neutral-500">
                     Next: {queue.remaining[0]}
@@ -259,7 +306,11 @@ export default function Launch() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setStopAsk(false)}>
+            <AlertDialogCancel
+              onClick={() => {
+                setStopAsk(false);
+              }}
+            >
               Keep running
             </AlertDialogCancel>
             <AlertDialogAction
@@ -277,12 +328,41 @@ export default function Launch() {
   );
 }
 
+function EndedSummary({ live }: { readonly live: EndedLive }) {
+  if (live.stoppedByUser) {
+    return (
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">
+        Stopped by user.
+      </p>
+    );
+  }
+  if (live.exit !== null && live.exit !== 0) {
+    return (
+      <p className="text-sm text-red-600">
+        {live.stderrTail || `Run failed with exit ${String(live.exit)}`}
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm text-neutral-600 dark:text-neutral-400">
+      Run finished.
+    </p>
+  );
+}
+
+function entryOutcome(entry: QueueDone): string {
+  if (entry.stoppedByUser) return "stopped, recorded nothing";
+  if (entry.skipped) return "skipped — another run was active";
+  if (entry.timedOut) return "no end signal — check this run";
+  return entry.exit === 0 ? "recorded" : "failed, recorded nothing";
+}
+
 function RunningView({
   live,
   historyPerPassMs,
 }: {
-  live: RunningLive;
-  historyPerPassMs: number | null;
+  readonly live: RunningLive;
+  readonly historyPerPassMs: number | null;
 }) {
   const rate = lastRate(live.events);
   const pct = live.total > 0 ? (live.done / live.total) * 100 : null;
@@ -292,7 +372,8 @@ function RunningView({
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{live.scenario}</span>
         <span className="text-neutral-500">
-          {live.repeats > 1 && `repeat ${live.repeat + 1}/${live.repeats} · `}
+          {live.repeats > 1 &&
+            `repeat ${String(live.repeat + 1)}/${String(live.repeats)} · `}
           {live.phase}
         </span>
         {friendlyRate(rate ?? 0) && (
@@ -323,19 +404,22 @@ function RunningView({
   );
 }
 
-/// Wall-clock start of the current repeat, refreshed whenever the
-/// repeat index moves — the stream's elapsed fields are phase-scoped,
-/// so the whole-run estimate times the repeat from the window side.
-/// Mutating refs during render is safe here only because RunningView
-/// remounts between queue items; revisit before surviving a swap.
+/// The whole-run estimate times the current repeat from when the
+/// repeat index last moved; the stream's elapsed fields are
+/// phase-scoped and cannot serve. The clock is maintained by the
+/// live-run subscription in the telemetry store, so nothing mutates
+/// during render; a repeat the store has not clocked yet reads as 0,
+/// which can only overestimate progress for one frame.
 function useRepeatClock(live: RunningLive): number {
-  const startedAt = useRef(0);
-  const repeatRef = useRef(-1);
-  if (repeatRef.current !== live.repeat) {
-    repeatRef.current = live.repeat;
-    startedAt.current = Date.now();
+  const { clock } = useStore($runTelemetry);
+  if (
+    clock !== null &&
+    clock.scenario === live.scenario &&
+    clock.repeat === live.repeat
+  ) {
+    return clock.startedAt;
   }
-  return startedAt.current;
+  return 0;
 }
 
 function wholeRunProgress(
@@ -362,7 +446,7 @@ function wholeRunProgress(
   const completed = live.repeat;
   const inRepeat = Math.min(1, (Date.now() - repeatStartedAt) / measured);
   const fraction = Math.min(1, (completed + inRepeat) / live.repeats);
-  const label = `~${Math.round(fraction * 100)}% · ETA ${formatEta(
+  const label = `~${String(Math.round(fraction * 100))}% · ETA ${formatEta(
     Math.max(0, (1 - fraction) * measured * live.repeats),
   )}`;
   return { pct: fraction * 100, label };
@@ -370,29 +454,39 @@ function wholeRunProgress(
 
 function terseEvent(event: RunStreamEvent, repeats: number): string {
   switch (event.event) {
-    case "run_start":
-      return `run ${event.scenario} · ${event.repeats > 1 ? `${event.repeats} repeats` : "single pass"}`;
+    case "run_start": {
+      const passes =
+        event.repeats > 1 ? `${String(event.repeats)} repeats` : "single pass";
+      return `run ${event.scenario} · ${passes}`;
+    }
     case "progress": {
       const rate = friendlyRate(event.rate_per_sec);
-      return `${event.repeats > 1 ? `repeat ${event.repeat}/${event.repeats} · ` : ""}${event.phase} ${event.done}/${event.total}${rate ? ` · ${rate}` : ""}`;
+      const repeatPrefix =
+        event.repeats > 1
+          ? `repeat ${String(event.repeat)}/${String(event.repeats)} · `
+          : "";
+      const rateSuffix = rate ? ` · ${rate}` : "";
+      return `${repeatPrefix}${event.phase} ${String(event.done)}/${String(event.total)}${rateSuffix}`;
     }
-    case "repeat_done":
-      return `${repeats > 1 ? `repeat ${event.repeat} ` : ""}done · ${minutesLabel(event.duration_ms)}`;
+    case "repeat_done": {
+      const prefix = repeats > 1 ? `repeat ${String(event.repeat)} ` : "";
+      return `${prefix}done · ${minutesLabel(event.duration_ms)}`;
+    }
     case "run_end":
       return event.record_path
         ? `run ended · recorded ${fileNameOf(event.record_path)}`
-        : `run ended · exit ${event.exit}`;
+        : `run ended · exit ${String(event.exit)}`;
     case "gui_stream_end":
       return event.stopped_by_user
         ? "stopped by user"
-        : `stream closed · exit ${event.exit}`;
+        : `stream closed · exit ${String(event.exit)}`;
   }
 }
 
 function lastRate(events: RunStreamEvent[]): number | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
-    if (event.event === "progress") return event.rate_per_sec;
+    if (event?.event === "progress") return event.rate_per_sec;
   }
   return null;
 }
@@ -403,12 +497,12 @@ function scenarioSummary(
   runs: RunSummaryDoc[],
 ): string {
   const parts: string[] = [];
-  if (scenario.corpus_size !== null) parts.push(`${scenario.corpus_size} emails`);
+  if (scenario.corpus_size !== null) parts.push(`${String(scenario.corpus_size)} emails`);
   const estimate = estimateRunMs(scenario, scenarios, runs);
   parts.push(
     estimate === null
       ? "no timed runs yet"
-      : `~${Math.max(1, Math.round(estimate / 60000))} min`,
+      : `~${String(Math.max(1, Math.round(estimate / 60000)))} min`,
   );
   return parts.join(" · ");
 }
@@ -438,7 +532,7 @@ function estimateRunMs(
     .map((run) => (run.duration_ms as number) / run.repeats_ok);
   if (own.length > 0) {
     const sorted = [...own].sort((a, b) => a - b);
-    return sorted[Math.floor(sorted.length / 2)];
+    return sorted[Math.floor(sorted.length / 2)] ?? null;
   }
   if (scenario.corpus_size === null || scenario.corpus_size <= 0) {
     return perPassMedianMs(runs, scenario.id);
@@ -461,7 +555,8 @@ function estimateRunMs(
     );
   if (perEmail.length === 0) return null;
   const sorted = [...perEmail].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] * scenario.corpus_size;
+  const medianPerEmail = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  return medianPerEmail * scenario.corpus_size;
 }
 
 function perPassMedianMs(runs: RunSummaryDoc[], scenario: string): number | null {
@@ -476,7 +571,7 @@ function perPassMedianMs(runs: RunSummaryDoc[], scenario: string): number | null
     .map((run) => (run.duration_ms as number) / run.repeats_ok);
   if (durations.length === 0) return null;
   const sorted = [...durations].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+  return sorted[Math.floor(sorted.length / 2)] ?? null;
 }
 
 function selectionLabel(
@@ -487,27 +582,25 @@ function selectionLabel(
   if (selected.length === 0) return "Nothing selected";
   const unit = selected.length === 1 ? "scenario" : "scenarios";
   const estimates = selected
-    .map((id) =>
-      scenarios
-        .find((entry) => entry.id === id)
-        ? estimateRunMs(
-            scenarios.find((entry) => entry.id === id) as ScenarioDoc,
-            scenarios,
-            runs,
-          )
-        : perPassMedianMs(runs, id),
-    )
+    .map((id) => {
+      const scenario = scenarios.find((entry) => entry.id === id);
+      return scenario
+        ? estimateRunMs(scenario, scenarios, runs)
+        : perPassMedianMs(runs, id);
+    })
     .filter((estimate): estimate is number => estimate !== null);
   const unmeasured = selected.length - estimates.length;
   const total = estimates.reduce((sum, value) => sum + value, 0);
-  const cost =
-    estimates.length === 0
-      ? "no timing yet"
-      : total >= 7_200_000
-        ? `~${(total / 3_600_000).toFixed(1)} h`
-        : `~${Math.max(1, Math.round(total / 60000))} min`;
-  const note = unmeasured > 0 ? ` (${unmeasured} unmeasured)` : "";
-  return `${selected.length} ${unit} · ${cost}${note}`;
+  let cost: string;
+  if (estimates.length === 0) {
+    cost = "no timing yet";
+  } else if (total >= 7_200_000) {
+    cost = `~${(total / 3_600_000).toFixed(1)} h`;
+  } else {
+    cost = `~${String(Math.max(1, Math.round(total / 60000)))} min`;
+  }
+  const note = unmeasured > 0 ? ` (${String(unmeasured)} unmeasured)` : "";
+  return `${String(selected.length)} ${unit} · ${cost}${note}`;
 }
 
 /// Speeds read as whole numbers with the unit carrying the scale:
@@ -515,8 +608,8 @@ function selectionLabel(
 /// zero rate (the ask phase reports none) renders nothing.
 function friendlyRate(perSec: number): string | null {
   if (perSec <= 0) return null;
-  if (perSec >= 1) return `${Math.round(perSec)}/s`;
-  return `${Math.max(1, Math.round(perSec * 60))}/min`;
+  if (perSec >= 1) return `${String(Math.round(perSec))}/s`;
+  return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
 }
 
 function fileNameOf(path: string): string {
@@ -530,14 +623,14 @@ function formatEta(etaMs: number | null): string {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}`
-    : `${minutes}:${String(seconds).padStart(2, "0")}`;
+    ? `${String(hours)}:${String(minutes).padStart(2, "0")}`
+    : `${String(minutes)}:${String(seconds).padStart(2, "0")}`;
 }
 
 function minutesLabel(ms: number): string {
   return ms >= 3_600_000
     ? `~${(ms / 3_600_000).toFixed(1)} h`
-    : `~${Math.max(1, Math.round(ms / 60000))} min`;
+    : `~${String(Math.max(1, Math.round(ms / 60000)))} min`;
 }
 
 function plural(count: number, word: string): string {

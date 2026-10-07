@@ -44,8 +44,8 @@ async function drain() {
   try {
     for (;;) {
       const { remaining, done } = $launchQueue.get();
-      if (remaining.length === 0) return;
       const scenario = remaining[0];
+      if (scenario === undefined) return;
       $launchQueue.set({ remaining: remaining.slice(1), done });
       const started = await startRun(scenario);
       if (!started) {

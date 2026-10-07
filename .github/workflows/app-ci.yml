@@ -64,6 +64,7 @@ jobs:
           # install provisions node_modules; npm ci has no lockfile to read.
           deno install
           ./node_modules/.bin/tsc
+          ./node_modules/.bin/eslint .
 
   app-test:
     runs-on: [self-hosted, macOS, ARM64]

@@ -23,11 +23,19 @@ export default function RunDetail() {
   const page = useStore($page);
   const runId = page.kind === "run" ? page.runId : null;
   const [state, setState] = useState<ReportState>({ status: "loading" });
+  const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
+
+  // A new run must show Loading right away, before the effect below
+  // refetches — resetting derived state during render (guarded by the
+  // previously-loaded id) is the React-endorsed shape for this.
+  if (runId !== null && loadedRunId !== runId) {
+    setLoadedRunId(runId);
+    setState({ status: "loading" });
+  }
 
   useEffect(() => {
     if (runId === null) return;
     let cancelled = false;
-    setState({ status: "loading" });
     readReport(runId, true)
       .then((report) => {
         if (!cancelled) setState({ status: "ready", report });
@@ -54,6 +62,10 @@ export default function RunDetail() {
   }
 
   const { report } = state;
+  const skippedNote =
+    report.run.repeats_skipped > 0
+      ? ` · ${String(report.run.repeats_skipped)} skipped`
+      : "";
   // Failures first, stable within each group (Array#sort is stable).
   const ordered = [...report.questions].sort(
     (a, b) =>
@@ -67,7 +79,7 @@ export default function RunDetail() {
         <CardHeader>
           <CardTitle className="text-base">{report.run.scenario}</CardTitle>
           <p className="text-xs text-neutral-500">
-            {`run ${report.run.id} · ${whenLabel(report.run.created)} · inbox ${report.run.world_hash.slice(0, 6)} · ${durationLabel(report.run.duration_ms)} · ${report.run.repeats_scored} repeats scored${report.run.repeats_skipped > 0 ? ` · ${report.run.repeats_skipped} skipped` : ""}`}
+            {`run ${report.run.id} · ${whenLabel(report.run.created)} · inbox ${report.run.world_hash.slice(0, 6)} · ${durationLabel(report.run.duration_ms)} · ${String(report.run.repeats_scored)} repeats scored${skippedNote}`}
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -90,10 +102,10 @@ export default function RunDetail() {
             ))}
           </div>
           <p className="text-xs text-neutral-500">
-            {`Coverage: ${report.coverage.strict_correct}/${report.coverage.total} questions answered strictly · ${report.coverage.prose} prose · ${report.coverage.no_path} without a path · ${report.coverage.no_match_literal} no-match literals`}
+            {`Coverage: ${String(report.coverage.strict_correct)}/${String(report.coverage.total)} questions answered strictly · ${String(report.coverage.prose)} prose · ${String(report.coverage.no_path)} without a path · ${String(report.coverage.no_match_literal)} no-match literals`}
           </p>
           <p className="text-xs text-neutral-500">
-            {`Trust: ${report.trust.trap_inventions} trap inventions · ${report.trust.missed_refusals} missed refusals · ${report.trust.false_merges} false merges`}
+            {`Trust: ${String(report.trust.trap_inventions)} trap inventions · ${String(report.trust.missed_refusals)} missed refusals · ${String(report.trust.false_merges)} false merges`}
           </p>
         </CardContent>
       </Card>
@@ -101,7 +113,7 @@ export default function RunDetail() {
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-medium">
-            {`Questions (${report.questions.length})`}
+            {`Questions (${String(report.questions.length)})`}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -113,7 +125,9 @@ export default function RunDetail() {
                   key={question.qid}
                   data-testid="question-row"
                   className="flex cursor-pointer items-center justify-between gap-3 py-2"
-                  onClick={() => go({ kind: "question", runId, qid: question.qid })}
+                  onClick={() => {
+                    go({ kind: "question", runId, qid: question.qid });
+                  }}
                 >
                   <span className="w-16 shrink-0 font-mono text-sm tabular-nums">
                     {question.qid}

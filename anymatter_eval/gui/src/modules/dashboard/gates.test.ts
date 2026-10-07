@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { TrendPointDoc } from "../engine/types";
 import { gateHeadline, gateOf, windowScoresFor } from "./gates";
 
+let pointSeq = 0;
+
 function point(scores: Record<string, number>): TrendPointDoc {
+  pointSeq += 1;
   return {
-    run_id: String(Math.random()),
+    run_id: `point-${String(pointSeq)}`,
     created: "2026-10-01T00:00:00Z",
     world_hash: "w",
     scores,

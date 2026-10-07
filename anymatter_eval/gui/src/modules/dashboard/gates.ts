@@ -58,7 +58,7 @@ export function gateHeadline(entries: GateEntry[]): string {
     .filter((entry) => entry.result.state === "regressed")
     .map((entry) => entry.label);
   const named = regressed.length ? ` — regressed: ${regressed.join(", ")}` : "";
-  return `Prod-ready: ${ready.length} of ${entries.length} capabilities at the bar${named}`;
+  return `Prod-ready: ${String(ready.length)} of ${String(entries.length)} capabilities at the bar${named}`;
 }
 
 /// Latest score and the window's scores for one dimension, straight
@@ -71,7 +71,7 @@ export function windowScoresFor(
     .map((point) => point.scores[key])
     .filter((score): score is number => typeof score === "number");
   return {
-    latest: values.length ? values[values.length - 1] : null,
+    latest: values[values.length - 1] ?? null,
     window: values,
   };
 }

@@ -28,7 +28,7 @@ export function selectPill(
     return { state: "failed", label: "Sync error" };
   }
   if (store?.active && store.messages > 0) {
-    return { state: "ready", label: `${store.messages} messages` };
+    return { state: "ready", label: `${String(store.messages)} messages` };
   }
   return { state: "ready", label: "Ready" };
 }
@@ -48,7 +48,9 @@ function StatusPill() {
         className="pill"
         aria-label="Status"
         aria-expanded={open}
-        onClick={() => toggleMenu("status")}
+        onClick={() => {
+          toggleMenu("status");
+        }}
       >
         <span className="dot" data-state={pill.state} role="status" aria-label={pill.label} />
         <span className="pill-label">{pill.label}</span>

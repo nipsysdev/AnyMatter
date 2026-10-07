@@ -37,7 +37,7 @@ function IngestRow() {
           role="status"
           aria-label="Reading Apple Mail"
         />
-        <span className="ingest-label">{`${ingest.messageCount} messages · ${ingest.mailboxCount} mailboxes · ${ingest.conversationCount} conversations`}</span>
+        <span className="ingest-label">{`${String(ingest.messageCount)} messages · ${String(ingest.mailboxCount)} mailboxes · ${String(ingest.conversationCount)} conversations`}</span>
       </div>
     );
   }
