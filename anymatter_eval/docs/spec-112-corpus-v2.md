@@ -19,7 +19,7 @@ The 2026-10-07 two-sided study re-diagnosed the root cause:
 
 1. **Fairness law.** Every answer must be derivable by a careful reader of the messages — through varied evidence, never by pattern alone. *Fair to a reader, hard for a regex.*
 2. **Realism law.** The corpus mirrors measured reality. Never idealized for grading convenience (no label-stamping, no 100%-anchor-perfection), never de-realized for coverage. Realism fixes go writing-side (toward measured distributions); fairness fixes go question-side and verifier-side.
-3. **Purpose law.** Questions test understandability of the messages. The exam must not degrade into what regex logic could answer. Question *richness* (new deep comprehension questions) is #98's lane; #112 changes wording/fairness only.
+3. **Purpose law.** Questions test understandability of the messages. The exam must not degrade into what regex logic could answer. Question *richness* (new deep comprehension questions) is #99's lane; #112 changes wording/fairness only.
 4. **Versioning law.** The v2 re-freeze is a hard boundary (§8).
 
 ## 3. The study (evidence base)
@@ -61,7 +61,7 @@ Era caveat: 2001–03 corporate plaintext culture. Bare-vocative rates likely ru
 
 - Strict counting questions only on fully-evidenced matters; wording uses the mail's natural reference forms — no term-conjunctions ("inform the Halcyon rebrand" → forms a reader actually encounters, e.g. "about Halcyon").
 - Prose-tier questions use the corpus's own vocabulary (receipt, not purchase) — resolves the Q05/Q06/Q08 no-match family (#110 already indexed sender names).
-- No new questions; depth is #98's lane (sequenced next).
+- No new questions; depth is #99's lane (sequenced next).
 - Ruling (recommended, veto at review): the refusal-plus-prose hybrid answer shape ("I don't have any messages with Bob Reyes that mention…") is intended honest behavior — keep, document in scorer docs. Scorer semantics untouched (#88 graded correctly; only corpus/questions move).
 - Numbering note: story text's "Q02 hybrid" reflects pre-#94 numbering; build maps rulings to current on-disk question ids (the on-disk refusal is the trap question).
 
