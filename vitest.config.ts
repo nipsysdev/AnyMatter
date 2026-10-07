@@ -8,5 +8,6 @@ export default defineConfig({
     // anymatter_eval/gui (own config and import aliases); .kilo holds
     // agent worktree copies of the repo that would double every match.
     exclude: [...configDefaults.exclude, "anymatter_eval/**", ".kilo/**"],
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

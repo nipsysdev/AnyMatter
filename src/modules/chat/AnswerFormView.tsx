@@ -26,49 +26,67 @@ function plural(n: number, one: string, many: string): string {
 // Rust sentence's scope parts and its always-on unread clause so the
 // two surfaces cannot drift; the backend's bridge sentence stays in
 // Rust.
+function countsLead(counts: CountBreakdown, fr: boolean): string | null {
+  if (counts.sender) return fr ? `De ${counts.sender}` : `From ${counts.sender}`;
+  if (counts.to) return fr ? `À ${counts.to}` : `To ${counts.to}`;
+  return null;
+}
+
+function unreadClause(counts: CountBreakdown, fr: boolean): string {
+  const lead = fr
+    ? `${String(counts.unread)} ${plural(counts.unread, "non lu", "non lus")}`
+    : `${String(counts.unread)} ${plural(counts.unread, "unread message", "unread messages")}`;
+  if (counts.unread === counts.total) return lead;
+  return fr
+    ? `${lead} sur ${String(counts.total)} messages`
+    : `${lead} of ${String(counts.total)} messages`;
+}
+
+function mailboxTail(counts: CountBreakdown, fr: boolean): string | null {
+  if (counts.mailbox === "sent") {
+    return fr ? "dans vos messages envoyés" : "in your sent mail";
+  }
+  if (counts.mailbox === "inbox") {
+    return fr ? "dans votre boîte de réception" : "in your inbox";
+  }
+  return null;
+}
+
+function sinceTail(counts: CountBreakdown, fr: boolean): string | null {
+  if (counts.sinceDays == null) return null;
+  return fr
+    ? `(${String(counts.sinceDays)} derniers jours)`
+    : `(last ${String(counts.sinceDays)} days)`;
+}
+
 function countLine(counts: CountBreakdown, lang: AnswerLang): string {
   const fr = lang === "fr";
   const parts: string[] = [];
-  if (counts.sender) parts.push(fr ? `De ${counts.sender}` : `From ${counts.sender}`);
-  else if (counts.to) parts.push(fr ? `À ${counts.to}` : `To ${counts.to}`);
+  const lead = countsLead(counts, fr);
+  if (lead != null) parts.push(lead);
   if (counts.unreadOnly) {
-    const lead = fr
-      ? `${counts.unread} ${plural(counts.unread, "non lu", "non lus")}`
-      : `${counts.unread} ${plural(counts.unread, "unread message", "unread messages")}`;
-    parts.push(
-      counts.unread === counts.total
-        ? lead
-        : fr
-          ? `${lead} sur ${counts.total} messages`
-          : `${lead} of ${counts.total} messages`,
-    );
+    parts.push(unreadClause(counts, fr));
   } else {
-    parts.push(`${counts.total} ${plural(counts.total, "message", "messages")}`);
+    parts.push(
+      `${String(counts.total)} ${plural(counts.total, "message", "messages")}`,
+    );
     parts.push(
       fr
-        ? `${counts.unread} ${plural(counts.unread, "non lu", "non lus")}`
-        : `${counts.unread} unread`,
+        ? `${String(counts.unread)} ${plural(counts.unread, "non lu", "non lus")}`
+        : `${String(counts.unread)} unread`,
     );
   }
-  if (counts.mailbox === "sent") {
-    parts.push(fr ? "dans vos messages envoyés" : "in your sent mail");
-  } else if (counts.mailbox === "inbox") {
-    parts.push(fr ? "dans votre boîte de réception" : "in your inbox");
-  }
-  if (counts.sinceDays != null) {
-    parts.push(
-      fr
-        ? `(${counts.sinceDays} derniers jours)`
-        : `(last ${counts.sinceDays} days)`,
-    );
-  }
+  const mailbox = mailboxTail(counts, fr);
+  if (mailbox != null) parts.push(mailbox);
+  const since = sinceTail(counts, fr);
+  if (since != null) parts.push(since);
   return parts.join(", ");
 }
 
 // "message"/"messages" spells the same in English and French, so
 // the count label needs no language branch.
 function messageCountLabel(count: number): string {
-  return `${count} ${plural(count, "message", "messages")}`;
+  return `${String(count)} ${plural(count, "message", "messages")}`;
 }
 
 // The dropped-rows caveat mirrors the bridge's fixed sentence
@@ -79,11 +97,11 @@ function droppedRowsNote(lang: AnswerLang, count: number): string {
   if (lang === "fr") {
     return count === 1
       ? "1 entrée non valide dans la réponse du modèle a été ignorée."
-      : `${count} entrées non valides dans la réponse du modèle ont été ignorées.`;
+      : `${String(count)} entrées non valides dans la réponse du modèle ont été ignorées.`;
   }
   return count === 1
     ? "1 invalid entry in the model's reply was discarded."
-    : `${count} invalid entries in the model's reply were discarded.`;
+    : `${String(count)} invalid entries in the model's reply were discarded.`;
 }
 
 function RowLine({
@@ -91,9 +109,9 @@ function RowLine({
   lang,
   grouped,
 }: {
-  row: FormRow;
-  lang: AnswerLang;
-  grouped: boolean;
+  readonly row: FormRow;
+  readonly lang: AnswerLang;
+  readonly grouped: boolean;
 }) {
   const fr = lang === "fr";
   const address = row.senderAddress?.trim() || null;
@@ -126,12 +144,12 @@ function RowGroup({
   form,
   index,
 }: {
-  row: FormRow;
-  form: AnswerForm;
-  index: number;
+  readonly row: FormRow;
+  readonly form: AnswerForm;
+  readonly index: number;
 }) {
   const grouped =
-    row.group != null && index > 0 && form.rows[index - 1].group === row.group;
+    row.group != null && index > 0 && form.rows[index - 1]?.group === row.group;
   const note = form.notes.find((note) => note.rowIndex === index);
   return (
     <>
@@ -143,7 +161,13 @@ function RowGroup({
 
 // The outcome's fixed sentence (no_match, no_tool, undecided,
 // unavailable) comes from the backend's Done text — never restated here.
-function AnswerFormView({ form, doneText }: { form: AnswerForm; doneText: string }) {
+function AnswerFormView({
+  form,
+  doneText,
+}: {
+  readonly form: AnswerForm;
+  readonly doneText: string;
+}) {
   if (form.rows.length > 0) {
     // Trailing lines the bridge appends after the rows — riding
     // plainText, one line per div: the plain sender-list path's

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -27,6 +26,23 @@ type AskInvokePayload = {
   onEvent: { onmessage?: (msg: AskEvent) => void };
 };
 
+// Structure-only details (banner, tail, plain-line divs) carry no role or
+// accessible name; reach them through the generic-role query plus a class
+// match instead of container.querySelector.
+function queryByClassName(className: string): HTMLElement | null {
+  return (
+    screen.queryAllByRole("generic").find(
+      (el) => el.getAttribute("class") === className,
+    ) ?? null
+  );
+}
+
+function queryAllByClassName(className: string): HTMLElement[] {
+  return screen
+    .queryAllByRole("generic")
+    .filter((el) => el.getAttribute("class") === className);
+}
+
 beforeEach(() => {
   $mlxStatus.set(null);
   $input.set("");
@@ -40,19 +56,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
 });
 
 describe("ChatPanel not-ready states", () => {
   it("shows the chat UI when the status atom is ready", () => {
     $mlxStatus.set(readyStatus);
-    const { container } = render(<ChatPanel />);
+    render(<ChatPanel />);
 
-    const input = screen.getByRole("textbox");
-    expect((input as HTMLInputElement).value).toBe("");
+    const input = screen.getByRole<HTMLInputElement>("textbox");
+    expect(input.value).toBe("");
     expect(screen.getByText("Ask about your mail.")).toBeDefined();
-    expect(container.querySelector(".progress")).toBeNull();
+    expect(queryByClassName("progress")).toBeNull();
   });
 
   it("shows the idle placeholder on a non-sending panel with no reply", () => {
@@ -73,12 +88,11 @@ describe("ChatPanel not-ready states", () => {
 
     expect(screen.getByText("Loading model…")).toBeDefined();
     expect(screen.getByText("Ask about your mail.")).toBeDefined();
-    const input = screen.getByRole("textbox") as HTMLInputElement;
+    const input = screen.getByRole<HTMLInputElement>("textbox");
     expect(input.disabled).toBe(false);
     expect(input.value).toBe("draft question");
     expect(
-      (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
-        .disabled,
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled,
     ).toBe(true);
   });
 
@@ -87,18 +101,17 @@ describe("ChatPanel not-ready states", () => {
     $input.set("draft question");
     render(<ChatPanel />);
 
-    (screen.getByRole("textbox") as HTMLInputElement).blur();
+    screen.getByRole<HTMLInputElement>("textbox").blur();
 
     act(() => {
       $mlxStatus.set(readyStatus);
     });
 
-    const input = screen.getByRole("textbox") as HTMLInputElement;
+    const input = screen.getByRole<HTMLInputElement>("textbox");
     expect(input.disabled).toBe(false);
-    expect(document.activeElement).toBe(input);
+    expect(input.matches(":focus")).toBe(true);
     expect(
-      (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
-        .disabled,
+      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled,
     ).toBe(false);
   });
 
@@ -119,7 +132,7 @@ describe("ChatPanel not-ready states", () => {
     $input.set("draft question");
     render(<ChatPanel />);
 
-    const input = screen.getByRole("textbox") as HTMLInputElement;
+    const input = screen.getByRole<HTMLInputElement>("textbox");
     expect(input.readOnly).toBe(true);
     expect(input.disabled).toBe(false);
     expect(input.value).toBe("draft question");
@@ -136,12 +149,12 @@ describe("ChatPanel not-ready states", () => {
 
   it("shows the failure detail when the model failed", () => {
     $mlxStatus.set(failedStatus);
-    const { container } = render(<ChatPanel />);
+    render(<ChatPanel />);
 
-    expect(
-      container.querySelector(".progress-text.err")?.textContent,
-    ).toBe("boom");
-    expect((screen.getByRole("textbox") as HTMLInputElement).readOnly).toBe(
+    expect(screen.getByText("boom").getAttribute("class")).toBe(
+      "progress-text err",
+    );
+    expect(screen.getByRole<HTMLInputElement>("textbox").readOnly).toBe(
       true,
     );
   });
@@ -166,7 +179,7 @@ describe("ChatPanel send", () => {
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "hello{Enter}");
@@ -175,32 +188,39 @@ describe("ChatPanel send", () => {
     expect(input.value).toBe(""); // cleared before the invoke resolves
     expect(screen.getByText("…")).toBeDefined(); // no phase reported yet
 
-    act(() =>
-      channel?.onmessage?.({ event: "status", data: { phase: "searching_mail" } }),
-    );
+    act(() => {
+      channel?.onmessage?.({ event: "status", data: { phase: "searching_mail" } });
+    });
     expect(screen.getByText("Looking through what I know…")).toBeDefined();
     expect(screen.queryByText("…")).toBeNull();
 
-    act(() => channel?.onmessage?.({ event: "delta", data: { text: "Hel" } }));
+    act(() => {
+      channel?.onmessage?.({ event: "delta", data: { text: "Hel" } });
+    });
     expect(screen.getByText("Hel").textContent).toBe("Hel");
     expect(screen.queryByText("Looking through what I know…")).toBeNull();
 
-    act(() => channel?.onmessage?.({ event: "delta", data: { text: "lo" } }));
+    act(() => {
+      channel?.onmessage?.({ event: "delta", data: { text: "lo" } });
+    });
     expect(screen.getByText("Hello").textContent).toBe("Hello");
     expect(screen.getByText("Generating…")).toBeDefined(); // reply && sending
 
-    act(() => channel?.onmessage?.({ event: "done", data: { text: "Hello!" } }));
+    act(() => {
+      channel?.onmessage?.({ event: "done", data: { text: "Hello!" } });
+    });
     expect(screen.getByText("Hello!").textContent).toBe("Hello!");
 
-    await act(async () => {
+    act(() => {
       finish("Hello!");
+    });
+    // focus returns to the input once the send settles
+    await waitFor(() => {
+      expect(input.matches(":focus")).toBe(true);
     });
     expect(screen.getByText("Hello!").textContent).toBe("Hello!");
     expect(screen.queryByText("Generating…")).toBeNull();
     expect(screen.queryByText("Looking through what I know…")).toBeNull();
-
-    // focus returns to the input once the send settles
-    expect(document.activeElement).toBe(input);
   });
 
   it("passes the question as `question` (not `prompt`) alongside the Channel", async () => {
@@ -214,7 +234,7 @@ describe("ChatPanel send", () => {
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "hello{Enter}");
@@ -222,7 +242,9 @@ describe("ChatPanel send", () => {
     expect(captured.payload?.question).toBe("hello");
     expect(captured.payload?.onEvent).toBeDefined();
     expect(typeof captured.payload?.requestId).toBe("number");
-    expect(Object.keys(captured.payload ?? {}).sort()).toEqual([
+    expect(
+      Object.keys(captured.payload ?? {}).sort((a, b) => a.localeCompare(b)),
+    ).toEqual([
       "onEvent",
       "question",
       "requestId",
@@ -231,23 +253,23 @@ describe("ChatPanel send", () => {
 
   it("clears the prompt and shows the mapped error when ask rejects with a string", async () => {
     mockCommands((cmd) => {
-      if (cmd === COMMANDS.ask) return Promise.reject("store inactive");
+      if (cmd === COMMANDS.ask) return Promise.reject(new Error("store inactive"));
       return null;
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "hi{Enter}");
 
     // send() clears the prompt before invoking, regardless of the outcome
     expect(input.value).toBe("");
-    await waitFor(() =>
-      expect(
-        screen.getByText("Your local archive isn't responding right now."),
-      ).toBeDefined(),
-    );
+    expect(
+      await screen.findByText(
+        "Your local archive isn't responding right now.",
+      ),
+    ).toBeDefined();
     expect(screen.getByText("Restart the app")).toBeDefined();
     expect(screen.queryByText("store inactive")).toBeNull();
     expect(screen.queryByText("Ask about your mail.")).toBeNull();
@@ -255,7 +277,7 @@ describe("ChatPanel send", () => {
     expect($sending.get()).toBe(false);
 
     // focus returns to the input even on the error path
-    expect(document.activeElement).toBe(input);
+    expect(input.matches(":focus")).toBe(true);
 
     // typing again clears the error (setInput clears a non-null $error)
     await user.type(input, "again");
@@ -271,7 +293,7 @@ describe("ChatPanel send", () => {
     await screen.findByRole("textbox");
     const user = userEvent.setup();
 
-    const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
     expect(send.disabled).toBe(true);
 
     await user.type(screen.getByRole("textbox"), "{Enter}");
@@ -282,7 +304,7 @@ describe("ChatPanel send", () => {
     const calls = mockCommands(() => null);
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "hi");
@@ -298,7 +320,7 @@ describe("ChatPanel send", () => {
     );
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "hi");
@@ -321,18 +343,20 @@ describe("ChatPanel stop", () => {
       if (cmd === COMMANDS.ask) {
         const p = payload as AskInvokePayload;
         requestId = p.requestId;
-        emitEvent = p.onEvent?.onmessage ?? null;
+        emitEvent = p.onEvent.onmessage ?? null;
         return pending;
       }
       return null;
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, "slow question{Enter}");
 
     expect(typeof requestId).toBe("number");
-    act(() => emitEvent?.({ event: "delta", data: { text: "partial" } }));
+    act(() => {
+      emitEvent?.({ event: "delta", data: { text: "partial" } });
+    });
     expect(screen.getByText("partial")).toBeDefined();
     expect(screen.getByRole("button", { name: "Stop" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
@@ -347,12 +371,16 @@ describe("ChatPanel stop", () => {
     expect($sending.get()).toBe(false);
 
     // Late events from the stopped ask land nowhere.
-    act(() => emitEvent?.({ event: "delta", data: { text: "late" } }));
-    act(() => emitEvent?.({ event: "cancelled" }));
+    act(() => {
+      emitEvent?.({ event: "delta", data: { text: "late" } });
+    });
+    act(() => {
+      emitEvent?.({ event: "cancelled" });
+    });
     expect(screen.queryByText("late")).toBeNull();
 
     // The settled invoke does not clobber the clean state.
-    await act(async () => {
+    act(() => {
       finish("");
     });
     expect(screen.getByText("Ask about your mail.")).toBeDefined();
@@ -368,34 +396,38 @@ describe("ChatPanel stop", () => {
     });
     const calls = mockCommands((cmd, payload) => {
       if (cmd === COMMANDS.ask) {
-        emitEvent = (payload as AskInvokePayload).onEvent?.onmessage ?? null;
+        emitEvent = (payload as AskInvokePayload).onEvent.onmessage ?? null;
         return pending;
       }
       return null;
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, "slow{Enter}");
-    act(() => emitEvent?.({ event: "delta", data: { text: "partial" } }));
+    act(() => {
+      emitEvent?.({ event: "delta", data: { text: "partial" } });
+    });
     expect(screen.getByText("partial")).toBeDefined();
 
     fireEvent.keyDown(window, { key: "Escape" });
 
     expect(calls).toContain(COMMANDS.askCancel);
     expect(screen.queryByText("partial")).toBeNull();
-    await act(async () => {
+    act(() => {
       finish("");
     });
   });
 
   it("maps a terse backend error to human copy with an action", async () => {
     mockCommands((cmd) =>
-      cmd === COMMANDS.ask ? Promise.reject("store inactive") : null,
+      cmd === COMMANDS.ask
+        ? Promise.reject(new Error("store inactive"))
+        : null,
     );
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, "anything{Enter}");
 
     await waitFor(() => {
@@ -410,12 +442,14 @@ describe("ChatPanel stop", () => {
   it("falls back to the generic sentence for transport text", async () => {
     mockCommands((cmd) =>
       cmd === COMMANDS.ask
-        ? Promise.reject("request failed: connection reset by peer")
+        ? Promise.reject(
+            new Error("request failed: connection reset by peer"),
+          )
         : null,
     );
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, "anything{Enter}");
 
     await waitFor(() => {
@@ -433,7 +467,7 @@ describe("ChatPanel stop", () => {
     const finishes: ((value: string) => void)[] = [];
     mockCommands((cmd, payload) => {
       if (cmd === COMMANDS.ask) {
-        channels.push((payload as AskInvokePayload).onEvent ?? {});
+        channels.push((payload as AskInvokePayload).onEvent);
         return new Promise<string>((resolve) => {
           finishes.push(resolve);
         });
@@ -442,29 +476,37 @@ describe("ChatPanel stop", () => {
     });
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     const user = userEvent.setup();
 
     await user.type(input, "first{Enter}");
-    act(() => channels[0].onmessage?.({ event: "delta", data: { text: "A" } }));
+    act(() => {
+      channels[0]?.onmessage?.({ event: "delta", data: { text: "A" } });
+    });
     expect(screen.getByText("A")).toBeDefined();
 
     await user.click(screen.getByRole("button", { name: "Stop" }));
 
     await user.type(input, "second{Enter}");
-    act(() => channels[1].onmessage?.({ event: "delta", data: { text: "B" } }));
+    act(() => {
+      channels[1]?.onmessage?.({ event: "delta", data: { text: "B" } });
+    });
     expect(screen.getByText("B")).toBeDefined();
     expect(screen.queryByText("A")).toBeNull();
 
     // The stopped ask's late events land nowhere.
-    act(() => channels[0].onmessage?.({ event: "done", data: { text: "A!" } }));
+    act(() => {
+      channels[0]?.onmessage?.({ event: "done", data: { text: "A!" } });
+    });
     expect(screen.queryByText("A!")).toBeNull();
     expect(screen.getByText("B")).toBeDefined();
 
-    act(() => channels[1].onmessage?.({ event: "done", data: { text: "B!" } }));
-    await act(async () => {
-      finishes[0]("");
-      finishes[1]("B!");
+    act(() => {
+      channels[1]?.onmessage?.({ event: "done", data: { text: "B!" } });
+    });
+    act(() => {
+      finishes[0]?.("");
+      finishes[1]?.("B!");
     });
     expect(screen.getByText("B!")).toBeDefined();
   });
@@ -500,13 +542,15 @@ describe("ChatPanel answer forms", () => {
     });
     mockCommands((cmd, payload) => {
       if (cmd === COMMANDS.ask) {
-        emitEvent = (payload as AskInvokePayload).onEvent?.onmessage ?? null;
+        emitEvent = (payload as AskInvokePayload).onEvent.onmessage ?? null;
         return pending;
       }
       return null;
     });
     return {
-      emit: (msg: AskEvent) => emitEvent?.(msg),
+      emit: (msg: AskEvent) => {
+        emitEvent?.(msg);
+      },
       finish,
     };
   }
@@ -515,7 +559,7 @@ describe("ChatPanel answer forms", () => {
     const io = startAsk();
     $mlxStatus.set(readyStatus);
     render(<ChatPanel />);
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, `${question}{Enter}`);
     return io;
   }
@@ -538,10 +582,10 @@ describe("ChatPanel answer forms", () => {
     const io = await beginAsk("messages de Sarah");
     const legacy = "Sarah Kinney — Compte rendu (2026-09-12)\nRapport";
 
-    act(() =>
-      io.emit({ event: "status", data: { phase: "searching_mail" } }),
-    );
-    act(() =>
+    act(() => {
+      io.emit({ event: "status", data: { phase: "searching_mail" } });
+    });
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -559,8 +603,8 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("Sarah Kinney")).toBeDefined();
     expect(screen.getByText("Compte rendu")).toBeDefined();
     expect(screen.getByText(FR_DATE)).toBeDefined();
@@ -572,11 +616,13 @@ describe("ChatPanel answer forms", () => {
     expect(screen.getByText("expéditeur inconnu")).toBeDefined();
     expect(screen.getByText("Rapport")).toBeDefined();
 
-    act(() => io.emit({ event: "done", data: { text: legacy } }));
+    act(() => {
+      io.emit({ event: "done", data: { text: legacy } });
+    });
     expect(screen.queryByText(legacy)).toBeNull(); // the form replaces the bridge text
     expect(screen.getByText("Sarah Kinney")).toBeDefined();
 
-    await act(async () => {
+    act(() => {
       io.finish(legacy);
     });
     expect(screen.getByText(FR_DATE)).toBeDefined();
@@ -585,7 +631,7 @@ describe("ChatPanel answer forms", () => {
 
   it("renders the count line from typed fields (en)", async () => {
     const io = await beginAsk("how many from Sarah this week");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -594,26 +640,26 @@ describe("ChatPanel answer forms", () => {
             counts: { total: 12, unread: 3, sender: "Sarah", to: null, sinceDays: 7, unreadOnly: false, mailbox: null },
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText("From Sarah, 12 messages, 3 unread, (last 7 days)"),
     ).toBeDefined();
 
-    act(() =>
+    act(() => {
       io.emit({
         event: "done",
         data: { text: "From Sarah: 12 messages (3 unread) in your indexed mail. (last 7 days)" },
-      }),
-    );
-    await act(async () => {
+      });
+    });
+    act(() => {
       io.finish("done");
     });
   });
 
   it("renders the count line from typed fields (fr, unreadOnly + to)", async () => {
     const io = await beginAsk("non lus pour Marc");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -623,19 +669,21 @@ describe("ChatPanel answer forms", () => {
             counts: { total: 2, unread: 2, sender: null, to: "Marc", sinceDays: null, unreadOnly: true, mailbox: null },
           }),
         },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("À Marc, 2 non lus")).toBeDefined();
 
-    act(() => io.emit({ event: "done", data: { text: "À Marc : 2 non lus sur 2 messages dans votre messagerie indexée." } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "À Marc : 2 non lus sur 2 messages dans votre messagerie indexée." } });
+    });
+    act(() => {
       io.finish("done");
     });
   });
 
   it("restates the scoped mailbox and the zero-unread clause (en)", async () => {
     const io = await beginAsk("how many did I send this month");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -644,20 +692,20 @@ describe("ChatPanel answer forms", () => {
             counts: { total: 4, unread: 0, sender: null, to: null, sinceDays: 30, unreadOnly: false, mailbox: "sent" },
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText("4 messages, 0 unread, in your sent mail, (last 30 days)"),
     ).toBeDefined();
 
-    await act(async () => {
+    act(() => {
       io.finish("done");
     });
   });
 
   it("prints the address once when senderDisplay fell back to the address", async () => {
     const io = await beginAsk("messages from sarah");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -673,32 +721,38 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.queryAllByText("sarah@northlight.example"),
     ).toHaveLength(1);
 
-    act(() => io.emit({ event: "done", data: { text: "done" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "done" } });
+    });
+    act(() => {
       io.finish("done");
     });
   });
 
   it("renders the backend generating text instead of the hardcoded fallback", async () => {
     const io = await beginAsk("raconte-moi une blague");
-    act(() =>
+    act(() => {
       io.emit({
         event: "status",
         data: { phase: "generating", text: "Génération…" },
-      }),
-    );
-    act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
+      });
+    });
+    act(() => {
+      io.emit({ event: "delta", data: { text: "Voilà" } });
+    });
     expect(screen.getByText("Génération…")).toBeDefined();
     expect(screen.queryByText("Generating…")).toBeNull();
 
-    act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "Voilà !" } });
+    });
+    act(() => {
       io.finish("Voilà !");
     });
   });
@@ -712,23 +766,25 @@ describe("ChatPanel answer forms", () => {
       senderAddress: null,
       dateUnixS: null,
     };
-    act(() =>
-      io.emit({ event: "form", data: { form: form({ rows: [noSubjectRow] }) } }),
-    );
+    act(() => {
+      io.emit({ event: "form", data: { form: form({ rows: [noSubjectRow] }) } });
+    });
     expect(screen.getByText("(no subject)")).toBeDefined();
     expect(screen.queryByText("(sans objet)")).toBeNull();
 
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: { form: form({ lang: "fr", rows: [noSubjectRow] }) },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("(sans objet)")).toBeDefined();
     expect(screen.queryByText("(no subject)")).toBeNull();
 
-    act(() => io.emit({ event: "done", data: { text: "done" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "done" } });
+    });
+    act(() => {
       io.finish("done");
     });
   });
@@ -736,20 +792,22 @@ describe("ChatPanel answer forms", () => {
   it("shows the backend Done sentence in the quiet card on no_match", async () => {
     const io = await beginAsk("anything about project zeta");
     const sentence = "I don't have anything on that.";
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: { form: form({ outcome: "no_match", tool: "search_mail" }) },
-      }),
-    );
+      });
+    });
     expect(screen.queryByText(sentence)).toBeNull(); // sentence only arrives with Done
 
-    act(() => io.emit({ event: "done", data: { text: sentence } }));
-    expect(screen.getByText(sentence)).toBeDefined();
-    const quiet = document.querySelector(".answer-quiet");
-    expect(quiet?.textContent).toBe(sentence);
+    act(() => {
+      io.emit({ event: "done", data: { text: sentence } });
+    });
+    expect(screen.getByText(sentence).getAttribute("class")).toBe(
+      "answer-quiet",
+    );
 
-    await act(async () => {
+    act(() => {
       io.finish(sentence);
     });
     expect(screen.getByText(sentence)).toBeDefined();
@@ -757,28 +815,36 @@ describe("ChatPanel answer forms", () => {
 
   it("clears the form when the next ask runs the plain delta path", async () => {
     const io = await beginAsk("first");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: { form: form({ rows: [{ kind: "message", subject: "Old answer", senderDisplay: null, senderAddress: null, dateUnixS: null }] }) },
-      }),
-    );
-    act(() => io.emit({ event: "done", data: { text: "Old answer" } }));
-    await act(async () => {
+      });
+    });
+    act(() => {
+      io.emit({ event: "done", data: { text: "Old answer" } });
+    });
+    act(() => {
       io.finish("Old answer");
     });
     expect(screen.getByText("Old answer")).toBeDefined();
 
     // one panel, second ask: only the mock is swapped, no re-render
     const io2 = startAsk();
-    const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+    const input = await screen.findByRole<HTMLInputElement>("textbox");
     await userEvent.setup().type(input, "second{Enter}");
     expect(screen.queryByText("Old answer")).toBeNull(); // reset per ask
-    act(() => io2.emit({ event: "status", data: { phase: "generating" } }));
-    act(() => io2.emit({ event: "delta", data: { text: "Hi!" } }));
+    act(() => {
+      io2.emit({ event: "status", data: { phase: "generating" } });
+    });
+    act(() => {
+      io2.emit({ event: "delta", data: { text: "Hi!" } });
+    });
     expect(screen.getByText("Hi!")).toBeDefined();
-    act(() => io2.emit({ event: "done", data: { text: "Hi!" } }));
-    await act(async () => {
+    act(() => {
+      io2.emit({ event: "done", data: { text: "Hi!" } });
+    });
+    act(() => {
       io2.finish("Hi!");
     });
     expect(screen.getByText("Hi!")).toBeDefined();
@@ -787,28 +853,30 @@ describe("ChatPanel answer forms", () => {
 
   it("surfaces the backend Status text while pending, before any delta", async () => {
     const io = await beginAsk("qui m'a écrit");
-    act(() =>
+    act(() => {
       io.emit({
         event: "status",
         data: { phase: "searching_mail", text: "Je parcours ce que je sais…" },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("Je parcours ce que je sais…")).toBeDefined();
     expect(screen.queryByText("Looking through what I know…")).toBeNull(); // backend text wins over the fallback
 
-    act(() => io.emit({ event: "delta", data: { text: "Voilà" } }));
+    act(() => {
+      io.emit({ event: "delta", data: { text: "Voilà" } });
+    });
     expect(screen.getByText("Voilà")).toBeDefined();
     // the status text leaves the response area but keeps labeling
     // the generating strip while the stream continues
-    expect(document.querySelector(".response")?.textContent).not.toContain(
-      "Je parcours ce que je sais…",
-    );
-    expect(document.querySelector(".generating")?.textContent).toBe(
+    expect(screen.getAllByText("Je parcours ce que je sais…")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe(
       "Je parcours ce que je sais…",
     );
 
-    act(() => io.emit({ event: "done", data: { text: "Voilà !" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "Voilà !" } });
+    });
+    act(() => {
       io.finish("Voilà !");
     });
     expect(screen.getByText("Voilà !")).toBeDefined();
@@ -816,7 +884,7 @@ describe("ChatPanel answer forms", () => {
 
   it("renders sender-list person rows with name, message count, and latest subject (en)", async () => {
     const io = await beginAsk("who emailed me");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -842,8 +910,8 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("Noa Sender")).toBeDefined();
     expect(screen.getByText("3 messages")).toBeDefined();
     expect(screen.getByText("Loft plans")).toBeDefined();
@@ -852,15 +920,17 @@ describe("ChatPanel answer forms", () => {
     expect(screen.getByText("1 message")).toBeDefined(); // singular count
     expect(screen.getByText("(no subject)")).toBeDefined(); // empty latest subject
 
-    act(() => io.emit({ event: "done", data: { text: "bridge text" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge text" } });
+    });
+    act(() => {
       io.finish("bridge text");
     });
   });
 
   it("renders person rows in French with the same count spelling and a fr date", async () => {
     const io = await beginAsk("qui m'a écrit");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -879,20 +949,22 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("3 messages")).toBeDefined(); // "messages" spells the same in fr
     expect(screen.getByText(FR_DATE)).toBeDefined();
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
 
   it("renders a note line attached under its row only", async () => {
     const io = await beginAsk("who emailed me about the loft");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -905,17 +977,20 @@ describe("ChatPanel answer forms", () => {
             notes: [{ rowIndex: 1, text: "writes about the loft" }],
           }),
         },
-      }),
-    );
-    const rows = document.querySelectorAll(".answer-row");
-    expect(rows).toHaveLength(2);
-    const note = document.querySelector(".answer-row-note");
-    expect(note?.textContent).toBe("writes about the loft");
-    // the note hugs its own row: the second one, not the first
-    expect(note?.previousElementSibling).toBe(rows[1]);
+      });
+    });
+    // two rows plus one note line, in document order inside the single list
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[1]?.getAttribute("class")).toBe("answer-row");
+    expect(items[1]?.textContent).toContain("Bare Sender");
+    expect(items[2]?.getAttribute("class")).toBe("answer-row-note");
+    expect(items[2]?.textContent).toBe("writes about the loft");
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
@@ -925,7 +1000,7 @@ describe("ChatPanel answer forms", () => {
     const rows = [
       { kind: "person" as const, senderDisplay: "Noa Sender", senderAddress: null, subject: "Loft plans", dateUnixS: null, messageCount: 3 },
     ];
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -935,76 +1010,78 @@ describe("ChatPanel answer forms", () => {
             droppedRows: 2,
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText("2 invalid entries in the model's reply were discarded."),
     ).toBeDefined();
 
     // zero drops (the plain path): no caveat anywhere
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
           form: form({ tool: "list_senders", rows, droppedRows: 0 }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.queryByText("2 invalid entries in the model's reply were discarded."),
     ).toBeNull();
 
     // the singular count spells its own sentence
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
           form: form({ tool: "list_senders", rows, droppedRows: 1 }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText("1 invalid entry in the model's reply was discarded."),
     ).toBeDefined();
 
     // fr restates the fr sentences, singular and plural
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
           form: form({ lang: "fr", tool: "list_senders", rows, droppedRows: 1 }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText(
         "1 entrée non valide dans la réponse du modèle a été ignorée.",
       ),
     ).toBeDefined();
 
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
           form: form({ lang: "fr", tool: "list_senders", rows, droppedRows: 2 }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText(
         "2 entrées non valides dans la réponse du modèle ont été ignorées.",
       ),
     ).toBeDefined();
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
 
   it("renders the narrowed path's window line and filtered-picks note from plainText", async () => {
     const io = await beginAsk("who emailed me about the loft");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -1017,8 +1094,8 @@ describe("ChatPanel answer forms", () => {
               "People who wrote to you in the last 14 days.\n1 off-topic row was filtered from the picks.",
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
       screen.getByText("People who wrote to you in the last 14 days."),
     ).toBeDefined();
@@ -1026,8 +1103,10 @@ describe("ChatPanel answer forms", () => {
       screen.getByText("1 off-topic row was filtered from the picks."),
     ).toBeDefined();
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
@@ -1043,7 +1122,7 @@ describe("ChatPanel answer forms", () => {
       messageCount: 1,
       group,
     });
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -1056,10 +1135,10 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
-    const classes = Array.from(document.querySelectorAll(".answer-row")).map(
-      (el) => el.className,
+      });
+    });
+    const classes = screen.getAllByRole("listitem").map((el) =>
+      el.getAttribute("class"),
     );
     // first group member bare, second marked; a new group starts bare
     expect(classes).toEqual([
@@ -1068,8 +1147,10 @@ describe("ChatPanel answer forms", () => {
       "answer-row",
     ]);
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
@@ -1079,7 +1160,7 @@ describe("ChatPanel answer forms", () => {
     const lead = "1 person wrote to you in the last 14 days.";
     const tail =
       "Plus automated mail: service@brand.example ×5, noreply@machines.example ×2.";
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -1091,8 +1172,8 @@ describe("ChatPanel answer forms", () => {
             plainText: `${lead}\n${tail}`,
           }),
         },
-      }),
-    );
+      });
+    });
     expect(screen.getByText("Noa Sender")).toBeDefined();
     expect(screen.getByText("3 messages")).toBeDefined();
     expect(screen.getByText(lead)).toBeDefined(); // the lead rides plain_text
@@ -1101,15 +1182,17 @@ describe("ChatPanel answer forms", () => {
       screen.queryByText("1 invalid entry in the model's reply was discarded."),
     ).toBeNull(); // plain path drops nothing
 
-    act(() => io.emit({ event: "done", data: { text: tail } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: tail } });
+    });
+    act(() => {
       io.finish(tail);
     });
   });
 
   it("keeps message rows byte-identical (regression pin)", async () => {
     const io = await beginAsk("messages from sarah");
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -1125,19 +1208,23 @@ describe("ChatPanel answer forms", () => {
             ],
           }),
         },
-      }),
-    );
+      });
+    });
     // slice-1 message-row DOM: no count, note, group cue, or tail
-    expect(document.querySelector(".answer-row")?.outerHTML).toBe(
+    expect(screen.getByRole("listitem").outerHTML).toBe(
       '<li class="answer-row"><div class="answer-row-main"><span class="answer-row-who">Sarah Kinney</span><span class="answer-row-address">sarah.kinney@northlight.example</span><span class="answer-row-subject">Compte rendu</span></div><span class="answer-row-date">Sep 12, 2026</span></li>',
     );
-    expect(document.querySelector(".answer-row-count")).toBeNull();
-    expect(document.querySelector(".answer-row-note")).toBeNull();
-    expect(document.querySelector(".answer-row-grouped")).toBeNull();
-    expect(document.querySelector(".answer-tail")).toBeNull();
+    expect(screen.getByRole("listitem").getAttribute("class")).toBe(
+      "answer-row",
+    );
+    expect(screen.queryAllByRole("listitem")).toHaveLength(1);
+    expect(screen.queryByText(/^\d+ messages?$/)).toBeNull();
+    expect(queryByClassName("answer-tail")).toBeNull();
 
-    act(() => io.emit({ event: "done", data: { text: "bridge" } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
       io.finish("bridge");
     });
   });
@@ -1145,18 +1232,18 @@ describe("ChatPanel answer forms", () => {
   it("renders plain text alone when the form has no rows", async () => {
     const io = await beginAsk("who emailed me");
     const tail = "Plus automated mail: service@brand.example ×5.";
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
           form: form({ tool: "list_senders", rows: [], plainText: tail }),
         },
-      }),
-    );
-    expect(document.querySelector(".answer-plain")?.textContent).toBe(tail);
+      });
+    });
+    expect(queryByClassName("answer-plain")?.textContent).toBe(tail);
 
     // a multi-line plain text renders one div per line
-    act(() =>
+    act(() => {
       io.emit({
         event: "form",
         data: {
@@ -1166,16 +1253,16 @@ describe("ChatPanel answer forms", () => {
             plainText: "0 people wrote to you in the last 14 days.\n" + tail,
           }),
         },
-      }),
-    );
+      });
+    });
     expect(
-      Array.from(document.querySelectorAll(".answer-plain")).map(
-        (el) => el.textContent,
-      ),
+      queryAllByClassName("answer-plain").map((el) => el.textContent),
     ).toEqual(["0 people wrote to you in the last 14 days.", tail]);
 
-    act(() => io.emit({ event: "done", data: { text: tail } }));
-    await act(async () => {
+    act(() => {
+      io.emit({ event: "done", data: { text: tail } });
+    });
+    act(() => {
       io.finish(tail);
     });
   });
@@ -1217,13 +1304,11 @@ describe("ChatPanel greeting", () => {
     const example = await screen.findByRole("button", {
       name: "Who emailed me this week?",
     });
-    await act(async () => {
-      fireEvent.click(example);
-    });
+    fireEvent.click(example);
 
     expect($input.get()).toBe("Who emailed me this week?");
     expect(
-      (screen.getByRole("textbox") as HTMLInputElement).value,
+      screen.getByRole<HTMLInputElement>("textbox").value,
     ).toBe("Who emailed me this week?");
   });
 
@@ -1241,7 +1326,9 @@ describe("ChatPanel greeting", () => {
 
   it("keeps the plain empty state when the greeting command fails", async () => {
     mockCommands((cmd) => {
-      if (cmd === COMMANDS.askGreeting) return Promise.reject("store inactive");
+      if (cmd === COMMANDS.askGreeting) {
+        return Promise.reject(new Error("store inactive"));
+      }
       return null;
     });
     $mlxStatus.set(readyStatus);

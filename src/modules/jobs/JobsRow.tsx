@@ -23,13 +23,15 @@ export function selectVisibleJob(
   const errors = status.jobs
     .filter((job) => job.phase === "error")
     .sort(newestFirst);
-  if (errors.length > 0) return errors[0];
+  const newestError = errors[0];
+  if (newestError !== undefined) return newestError;
   const active = status.jobs
     .filter(
       (job) => job.phase === "running" || job.phase === "fetching_model",
     )
     .sort(newestFirst);
-  if (active.length > 0) return active[0];
+  const newestActive = active[0];
+  if (newestActive !== undefined) return newestActive;
   const freshDone = status.jobs
     .filter(
       (job) => job.phase === "done" && now - job.updatedAtUnixMs <= DWELL_MS,
@@ -76,23 +78,31 @@ function jobLine(job: JobProgress): string {
 
 function JobsRow() {
   const status = useStore($jobs);
-  const [tick, reevaluate] = useState(0);
-  const now = Date.now();
+  // `now` is state seeded at mount: render stays pure, and each dwell
+  // expiry refreshes it so stale filtering re-runs.
+  const [now, refreshNow] = useState(() => Date.now());
 
   // Auto-hide is level-triggered: stale done jobs are filtered at render
   // time, so the window reopened later never shows an old completion. The
   // timer re-arms on every expiry until no fresh done job remains — done
   // jobs landing less than DWELL_MS apart each get their own hide.
+  // Freshness is closed at the boundary (<= DWELL_MS), so the first
+  // instant a job can read stale is expiry + 1ms — the re-evaluation is
+  // scheduled there, never at the boundary itself.
   useEffect(() => {
     if (status === null) return;
     const expiry = nextDwellExpiryMs(status, now);
     if (expiry === null) return;
     const timer = setTimeout(
-      () => reevaluate((n) => n + 1),
-      Math.max(expiry - Date.now(), 0),
+      () => {
+        refreshNow(Date.now());
+      },
+      Math.max(expiry + 1 - Date.now(), 0),
     );
-    return () => clearTimeout(timer);
-  }, [status, tick]);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [status, now]);
 
   if (status === null) return null;
 

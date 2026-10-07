@@ -1,5 +1,11 @@
 import "./ChatPanel.css";
-import { useEffect, useRef, type ChangeEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
 import {
@@ -16,6 +22,8 @@ import {
   setInput,
   stop,
 } from "./store";
+import type { AskErrorCopy } from "./errors";
+import type { AnswerForm, AskPhase } from "./store";
 import AnswerFormView from "./AnswerFormView";
 
 function GreetingBlock() {
@@ -29,7 +37,9 @@ function GreetingBlock() {
           <button
             key={example}
             className="example"
-            onClick={() => setInput(example)}
+            onClick={() => {
+              setInput(example);
+            }}
           >
             {example}
           </button>
@@ -38,6 +48,43 @@ function GreetingBlock() {
       <span className="privacy-line">{greeting.privacyLine}</span>
     </div>
   );
+}
+
+// The response slot's precedence: an error, the typed form, the plain
+// reply, then the sending progressions — otherwise the greeting (or
+// nothing once the model has failed).
+function responseBody(response: {
+  error: AskErrorCopy | null;
+  form: AnswerForm | null;
+  reply: string;
+  sending: boolean;
+  statusText: string | null;
+  phase: AskPhase | null;
+  failed: boolean;
+}): ReactNode {
+  if (response.error) {
+    return (
+      <div className="err">
+        <div>{response.error.sentence}</div>
+        {response.error.action && (
+          <div className="err-action">{response.error.action}</div>
+        )}
+      </div>
+    );
+  }
+  if (response.form) {
+    return <AnswerFormView form={response.form} doneText={response.reply} />;
+  }
+  if (response.reply) return <>{response.reply}</>;
+  if (response.sending && response.statusText) {
+    return <span className="muted">{response.statusText}</span>;
+  }
+  if (response.sending && response.phase === "searching_mail") {
+    return <span className="muted">Looking through what I know…</span>;
+  }
+  if (response.sending) return <span className="muted">…</span>;
+  if (response.failed) return null;
+  return <GreetingBlock />;
 }
 
 function ChatPanel() {
@@ -67,7 +114,7 @@ function ChatPanel() {
 
   // Focus-after-settle is a DOM concern: it stays out of the store.
   function onSend() {
-    send().finally(() => inputRef.current?.focus());
+    void send().finally(() => inputRef.current?.focus());
   }
 
   // Escape stops an in-flight ask from anywhere in the panel, not
@@ -80,7 +127,9 @@ function ChatPanel() {
       }
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
@@ -101,31 +150,14 @@ function ChatPanel() {
     <>
       {failed && (
         <div className="progress">
-          <div className="progress-text err">{status?.detail ?? "Failed"}</div>
+          <div className="progress-text err">{status.detail}</div>
         </div>
       )}
 
       {(ready || waking || failed) && (
         <>
           <div className="response">
-            {error ? (
-              <div className="err">
-                <div>{error.sentence}</div>
-                {error.action && <div className="err-action">{error.action}</div>}
-              </div>
-            ) : form ? (
-              <AnswerFormView form={form} doneText={reply} />
-            ) : reply ? (
-              reply
-            ) : sending && statusText ? (
-              <span className="muted">{statusText}</span>
-            ) : sending && phase === "searching_mail" ? (
-              <span className="muted">Looking through what I know…</span>
-            ) : sending ? (
-              <span className="muted">…</span>
-            ) : failed ? null : (
-              <GreetingBlock />
-            )}
+            {responseBody({ error, form, reply, sending, statusText, phase, failed })}
           </div>
           {reply && !form && sending && (
             <div className="generating" role="status">

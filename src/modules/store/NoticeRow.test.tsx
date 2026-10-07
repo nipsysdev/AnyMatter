@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import NoticeRow, {
   NOTICE_TEXT,
@@ -16,7 +16,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -24,16 +23,16 @@ afterEach(() => {
 
 describe("NoticeRow", () => {
   it("renders nothing before the store status pull resolves", () => {
-    const { container } = render(<NoticeRow />);
+    render(<NoticeRow />);
 
-    expect(container.querySelector(".notice")).toBeNull();
+    expect(screen.queryByText(NOTICE_TEXT)).toBeNull();
   });
 
   it("renders nothing when no derivation wipe has ever run", () => {
     $storeStatus.set(storeStatus());
-    const { container } = render(<NoticeRow />);
+    render(<NoticeRow />);
 
-    expect(container.querySelector(".notice")).toBeNull();
+    expect(screen.queryByText(NOTICE_TEXT)).toBeNull();
   });
 
   it("shows the static notice line for a recent full wipe", () => {
@@ -68,9 +67,9 @@ describe("NoticeRow", () => {
         lastDerivationWipeScope: "full",
       }),
     );
-    const { container } = render(<NoticeRow />);
+    render(<NoticeRow />);
 
-    expect(container.querySelector(".notice")).toBeNull();
+    expect(screen.queryByText(NOTICE_TEXT)).toBeNull();
   });
 
   it("auto-hides once the notice window elapses while the window stays open", () => {
@@ -95,7 +94,7 @@ describe("NoticeRow", () => {
     mockWindows("main");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const calls = mockCommands(() => Promise.reject(new Error("store closed")));
-    const { container } = render(<NoticeRow />);
+    render(<NoticeRow />);
 
     await act(async () => {
       initStore();
@@ -105,7 +104,7 @@ describe("NoticeRow", () => {
     expect(calls).toContain(COMMANDS.storeStatus);
     expect(errorSpy).toHaveBeenCalled();
     expect($storeStatus.get()).toBeNull();
-    expect(container.querySelector(".notice")).toBeNull();
+    expect(screen.queryByText(NOTICE_TEXT)).toBeNull();
   });
 });
 

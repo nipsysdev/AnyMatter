@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import JobsRow, { DWELL_MS, selectVisibleJob } from "./JobsRow";
 import { jobsStatus } from "./fixtures";
@@ -7,28 +7,38 @@ import { $jobs } from "./store";
 
 const fr = new Intl.NumberFormat("fr");
 
+// The jobs-label span has no role of its own (the dot's aria-label carries
+// the line) and fr-formatted numbers must stay byte-exact through U+202F,
+// so pin it through the generic-role query plus a class match.
+function queryByClassName(className: string): HTMLElement | null {
+  return (
+    screen.queryAllByRole("generic").find(
+      (el) => el.getAttribute("class") === className,
+    ) ?? null
+  );
+}
+
 beforeEach(() => {
   $jobs.set(null);
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
   vi.useRealTimers();
 });
 
 describe("JobsRow", () => {
   it("renders nothing before the first status arrives", () => {
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    expect(container.querySelector(".jobs")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("renders nothing when every job slot is idle", () => {
     $jobs.set(jobsStatus());
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    expect(container.querySelector(".jobs")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("shows the formatted counts line for a running job", () => {
@@ -42,17 +52,13 @@ describe("JobsRow", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    const label = container.querySelector(".jobs-label") as HTMLElement;
-    expect(label.textContent).toBe(
-      `${fr.format(1789)} / ${fr.format(11806)} Message bodies`,
-    );
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
+    const line = `${fr.format(1789)} / ${fr.format(11806)} Message bodies`;
+    expect(queryByClassName("jobs-label")?.textContent).toBe(line);
+    const dot = screen.getByRole("status");
     expect(dot.getAttribute("data-state")).toBe("loading");
-    expect(dot.getAttribute("aria-label")).toBe(
-      `${fr.format(1789)} / ${fr.format(11806)} Message bodies`,
-    );
+    expect(dot.getAttribute("aria-label")).toBe(line);
   });
 
   it("prefers the most recently updated running job", () => {
@@ -75,8 +81,7 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    const label = document.querySelector(".jobs-label") as HTMLElement;
-    expect(label.textContent).toBe(
+    expect(queryByClassName("jobs-label")?.textContent).toBe(
       `${fr.format(1789)} / ${fr.format(11806)} Message bodies`,
     );
     expect(screen.queryByText(/Mail mirror/)).toBeNull();
@@ -102,8 +107,7 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    const label = document.querySelector(".jobs-label") as HTMLElement;
-    expect(label.textContent).toBe(
+    expect(queryByClassName("jobs-label")?.textContent).toBe(
       `${fr.format(10)} / ${fr.format(500)} Mail mirror`,
     );
     expect(screen.queryByText(/Message bodies/)).toBeNull();
@@ -165,7 +169,7 @@ describe("JobsRow", () => {
     expect(screen.queryByText("Mail mirror done")).toBeNull();
   });
 
-  it("hides the completion after a running job transitions to done in place", async () => {
+  it("hides the completion after a running job transitions to done in place", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $jobs.set(
       jobsStatus({
@@ -183,7 +187,7 @@ describe("JobsRow", () => {
       screen.getByText(`${fr.format(7)} / ${fr.format(7)} Mail mirror`),
     ).toBeDefined();
 
-    await act(async () => {
+    act(() => {
       $jobs.set(
         jobsStatus({
           mirror_sync: {
@@ -215,14 +219,14 @@ describe("JobsRow", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    expect(container.querySelector(".jobs")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(DWELL_MS * 2);
     });
-    expect(container.querySelector(".jobs")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("keeps an error visible far past the dwell window", () => {
@@ -237,11 +241,12 @@ describe("JobsRow", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
     expect(screen.getByText("Message bodies error")).toBeDefined();
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
-    expect(dot.getAttribute("data-state")).toBe("failed");
+    expect(screen.getByRole("status").getAttribute("data-state")).toBe(
+      "failed",
+    );
 
     act(() => {
       vi.advanceTimersByTime(600_000);
@@ -288,11 +293,10 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    const label = container.querySelector(".jobs-label") as HTMLElement;
-    expect(label.textContent).toBe("Semantic index 42%");
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
+    expect(screen.getByText("Semantic index 42%")).toBeDefined();
+    const dot = screen.getByRole("status");
     expect(dot.getAttribute("data-state")).toBe("loading");
     expect(dot.getAttribute("aria-label")).toBe("Semantic index 42%");
   });
@@ -307,12 +311,12 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    const label = container.querySelector(".jobs-label") as HTMLElement;
-    expect(label.textContent).toBe("Semantic index");
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
-    expect(dot.getAttribute("data-state")).toBe("loading");
+    expect(screen.getByText("Semantic index")).toBeDefined();
+    expect(screen.getByRole("status").getAttribute("data-state")).toBe(
+      "loading",
+    );
   });
 
   it("falls back to the plain label when the byte total is zero", () => {
@@ -326,11 +330,9 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("Semantic index");
+    expect(screen.getByText("Semantic index")).toBeDefined();
   });
 
   it("clamps the percent when bytes done exceed the total", () => {
@@ -344,11 +346,9 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
-    expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("Semantic index 100%");
+    expect(screen.getByText("Semantic index 100%")).toBeDefined();
   });
 
   it("renders the offline failure message verbatim", () => {
@@ -361,14 +361,17 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
     expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("couldn't reach the server — we'll try again next launch");
+      screen.getByText(
+        "couldn't reach the server — we'll try again next launch",
+      ),
+    ).toBeDefined();
     expect(screen.queryByText("Semantic index error")).toBeNull();
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
-    expect(dot.getAttribute("data-state")).toBe("failed");
+    expect(screen.getByRole("status").getAttribute("data-state")).toBe(
+      "failed",
+    );
   });
 
   it("renders the changed-upstream failure message verbatim", () => {
@@ -381,11 +384,13 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
     expect(
-      (container.querySelector(".jobs-label") as HTMLElement).textContent,
-    ).toBe("the model file changed upstream — this app needs an update");
+      screen.getByText(
+        "the model file changed upstream — this app needs an update",
+      ),
+    ).toBeDefined();
     expect(screen.queryByText("Semantic index error")).toBeNull();
   });
 
@@ -398,11 +403,12 @@ describe("fetching_model", () => {
         },
       }),
     );
-    const { container } = render(<JobsRow />);
+    render(<JobsRow />);
 
     expect(screen.getByText("Semantic index error")).toBeDefined();
-    const dot = container.querySelector(".jobs .dot") as HTMLElement;
-    expect(dot.getAttribute("data-state")).toBe("failed");
+    expect(screen.getByRole("status").getAttribute("data-state")).toBe(
+      "failed",
+    );
   });
 
   it("keeps the fetching job visible when no other job is active", () => {

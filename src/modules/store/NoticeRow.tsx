@@ -16,21 +16,29 @@ export function noticeVisible(
 
 function NoticeRow() {
   const status = useStore($storeStatus);
-  const [tick, reevaluate] = useState(0);
-  const now = Date.now();
+  // `now` is state seeded at mount: render stays pure, and the expiry
+  // timer refreshes it when the window lapses.
+  const [now, refreshNow] = useState(() => Date.now());
   const wipeUnixMs = status?.lastDerivationWipeUnixMs ?? null;
 
   // Level-triggered like JobsRow's dwell: the notice drops the moment
-  // the window expires, even while the window stays open.
+  // the window expires, even while the window stays open. Visibility is
+  // closed at the boundary (<= window), so the re-evaluation is
+  // scheduled at expiry + 1ms — the first instant the notice can read
+  // stale — never at the boundary itself.
   useEffect(() => {
     if (wipeUnixMs === null || !noticeVisible(wipeUnixMs, now)) return;
     const expiry = wipeUnixMs + NOTICE_WINDOW_MS;
     const timer = setTimeout(
-      () => reevaluate((n) => n + 1),
-      Math.max(expiry - Date.now(), 0),
+      () => {
+        refreshNow(Date.now());
+      },
+      Math.max(expiry + 1 - Date.now(), 0),
     );
-    return () => clearTimeout(timer);
-  }, [wipeUnixMs, tick]);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [wipeUnixMs, now]);
 
   if (wipeUnixMs === null || !noticeVisible(wipeUnixMs, now)) return null;
 
