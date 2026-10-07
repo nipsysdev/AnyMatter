@@ -1,5 +1,5 @@
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
 mod ask;
@@ -194,17 +194,16 @@ pub fn run() {
                 std::env::temp_dir().join("anymatter")
             });
             let _ = std::fs::create_dir_all(&data_dir);
-
-            let open_main =
-                MenuItem::with_id(app, "open_main", "Open AnyMatter", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open_main, &sep, &quit])?;
+            // Item order matters: ui::tray's delegate retitles item 0
+            // (the state-aware entry) at every menu open.
+            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
                 .icon_as_template(true)
-                .show_menu_on_left_click(false)
                 .icon(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/menubar.png"
                 ))?)
@@ -215,23 +214,15 @@ pub fn run() {
                     if ev.id().as_ref() == "quit" {
                         shutdown(app);
                         app.exit(0);
-                    } else if ev.id().as_ref() == "open_main" {
-                        ui::main_window::reopen(app);
+                    } else if ev.id().as_ref() == "toggle_main" {
+                        ui::main_window::show_or_hide(app);
                     } else if ev.id().as_ref() == "settings" {
                         open_settings_window(app);
                     }
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        ui::main_window::toggle_main(tray.app_handle());
-                    }
-                })
                 .build(app)?;
+            #[cfg(target_os = "macos")]
+            ui::tray::install_state_aware_entry(&tray, app.handle().clone());
             std::mem::forget(tray);
 
             // Mail ingestion: consent-flag gating for Full Disk Access

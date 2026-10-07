@@ -1,10 +1,10 @@
 # Shared probes, assertions, and lifecycle for the app smoke suite.
 # Sourced by smoke.sh (zsh only).
 #
-# Substrate: Apple Mail — S12 exercises the tray toggle against a real
-# frontmost Mail app. The suite normalizes Mail's incoming state (not
-# running / no window / minimized / fullscreen) and restores it in
-# teardown.
+# Substrate: Apple Mail — S12 exercises the tray menu's restore
+# paths against a real frontmost Mail app. The suite normalizes
+# Mail's incoming state (not running / no window / minimized /
+# fullscreen) and restores it in teardown.
 #
 # PII rule: never read or echo window/tab titles. osascript stderr is
 # always discarded below — AppleScript error text can embed titles.
@@ -67,6 +67,24 @@ app_window_count() {
 }
 
 main_is_hidden() { [[ "$(app_window_count)" == "0" ]] }
+
+main_is_minimized() {
+    ax -e 'tell application "System Events" to tell process "anymatter" to return value of attribute "AXMinimized" of window 1 as string' \
+        | grep -q true
+}
+
+app_is_gone() {
+    [[ "$(ax -e 'tell application "System Events" to exists process "anymatter"')" != "true" ]]
+}
+
+app_visible() {
+    ax -e 'tell application "System Events" to return visible of process "anymatter" as string'
+}
+
+# App-hide (NSApp hide, ⌘H) keeps windows in the AX list — only an
+# explicit window hide (orderOut) drops them — so the process
+# visible flag is the app-hidden probe.
+app_is_hidden() { [[ "$(app_visible)" == "false" ]] }
 
 # ---- Mail (System Events AX only — no app AppleEvents except quit, so no
 # automation-TCC hang risk) ------------------------------------------------
@@ -247,6 +265,105 @@ return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
 end tell'
 }
 
+# ---- tray menu -------------------------------------------------------------
+
+# The tray's menu lives under the process's second menu bar. Item
+# names are readable even while closed; the OPEN probe is the menu's
+# AXVisibleChildren count — 0 while closed, live items while tracking.
+tray_menu_visible_count() {
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            tell menu 1
+                try
+                    return (count of value of attribute "AXVisibleChildren") as string
+                on error
+                    return "0"
+                end try
+            end tell
+        end tell
+    end tell
+end tell'
+}
+
+tray_menu_is_open() {
+    local n
+    n="$(tray_menu_visible_count)"
+    [[ "$n" == <-> && "$n" -ge 1 ]]
+}
+
+tray_menu_is_closed() { ! tray_menu_is_open }
+
+# Real-user path: open the menu with a real left click, wait for it
+# to track, then choose the item. Pressing an item of a closed status
+# menu can silently no-op on some macOS builds — always go through
+# an open menu.
+choose_tray_menu_item() { # label
+    local x
+    x="$(tray_center_x)"
+    [[ "$x" == <-> ]] || return 1
+    events --fastclick "$x" 10 || return 1
+    wait_until 5 tray_menu_is_open || return 1
+    click_tray_menu_item "$1"
+}
+
+tray_menu_names() {
+    # Menu item names are compile-time literals in lib.rs (Quit) or
+    # state-derived words (Show/Hide Window) — echoing them is
+    # PII-safe. A future message-derived menu entry (e.g. recent
+    # matters) would make the fail lines that interpolate this output
+    # echo PII; rethink the probe then.
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            return (name of menu items of menu 1) as string
+        end tell
+    end tell
+end tell'
+}
+
+tray_menu_has_quit() {
+    local names
+    names="$(tray_menu_names)"
+    [[ "$names" == *"Quit AnyMatter"* ]]
+}
+
+# The state-aware entry: menu item 1's title is rewritten at every
+# menu open — Hide Window while the main window is shown, Show
+# Window otherwise. Reading it while the menu is open verifies the
+# open-time refresh fired.
+tray_action_label() {
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            tell menu 1
+                try
+                    return name of menu item 1
+                on error
+                    return ""
+                end try
+            end tell
+        end tell
+    end tell
+end tell'
+}
+
+tray_action_label_is() { [[ "$(tray_action_label)" == "$1" ]] }
+
+click_tray_menu_item() { # label
+    ax -e "tell application \"System Events\"
+    tell process \"anymatter\"
+        click menu item \"$1\" of menu 1 of menu bar item 1 of menu bar 2
+    end tell
+end tell" >/dev/null
+}
+
+close_tray_menu() {
+    # Escape dismisses the tracking menu session without choosing.
+    ax -e 'tell application "System Events" to key code 53'
+    sleep 0.3
+}
+
 # ---- events.swift bridge ------------------------------------------------
 
 events() { swift "$SMOKE_DIR/events.swift" "$@" }
@@ -302,8 +419,12 @@ start_stack() {
 
 teardown() {
     # Kill the stack BEFORE restoring Mail: the AX restore gestures are
-    # reliable only app-dead.
-    [[ -n "$APP_PID" ]] && kill "$APP_PID" 2>/dev/null
+    # reliable only app-dead. The pid is name-checked because S13's
+    # green path leaves the app self-exited — a recycled pid must not
+    # take the signal.
+    if [[ -n "$APP_PID" && "$(ps -p "$APP_PID" -o ucomm= 2>/dev/null)" == *"anymatter"* ]]; then
+        kill "$APP_PID" 2>/dev/null
+    fi
     pkill -x anymatter 2>/dev/null
     [[ -n "$VITE_PID" ]] && kill "$VITE_PID" 2>/dev/null
     kill_port_1420
