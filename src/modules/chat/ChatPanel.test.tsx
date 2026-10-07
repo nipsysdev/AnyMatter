@@ -87,6 +87,8 @@ describe("ChatPanel not-ready states", () => {
     $input.set("draft question");
     render(<ChatPanel />);
 
+    (screen.getByRole("textbox") as HTMLInputElement).blur();
+
     act(() => {
       $mlxStatus.set(readyStatus);
     });
@@ -100,6 +102,37 @@ describe("ChatPanel not-ready states", () => {
     ).toBe(false);
   });
 
+  it("ignores Enter while the model is not ready", () => {
+    const calls = mockCommands(() => null);
+    $mlxStatus.set(startingStatus);
+    $input.set("draft question");
+    render(<ChatPanel />);
+
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+
+    expect(calls).not.toContain(COMMANDS.ask);
+    expect($input.get()).toBe("draft question");
+  });
+
+  it("keeps the draft visible and copyable when the model fails", () => {
+    $mlxStatus.set(failedStatus);
+    $input.set("draft question");
+    render(<ChatPanel />);
+
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe("draft question");
+    expect(screen.getByText("boom")).toBeDefined();
+  });
+
+  it("suppresses the waking status line while an ask is sending", () => {
+    $mlxStatus.set(startingStatus);
+    $sending.set(true);
+    render(<ChatPanel />);
+
+    expect(screen.queryByText("Loading model…")).toBeNull();
+  });
+
   it("shows the failure detail when the model failed", () => {
     $mlxStatus.set(failedStatus);
     const { container } = render(<ChatPanel />);
@@ -107,7 +140,9 @@ describe("ChatPanel not-ready states", () => {
     expect(
       container.querySelector(".progress-text.err")?.textContent,
     ).toBe("boom");
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(
+      true,
+    );
   });
 });
 

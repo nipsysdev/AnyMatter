@@ -86,7 +86,7 @@ function ChatPanel() {
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
     // Enter sends once the model is ready; guard against IME
     // composition confirmations.
-    if (waking) return;
+    if (!ready) return;
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();
@@ -105,7 +105,7 @@ function ChatPanel() {
         </div>
       )}
 
-      {(ready || waking) && (
+      {(ready || waking || failed) && (
         <>
           <div className="response">
             {error ? (
@@ -123,12 +123,14 @@ function ChatPanel() {
               <span className="muted">Looking through what I know…</span>
             ) : sending ? (
               <span className="muted">…</span>
-            ) : (
+            ) : failed ? null : (
               <GreetingBlock />
             )}
           </div>
           {reply && !form && sending && (
-            <div className="generating">{statusText ?? "Generating…"}</div>
+            <div className="generating" role="status">
+              {statusText ?? "Generating…"}
+            </div>
           )}
           {waking && !sending && (
             <div className="generating" role="status">
@@ -142,6 +144,7 @@ function ChatPanel() {
               onChange={onChange}
               onKeyDown={onKey}
               placeholder="Message…  (↵)"
+              disabled={failed}
               autoFocus
             />
             {sending ? (
@@ -157,7 +160,7 @@ function ChatPanel() {
               <button
                 className="send"
                 onClick={onSend}
-                disabled={waking || !input.trim()}
+                disabled={!ready || !input.trim()}
                 aria-label="Send"
               >
                 ➤
