@@ -87,8 +87,9 @@ function JobsRow() {
   // expiry + 1ms (freshness closes at <= DWELL_MS, so that is the first
   // instant a job can read stale) until no fresh done job remains — done
   // jobs landing less than DWELL_MS apart each get their own hide. The
-  // re-arm is event-driven, so a long hidden-period timer suspension can
-  // leave one stale frame on screen until the refresh fires.
+  // re-arm is timer-driven, and macOS timer throttling while the window is
+  // hidden can delay a refresh by seconds, so stale done jobs may linger
+  // on screen until the refresh fires.
   useEffect(() => {
     if (status === null) return;
     const expiry = nextDwellExpiryMs(status, now);
