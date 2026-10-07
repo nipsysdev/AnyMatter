@@ -66,18 +66,38 @@ describe("ChatPanel not-ready states", () => {
     expect(screen.queryByText("Looking through what I know…")).toBeNull();
   });
 
-  it("shows the greeting and a disabled input while the model is starting", () => {
+  it("keeps the input focusable for a draft while the model is starting", () => {
     $mlxStatus.set(startingStatus);
+    $input.set("draft question");
     render(<ChatPanel />);
 
     expect(screen.getByText("Loading model…")).toBeDefined();
     expect(screen.getByText("Ask about your mail.")).toBeDefined();
     const input = screen.getByRole("textbox") as HTMLInputElement;
-    expect(input.disabled).toBe(true);
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe("draft question");
     expect(
       (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+
+  it("enables Send and refocuses when the model becomes ready", () => {
+    $mlxStatus.set(startingStatus);
+    $input.set("draft question");
+    render(<ChatPanel />);
+
+    act(() => {
+      $mlxStatus.set(readyStatus);
+    });
+
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    expect(input.disabled).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(
+      (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 
   it("shows the failure detail when the model failed", () => {

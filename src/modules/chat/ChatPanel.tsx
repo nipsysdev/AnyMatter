@@ -59,8 +59,8 @@ function ChatPanel() {
     if (ready) void loadGreeting();
   }, [ready]);
 
-  // The input mounts disabled while the model wakes, so focus follows
-  // readiness, not mount.
+  // The input stays focusable while the model wakes so a draft can be
+  // typed early; focus returns once the model is ready.
   useEffect(() => {
     if (ready) inputRef.current?.focus();
   }, [ready]);
@@ -84,7 +84,9 @@ function ChatPanel() {
   }, []);
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
-    // Enter sends; guard against IME composition confirmations.
+    // Enter sends once the model is ready; guard against IME
+    // composition confirmations.
+    if (waking) return;
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();
@@ -128,8 +130,10 @@ function ChatPanel() {
           {reply && !form && sending && (
             <div className="generating">{statusText ?? "Generating…"}</div>
           )}
-          {waking && (
-            <div className="generating">{status?.detail ?? "Starting…"}</div>
+          {waking && !sending && (
+            <div className="generating" role="status">
+              {status?.detail ?? "Starting…"}
+            </div>
           )}
           <div className="input-row">
             <input
@@ -138,7 +142,7 @@ function ChatPanel() {
               onChange={onChange}
               onKeyDown={onKey}
               placeholder="Message…  (↵)"
-              disabled={waking}
+              autoFocus
             />
             {sending ? (
               <button
