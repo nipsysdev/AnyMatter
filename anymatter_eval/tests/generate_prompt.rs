@@ -62,7 +62,7 @@ fn exemplar_pack_strips_provenance_headers_and_covers_every_type() {
         assert!(!exemplar.text.trim().is_empty());
         count += 1;
     }
-    assert_eq!(count, 64, "the shipped 64-file inventory");
+    assert_eq!(count, 72, "the shipped 72-file inventory");
     for dir in EXPECTED_DIRS {
         assert!(
             pack.pick(dir, "E001").is_some(),

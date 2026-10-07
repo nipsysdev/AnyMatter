@@ -73,8 +73,9 @@ subject_shapes:
   le_2_words: 0.20       # measured 0.218 (m)
   words_3_5: 0.48        # der; positions mean at 4.7 words (m)
   words_6_plus: 0.30     # der
-re_share: 0.32           # measured 0.316 (m); band 0.25–0.40
 ```
+
+Reply share (measured RE: 0.316) is thread TOPOLOGY, frozen by the texture-only realism boundary (spec §5: topology unchanged) — the corpus keeps its existing thread structure, so reply share is not a v2 knob and is excluded from v2 conformance; revisit only alongside a topology-era change.
 
 Messiness rule: `typo_rate: 0.06` overall. Mechanism: persona informality classes assigned at roster build — messy ≈25% of personas (most of their human mail carries 1–2 markers), occasional ≈45% (sparse), never ≈30% (budget 0 always) (der). The email-level marker share must land 0.05–0.07; markers are never spread uniformly across personas.
 
@@ -101,7 +102,7 @@ Principle: the corpus must sit inside these ranges, and the check compares again
 
 - Greetings (EN personal): nothing+bare_vocative 0.45–0.60; hi+hey 0.25–0.40; dear ≤0.05.
 - Sign-offs (EN personal): none+bare_name 0.55–0.70; short closers (thanks/best/cheers/regards) 0.30–0.45.
-- Subjects: empty 0.01–0.03; ≤2-word 0.15–0.25; 3–5-word 0.40–0.55; 6+-word 0.22–0.35; mean 4.2–5.2 words; RE: share 0.25–0.40.
+- Subjects: empty 0.01–0.03; ≤2-word 0.15–0.25; 3–5-word 0.40–0.55; 6+-word 0.22–0.35; mean 4.2–5.2 words. (Reply/RE share excluded — topology-frozen in v2, see §2.)
 - Lengths: each histogram bucket's sampled share within ±0.15 of its §2 weight (the existing style-bucket calibration tolerance); originals median 70–100 new-content words; ≥500-word share 0.07–0.15.
 - Replies: reply-median / original-median ratio 1.2–1.6.
 - Messiness: overall marker share 0.05–0.07; ≥30% of personas at exactly 0.
