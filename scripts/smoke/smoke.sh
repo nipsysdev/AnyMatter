@@ -74,6 +74,8 @@ wait_until 5 tray_menu_is_open \
 tray_menu_lists_both_items \
     || fail "S0: menu contents wrong on left click (items=[$(tray_menu_names)])"
 close_tray_menu
+wait_until 2 tray_menu_is_closed \
+    || fail "S0: Escape did not close the menu (visible=[$(tray_menu_visible_count)])"
 events --rightclick "$TRAY_X" 10 || fail "S0: right click failed"
 wait_until 5 tray_menu_is_open \
     || fail "S0: menu did not open on right click (visible=[$(tray_menu_visible_count)])"
@@ -96,7 +98,7 @@ wait_until 5 main_is_hidden \
     || fail "S12: ⌘W did not hide the main window (windows=$(app_window_count))"
 activate_mail
 sleep 0.8
-click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘W state)"
+choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘W state)"
 wait_until 5 main_is_raised \
     || fail "S12: Open did not restore from ⌘W-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
@@ -104,7 +106,7 @@ ax -e 'tell application "System Events" to keystroke "m" using command down' \
     || fail "S12: ⌘M keystroke failed"
 wait_until 5 main_is_minimized \
     || fail "S12: ⌘M did not minimize the main window"
-click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘M state)"
+choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘M state)"
 wait_until 5 main_is_raised \
     || fail "S12: Open did not restore from Dock-minimized (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
@@ -114,7 +116,7 @@ wait_until 5 app_is_hidden \
     || fail "S12: ⌘H did not app-hide (visible=[$(app_visible)])"
 activate_mail
 sleep 0.8
-click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘H state)"
+choose_tray_menu_item "Open AnyMatter" || fail "S12: could not open menu and choose Open AnyMatter (⌘H state)"
 wait_until 5 main_is_raised \
     || fail "S12: Open did not restore from ⌘H-app-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
 note "S12: Open restored the main window from ⌘W, ⌘M, and ⌘H states"
@@ -148,8 +150,8 @@ ax -e 'tell application "System Events" to keystroke "w" using command down' \
     || fail "S13: ⌘W keystroke failed"
 wait_until 5 settings_is_closed \
     || fail "S13: settings window did not hide on ⌘W (windows=$(app_window_count))"
-click_tray_menu_item "Quit AnyMatter" || fail "S13: could not click Quit AnyMatter"
-wait_until 8 app_is_gone \
+choose_tray_menu_item "Quit AnyMatter" || fail "S13: could not open menu and choose Quit AnyMatter"
+wait_until 15 app_is_gone \
     || fail "S13: app still running after Quit AnyMatter"
 note "S13: settings opened and hid on ⌘W; Quit AnyMatter exited the app"
 

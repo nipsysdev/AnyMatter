@@ -3,9 +3,8 @@
 #
 # Substrate: Apple Mail — S12 exercises the tray menu's restore
 # paths against a real frontmost Mail app. The suite normalizes
-# Mail's incoming state (not
-# running / no window / minimized / fullscreen) and restores it in
-# teardown.
+# Mail's incoming state (not running / no window / minimized /
+# fullscreen) and restores it in teardown.
 #
 # PII rule: never read or echo window/tab titles. osascript stderr is
 # always discarded below — AppleScript error text can embed titles.
@@ -293,7 +292,26 @@ tray_menu_is_open() {
     [[ "$n" == <-> && "$n" -ge 1 ]]
 }
 
+tray_menu_is_closed() { ! tray_menu_is_open }
+
+# Real-user path: open the menu with a real left click, wait for it
+# to track, then choose the item. Pressing an item of a closed status
+# menu can silently no-op on some macOS builds — always go through
+# an open menu.
+choose_tray_menu_item() { # label
+    local x
+    x="$(tray_center_x)"
+    [[ "$x" == <-> ]] || return 1
+    events --fastclick "$x" 10 || return 1
+    wait_until 5 tray_menu_is_open || return 1
+    click_tray_menu_item "$1"
+}
+
 tray_menu_names() {
+    # Menu item names are compile-time literals in lib.rs — echoing
+    # them is PII-safe. A future message-derived menu entry (e.g.
+    # recent matters) would make the fail lines that interpolate this
+    # output echo PII; rethink the probe then.
     ax -e 'tell application "System Events"
     tell process "anymatter"
         tell menu bar item 1 of menu bar 2
@@ -378,8 +396,12 @@ start_stack() {
 
 teardown() {
     # Kill the stack BEFORE restoring Mail: the AX restore gestures are
-    # reliable only app-dead.
-    [[ -n "$APP_PID" ]] && kill "$APP_PID" 2>/dev/null
+    # reliable only app-dead. The pid is name-checked because S13's
+    # green path leaves the app self-exited — a recycled pid must not
+    # take the signal.
+    if [[ -n "$APP_PID" && "$(ps -p "$APP_PID" -o comm= 2>/dev/null)" == "anymatter" ]]; then
+        kill "$APP_PID" 2>/dev/null
+    fi
     pkill -x anymatter 2>/dev/null
     [[ -n "$VITE_PID" ]] && kill "$VITE_PID" 2>/dev/null
     kill_port_1420
