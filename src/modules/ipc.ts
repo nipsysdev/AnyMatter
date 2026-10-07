@@ -4,7 +4,6 @@ import type { WritableAtom } from "nanostores";
 
 export const EVENTS = {
   mlxStatus: "mlx://status",
-  detectStatus: "detect://status",
   ingestStatus: "ingest://status",
   jobsStatus: "jobs://status",
 } as const;
@@ -15,9 +14,6 @@ export const COMMANDS = {
   ask: "ask",
   askCancel: "ask_cancel",
   askGreeting: "ask_greeting",
-  detectStatus: "detect_status",
-  detectStart: "detect_start",
-  openAccessibilitySettings: "open_accessibility_settings",
   ingestStatus: "ingest_status",
   ingestStart: "ingest_start",
   openFullDiskAccessSettings: "open_full_disk_access_settings",
@@ -27,7 +23,6 @@ export const COMMANDS = {
   storeSearch: "store_search",
   briefing: "briefing",
   conversations: "conversations",
-  overlayToggle: "overlay_toggle",
 } as const;
 
 const inited = new Set<string>();
@@ -44,7 +39,7 @@ export function initStatusStream<T>(
 
   // Subscription lives for the app lifetime — initialized once at startup,
   // so no StrictMode double-mount teardown is needed. Guard is keyed by the
-  // event name so independent streams (mlx, detect) never collide.
+  // event name so independent streams (mlx, ingest) never collide.
   const unlisten: Promise<UnlistenFn> = listen<T>(event, (e) => {
     gotEvent = true;
     atom.set(e.payload);

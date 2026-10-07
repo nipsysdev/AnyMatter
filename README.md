@@ -9,8 +9,8 @@ cloud, no telemetry. Open-source core, AGPL-3.0.
 
 ## Status
 
-Early stage: a windowed macOS app (main + settings windows, tray menu,
-floating overlay rail) with local SwiftLM sidecar inference working
+Early stage: a windowed macOS app (main + settings windows, tray menu)
+with local SwiftLM sidecar inference working
 end-to-end — mail mirroring, briefing, grounded ask, and fact extraction all
 run locally. The knowledge-base pipeline and a synthetic eval harness are
 the active build tracks.

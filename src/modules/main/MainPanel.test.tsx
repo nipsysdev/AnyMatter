@@ -5,8 +5,6 @@ import MainPanel from "./MainPanel";
 import { selectPill } from "./StatusPill";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
-import { $detectStatus } from "../detect/store";
-import { EXPECTED_LABEL, watchingDetect } from "../detect/fixtures";
 import { $storeStatus, type StoreStatus } from "../store/store";
 import { storeStatus } from "../store/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
@@ -16,7 +14,6 @@ import { COMMANDS } from "../ipc";
 
 beforeEach(() => {
   $mlxStatus.set(null);
-  $detectStatus.set(null);
   $storeStatus.set(null);
   $openMenu.set(null);
 });
@@ -77,14 +74,13 @@ describe("MainPanel composition", () => {
     expect(screen.getByText("3 messages")).toBeDefined();
   });
 
-  it("hosts the status rows behind the pill", () => {
+  it("opens the pill menu", () => {
     setup();
     $mlxStatus.set(readyStatus);
-    $detectStatus.set(watchingDetect());
-    render(<MainPanel />);
+    const { container } = render(<MainPanel />);
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    expect(screen.getByText(EXPECTED_LABEL)).toBeDefined();
+    expect(container.querySelector(".pill-menu")).not.toBeNull();
   });
   it("keeps Settings out of the sidebar — it lives in the menu bar's own window", () => {
     setup();

@@ -1,10 +1,10 @@
-# Shared probes, assertions, and lifecycle for the overlay smoke suite.
+# Shared probes, assertions, and lifecycle for the app smoke suite.
 # Sourced by smoke.sh (zsh only).
 #
-# Substrate: Apple Mail — a native client, so detection is bundle-id
-# based (no title heuristic) and the title band is real chrome. The
-# suite normalizes Mail's incoming state (not running / no window /
-# minimized / fullscreen) and restores it in teardown.
+# Substrate: Apple Mail — S12 exercises the tray toggle against a real
+# frontmost Mail app. The suite normalizes Mail's incoming state (not
+# running / no window / minimized / fullscreen) and restores it in
+# teardown.
 #
 # PII rule: never read or echo window/tab titles. osascript stderr is
 # always discarded below — AppleScript error text can embed titles.
@@ -12,19 +12,13 @@
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/anymatter-smoke.XXXXXX")"
 APP_LOG="$WORK_DIR/app.log"
 VITE_LOG="$WORK_DIR/vite.log"
-COUNTS_FILE="$WORK_DIR/s5-counts.txt"
 
 APP_BIN="src-tauri/target/debug/anymatter"
-APP_DATA_DIR="$HOME/Library/Application Support/dev.xav.anymatter"
-RAIL_W=48
-RAIL_H=192
 
 APP_PID=""
 VITE_PID=""
-SAMPLER_PID=""
 SAVED_CURSOR=""
 EXIT_CODE=0
-declare -a SNAPSHOT_FLAGS=()
 
 # Mail session state (captured by prepare_mail, restored by teardown_mail)
 MAIL_WAS_RUNNING="true"
@@ -54,13 +48,8 @@ fail() {
     dump_tail
     exit 1
 }
-skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
-# Geometry constants — mirror ui/geometry.rs. Keep in sync with
-# geometry.rs (the cargo CSS contract test pins the Rust side; these
-# are the smoke-side copies).
-MARGIN=10
-TITLE_BAND=28
+skip() { EXIT_CODE=2; note "SKIP: $*"; exit 2 }
 
 # ---- System Events AX probes (stderr discarded: error text may leak titles)
 
@@ -70,21 +59,14 @@ frontmost_name() {
     ax -e 'tell application "System Events" to return name of first application process whose frontmost is true'
 }
 
-overlay_count() {
+app_window_count() {
+    # Hidden-on-close windows (orderOut) drop out of the AX window
+    # list, so this counts VISIBLE app windows: 1 = main only,
+    # 2 = main + settings, 0 = both hidden.
     ax -e 'tell application "System Events" to tell process "anymatter" to return (count of windows) as string'
 }
 
-overlay_is_visible() { [[ "$(overlay_count)" == "1" ]] }
-overlay_is_hidden() { [[ "$(overlay_count)" == "0" ]] }
-
-rail_position() {
-    # Capture point lists into variables first, then take items —
-    # `x of position` coerces with -1700 on this system.
-    ax -e 'tell application "System Events" to tell process "anymatter"
-set p to position of window 1
-return ((item 1 of p) as string) & "," & ((item 2 of p) as string)
-end tell'
-}
+main_is_hidden() { [[ "$(app_window_count)" == "0" ]] }
 
 # ---- Mail (System Events AX only — no app AppleEvents except quit, so no
 # automation-TCC hang risk) ------------------------------------------------
@@ -129,7 +111,7 @@ set_mail_fullscreen() { # true|false
 }
 
 mail_minimized() {
-    ax -e 'tell application "System Events" to tell process "Mail" to return value of attribute \"AXMinimized\" of window 1 as string'
+    ax -e 'tell application "System Events" to tell process \"Mail\" to return value of attribute \"AXMinimized\" of window 1 as string'
 }
 mail_is_minimized() { [[ "$(mail_minimized)" == "true" ]] }
 set_mail_minimized() { # true|false
@@ -137,17 +119,17 @@ set_mail_minimized() { # true|false
 }
 
 activate_mail() {
-    # Real NSWorkspace activation (emits did-activate, which the app's
-    # detector needs) via AppleEvents — Mail automation is granted to
-    # the dev shell. SE `set frontmost` is NOT enough: it flips the
-    # property without an activation event.
+    # Real NSWorkspace activation via AppleEvents — Mail automation is
+    # granted to the dev shell. SE `set frontmost` is NOT enough: it
+    # flips the property without an activation event.
     osascript -e 'tell application "Mail" to activate' 2>/dev/null
 }
 
 prepare_mail() {
-    # Normalize whatever state Mail is in → frontmost, one visible,
-    # non-minimized, windowed (non-fullscreen) viewer. Original state
-    # is captured for teardown_mail.
+    # Normalize whatever state Mail is in → frontmost with a known
+    # window state. Original state is captured for teardown_mail. A
+    # minimized window is LEFT minimized: no scenario depends on Mail's
+    # window geometry, only on Mail being a real frontmost app.
     if ! mail_is_running; then
         MAIL_WAS_RUNNING="false"
         open -a Mail 2>/dev/null || skip "cannot launch Mail (open -a failed)"
@@ -159,10 +141,6 @@ prepare_mail() {
         mail_is_minimized && MAIL_WAS_MINIMIZED="true"
         MAIL_FS_SAVED="$(mail_fullscreen)"
         MAIL_FRAME_SAVED="$(mail_frame)"
-        # A minimized window is left docked here — the Dock-tile click
-        # in bump_mail_activation restores it the canonical way. Apple-
-        # Script reopen/AXMinimized writes restore it into an unkeyed
-        # limbo the app's pick can never see (frame=- forever).
         if [[ "$MAIL_WAS_MINIMIZED" != "true" && "$MAIL_FS_SAVED" == "true" ]]; then
             set_mail_fullscreen false
             wait_until 3 mail_is_not_fullscreen || skip "could not exit Mail fullscreen"
@@ -187,20 +165,6 @@ prepare_mail() {
     note "prepare: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)] windows=[$MAIL_WINS_BASELINE]"
 }
 
-bump_mail_activation() {
-    # Clicking Mail's Dock tile AFTER the app's observer registers is
-    # the canonical user gesture: it un-minimizes, activates, AND keys
-    # the window in one action, so the did-activate re-evaluation picks
-    # a healthy window in every starting state. The AppleScript
-    # alternatives fail: reopen/AXMinimized writes restore into an
-    # unkeyed limbo the app's focused/main pick reads as frame=-
-    # forever; a Finder/Mail activation cycle is unreliable.
-    dock_click_mail
-    sleep 1.0
-    note "post-dock-click: minimized=[$(mail_minimized)] frame=[$(mail_frame)] frontmost=[$(frontmost_name)]"
-}
-
-mail_is_unminimized() { ! mail_is_minimized }
 mail_is_not_fullscreen() { ! mail_is_fullscreen }
 
 reminimize_mail() {
@@ -283,122 +247,16 @@ return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
 end tell'
 }
 
-# ---- press-point safety (S4/S5) ------------------------------------------
-
-# Toolbar elements span the title band's full height from the window's
-# top pixel — a blind band click can land on live Mail UI (a click at
-# the toolbar center can open a message window, detection re-targets
-# to it, and S5 wedges). Press X must come from a verified gap between
-# toolbar elements; geometry only, never titles.
-
-mail_toolbar_rects() {
-    # One "x,y,w,h" line per toolbar element of Mail window 1.
-    ax -e 'tell application "System Events" to tell process "Mail"
-set out to ""
-repeat with el in UI elements of toolbar 1 of window 1
-    try
-        set p to position of el
-        set s to size of el
-        if out is not "" then set out to out & linefeed
-        set out to out & ((item 1 of p) as string) & "," & ((item 2 of p) as string) & "," & ((item 1 of s) as string) & "," & ((item 2 of s) as string)
-    end try
-end repeat
-return out
-end tell'
-}
-
-toolbar_hits() { # x y -> count of toolbar elements containing the point
-    local x=$1 y=$2 hits=0 line rx ry rw rh
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        IFS=, read -r rx ry rw rh <<< "$line"
-        if (( x >= rx && x < rx + rw && y >= ry && y < ry + rh )); then
-            hits=$(( hits + 1 ))
-        fi
-    done <<< "$(mail_toolbar_rects)"
-    print -r -- "$hits"
-}
-
-pick_press_x() { # fx fy fw -> inert x inside the title band, or empty
-    local fx=$1 fy=$2 fw=$3
-    local -a spans=() sorted=() cands=()
-    local line rx rw tok s e prev_end cx
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        IFS=, read -r rx _ rw _ <<< "$line"
-        spans+=("$rx $(( rx + rw ))")
-    done <<< "$(mail_toolbar_rects)"
-    if (( ${#spans[@]} == 0 )); then
-        print $(( fx + fw / 2 ))
-        return
-    fi
-    sorted=("${(@f)$(print -l -- "${spans[@]}" | sort -n)}")
-    # Start 100pt clear of the left edge: the traffic lights are not in
-    # the toolbar element list.
-    prev_end=$(( fx + 100 ))
-    for tok in "${sorted[@]}"; do
-        read -r s e <<< "$tok"
-        if (( s - prev_end >= 24 )); then
-            cands+=( $(( (prev_end + s) / 2 )) )
-        fi
-        (( e > prev_end )) && prev_end=$e
-    done
-    if (( fx + fw - 20 - prev_end >= 24 )); then
-        cands+=( $(( (prev_end + fx + fw - 20) / 2 )) )
-    fi
-    for cx in "${cands[@]}"; do
-        (( $(toolbar_hits "$cx" $(( fy + TITLE_BAND / 2 ))) == 0 )) && { print -r -- "$cx"; return; }
-    done
-    return 1
-}
-
 # ---- events.swift bridge ------------------------------------------------
 
 events() { swift "$SMOKE_DIR/events.swift" "$@" }
 
-dock_click_mail() {
-    # The canonical Mail activation/restore gesture (see bump_mail_activation).
-    ax -e 'tell application "System Events" to tell process "Dock" to click (first UI element of list 1 whose name is "Mail")'
-}
-
-set_mail_position() { # x y
-    ax -e "tell application \"System Events\" to tell process \"Mail\" to set position of window 1 to {$1, $2}"
-}
-
-click_at() { # x y — stdout captured+discarded: the returned element
-    # description embeds window titles (PII). Retries transient AXAPI
-    # -25204 (locked-screen/remote-session flicker); success returns
-    # non-empty (element text or "missing value"), failure empty.
-    local out
-    local -i tries=0
-    while (( tries++ < 4 )); do
-        out="$(osascript -e "tell application \"System Events\" to click at {$1, $2}" 2>/dev/null)"
-        [[ -n "$out" ]] && return 0
-        sleep 0.3
-    done
-    return 1
-}
-
 read_displays() {
+    # Display enumeration doubles as the swift + CoreGraphics probe:
+    # a pass means events.swift compiles and runs before any scenario
+    # depends on its synthesized clicks.
     DISPLAYS=("${(@f)$(events --displays)}")
     (( ${#DISPLAYS[@]} > 0 )) || return 1
-}
-
-# ---- app log probes ------------------------------------------------------
-
-LOG_MARK=0
-log_mark() { LOG_MARK=$(( $(wc -l < "$APP_LOG" 2>/dev/null) + 0 )) }
-log_new() { sed -n "$((LOG_MARK + 1)),\$p" "$APP_LOG" 2>/dev/null }
-
-wait_for_log() { # fixed-string cap_s label
-    local pat=$1 cap=$2 label=$3
-    local deadline=$(( SECONDS + cap ))
-    while (( SECONDS < deadline )); do
-        if print -r -- "$(log_new)" | grep -qF -- "$pat"; then return 0; fi
-        sleep 0.1
-    done
-    note "timed out (${cap}s) waiting for log: $label"
-    return 1
 }
 
 wait_until() { # cap_s predicate...
@@ -409,76 +267,6 @@ wait_until() { # cap_s predicate...
         sleep 0.1
     done
     return 1
-}
-
-# ---- assertions ----------------------------------------------------------
-
-assert_eq() { # actual expected label
-    [[ "$1" == "$2" ]] || fail "$3: expected '$2', got '${1:-<empty>}'"
-}
-
-assert_visible_within() {
-    wait_until "$1" overlay_is_visible || fail "overlay not visible within ${1}s"
-}
-
-assert_hidden_within() {
-    wait_until "$1" overlay_is_hidden || fail "overlay not hidden within ${1}s"
-}
-
-wait_for_rail_at() { # "x,y" cap_s
-    _RAIL_WANT="$1"
-    wait_until "$2" rail_at_want
-}
-
-rail_at_want() {
-    [[ "$(rail_position)" == "$_RAIL_WANT" && "$(overlay_count)" == "1" ]]
-}
-
-# ---- geometry (mirrors overlay.rs rail_anchor/containing_display, ints) --
-
-containing_display() { # wx wy ww wh -> "dx dy dw dh" or empty
-    local wx=$1 wy=$2 ww=$3 wh=$4
-    local best="" best_area=0 d dx dy dw dh ox oy area
-    for d in "${DISPLAYS[@]}"; do
-        read -r dx dy dw dh <<< "$d"
-        ox=$(( (wx + ww < dx + dw ? wx + ww : dx + dw) - (wx > dx ? wx : dx) ))
-        oy=$(( (wy + wh < dy + dh ? wy + wh : dy + dh) - (wy > dy ? wy : dy) ))
-        (( ox > 0 && oy > 0 )) || continue
-        area=$(( ox * oy ))
-        # >= keeps the LAST max — same tie-break as Rust's max_by.
-        if (( area >= best_area )); then best_area=$area; best="$d"; fi
-    done
-    (( best_area > 0 )) && print -r -- "$best"
-    return 0
-}
-
-predict_anchor() { # wx wy ww wh dx dy dw dh [margin] -> "x,y" or "none"
-    local wx=$1 wy=$2 ww=$3 wh=$4 dx=$5 dy=$6 dw=$7 dh=$8 margin=${9:-$MARGIN}
-    local need=$(( RAIL_W + margin ))
-    local room_right=$(( dx + dw - (wx + ww) ))
-    local room_left=$(( wx - dx ))
-    local x
-    if (( room_right >= need )); then
-        x=$(( wx + ww + margin ))
-    elif (( room_left >= need )); then
-        x=$(( wx - margin - RAIL_W ))
-    else
-        print -r -- "none"
-        return
-    fi
-    local y=$(( wy + wh / 2 - RAIL_H / 2 ))
-    local y_max=$(( dy + (dh > RAIL_H ? dh - RAIL_H : 0) ))
-    (( y < dy )) && y=$dy
-    (( y > y_max )) && y=$y_max
-    print -r -- "$x,$y"
-}
-
-rail_anchor_for_frame() { # wx wy ww wh -> "x,y" or "none"
-    local d
-    d="$(containing_display "$1" "$2" "$3" "$4")"
-    if [[ -z "$d" ]]; then print -r -- "none"; return; fi
-    read -r dx dy dw dh <<< "$d"
-    predict_anchor "$1" "$2" "$3" "$4" "$dx" "$dy" "$dw" "$dh"
 }
 
 # ---- stack lifecycle ------------------------------------------------------
@@ -508,86 +296,19 @@ start_stack() {
     deno task dev > "$VITE_LOG" 2>&1 & VITE_PID=$!
     wait_for_port 1420 15 || skip "vite dev server did not come up on :1420 (see $VITE_LOG)"
     # External MLX base URL on a closed port: no SwiftLM sidecar spawn,
-    # health probes fail fast — overlay behavior is unaffected.
+    # health probes fail fast — shell behavior is unaffected.
     ANYMATTER_MLX_BASE_URL=http://127.0.0.1:1 "./$APP_BIN" > "$APP_LOG" 2>&1 & APP_PID=$!
 }
 
-snapshot_flags() {
-    # Record existence AND value: the suite may enable the overlay
-    # flag for the run, so restore must be able to put back "absent".
-    local f
-    mkdir -p "$WORK_DIR/flags"
-    for f in detection.enabled overlay.enabled; do
-        if [[ -f "$APP_DATA_DIR/$f" ]]; then
-            cp -p "$APP_DATA_DIR/$f" "$WORK_DIR/flags/$f"
-            print -r -- "present" > "$WORK_DIR/flags/$f.state"
-        else
-            print -r -- "absent" > "$WORK_DIR/flags/$f.state"
-        fi
-        SNAPSHOT_FLAGS+=("$f")
-    done
-}
-
-ensure_overlay_enabled() {
-    # The overlay checkbox is user state; the suite borrows an enabled
-    # flag for the run and restore_flags puts back exactly what was
-    # there (value or absence). Call only AFTER snapshot_flags.
-    if [[ "$(command cat "$APP_DATA_DIR/overlay.enabled" 2>/dev/null)" != "1" ]]; then
-        print -r -- "1" > "$APP_DATA_DIR/overlay.enabled"
-        chmod 600 "$APP_DATA_DIR/overlay.enabled"
-        note "overlay flag was off — enabled for this run (restored at teardown)"
-    fi
-}
-
-restore_flags() {
-    local f state
-    for f in "${SNAPSHOT_FLAGS[@]}"; do
-        [[ -n "$f" ]] || continue
-        state="$(command cat "$WORK_DIR/flags/$f.state" 2>/dev/null)"
-        if [[ "$state" == "absent" ]]; then
-            rm -f "$APP_DATA_DIR/$f"
-        elif [[ -f "$WORK_DIR/flags/$f" ]]; then
-            cp -p "$WORK_DIR/flags/$f" "$APP_DATA_DIR/$f"
-        fi
-    done
-    return 0
-}
-
-start_sampler() {
-    ( while :; do print -r -- "$(overlay_count)" >> "$COUNTS_FILE"; sleep 0.05; done ) & SAMPLER_PID=$!
-}
-
-stop_sampler() {
-    [[ -n "$SAMPLER_PID" ]] && kill "$SAMPLER_PID" 2>/dev/null
-    SAMPLER_PID=""
-    return 0
-}
-
-heartbeat() {
-    # Inter-scenario liveness: click the rail's last slot (log-only
-    # action, never activates, never touches the target app) — the
-    # rail must still be visible afterwards.
-    local pos
-    pos="$(rail_position)"
-    [[ -n "$pos" ]] || fail "heartbeat: rail not visible"
-    click_at "$(( ${pos%,*} + 24 ))" "$(( ${pos#*,} + 164 ))" \
-        || fail "heartbeat: slot-3 click failed (persistent AX -25204?)"
-    assert_visible_within 5
-}
-
 teardown() {
-    stop_sampler
-    # Kill the stack BEFORE restoring Mail: a live window observer
-    # poisons Mail's AX state (the minimized attribute goes
-    # missing-value and ⌘M lands in an unverifiable limbo) — every
-    # restore gesture is reliable only app-dead.
+    # Kill the stack BEFORE restoring Mail: the AX restore gestures are
+    # reliable only app-dead.
     [[ -n "$APP_PID" ]] && kill "$APP_PID" 2>/dev/null
     pkill -x anymatter 2>/dev/null
     [[ -n "$VITE_PID" ]] && kill "$VITE_PID" 2>/dev/null
     kill_port_1420
     teardown_mail
     [[ -n "$SAVED_CURSOR" ]] && events --move "${SAVED_CURSOR%,*}" "${SAVED_CURSOR#*,}"
-    restore_flags
     if (( EXIT_CODE == 0 )); then
         rm -rf "$WORK_DIR"
     else

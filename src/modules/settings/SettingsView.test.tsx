@@ -15,15 +15,13 @@ function armReset() {
 }
 
 describe("SettingsView", () => {
-  it("renders the three actions with one-line descriptions", () => {
+  it("renders the two actions with one-line descriptions", () => {
     mockCommands(() => null);
     render(<SettingsView />);
 
     expect(screen.getByText("Reset local data")).toBeDefined();
     expect(screen.getByText(/re-syncs from your mail client/)).toBeDefined();
-    expect(screen.getByRole("button", { name: "Toggle overlay" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Quit AnyMatter" })).toBeDefined();
-    expect(screen.getByText(/floats above your mail client/)).toBeDefined();
     expect(screen.getByText(/stop the local model/)).toBeDefined();
   });
 
@@ -88,14 +86,12 @@ describe("SettingsView", () => {
     expect(alert.textContent).toBe("Reset failed");
   });
 
-  it("invokes overlay_toggle and quit from their buttons", () => {
+  it("invokes quit from its button", () => {
     const calls = mockCommands(() => null);
     render(<SettingsView />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Toggle overlay" }));
     fireEvent.click(screen.getByRole("button", { name: "Quit AnyMatter" }));
 
-    expect(calls).toContain(COMMANDS.overlayToggle);
     expect(calls).toContain(COMMANDS.quit);
   });
 });

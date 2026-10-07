@@ -55,10 +55,8 @@ pub(crate) fn toggle_main(app: &tauri::AppHandle) {
         }
         MainToggle::Hide => {
             let _ = win.hide();
-            // app.hide() hands focus back to the app underneath (the
-            // mail client) instead of leaving an active, windowless
-            // app. The rail shares the hide (canHide) and returns on
-            // the next detect event.
+            // app.hide() hands focus back to the app underneath
+            // instead of leaving an active, windowless app.
             #[cfg(target_os = "macos")]
             {
                 let _ = app.hide();
@@ -68,9 +66,8 @@ pub(crate) fn toggle_main(app: &tauri::AppHandle) {
 }
 
 /// Dock-icon reopen: raise main unconditionally — the raise sequence
-/// restores hidden, Cmd-H-hidden, and minimized alike, and the
-/// overlay can be the visible window while main is down, so there is
-/// no state worth checking first.
+/// restores hidden, Cmd-H-hidden, and minimized alike, so there is no
+/// state worth checking first.
 pub(crate) fn reopen(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -134,7 +131,6 @@ mod tests {
     fn main_and_settings_hide_instead_of_closing() {
         assert!(hides_on_close("main"));
         assert!(hides_on_close("settings"));
-        assert!(!hides_on_close("overlay"));
         assert!(!hides_on_close("reply"));
     }
 }

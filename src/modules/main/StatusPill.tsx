@@ -4,7 +4,6 @@ import { useStore } from "@nanostores/react";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { $storeStatus, type StoreStatus } from "../store/store";
 import { $jobs, type JobsStatus } from "../jobs/store";
-import DetectRow from "../detect/DetectRow";
 import IngestRow from "../ingest/IngestRow";
 import NoticeRow from "../store/NoticeRow";
 import JobsRow from "../jobs/JobsRow";
@@ -56,7 +55,6 @@ function StatusPill() {
       </button>
       {open && (
         <div className="pill-menu">
-          <DetectRow />
           <IngestRow />
           <NoticeRow />
           <JobsRow />

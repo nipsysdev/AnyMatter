@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Full local verification bar (entry: `deno task check-local`): fmt +
-# clippy + cargo test + vitest + the overlay smoke suite. Deno's task
+# clippy + cargo test + vitest + the smoke suite. Deno's task
 # shell doesn't support if-control-flow, so the chain lives here
 # instead of package.json. Smoke's exit 2 (SKIP — preconditions
 # missing) is tolerated; every other failure fails the check.
