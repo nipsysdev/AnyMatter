@@ -42,8 +42,7 @@ use rusqlite_migration::{Migrations, M};
 /// with source='user' (the temporal/polarity columns stay
 /// nullable/defaulted — population is the KB projection's job);
 /// `meta` (the mirror stamp + wipe bookkeeping). Off-DB authored
-/// surfaces for completeness: consent flag files
-/// (ingest/detection/overlay), in-memory overlay placement.
+/// surface for completeness: the ingest consent flag file.
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
 /// `classifications` rows with source='model' or 'rules' — model
