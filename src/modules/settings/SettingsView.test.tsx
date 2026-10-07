@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import SettingsView from "./SettingsView";
 import { COMMANDS } from "../ipc";
 import { mockCommands } from "../../testing/mock-commands";
 
 afterEach(() => {
-  cleanup();
   clearMocks();
 });
 
@@ -44,9 +43,9 @@ describe("SettingsView", () => {
 
     armReset();
 
-    expect(screen.getByRole("button", { name: "Cancel" })).toBe(
-      document.activeElement,
-    );
+    expect(
+      screen.getByRole("button", { name: "Cancel" }).matches(":focus"),
+    ).toBe(true);
   });
 
   it("Escape cancels the armed confirm without invoking", () => {
@@ -69,13 +68,15 @@ describe("SettingsView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
-    await waitFor(() => expect(calls).toContain(COMMANDS.storeReset));
+    await waitFor(() => {
+      expect(calls).toContain(COMMANDS.storeReset);
+    });
     expect(await screen.findByRole("button", { name: "Reset…" })).toBeDefined();
   });
 
   it("renders the fixed error text as an alert when reset rejects", async () => {
     mockCommands((cmd) =>
-      cmd === COMMANDS.storeReset ? Promise.reject("boom") : null,
+      cmd === COMMANDS.storeReset ? Promise.reject(new Error("boom")) : null,
     );
     render(<SettingsView />);
     armReset();

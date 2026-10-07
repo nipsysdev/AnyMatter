@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { $dashboard } from "./store";
@@ -11,8 +11,8 @@ function mockEngineDocs(docs: Record<string, unknown>) {
   mockIPC((cmd, args) => {
     if (cmd !== "engine_cmd") return null;
     const subcommand = (args as { args: string[] }).args[0];
-    if (!(subcommand in docs)) {
-      throw new Error(`unexpected engine command: ${subcommand}`);
+    if (subcommand === undefined || !(subcommand in docs)) {
+      throw new Error(`unexpected engine command: ${String(subcommand)}`);
     }
     return { exit: 0, stdout: JSON.stringify(docs[subcommand]), stderr: "" };
   });
@@ -23,7 +23,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.restoreAllMocks();
 });
 

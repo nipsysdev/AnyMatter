@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -19,22 +19,27 @@ function mockReports(options: { failingRuns?: string[] } = {}) {
   mockIPC((cmd, args) => {
     if (cmd !== "engine_cmd") return null;
     const argv = (args as { args: string[] }).args;
-    if (argv[0] === "runs") {
+    const subcommand = argv[0] ?? "";
+    if (subcommand === "runs") {
       return { exit: 0, stdout: JSON.stringify(flakyRunsFixture), stderr: "" };
     }
-    if (argv[0] === "report") {
+    if (subcommand === "report") {
       // Plain pulls only — the flaky view never asks for --questions-detail.
       if (argv.length !== 2) {
         return { exit: 1, stdout: "", stderr: "unexpected report arguments" };
       }
-      if (options.failingRuns?.includes(argv[1])) {
+      const runId = argv[1];
+      if (runId === undefined) {
+        throw new Error("report command missing its run id");
+      }
+      if (options.failingRuns?.includes(runId)) {
         return { exit: 1, stdout: "", stderr: "error: report missing" };
       }
-      const doc = reports[argv[1]];
-      if (!doc) throw new Error(`no report fixture for ${argv[1]}`);
+      const doc = reports[runId];
+      if (!doc) throw new Error(`no report fixture for ${runId}`);
       return { exit: 0, stdout: JSON.stringify(doc), stderr: "" };
     }
-    throw new Error(`unexpected engine command: ${argv[0]}`);
+    throw new Error(`unexpected engine command: ${subcommand}`);
   });
 }
 
@@ -43,7 +48,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.restoreAllMocks();
 });
 
@@ -95,15 +99,15 @@ describe("Flaky", () => {
   it("shows the empty state when there are no graded runs", async () => {
     mockIPC((cmd, args) => {
       if (cmd !== "engine_cmd") return null;
-      const argv = (args as { args: string[] }).args;
-      if (argv[0] === "runs") {
+      const subcommand = (args as { args: string[] }).args[0] ?? "";
+      if (subcommand === "runs") {
         return {
           exit: 0,
           stdout: JSON.stringify({ schema_version: 1, runs: [], unreadable: [] }),
           stderr: "",
         };
       }
-      throw new Error(`unexpected engine command: ${argv[0]}`);
+      throw new Error(`unexpected engine command: ${subcommand}`);
     });
 
     render(<Flaky />);

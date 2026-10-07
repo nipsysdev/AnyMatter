@@ -50,7 +50,9 @@ export function initStatusStream<T>(
     .then((s) => {
       if (!gotEvent) atom.set(s);
     })
-    .catch((e) => console.error(`[anymatter] ${command} failed:`, e));
+    .catch((e: unknown) => {
+      console.error(`[anymatter] ${command} failed:`, e);
+    });
 }
 
 export function toError(e: unknown): string {

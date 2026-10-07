@@ -13,7 +13,9 @@ function SettingsView() {
       if (e.key === "Escape") setConfirmingReset(false);
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
   }, [confirmingReset]);
 
   function onReset() {
@@ -22,7 +24,9 @@ function SettingsView() {
         setResetError(null);
         setConfirmingReset(false);
       })
-      .catch(() => setResetError("Reset failed"));
+      .catch(() => {
+        setResetError("Reset failed");
+      });
   }
 
   return (
@@ -38,7 +42,9 @@ function SettingsView() {
               <button
                 className="settings-action"
                 autoFocus
-                onClick={() => setConfirmingReset(false)}
+                onClick={() => {
+                  setConfirmingReset(false);
+                }}
               >
                 Cancel
               </button>
@@ -53,7 +59,9 @@ function SettingsView() {
             </p>
             <button
               className="settings-action danger"
-              onClick={() => setConfirmingReset(true)}
+              onClick={() => {
+                setConfirmingReset(true);
+              }}
             >
               Reset…
             </button>
@@ -70,7 +78,9 @@ function SettingsView() {
         <p className="settings-row-desc">Exit AnyMatter and stop the local model.</p>
         <button
           className="settings-action"
-          onClick={() => invoke(COMMANDS.quit).catch(() => {})}
+          onClick={() => {
+            invoke(COMMANDS.quit).catch(() => {});
+          }}
         >
           Quit AnyMatter
         </button>

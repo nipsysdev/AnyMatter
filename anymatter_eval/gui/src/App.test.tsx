@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App";
@@ -6,7 +6,6 @@ import { $liveRun } from "./modules/runs/live";
 import { mockCommands } from "./testing/mock-commands";
 
 afterEach(() => {
-  cleanup();
   $liveRun.set({ status: "idle" });
 });
 
@@ -45,7 +44,7 @@ describe("close while a run is live", () => {
 
     // The engine's terminal line ends the store-side run; only then
     // may the pending close poll the backend and go through.
-    await act(async () => {
+    act(() => {
       $liveRun.set({
         status: "ended",
         scenario: "north",
@@ -57,6 +56,8 @@ describe("close while a run is live", () => {
 
     await waitFor(() => {
       expect(invoked).toContain("run_status");
+    });
+    await waitFor(() => {
       expect(invoked).toContain("plugin:window|close");
     });
   });
@@ -115,7 +116,7 @@ describe("close while a run is live", () => {
     });
     fireEvent.click(await screen.findByText("Stop and close"));
 
-    await act(async () => {
+    act(() => {
       $liveRun.set({
         status: "ended",
         scenario: "north",

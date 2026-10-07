@@ -78,6 +78,7 @@ jobs:
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task check
+          ./node_modules/.bin/eslint .
 
   test:
     # The eval drives the real anymatter-cli, which links the full app

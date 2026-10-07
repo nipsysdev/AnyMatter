@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { reportDetailFixture } from "./fixtures";
 function mockEngineDocs(docs: Record<string, unknown>) {
   mockIPC((cmd, args) => {
     if (cmd !== "engine_cmd") return null;
-    const subcommand = (args as { args: string[] }).args[0];
+    const subcommand = (args as { args: string[] }).args[0] ?? "";
     if (!(subcommand in docs)) {
       throw new Error(`unexpected engine command: ${subcommand}`);
     }
@@ -22,7 +22,6 @@ function mockEngineDocs(docs: Record<string, unknown>) {
 const RUN_ID = "north-20261002T120000Z-run1";
 
 afterEach(() => {
-  cleanup();
   $page.set({ kind: "dashboard" });
   vi.restoreAllMocks();
 });
@@ -52,9 +51,11 @@ describe("RunDetail", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("Q10");
     expect(rows[1]).toHaveTextContent("Q11");
-    expect(rows[2]).toHaveTextContent("Q01");
-    expect(within(rows[2]).getAllByText("correct")).toHaveLength(3);
-    expect(within(rows[2]).queryByText("flip")).not.toBeInTheDocument();
+    const third = rows[2];
+    if (third === undefined) throw new Error("expected three question rows");
+    expect(third).toHaveTextContent("Q01");
+    expect(within(third).getAllByText("correct")).toHaveLength(3);
+    expect(within(third).queryByText("flip")).not.toBeInTheDocument();
   });
 
   it("marks questions whose verdicts differ between repeats", async () => {
@@ -63,7 +64,7 @@ describe("RunDetail", () => {
 
     render(<RunDetail />);
 
-    expect((await screen.findAllByText("flip")).length).toBe(2);
+    expect(await screen.findAllByText("flip")).toHaveLength(2);
   });
 
   it("navigates to the question page when a row is clicked", async () => {
@@ -73,7 +74,9 @@ describe("RunDetail", () => {
     render(<RunDetail />);
 
     const rows = await screen.findAllByTestId("question-row");
-    await userEvent.click(rows[0]);
+    const first = rows[0];
+    if (first === undefined) throw new Error("expected at least one question row");
+    await userEvent.click(first);
     expect($page.get()).toEqual({ kind: "question", runId: RUN_ID, qid: "Q10" });
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { COMMANDS } from "../ipc";
@@ -20,18 +20,20 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
 });
 
 describe("IngestRow", () => {
   it("renders nothing while the ingest atom is null (no start-button flash)", () => {
-    const { container } = render(<IngestRow />);
+    render(<IngestRow />);
 
-    expect(container.querySelector(".ingest")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Read Apple Mail" }),
+      screen.queryByText(
+        /Local mail reading off|Needs Full Disk Access|Mail data unavailable|Reading failed/,
+      ),
     ).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("shows the Read Apple Mail button when phase is off and fires ingest_start on click", async () => {
@@ -63,10 +65,10 @@ describe("IngestRow", () => {
 
   it("labels the row with the message, mailbox, and conversation counts while reading", () => {
     $ingestStatus.set(readingIngest());
-    const { container } = render(<IngestRow />);
+    render(<IngestRow />);
 
     expect(screen.getByText(EXPECTED_COUNTS_LABEL)).toBeDefined();
-    const dot = container.querySelector(".ingest .dot") as HTMLElement;
+    const dot = screen.getByRole("status");
     expect(dot.getAttribute("data-state")).toBe("ready");
     expect(dot.getAttribute("aria-label")).toBe("Reading Apple Mail");
   });

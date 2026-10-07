@@ -80,25 +80,14 @@ export async function stopRun() {
 export function absorbEvent(event: RunStreamEvent) {
   const current = $liveRun.get();
   if (event.event === "gui_stream_end") {
-    // A late or duplicate terminal line must not overwrite the ended
-    // record (e.g. one already written by a start failure).
-    if (current.status === "ended") return;
-    $liveRun.set({
-      status: "ended",
-      scenario:
-        current.status === "running" || current.status === "stopping"
-          ? current.scenario
-          : "",
-      exit: event.exit,
-      stoppedByUser: event.stopped_by_user,
-      stderrTail: event.stderr_tail,
-    });
+    absorbTerminal(event, current);
     return;
   }
   if (current.status !== "running" && current.status !== "starting") return;
-  const events = [...(current.status === "running" ? current.events : []), event].slice(
-    -MAX_EVENTS,
-  );
+  const events = [
+    ...(current.status === "running" ? current.events : []),
+    event,
+  ].slice(-MAX_EVENTS);
   if (event.event === "run_start") {
     $liveRun.set({
       status: "running",
@@ -112,37 +101,88 @@ export function absorbEvent(event: RunStreamEvent) {
       recordPath: null,
       events,
     });
-  } else if (event.event === "progress") {
-    $liveRun.set({
-      status: "running",
-      scenario: current.status === "running" ? current.scenario : "",
-      repeats: event.repeats,
-      repeat: event.repeat,
-      phase: event.phase,
-      done: event.done,
-      total: event.total,
-      etaMs: event.eta_ms,
-      recordPath: current.status === "running" ? current.recordPath : null,
-      events,
-    });
-  } else {
-    // repeat_done and run_end: keep them in the tail; run_end's record
-    // path is surfaced for the ended-view.
-    const recordPath =
-      event.event === "run_end" ? event.record_path : current.status === "running" ? current.recordPath : null;
-    $liveRun.set({
-      status: "running",
-      scenario: current.status === "running" ? current.scenario : "",
-      repeats: current.status === "running" ? current.repeats : 0,
-      repeat: current.status === "running" ? current.repeat : 0,
-      phase: current.status === "running" ? current.phase : "",
-      done: current.status === "running" ? current.done : 0,
-      total: current.status === "running" ? current.total : 0,
-      etaMs: current.status === "running" ? current.etaMs : null,
-      recordPath,
-      events,
-    });
+    return;
   }
+  const carry = runningFieldsOf(current);
+  const progress =
+    event.event === "progress" ? progressFieldsOf(event) : undefined;
+  $liveRun.set({
+    status: "running",
+    ...carry,
+    ...progress,
+    // repeat_done keeps the carried path; run_end surfaces its own.
+    recordPath:
+      event.event === "run_end" ? event.record_path : carry.recordPath,
+    events,
+  });
+}
+
+interface RunningFields {
+  scenario: string;
+  repeats: number;
+  repeat: number;
+  phase: string;
+  done: number;
+  total: number;
+  etaMs: number | null;
+  recordPath: string | null;
+}
+
+// Fields carried between ephemeral events; a "starting" run has none
+// of them yet, so each falls back to its empty value.
+function runningFieldsOf(current: LiveRunState): RunningFields {
+  return current.status === "running"
+    ? {
+        scenario: current.scenario,
+        repeats: current.repeats,
+        repeat: current.repeat,
+        phase: current.phase,
+        done: current.done,
+        total: current.total,
+        etaMs: current.etaMs,
+        recordPath: current.recordPath,
+      }
+    : {
+        scenario: "",
+        repeats: 0,
+        repeat: 0,
+        phase: "",
+        done: 0,
+        total: 0,
+        etaMs: null,
+        recordPath: null,
+      };
+}
+
+function progressFieldsOf(
+  event: Extract<RunStreamEvent, { event: "progress" }>,
+): Partial<RunningFields> {
+  return {
+    repeats: event.repeats,
+    repeat: event.repeat,
+    phase: event.phase,
+    done: event.done,
+    total: event.total,
+    etaMs: event.eta_ms,
+  };
+}
+
+// A late or duplicate terminal line must not overwrite the ended
+// record (e.g. one already written by a start failure).
+function absorbTerminal(
+  event: Extract<RunStreamEvent, { event: "gui_stream_end" }>,
+  current: LiveRunState,
+) {
+  if (current.status === "ended") return;
+  const knownScenario =
+    current.status === "running" || current.status === "stopping";
+  $liveRun.set({
+    status: "ended",
+    scenario: knownScenario ? current.scenario : "",
+    exit: event.exit,
+    stoppedByUser: event.stopped_by_user,
+    stderrTail: event.stderr_tail,
+  });
 }
 
 export function resetLiveRun() {

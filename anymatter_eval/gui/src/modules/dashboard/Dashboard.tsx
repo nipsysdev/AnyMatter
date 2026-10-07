@@ -37,6 +37,7 @@ import {
 } from "./gates";
 import { loadDashboard, $dashboard } from "./store";
 import { movementsOf, spanLabel, verdictSentence, vintageMarkers } from "./arrows";
+import type { MovementWord } from "./arrows";
 
 // Click a card → that capability's trend line lights up, the rest
 // gray out. Null means the calm default: all lines muted.
@@ -63,7 +64,7 @@ export default function Dashboard() {
         <EmptyHeader>
           <EmptyTitle>
             {recorded > 0
-              ? `No graded runs yet (${recorded} recorded)`
+              ? `No graded runs yet (${String(recorded)} recorded)`
               : "No runs yet"}
           </EmptyTitle>
           <EmptyDescription>
@@ -73,7 +74,7 @@ export default function Dashboard() {
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button onClick={() => go({ kind: "launch" })}>Run your first eval</Button>
+          <Button onClick={() => { go({ kind: "launch" }); }}>Run your first eval</Button>
         </EmptyContent>
       </Empty>
     );
@@ -81,6 +82,9 @@ export default function Dashboard() {
 
   const { report, trend, runs } = state;
   const newest = runs.runs.find((run) => run.graded) ?? runs.runs[0];
+  // The ready state always carries a graded run; this guard only
+  // satisfies the compiler for an impossible empty-run doc.
+  if (!newest) return null;
   const movements = movementsOf(trend.points, DIMENSION_KEYS);
   const movementByKey = new Map(movements.map((m) => [m.key, m]));
   const verdict = verdictSentence(
@@ -133,7 +137,7 @@ export default function Dashboard() {
             <Card
               key={dimension.key}
               className={highlighted ? "ring-2 ring-blue-500" : "cursor-pointer"}
-              onClick={() => $highlight.set(highlighted ? null : dimension.key)}
+              onClick={() => { $highlight.set(highlighted ? null : dimension.key); }}
             >
               <CardHeader>
                 <CardTitle className="text-sm font-medium">{dimension.label}</CardTitle>
@@ -144,15 +148,7 @@ export default function Dashboard() {
                     {formatScore(dimension.score)}
                   </span>
                   {someHistory && movement?.word && (
-                    <span
-                      className={
-                        movement.word === "improving"
-                          ? "text-sm text-green-700 dark:text-green-400"
-                          : movement.word === "slipping"
-                            ? "text-sm text-red-700 dark:text-red-400"
-                            : "text-sm text-neutral-500"
-                      }
-                    >
+                    <span className={movementToneClass(movement.word)}>
                       {arrowOf(movement.word)} {movement.word}
                     </span>
                   )}
@@ -207,7 +203,7 @@ export default function Dashboard() {
                     labelFormatter={(label: unknown) => {
                       const index = Number(label);
                       const point = trend.points[index];
-                      return point ? `run ${index + 1} · ${shortWhen(point.created)}` : "";
+                      return point ? `run ${String(index + 1)} · ${shortWhen(point.created)}` : "";
                     }}
                     formatter={(value: unknown) =>
                       typeof value === "number" ? value.toFixed(2) : String(value)
@@ -277,9 +273,9 @@ function Sparkline({
   color,
   muted,
 }: {
-  values: number[];
-  color: string;
-  muted: boolean;
+  readonly values: number[];
+  readonly color: string;
+  readonly muted: boolean;
 }) {
   if (values.length < 2) return null;
   return (
@@ -305,6 +301,12 @@ function arrowOf(word: string): string {
   return "→";
 }
 
+function movementToneClass(word: MovementWord): string {
+  if (word === "improving") return "text-sm text-green-700 dark:text-green-400";
+  if (word === "slipping") return "text-sm text-red-700 dark:text-red-400";
+  return "text-sm text-neutral-500";
+}
+
 function formatScore(score: number): string {
   return Number.isInteger(score) ? String(score) : score.toFixed(2);
 }
@@ -313,8 +315,8 @@ function GateChip({
   result,
   isCount,
 }: {
-  result: { state: string; margin: number | null } | undefined;
-  isCount: boolean;
+  readonly result: { state: string; margin: number | null } | undefined;
+  readonly isCount: boolean;
 }) {
   if (!result) return null;
   if (result.state === "ready") {

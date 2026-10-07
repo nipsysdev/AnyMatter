@@ -8,7 +8,7 @@ function Tabs({
   className,
   orientation = "horizontal",
   ...props
-}: TabsPrimitive.Root.Props) {
+}: Readonly<TabsPrimitive.Root.Props>) {
   return (
     <TabsPrimitive.Root
       data-slot="tabs"
@@ -52,7 +52,10 @@ function TabsList({
   )
 }
 
-function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
+function TabsTrigger({
+  className,
+  ...props
+}: Readonly<TabsPrimitive.Tab.Props>) {
   return (
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
@@ -68,7 +71,10 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
   )
 }
 
-function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
+function TabsContent({
+  className,
+  ...props
+}: Readonly<TabsPrimitive.Panel.Props>) {
   return (
     <TabsPrimitive.Panel
       data-slot="tabs-content"

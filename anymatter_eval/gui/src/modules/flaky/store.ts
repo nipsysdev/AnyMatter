@@ -98,13 +98,18 @@ export function summarize(
         acrossFlips += 1;
       }
     }
+    let reading: FlakyRow["reading"] = "stable";
+    if (withinFlips > 0) {
+      reading = "flaky";
+    } else if (acrossFlips > 0) {
+      reading = "moved";
+    }
     rows.push({
       qid,
       runChips: perRun.map((verdicts) => (verdicts ? chipOf(verdicts) : "–")),
       withinFlips,
       acrossFlips,
-      reading:
-        withinFlips > 0 ? "flaky" : acrossFlips > 0 ? "moved" : "stable",
+      reading,
     });
   }
 
@@ -124,7 +129,9 @@ function majorityOf(verdicts: string[]): string | null {
   }
   const top = Math.max(...counts.values());
   const winners = [...counts.entries()].filter(([, count]) => count === top);
-  return winners.length === 1 ? winners[0][0] : null;
+  if (winners.length !== 1) return null;
+  const [winner] = winners;
+  return winner?.[0] ?? null;
 }
 
 function chipOf(verdicts: string[]): string {

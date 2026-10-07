@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,19 +14,21 @@ import Launch from "./Launch";
 
 // mockIPC stands in for every engine call; run_start only records the
 // scenario — the tests drive $liveRun directly, so the queue advances
-// on hand-set "ended" states with no real timers.
+// on hand-set "ended" states with no real timers. Each branch returns
+// the shape its real invoke would, so the handler's return type is
+// unknown by construction.
 function mockEngine() {
   const started: string[] = [];
   let stopCalls = 0;
-  mockIPC((cmd, args) => {
+  mockIPC((cmd, args): unknown => {
     if (cmd === "engine_cmd") {
       const subcommand = (args as { args: string[] }).args[0];
       const docs: Record<string, unknown> = {
         scenarios: launchScenariosFixture,
         runs: launchRunsFixture,
       };
-      if (!(subcommand in docs)) {
-        throw new Error(`unexpected engine command: ${subcommand}`);
+      if (subcommand === undefined || !(subcommand in docs)) {
+        throw new Error(`unexpected engine command: ${String(subcommand)}`);
       }
       return { exit: 0, stdout: JSON.stringify(docs[subcommand]), stderr: "" };
     }
@@ -82,7 +84,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   // A failed assertion can leave the queue drain suspended waiting
   // for a terminal state; end it so the next test starts idle.
   $liveRun.set({

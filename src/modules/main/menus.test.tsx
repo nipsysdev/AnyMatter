@@ -1,15 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { useStore } from "@nanostores/react";
 import { $openMenu, toggleMenu, useMenuDismiss } from "./menus";
 
 beforeEach(() => {
   $openMenu.set(null);
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 function Probe() {
@@ -26,7 +22,9 @@ function Probe() {
 describe("useMenuDismiss", () => {
   it("Escape closes the open menu", () => {
     render(<Probe />);
-    act(() => toggleMenu("status"));
+    act(() => {
+      toggleMenu("status");
+    });
 
     fireEvent.keyDown(document, { key: "Escape" });
 
@@ -35,7 +33,9 @@ describe("useMenuDismiss", () => {
 
   it("pointerdown outside the menu container closes it", () => {
     render(<Probe />);
-    act(() => toggleMenu("status"));
+    act(() => {
+      toggleMenu("status");
+    });
 
     fireEvent.pointerDown(document.body);
 
@@ -44,7 +44,9 @@ describe("useMenuDismiss", () => {
 
   it("pointerdown inside the menu container keeps it open", () => {
     render(<Probe />);
-    act(() => toggleMenu("status"));
+    act(() => {
+      toggleMenu("status");
+    });
 
     fireEvent.pointerDown(screen.getByTestId("menu"));
 
