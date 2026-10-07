@@ -1,6 +1,7 @@
 //! The embedder seam: one trait, a deterministic fake, and model-dir
-//! resolution shared by the GUI (bundled resource) and the headless CLI
-//! (env override).
+//! resolution (env override → bundled resource → app-data cache)
+//! shared by the GUI backfill, the ask path, and the headless CLI
+//! (env override only — headless has no app dirs and never fetches).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,20 +53,61 @@ pub trait Embedder {
 pub const ENV_MODEL_DIR: &str = "ANYMATTER_EMBEDDINGS_MODEL";
 pub const MODEL_DIR_NAME: &str = "e5-small";
 
-/// Env override (absolute dir) first, then the resource-root subdir.
-/// `None` means no model is present — callers idle, never fail startup.
-pub fn resolve_model_dir(resource_root: Option<&Path>) -> Option<PathBuf> {
+/// Where model resolution landed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelResolution {
+    /// A dir to open now: the env override (trusted as-is, opened and
+    /// verified downstream) or a staged dir whose files verify against
+    /// the pins.
+    Ready(PathBuf),
+    /// No complete model anywhere, and `dir` is the app-data cache home
+    /// where a first-run fetch should land.
+    FetchableCache(PathBuf),
+    /// Nothing to open or fetch.
+    Unavailable,
+}
+
+/// Env override (absolute dir) first, then the resource-root subdir
+/// when it verifies complete, then the app-data cache. A
+/// present-but-broken resource dir falls through to the cache.
+pub fn model_resolution(
+    resource_root: Option<&Path>,
+    cache_root: Option<&Path>,
+) -> ModelResolution {
+    resolve_model_with(resource_root, cache_root, super::fetch::model_complete)
+}
+
+fn resolve_model_with(
+    resource_root: Option<&Path>,
+    cache_root: Option<&Path>,
+    complete: impl Fn(&Path) -> bool,
+) -> ModelResolution {
     if let Ok(dir) = std::env::var(ENV_MODEL_DIR) {
         let dir = PathBuf::from(dir.trim());
         if dir.is_absolute() && dir.is_dir() {
-            return Some(dir);
+            return ModelResolution::Ready(dir);
         }
         eprintln!(
             "[anymatter:embeddings] {ENV_MODEL_DIR} is not an existing absolute dir; ignoring"
         );
     }
-    let dir = resource_root?.join(MODEL_DIR_NAME);
-    dir.is_dir().then_some(dir)
+    if let Some(root) = resource_root {
+        let dir = root.join(MODEL_DIR_NAME);
+        if complete(&dir) {
+            return ModelResolution::Ready(dir);
+        }
+    }
+    match cache_root {
+        Some(root) => {
+            let dir = root.join(MODEL_DIR_NAME);
+            if complete(&dir) {
+                ModelResolution::Ready(dir)
+            } else {
+                ModelResolution::FetchableCache(dir)
+            }
+        }
+        None => ModelResolution::Unavailable,
+    }
 }
 
 /// Resolution outcome for sweep startup: a ready embedder, or a graceful
@@ -75,17 +117,33 @@ pub enum EmbedderSource {
     Unavailable,
 }
 
-pub fn embedder_source(resource_root: Option<&Path>) -> EmbedderSource {
-    let Some(dir) = resolve_model_dir(resource_root) else {
-        eprintln!("[anymatter:embeddings] no model dir resolved; embeddings unavailable");
-        return EmbedderSource::Unavailable;
-    };
-    match FastEmbedEmbedder::open(&dir) {
+/// Opens and verifies a resolved dir; the error text can carry the
+/// model path, so production logs keep the fixed code only (the MLX
+/// convention). This path never fetches — incomplete cache dirs open
+/// as Unavailable.
+pub fn open_embedder(dir: &Path) -> EmbedderSource {
+    match FastEmbedEmbedder::open(dir) {
         Ok(embedder) => EmbedderSource::Available(Box::new(embedder)),
-        // The error text can carry the model path; production logs
-        // keep the fixed code only (the MLX convention).
         Err(_) => {
             eprintln!("[anymatter:embeddings] model open failed (code=embed-open)");
+            EmbedderSource::Unavailable
+        }
+    }
+}
+
+pub fn embedder_source(resource_root: Option<&Path>, cache_root: Option<&Path>) -> EmbedderSource {
+    // Presence-only resolution: open() applies the single hash check, so
+    // ask-time construction pays the model sha once, not twice.
+    match resolve_model_with(resource_root, cache_root, super::fetch::files_present) {
+        ModelResolution::Ready(dir) => open_embedder(&dir),
+        ModelResolution::FetchableCache(_) => {
+            eprintln!(
+                "[anymatter:embeddings] model cache incomplete; embeddings unavailable until the first-run fetch lands"
+            );
+            EmbedderSource::Unavailable
+        }
+        ModelResolution::Unavailable => {
+            eprintln!("[anymatter:embeddings] no model dir resolved; embeddings unavailable");
             EmbedderSource::Unavailable
         }
     }
@@ -257,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_prefers_env_override_then_resource_root() {
+    fn resolution_prefers_env_then_resource_then_cache() {
         // Only this test, the ignored live test, and the headless
         // no-model drain test touch this env var; the shared lock
         // serializes them so they cannot race.
@@ -265,28 +323,78 @@ mod tests {
         let scratch =
             std::env::temp_dir().join(format!("anymatter-embed-resolve-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
+        // The verifier is injected so the ordering logic is testable
+        // without staging a real 448MB model.
+        let is_complete = |dir: &Path| dir.join("complete.marker").exists();
 
-        // Relative values are ignored outright.
+        // Relative env values are ignored outright.
         std::env::set_var(ENV_MODEL_DIR, "relative/dir");
-        assert_eq!(resolve_model_dir(None), None);
+        assert!(matches!(
+            resolve_model_with(None, None, is_complete),
+            ModelResolution::Unavailable
+        ));
 
-        // An absolute existing dir wins over any resource root.
+        // An env dir wins over complete resource and cache roots, and
+        // needs no completeness of its own.
         std::env::set_var(ENV_MODEL_DIR, &scratch);
-        assert_eq!(resolve_model_dir(None), Some(scratch.clone()));
+        let staged_resource = scratch.join("resource");
+        let staged_cache = scratch.join("cache");
+        for root in [&staged_resource, &staged_cache] {
+            let dir = root.join(MODEL_DIR_NAME);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("complete.marker"), b"").unwrap();
+        }
         assert_eq!(
-            resolve_model_dir(Some(Path::new("/definitely/not/here"))),
-            Some(scratch.clone())
+            resolve_model_with(Some(&staged_resource), Some(&staged_cache), is_complete),
+            ModelResolution::Ready(scratch.clone())
         );
         std::env::remove_var(ENV_MODEL_DIR);
 
-        // Without the env var, the resource root's e5-small subdir is used
-        // when staged, and resolution is None when it is not.
-        let staged = scratch.join(MODEL_DIR_NAME);
-        std::fs::create_dir_all(&staged).unwrap();
-        assert_eq!(resolve_model_dir(Some(&scratch)), Some(staged));
+        // A complete resource root beats the cache.
         assert_eq!(
-            resolve_model_dir(Some(Path::new("/definitely/not/here"))),
-            None
+            resolve_model_with(Some(&staged_resource), Some(&staged_cache), is_complete),
+            ModelResolution::Ready(staged_resource.join(MODEL_DIR_NAME))
+        );
+
+        // A present-but-incomplete resource dir falls through to the
+        // cache; an incomplete cache stays fetchable.
+        std::fs::remove_file(staged_resource.join(MODEL_DIR_NAME).join("complete.marker")).unwrap();
+        assert_eq!(
+            resolve_model_with(Some(&staged_resource), Some(&staged_cache), is_complete),
+            ModelResolution::Ready(staged_cache.join(MODEL_DIR_NAME))
+        );
+        std::fs::remove_file(staged_cache.join(MODEL_DIR_NAME).join("complete.marker")).unwrap();
+        assert_eq!(
+            resolve_model_with(Some(&staged_resource), Some(&staged_cache), is_complete),
+            ModelResolution::FetchableCache(staged_cache.join(MODEL_DIR_NAME))
+        );
+
+        // No cache root (headless) can never resolve past the env.
+        assert!(matches!(
+            resolve_model_with(Some(&staged_resource), None, is_complete),
+            ModelResolution::Unavailable
+        ));
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// Pins the ingest-resolution wiring against the REAL pins: all
+    /// five files staged as junk match no sha, so the dir stays
+    /// FetchableCache and re-fetches. A swap to the presence-only
+    /// check would resolve this Ready and error forever instead.
+    #[test]
+    fn junk_staged_cache_dir_resolves_fetchable_not_ready() {
+        let _guard = crate::embeddings::ENV_LOCK.lock().unwrap();
+        std::env::remove_var(ENV_MODEL_DIR);
+        let scratch =
+            std::env::temp_dir().join(format!("anymatter-embed-junk-{}", std::process::id()));
+        let dir = scratch.join(MODEL_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in super::super::fetch::MODEL_FILES {
+            std::fs::write(dir.join(file.name), b"junk bytes that match no pin").unwrap();
+        }
+        assert_eq!(
+            model_resolution(None, Some(&scratch)),
+            ModelResolution::FetchableCache(dir.clone())
         );
         std::fs::remove_dir_all(&scratch).unwrap();
     }

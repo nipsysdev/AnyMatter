@@ -218,13 +218,21 @@ pub async fn ask(
         .base_url()
         .ok_or_else(|| "MLX server has no base URL".to_string())?;
     let model = state.model().ok_or_else(|| "no model loaded".to_string())?;
-    // The ask stage's embedding model lives under the same bundled
-    // resource base as the backfill's — resolved here, constructed
-    // inside grounded_ask (nothing model-shaped crosses threads).
+    // The ask stage's embedding model resolves env override → bundled
+    // resource → the app-data cache (`fetch` never runs here: an
+    // incomplete cache means keyword-only, never a download). Resolved
+    // here, constructed inside grounded_ask (nothing model-shaped
+    // crosses threads).
     let resource_root = app
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
+    let cache_root = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .as_deref()
+        .map(crate::embeddings::models_home);
     let abort = aborts.flag_for(request_id);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -251,6 +259,7 @@ pub async fn ask(
             &model,
             &question,
             resource_root.as_deref(),
+            cache_root.as_deref(),
             &mut responder,
             &mut emit,
             &mut trace,
@@ -301,14 +310,16 @@ pub async fn ask(
 /// query text.
 struct AskEmbedder {
     resource_root: Option<PathBuf>,
+    cache_root: Option<PathBuf>,
     embedder: Option<Box<dyn Embedder>>,
     resolved: bool,
 }
 
 impl AskEmbedder {
-    fn new(resource_root: Option<&Path>) -> Self {
+    fn new(resource_root: Option<&Path>, cache_root: Option<&Path>) -> Self {
         Self {
             resource_root: resource_root.map(Path::to_path_buf),
+            cache_root: cache_root.map(Path::to_path_buf),
             embedder: None,
             resolved: false,
         }
@@ -319,7 +330,10 @@ impl AskEmbedder {
     /// terms joined by spaces — the same words the keyword arm
     /// searches, minus the FTS quoting (quote syntax would pollute the
     /// embedding input). Scope-only decisions (no terms) have no topic
-    /// text and stay keyword-shaped.
+    /// text and stay keyword-shaped. Resolution is read-only: an
+    /// incomplete model cache degrades to keyword-only here, exactly
+    /// like a missing model — the download belongs to the backfill
+    /// thread alone.
     fn query_vector(&mut self, decision: &RouterDecision) -> Option<Vec<f32>> {
         if decision.action != Action::Search || decision.terms.is_empty() {
             return None;
@@ -327,7 +341,7 @@ impl AskEmbedder {
         if !self.resolved {
             self.resolved = true;
             if let EmbedderSource::Available(embedder) =
-                embedder_source(self.resource_root.as_deref())
+                embedder_source(self.resource_root.as_deref(), self.cache_root.as_deref())
             {
                 self.embedder = Some(embedder);
             }
@@ -500,9 +514,11 @@ fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
 /// Every ask after readiness: the loopback gate, question truncation
 /// and empty check, store check, router and retrieval wiring, and the
 /// ask_once call — the wiring shared by the app command and the
-/// headless CLI. `resource_root` locates the embedding model for
-/// hybrid search (the headless CLI passes None and falls back to the
-/// env override). `ask_door` is Some only for sidecar-mode asks: the
+/// headless CLI. `resource_root` and `cache_root` locate the embedding
+/// model for hybrid search (env override → bundled resource →
+/// app-data cache; read-only — an incomplete cache never downloads
+/// here, and the headless CLI passes None for both and falls back to
+/// the env override alone). `ask_door` is Some only for sidecar-mode asks: the
 /// cross-process ask lock is held across the ask's model calls so
 /// extraction loops elsewhere pause; external-mode callers pass None
 /// and stay lock-free. `abort` arms cooperative cancellation at the
@@ -517,6 +533,7 @@ pub(crate) fn grounded_ask(
     model: &str,
     question: &str,
     resource_root: Option<&Path>,
+    cache_root: Option<&Path>,
     responder: &mut dyn Responder,
     emit: &mut dyn FnMut(AskEvent),
     trace: &mut Option<RouterTrace>,
@@ -549,7 +566,7 @@ pub(crate) fn grounded_ask(
     let mut router = ToolsRouter { base_url, model };
     let mut selector = picker::MlxSectionSelector::new(base_url, model);
     let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
-    let mut ask_embedder = AskEmbedder::new(resource_root);
+    let mut ask_embedder = AskEmbedder::new(resource_root, cache_root);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
         // The ONNX embed runs outside the store hold; knn and
         // hydration run inside it (short-hold contract).
@@ -2327,6 +2344,7 @@ mod tests {
             "test-model",
             "how many messages do I have?",
             None,
+            None,
             &mut responder,
             &mut |_| {},
             &mut None,
@@ -2388,6 +2406,7 @@ mod tests {
             &format!("http://127.0.0.1:{port}"),
             "test-model",
             "how many messages do I have?",
+            None,
             None,
             &mut responder,
             &mut emit,
@@ -2468,6 +2487,7 @@ mod tests {
             "http://127.0.0.1:1",
             "test-model",
             "anything?",
+            None,
             None,
             &mut responder,
             &mut |_| {},
@@ -2916,6 +2936,7 @@ mod tests {
             "http://127.0.0.1:9",
             "test-model",
             "anything?",
+            None,
             None,
             &mut responder,
             &mut |_| {},

@@ -83,6 +83,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         model,
         question,
         None,
+        None,
         &mut responder,
         &mut emit,
         &mut trace,
