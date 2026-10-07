@@ -1,8 +1,9 @@
 # Shared probes, assertions, and lifecycle for the app smoke suite.
 # Sourced by smoke.sh (zsh only).
 #
-# Substrate: Apple Mail — S12 exercises the tray toggle against a real
-# frontmost Mail app. The suite normalizes Mail's incoming state (not
+# Substrate: Apple Mail — S12 exercises the tray menu's restore
+# paths against a real frontmost Mail app. The suite normalizes
+# Mail's incoming state (not
 # running / no window / minimized / fullscreen) and restores it in
 # teardown.
 #
@@ -67,6 +68,24 @@ app_window_count() {
 }
 
 main_is_hidden() { [[ "$(app_window_count)" == "0" ]] }
+
+main_is_minimized() {
+    ax -e 'tell application "System Events" to tell process "anymatter" to return value of attribute "AXMinimized" of window 1 as string' \
+        | grep -q true
+}
+
+app_is_gone() {
+    [[ "$(ax -e 'tell application "System Events" to exists process "anymatter"')" != "true" ]]
+}
+
+app_visible() {
+    ax -e 'tell application "System Events" to return visible of process "anymatter" as string'
+}
+
+# App-hide (NSApp hide, ⌘H) keeps windows in the AX list — only an
+# explicit window hide (orderOut) drops them — so the process
+# visible flag is the app-hidden probe.
+app_is_hidden() { [[ "$(app_visible)" == "false" ]] }
 
 # ---- Mail (System Events AX only — no app AppleEvents except quit, so no
 # automation-TCC hang risk) ------------------------------------------------
@@ -245,6 +264,63 @@ set p to position of UI element 1 of menu bar 2
 set s to size of UI element 1 of menu bar 2
 return (((item 1 of p) + ((item 1 of s) / 2)) as integer)
 end tell'
+}
+
+# ---- tray menu -------------------------------------------------------------
+
+# The tray's menu lives under the process's second menu bar. Item
+# names are readable even while closed; the OPEN probe is the menu's
+# AXVisibleChildren count — 0 while closed, live items while tracking.
+tray_menu_visible_count() {
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            tell menu 1
+                try
+                    return (count of value of attribute "AXVisibleChildren") as string
+                on error
+                    return "0"
+                end try
+            end tell
+        end tell
+    end tell
+end tell'
+}
+
+tray_menu_is_open() {
+    local n
+    n="$(tray_menu_visible_count)"
+    [[ "$n" == <-> && "$n" -ge 1 ]]
+}
+
+tray_menu_names() {
+    ax -e 'tell application "System Events"
+    tell process "anymatter"
+        tell menu bar item 1 of menu bar 2
+            return (name of menu items of menu 1) as string
+        end tell
+    end tell
+end tell'
+}
+
+tray_menu_lists_both_items() {
+    local names
+    names="$(tray_menu_names)"
+    [[ "$names" == *"Open AnyMatter"* && "$names" == *"Quit AnyMatter"* ]]
+}
+
+click_tray_menu_item() { # label
+    ax -e "tell application \"System Events\"
+    tell process \"anymatter\"
+        click menu item \"$1\" of menu 1 of menu bar item 1 of menu bar 2
+    end tell
+end tell" >/dev/null
+}
+
+close_tray_menu() {
+    # Escape dismisses the tracking menu session without choosing.
+    ax -e 'tell application "System Events" to key code 53'
+    sleep 0.3
 }
 
 # ---- events.swift bridge ------------------------------------------------

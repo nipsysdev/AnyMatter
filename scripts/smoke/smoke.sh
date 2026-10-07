@@ -1,16 +1,18 @@
 #!/bin/zsh
 # App smoke suite: dev-machine regression checks for the two-window
 # app shell (main + settings, anchored by the tray icon). Substrate:
-# Apple Mail — S12 exercises the tray toggle against a real frontmost
-# Mail app. Probes are System Events AX window counts and frontmost
-# reads ONLY — never window/tab titles (PII). No GUI E2E framework;
-# runs local-only (the app-under-test cannot get TCC grants on CI).
+# Apple Mail — S12 exercises the tray menu's restore paths against a
+# real frontmost Mail app. Probes are System Events AX window counts
+# and frontmost reads ONLY — never window/tab titles (PII). No GUI
+# E2E framework; runs local-only (the app-under-test cannot get TCC
+# grants on CI).
 #
-# Scenarios: S0 tray-icon per-click main-window toggle (focus when
-#   visible-but-unfocused, hide when focused), S12 tray toggle with
-#   Mail frontmost (restore from app-hidden, hide hands focus back to
-#   the app underneath), S13 settings window opens from the app menu
-#   and hides on ⌘W (close is prevented, the webview must survive).
+# Scenarios: S0 tray menu opens on left AND right click with the same
+#   two items; Open AnyMatter raises a visible-but-unfocused main
+#   window, S12 Open AnyMatter restores the main window from
+#   ⌘W-hidden, Dock-minimized, and ⌘H-app-hidden states, S13 settings
+#   window opens from the app menu and hides on ⌘W, then Quit
+#   AnyMatter exits the app through the tray menu's shutdown path.
 #
 # Exit: 0 pass, 1 fail (app log tail dumped), 2 SKIP (precondition
 # missing: locked screen, no swift, no debug binary, display probe
@@ -32,8 +34,8 @@ read_displays || skip "could not enumerate displays (events.swift --displays)"
 SAVED_CURSOR="$(events --location)"
 
 # Normalize Mail (launch / open viewer window / exit fullscreen) and
-# bring it frontmost, so the toggle scenarios run against a real app
-# underneath and S12's focus-handback check has its target.
+# bring it frontmost, so the tray-menu scenarios run against a real
+# app underneath and S12's restore checks have their target.
 prepare_mail
 
 # ---- launch the stack under test -----------------------------------------
@@ -41,8 +43,8 @@ prepare_mail
 start_stack
 
 # Readiness: the tray icon must be registered and the main window
-# visible before the first tray click — a click landing before the
-# window exists reads as a no-op toggle and fails confusingly.
+# visible before the first tray gesture — a menu click landing
+# before the window exists reads as a no-op and fails confusingly.
 app_is_ready() {
     [[ "$(tray_center_x)" == <-> && "$(app_window_count)" == "1" ]]
 }
@@ -50,61 +52,82 @@ wait_until 15 app_is_ready \
     || fail "app not ready within 15s (tray rect or main window missing)"
 note "preconditions ok ($(frontmost_name) frontmost; tray + main window up)"
 
-# ---- S0: tray-icon per-click main-window toggle ----------------------------
-
-# The app launches with a visible main window and self-activates, so
-# Mail is made frontmost first: the toggle must then read a
-# visible-but-unfocused main window. Two tray clicks: the first
-# focuses it, the second hides it. Raised means BOTH the activation
-# and the window landed: the hide click's toggle decision then reads a
-# focused main window instead of racing a half-raised one (frontmost
-# alone can flip before focus).
-step "S0: tray icon toggles the main window per click"
 main_is_raised() {
     [[ "$(frontmost_name)" == "anymatter" && "$(app_window_count)" == "1" ]]
 }
+
+# ---- S0: tray menu on both clicks; Open raises ------------------------------
+
+# Any tray click opens the same menu. The open-probe is the menu's
+# AXVisibleChildren count (0 while closed, live items while
+# tracking); contents are checked once while open. Choosing Open
+# AnyMatter then raises the main window, which Mail-frontmosting has
+# left visible but unfocused.
+step "S0: tray menu on left and right click; Open AnyMatter raises"
 activate_mail
 sleep 0.5
 TRAY_X="$(tray_center_x)"
-[[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the main-window click"
-events --fastclick "$TRAY_X" 10 || fail "S0: tray click 1 failed"
+[[ "$TRAY_X" == <-> ]] || fail "S0: no tray rect for the tray click"
+events --fastclick "$TRAY_X" 10 || fail "S0: left click failed"
+wait_until 5 tray_menu_is_open \
+    || fail "S0: menu did not open on left click (visible=[$(tray_menu_visible_count)])"
+tray_menu_lists_both_items \
+    || fail "S0: menu contents wrong on left click (items=[$(tray_menu_names)])"
+close_tray_menu
+events --rightclick "$TRAY_X" 10 || fail "S0: right click failed"
+wait_until 5 tray_menu_is_open \
+    || fail "S0: menu did not open on right click (visible=[$(tray_menu_visible_count)])"
+click_tray_menu_item "Open AnyMatter" || fail "S0: could not click Open AnyMatter"
 wait_until 5 main_is_raised \
-    || fail "S0: tray click 1 did not raise the main window (frontmost=$(frontmost_name) windows=$(app_window_count))"
-events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
+    || fail "S0: Open AnyMatter did not raise the main window (frontmost=$(frontmost_name) windows=$(app_window_count))"
+note "S0: menu opened on both clicks with both items; Open raised the main window (windows=1)"
+
+# ---- S12: Open AnyMatter restores from every hidden state -------------------
+
+# The three ways the main window goes away — ⌘W (close-guard hide),
+# ⌘M (Dock minimize), ⌘H (app hide) — each leave a different state;
+# the menu's Open must recover all three (unminimize + show +
+# app.show + focus). Mail is made frontmost first so each restore
+# runs against a real app underneath.
+step "S12: Open AnyMatter restores from ⌘W, ⌘M, and ⌘H states"
+ax -e 'tell application "System Events" to keystroke "w" using command down' \
+    || fail "S12: ⌘W keystroke failed"
 wait_until 5 main_is_hidden \
-    || fail "S0: main window still visible after tray hide click (windows=$(app_window_count))"
-note "S0: main window focused by click 1, hidden by click 2 (windows=0)"
-
-# ---- S12: tray toggle with Mail frontmost ----------------------------------
-
-# With the main window hidden and Mail frontmost, the tray click must
-# take the restore path (app.show() recovers the app-hidden state the
-# S0 hide click left behind), and the following hide click must hand
-# focus back to Mail instead of leaving an active, windowless app.
-step "S12: tray toggle with Mail frontmost — hide hands focus back"
-mail_is_frontmost() { [[ "$(frontmost_name)" == "Mail" ]] }
+    || fail "S12: ⌘W did not hide the main window (windows=$(app_window_count))"
 activate_mail
 sleep 0.8
-TRAY_X="$(tray_center_x)"
-[[ "$TRAY_X" == <-> ]] || fail "S12: no tray rect for the main-window click"
-events --fastclick "$TRAY_X" 10 || fail "S12: tray click failed"
+click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘W state)"
 wait_until 5 main_is_raised \
-    || fail "S12: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(app_window_count))"
-events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-wait_until 5 main_is_hidden \
-    || fail "S12: main window still visible after tray hide click (windows=$(app_window_count))"
-wait_until 5 mail_is_frontmost \
-    || fail "S12: hide did not hand focus back to Mail (frontmost=$(frontmost_name))"
-note "S12: restored from app-hidden; hide returned focus to Mail"
+    || fail "S12: Open did not restore from ⌘W-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
 
-# ---- S13: settings window opens from the app menu and hides on close --------
+ax -e 'tell application "System Events" to keystroke "m" using command down' \
+    || fail "S12: ⌘M keystroke failed"
+wait_until 5 main_is_minimized \
+    || fail "S12: ⌘M did not minimize the main window"
+click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘M state)"
+wait_until 5 main_is_raised \
+    || fail "S12: Open did not restore from Dock-minimized (frontmost=$(frontmost_name) windows=$(app_window_count))"
+
+ax -e 'tell application "System Events" to keystroke "h" using command down' \
+    || fail "S12: ⌘H keystroke failed"
+wait_until 5 app_is_hidden \
+    || fail "S12: ⌘H did not app-hide (visible=[$(app_visible)])"
+activate_mail
+sleep 0.8
+click_tray_menu_item "Open AnyMatter" || fail "S12: could not click Open AnyMatter (⌘H state)"
+wait_until 5 main_is_raised \
+    || fail "S12: Open did not restore from ⌘H-app-hidden (frontmost=$(frontmost_name) windows=$(app_window_count))"
+note "S12: Open restored the main window from ⌘W, ⌘M, and ⌘H states"
+
+# ---- S13: settings window, ⌘W hide, and Quit AnyMatter ----------------------
 
 # ⌘W routes as CloseRequested → hide + prevent: the window must hide,
 # not die — the webview and its state live for the whole app session.
 # Counts are main + settings while both are up. Geometry-only probes —
 # sizes and counts, never titles (settings is the only window in the
-# 500–580pt width band).
-step "S13: Settings… opens its window; ⌘W hides it"
+# 500–580pt width band). Quit AnyMatter must exit the app through the
+# real shutdown path: the process ends on its own, no suite kill.
+step "S13: Settings… opens its window; ⌘W hides it; Quit AnyMatter exits"
 settings_window_present() {
     ax -e 'tell application "System Events" to tell process "anymatter"
 repeat with w in windows
@@ -116,11 +139,6 @@ end tell' | grep -q yes
 }
 settings_is_open() { [[ "$(app_window_count)" == "2" ]] && settings_window_present }
 settings_is_closed() { [[ "$(app_window_count)" == "1" ]] && ! settings_window_present }
-TRAY_X="$(tray_center_x)"
-[[ "$TRAY_X" == <-> ]] || fail "S13: no tray rect for the main-window click"
-events --fastclick "$TRAY_X" 10 || fail "S13: tray click failed"
-wait_until 5 main_is_raised \
-    || fail "S13: tray click did not raise the main window (frontmost=$(frontmost_name) windows=$(app_window_count))"
 ax -e 'tell application "System Events" to tell process "anymatter"
 click menu item "Settings…" of menu "AnyMatter" of menu bar 1
 end tell' || fail "S13: could not click the Settings… menu item"
@@ -130,10 +148,10 @@ ax -e 'tell application "System Events" to keystroke "w" using command down' \
     || fail "S13: ⌘W keystroke failed"
 wait_until 5 settings_is_closed \
     || fail "S13: settings window did not hide on ⌘W (windows=$(app_window_count))"
-events --fastclick "$TRAY_X" 10 >/dev/null 2>&1
-wait_until 5 main_is_hidden \
-    || fail "S13: main window still visible after tray hide click (windows=$(app_window_count))"
-note "S13: settings opened, hid on ⌘W; main hidden after tray click"
+click_tray_menu_item "Quit AnyMatter" || fail "S13: could not click Quit AnyMatter"
+wait_until 8 app_is_gone \
+    || fail "S13: app still running after Quit AnyMatter"
+note "S13: settings opened and hid on ⌘W; Quit AnyMatter exited the app"
 
 note "all scenarios passed"
 exit 0

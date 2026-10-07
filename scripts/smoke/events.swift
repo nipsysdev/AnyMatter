@@ -9,23 +9,26 @@
 //   --fastclick X Y   down + 60ms + up in ONE invocation — a
 //                     deterministic click pair (two invocations would
 //                     interleave a slow swift startup between them)
+//   --rightclick X Y  right-button down + 60ms + up, same pairing
 import CoreGraphics
 import Foundation
 
-func post(_ type: CGEventType, at p: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?
+func post(_ type: CGEventType, at p: CGPoint, button: CGMouseButton = .left) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)?
         .post(tap: .cghidEventTap)
 }
 
-func click(at p: CGPoint, pressMs usec: useconds_t = 60_000) {
-    post(.leftMouseDown, at: p)
+func click(at p: CGPoint, pressMs usec: useconds_t = 60_000, button: CGMouseButton = .left) {
+    let down: CGEventType = button == .right ? .rightMouseDown : .leftMouseDown
+    let up: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
+    post(down, at: p, button: button)
     usleep(usec)
-    post(.leftMouseUp, at: p)
+    post(up, at: p, button: button)
 }
 
 func usage() -> Never {
     FileHandle.standardError.write(
-        Data("usage: events.swift --displays | --location | --move X Y | --fastclick X Y\n".utf8))
+        Data("usage: events.swift --displays | --location | --move X Y | --fastclick X Y | --rightclick X Y\n".utf8))
     exit(64)
 }
 
@@ -45,12 +48,14 @@ case "--location":
     if let loc = CGEvent(source: nil)?.location {
         print("\(Int(loc.x)),\(Int(loc.y))")
     }
-case "--move", "--fastclick":
+case "--move", "--fastclick", "--rightclick":
     guard args.count >= 3, let x = Double(args[1]), let y = Double(args[2]) else { usage() }
     let p = CGPoint(x: x, y: y)
     post(.mouseMoved, at: p)
     if args[0] == "--fastclick" {
         click(at: p)
+    } else if args[0] == "--rightclick" {
+        click(at: p, button: .right)
     }
 default:
     usage()

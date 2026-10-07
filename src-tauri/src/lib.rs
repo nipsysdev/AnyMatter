@@ -1,5 +1,5 @@
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
 mod ask;
@@ -204,7 +204,6 @@ pub fn run() {
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
                 .icon_as_template(true)
-                .show_menu_on_left_click(false)
                 .icon(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/menubar.png"
                 ))?)
@@ -219,16 +218,6 @@ pub fn run() {
                         ui::main_window::reopen(app);
                     } else if ev.id().as_ref() == "settings" {
                         open_settings_window(app);
-                    }
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        ui::main_window::toggle_main(tray.app_handle());
                     }
                 })
                 .build(app)?;
