@@ -120,7 +120,8 @@ describe("ChatPanel not-ready states", () => {
     render(<ChatPanel />);
 
     const input = screen.getByRole("textbox") as HTMLInputElement;
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
+    expect(input.disabled).toBe(false);
     expect(input.value).toBe("draft question");
     expect(screen.getByText("boom")).toBeDefined();
   });
@@ -140,7 +141,7 @@ describe("ChatPanel not-ready states", () => {
     expect(
       container.querySelector(".progress-text.err")?.textContent,
     ).toBe("boom");
-    expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(
+    expect((screen.getByRole("textbox") as HTMLInputElement).readOnly).toBe(
       true,
     );
   });

@@ -144,7 +144,7 @@ function ChatPanel() {
               onChange={onChange}
               onKeyDown={onKey}
               placeholder="Message…  (↵)"
-              disabled={failed}
+              readOnly={failed}
               autoFocus
             />
             {sending ? (
