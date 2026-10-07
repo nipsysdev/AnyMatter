@@ -10,7 +10,6 @@ import { storeStatus } from "../store/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
 import { $openMenu } from "./menus";
 import { mockCommands } from "../../testing/mock-commands";
-import { COMMANDS } from "../ipc";
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -24,35 +23,18 @@ afterEach(() => {
 });
 
 function setup() {
-  mockCommands((cmd) => {
-    if (cmd === COMMANDS.briefing) {
-      return Promise.resolve({
-        since_unix_ms: Date.now() - 3_600_000,
-        generated_at_unix_ms: Date.now(),
-        people: [],
-        automated: [],
-      });
-    }
-    if (cmd === COMMANDS.conversations) {
-      return Promise.resolve({ conversations: [] });
-    }
-    return null;
-  });
+  mockCommands(() => null);
 }
 
 describe("MainPanel composition", () => {
-  it("opens on the Briefing view with the full nav sidebar", async () => {
+  it("renders the ask panel as the window body once the model is ready", () => {
     setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
-    expect(screen.getByText("AnyMatter")).toBeDefined();
-    for (const label of ["Briefing", "Conversations", "Search", "Ask"]) {
-      expect(screen.getByRole("button", { name: label })).toBeDefined();
-    }
-    expect(await screen.findByText("Since you last looked")).toBeDefined();
-    expect(screen.queryByText(/is coming next/)).toBeNull();
-    expect(screen.queryByText("Ask about your mail.")).toBeNull();
+    expect(screen.getByText("Ask about your mail.")).toBeDefined();
+    expect(screen.getByRole("textbox")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
   });
 
   it("keeps the toolbar to the title and status pill — no settings gear", () => {
@@ -82,44 +64,31 @@ describe("MainPanel composition", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     expect(container.querySelector(".pill-menu")).not.toBeNull();
   });
-  it("keeps Settings out of the sidebar — it lives in the menu bar's own window", () => {
+
+  it("keeps Settings out of the main window — it lives in the menu bar's own window", () => {
     setup();
     render(<MainPanel />);
 
     expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   });
 
-  it("renders reserved future views as disabled, non-interactive slots", () => {
-    setup();
-    render(<MainPanel />);
-
-    for (const label of ["Needs reply", "Action items", "Summaries"]) {
-      const button = screen.getByRole("button", { name: label }) as HTMLButtonElement;
-      expect(button.disabled).toBe(true);
-      expect(button.getAttribute("title")).toBe("Coming later");
-    }
-  });
-});
-
-describe("MainPanel navigation", () => {
-  it("swaps views from the sidebar", async () => {
+  it("leaves no navigation remnants", () => {
     setup();
     $mlxStatus.set(readyStatus);
-    render(<MainPanel />);
+    const { container } = render(<MainPanel />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(screen.getByLabelText("Search mail")).toBeDefined();
-    expect(screen.queryByText("Since you last looked")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
-    expect(await screen.findByText("No active conversations.")).toBeDefined();
-
-    fireEvent.click(screen.getByRole("button", { name: "Briefing" }));
-    expect(await screen.findByText("Since you last looked")).toBeDefined();
-    expect(screen.queryByRole("textbox")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(screen.getByText("Ask about your mail.")).toBeDefined();
+    expect(container.querySelector(".sidebar")).toBeNull();
+    expect(container.querySelector("nav")).toBeNull();
+    for (const label of [
+      "Briefing",
+      "Conversations",
+      "Search",
+      "Needs reply",
+      "Action items",
+      "Summaries",
+    ]) {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
   });
 });
 

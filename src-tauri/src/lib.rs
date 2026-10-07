@@ -280,10 +280,7 @@ pub fn run() {
             ingest::open_full_disk_access_settings,
             jobs::jobs_status,
             store::store_status,
-            store::store_reset,
-            store::store_search,
-            store::briefing::briefing,
-            store::briefing::conversations
+            store::store_reset
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

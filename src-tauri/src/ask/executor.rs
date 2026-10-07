@@ -662,7 +662,7 @@ fn dedup_keep_best(rows: Vec<SearchHit>) -> Vec<SearchHit> {
 /// fill the rest, so a day of machine mail cannot bury the humans out
 /// of a listing card. People and automated are separated by the
 /// shared classification cascade — the same facts > address >
-/// cadence law the briefing and the sender rollup use.
+/// cadence law the sender rollup uses.
 fn diverse_take(
     conn: &Connection,
     rows: Vec<SearchHit>,

@@ -1,4 +1,4 @@
-/* Main window surface: app shell (toolbar / sidebar / content) and
+/* Main window surface: app shell (toolbar / content) and
    the shared status-dot primitive used by the pill and the status
    rows. Document-level base styles live in styles/base.css. */
 
@@ -33,47 +33,6 @@
   flex: 1 1 auto;
   display: flex;
   min-height: 0;
-}
-
-.sidebar {
-  flex: 0 0 156px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 8px;
-  border-right: 1px solid rgba(0, 0, 0, 0.08);
-}
-
-.sidebar button {
-  border: none;
-  background: transparent;
-  text-align: left;
-  font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-  padding: 6px 10px;
-  border-radius: 7px;
-  color: rgba(0, 0, 0, 0.65);
-}
-
-.sidebar button:hover {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-.sidebar button.active {
-  background: rgba(0, 0, 0, 0.09);
-  color: rgba(0, 0, 0, 0.9);
-  font-weight: 600;
-}
-
-/* Future views: visible in the sidebar, non-interactive until built. */
-.sidebar button.reserved {
-  color: rgba(0, 0, 0, 0.3);
-  cursor: default;
-}
-
-.sidebar button.reserved:hover {
-  background: transparent;
 }
 
 .content {
@@ -122,27 +81,6 @@
 
   .toolbar-title {
     color: rgba(255, 255, 255, 0.95);
-  }
-
-  .sidebar {
-    border-right-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .sidebar button {
-    color: rgba(255, 255, 255, 0.65);
-  }
-
-  .sidebar button:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .sidebar button.active {
-    background: rgba(255, 255, 255, 0.14);
-    color: rgba(255, 255, 255, 0.95);
-  }
-
-  .sidebar button.reserved {
-    color: rgba(255, 255, 255, 0.3);
   }
 
   .placeholder {
