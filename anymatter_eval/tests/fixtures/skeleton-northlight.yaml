@@ -7352,6 +7352,7 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
+  - O06
   - P08
   cc: []
   reply_to: null
@@ -9488,7 +9489,7 @@ queries:
     count: integer
   expected_refusal: false
 - id: Q04
-  question: What is the final value of deadline in its thread?
+  question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
     steps:
     - op: value_at
@@ -9530,7 +9531,7 @@ queries:
     name: string
   expected_refusal: false
 - id: Q07
-  question: How many threads does the Fondation Rivière work span?
+  question: How many threads does the Fondation Rivière annual report span?
   lookup:
     steps:
     - op: threads_of_matter

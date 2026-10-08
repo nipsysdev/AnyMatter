@@ -728,7 +728,7 @@
     "E107": {
       "attempts": 1,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E108": {
