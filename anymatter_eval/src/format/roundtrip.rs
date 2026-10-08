@@ -50,15 +50,18 @@ pub fn validate(
             continue;
         };
 
-        match parsed.subject() {
-            Some(subject) if subject == message.subject => {}
-            other => failures.push(failure(
+        // mail-parser decodes an empty Subject header (the pinned-empty
+        // subject shape) as None — same information as "".
+        let decoded = parsed.subject().unwrap_or_default();
+        if decoded != message.subject {
+            failures.push(failure(
                 &message.email_id,
                 format!(
                     "decoded subject {:?} != expected {:?}",
-                    other, message.subject
+                    parsed.subject(),
+                    message.subject
                 ),
-            )),
+            ));
         }
         // mail-parser strips the angle brackets from Message-ID.
         let minted_bare = message

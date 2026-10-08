@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank alert: scheduled maintenance on online banking",
-    "body": "This is an automated notice from Meridian Bank. Scheduled system maintenance will briefly affect online and mobile banking for your account this weekend. Balance and transaction data may be temporarily unavailable. No action is required from you, and no card details were involved. If you did not expect this notice, contact Meridian Bank support through the number on the back of your card. You are receiving this as a registered account holder.",
+    "subject": "Business account password changed",
+    "body": "This is an automated notice from Meridian Bank. The online banking password for your business account was changed on 2024-11-22 at 09:47 UTC. If you made this change, no further action is required. If you did not authorize this change, contact Meridian Bank support immediately by calling the number on the back of your card or through secure messaging in online banking.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

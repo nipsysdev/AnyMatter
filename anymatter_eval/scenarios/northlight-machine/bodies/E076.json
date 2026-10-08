@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Registration confirmed: Alumni Exhibition 2025",
-    "body": "This is an automated notice confirming that your registration for the Alumni Exhibition 2025 has been received and processed. No further action is required at this time. You will receive a follow-up notice with schedule details before the event. Questions: communications@edsmtl.example. To unsubscribe from these notices, reply with the word UNSUBSCRIBE.",
+    "subject": "Alumni guest lecture registration",
+    "body": "This is an automated notice from the École de Design de Montréal. Your registration for the upcoming alumni guest lecture series has been confirmed. A calendar invitation with the session link has been sent separately. This mailbox is not monitored; do not reply. Questions may be directed to communications@edsmtl.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

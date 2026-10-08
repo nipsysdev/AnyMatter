@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Sarah Chen, you were mentioned in Ledgerly",
-    "body": "You were mentioned by Lumen Health in a Ledgerly invoice comment. View the comment and reply here: https://ledgerly.example/mentions/sarah.chen. You are receiving this notice because mention notifications are enabled for your account. To change your notification settings, visit https://ledgerly.example/settings/notifications.",
+    "subject": "You were mentioned in Ledgerly",
+    "body": "Sarah Chen, you were mentioned by a team member in a comment on an invoice in Ledgerly. To view the comment and reply, open your Ledgerly account and go to the invoice's activity section. This notice was sent because mention notifications are enabled for your account. You can change your notification settings or stop these emails at any time from your Ledgerly account preferences.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

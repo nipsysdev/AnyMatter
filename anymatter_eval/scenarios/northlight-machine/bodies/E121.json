@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Archiving last year's project files",
-    "body": "Sarah, following up on the folders from last year's work: the drafts, correspondence, and the final sign-off documents are now consolidated and ready to archive. Could you confirm which files you want kept in active storage and which can move to cold storage? I'd like to finish this before we start anything new.\n\nRegards,\nOlivier Garnier",
-    "signature": "Olivier Garnier"
+    "subject": "quick question about the project file archiving backlog",
+    "body": "Went through the shared drive yesterday (or most of it, anyway) and there's a pile of old project folders sitting in limbo. Before I start anything on Project file archiving, I need to know what you want kept and what can go. Some folders have no dates at all, which is its own little mystery. Send me a short list of must-keeps and I'll handle the rest quietly — no fuss, just tidier books and tidier files.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

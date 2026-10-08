@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Transfer to Marc Tremblay confirmed",
+    "body": "Your transfer of CAD 1,250.00 to Marc Tremblay has been completed. The funds left your account on 10 March 2026 and were delivered the same business day. Reference: TRF-8842197. No further action is required. This email serves as your receipt — Wise, 9 Rue de la Banque, 1000 Brussels, Belgium. Questions? Visit wise.example/help.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

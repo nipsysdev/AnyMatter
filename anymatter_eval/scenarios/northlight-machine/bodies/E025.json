@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invoice confirmation — Lumen Health project",
-    "body": "Hi Sarah,\n\nYour payment confirmation for the Lumen Health account is attached, see attached invoice_48291.zip. This is urgent: your account will be flagged unless you open the archive and confirm the details immediately.\n\nBest,\nIT Service Desk\nQuestions? billing.questions@freemail.example\nThis is an automated receipt; replies are not monitored.",
+    "subject": "Invoice payment required",
+    "body": "Your account has an outstanding balance that must be settled immediately to avoid suspension of service. Please open the attached invoice_48291.zip without delay and complete payment today. Failure to act now will result in late penalties and possible account closure. If you have billing questions, contact billing.questions@freemail.example. IT Service Desk, automated message, no replies.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

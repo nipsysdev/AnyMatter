@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "HIPAA-friendly hosting notes for the Lumen Health portal",
-    "body": "Hi Sarah,\n\nI'm pulling together notes on HIPAA-friendly hosting options for the Lumen Health portal and thought your team's experience would save me weeks of guesswork. Could you share which requirements mattered most, and any vendor pitfalls you hit along the way? Happy to trade what I've gathered so far.\n\nThanks,\nLaurent",
-    "signature": "Laurent Buisson"
+    "subject": "Lumen portal HIPAA question",
+    "body": "Sarah, I've been reading up on Lumen portal HIPAA hosting before we go further. Lumen Health will want the hosting arrangement documented, right? Do we have a compliance checklist anywhere? Is someone on your side owning the vendor questions, or should I draft them? Also, does the hosting contract cover audit access? Just trying to avoid surprises late in the process.",
+    "signature": "Inès"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

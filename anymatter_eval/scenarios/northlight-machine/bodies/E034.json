@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Order confirmation: catering invoice HC-1042",
-    "body": "Hi Sarah,\n\nThis confirms receipt of your payment for the catering order under invoice HC-1042. The transaction was processed successfully and no further amount is due. Your order includes coffee service and pastries for your studio booking.\n\nBest,\nHalcyon Café\ninfo@halcyoncafe.example | (514) 555-0142\nThis is an automated receipt; reply to this email with any questions.",
+    "subject": "Catering order confirmed",
+    "body": "This confirms receipt of your catering order for delivery on Friday, June 7. The order includes two dozen assorted pastries, sandwich platters for twelve, and coffee service. Payment of $214.50 was processed successfully by card. No further action is required. This is an automated confirmation from Halcyon Café, 42 Rue des Érables, Montréal. Questions? Reply to this email or write to info@halcyoncafe.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

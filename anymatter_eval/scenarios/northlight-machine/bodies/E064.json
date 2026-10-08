@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly Bulletin — Issue #2",
-    "body": "Hi Sarah,\n\nIssue #2 is out. This week: a reader question answered with help from IT Helpdesk, a short editorial on studio workflows, and our picks of the week.\n\nThanks for reading Fieldnotes Weekly. To unsubscribe, email news-list@fieldnotesweekly.example.\n\nBest,\nThe Fieldnotes Weekly team",
+    "subject": "Fieldnotes Weekly issue #2",
+    "body": "Fieldnotes Weekly, issue #2, is out. This week: an editorial on studio workflows, a reader question forwarded from IT Helpdesk about managing design tool spam, and a roundup of tools we are watching. Thanks for reading along. Fieldnotes Weekly is supported by its readers; share this issue with a colleague. You are receiving this because you subscribed. Unsubscribe anytime: news-list@fieldnotesweekly.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

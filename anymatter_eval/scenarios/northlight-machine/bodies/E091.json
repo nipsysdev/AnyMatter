@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Workshop availability",
-    "body": "Sarah — the new intern who joined back on 11 September 2025 mentioned you run a winter workshop. I'd love to sit in. Any dates that work?",
-    "signature": "Regards,\nRachel"
+    "subject": "Workshop availability reopening",
+    "body": "Hello Sarah,\n\nQuick question — could we reopen the Workshop availability case? I hear an intern started on 11 September 2025. Does that change anything? Is there room in the schedule now?\n\nRegards,\nRachel",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

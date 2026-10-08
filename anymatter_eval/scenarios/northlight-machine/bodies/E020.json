@@ -1,17 +1,11 @@
 {
   "envelope": {
-    "subject": "Kestrel brand refresh",
-    "body": "Bonjour Sarah,\n\nPour le renouvellement de la marque Kestrel, j'aimerais revoir les textes avant traduction. Bob Reyes pourrait-il me confirmer les échéances ?\n\nBien à vous,\nAmélie",
+    "subject": "Petit mot sur l'avancement du renouvellement de marque et de l'emballage",
+    "body": "Bonjour Sarah,\n\nBob Reyes t'a citée dans la réunion d'hier au sujet du renouvellement de marque et de la mise à jour de l'emballage. J'ai noté tes remarques dans le glossaire. On pourrait en reparler cette semaine.\n\nMerci,\nAmélie",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
-  "findings": [
-    {
-      "check": "subject-language",
-      "message": "the subject of this French email carries no French function words; write it in French",
-      "severity": "warn"
-    }
-  ],
-  "vintage": 2
+  "findings": [],
+  "vintage": 3
 }

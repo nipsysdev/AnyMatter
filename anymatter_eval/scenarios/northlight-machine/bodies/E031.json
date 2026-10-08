@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invoice reminder scheduled for your account",
-    "body": "Northbeam automated notice for Sarah Chen. An invoice reminder has been scheduled for account sarah.chen@northlightstudio.example. No action is required at this time. This is an automated message; replies to this address are not monitored. Questions: notifications@northbeam.example.",
+    "subject": "Invoice payment reminder sent",
+    "body": "This is an automated notice from Northbeam. A payment reminder for invoice NB-2024-0218 was sent to the billing contact on file for your workspace. The balance of $1,840.00 is now past due by 7 days. To review the invoice, update billing details, or submit payment, sign in to your Northbeam account. This address does not accept replies; contact support through the in-app help center.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

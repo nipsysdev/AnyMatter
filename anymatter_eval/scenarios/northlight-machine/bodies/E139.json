@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Hotel booking change for the conference",
-    "body": "Hi Sarah,\n\nQuick heads up on my end: the conference organizers shifted my panel to the second morning, which means I now need the hotel for one extra night. I called the hotel directly and they said the block rate is only guaranteed through the original dates, so they suggested the change go through whoever made the booking. That would be you, I believe.\n\nCould you add the night to my reservation, or point me to the confirmation number so I can deal with it myself? Either works. I'd rather sort this out now than pay the walk-in rate a week from now, which I understand is roughly a car payment.\n\nBest,\nHélène",
+    "subject": "Hotel booking change",
+    "body": "Sarah, here is a quick note about the Conference hotel booking change. I wrote the new dates on my paper calendar the moment I heard, and I'd rather not pencil them over twice. Which nights are now confirmed? Does the rate hold? Is the deposit transferable? Do you need me to call the hotel directly, or is someone on your side handling it? Also, is the cancellation window still the same?\n\nBest, Damien",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

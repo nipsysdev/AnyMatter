@@ -13,7 +13,8 @@
 //! confirmation), otherwise tags-only (E033, E034, E035); human
 //! one-offs earn subject-matters; meetings are subjects; a bare
 //! social gesture stays tags-only (E126). The mint's type-flavored
-//! buckets (M04/M05) are dissolved.
+//! bucket M04 is dissolved and its id reused as the yearly-series
+//! occurrence matter (#131); M05 stays dissolved.
 
 use crate::schema::{Matter, MatterEmail, World};
 
@@ -32,14 +33,14 @@ const GOLD: &[GoldRow] = &[
         id: "M01",
         name: "Halcyon rebrand",
         summary: "Refreshing the seasonal menu collateral and window signage for Halcyon Café before the autumn launch.",
-        emails: &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false)],
-        threads: &["T001", "T002", "T003", "T004", "T099", "T126"],
+        emails: &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false), ("E152", false), ("E153", false), ("E154", false), ("E155", false)],
+        threads: &["T001", "T002", "T003", "T004", "T099", "T126", "T138", "T139"],
     },
     GoldRow {
         id: "M02",
         name: "Fondation Rivière annual report",
         summary: "Annual report layout and river cleanup campaign visuals for Fondation Rivière, pending board sign-off.",
-        emails: &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E144", false)],
+        emails: &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E144", false), ("E156", false)],
         threads: &["T005", "T006", "T007", "T008", "T132"],
     },
     GoldRow {
@@ -48,6 +49,13 @@ const GOLD: &[GoldRow] = &[
         summary: "Rebranding and packaging update for Kestrel Robotics' education kit line, with a trade show deadline.",
         emails: &[("E018", true), ("E019", false), ("E020", false), ("E021", false), ("E022", false), ("E023", false), ("E024", false), ("E036", false)],
         threads: &["T009", "T010", "T011", "T012", "T024"],
+    },
+    GoldRow {
+        id: "M04",
+        name: "Studio visit (16 September 2026)",
+        summary: "The school's recurring studio visit, same September slot as the 2025 visit — next year's occurrence of the series.",
+        emails: &[("E157", true)],
+        threads: &["T140"],
     },
     GoldRow {
         id: "M06",
@@ -501,6 +509,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
                 })
                 .collect(),
             threads: row.threads.iter().map(|t| (*t).to_string()).collect(),
+            evidence_profile: None,
         })
         .collect();
     Ok(())

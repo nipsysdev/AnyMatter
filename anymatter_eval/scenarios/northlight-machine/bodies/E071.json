@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Fieldnotes Weekly subscription has been paused",
-    "body": "Hi Sarah,\n\nThis is an automated notice from Fieldnotes Weekly. Your subscription was paused because the last two payment attempts could not be processed. Your saved articles and reading history remain intact. To resume delivery, please update your payment details through the account portal. You can also unsubscribe at any time via the link in any newsletter footer.\n\nBest,\nThe Fieldnotes Weekly team",
+    "subject": "Subscription renewal reminder",
+    "body": "This is an automated notice from Fieldnotes Weekly. Your newsletter subscription is scheduled for renewal at the end of the current billing cycle. No action is required if you wish to continue receiving the weekly digest. To manage your delivery preferences or cancel, visit your account settings at any time. You are receiving this message because a subscription is associated with this address.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

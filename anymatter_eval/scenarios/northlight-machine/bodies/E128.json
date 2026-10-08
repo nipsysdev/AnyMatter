@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: stakeholder alignment meeting on 25 February 2026 re Q2 launch plan",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a stakeholder alignment meeting on 25 February 2026, from 10:00 to 11:30, to review the Q2 launch plan. Jonah Peters will also attend, along with the core planning group. Please confirm your availability at your earliest convenience.\n\nBest regards,\nGrégoire Achard",
+    "subject": "Q2 launch alignment meeting invite",
+    "body": "Proposing the Q2 launch alignment meeting for Wednesday, 25 February 2026, 10:00 to 11:00 (an hour should cover it, barely). Attendees so far: yourself, me, and Jonah Peters. I'll send the calendar invite this afternoon (assuming my calendar stops fighting me). Agenda to follow.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

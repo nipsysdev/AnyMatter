@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Planning meeting Thursday",
-    "body": "Dear Devi,\n\nYour name came up when Amélie Lavoie mentioned you at the vintage typewriter fair last weekend — she said you're the right person to ask about a planning meeting Thursday. Would that work for you?\n\nCheers,\nHiroshi",
+    "subject": "Menu update",
+    "body": "Amélie Lavoie mentioned you in a comment on the shared draft last night — she flagged that the menu update still has the old prices in two places. Have you seen that thread yet? She seemed to think you were the one holding the final file. Is that right? I checked the folder she linked but the newest version there is dated last week, which doesn't feel current. Do you have a later copy on your side? Also, she asked whether the descriptions were being shortened or kept as-is, and honestly I couldn't tell from the notes. What's the plan there? One more thing — the allergen line at the bottom still references a dish that was cut. Who is responsible for removing that? I'd fix it myself but I don't want to overwrite anyone's edits. Should I wait for the next revision cycle, or is this urgent enough to sort now? Let me know what you'd like me to do and I'll take it from there. Happy to proofread the final pass if that helps.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

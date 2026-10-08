@@ -733,6 +733,7 @@ mod tests {
             scenario_id: truth.scenario_id.clone(),
             world_hash: truth.world_hash.clone(),
             manifest_sha256: truth.manifest_sha256.clone(),
+            corpus_vintage: None,
             created_utc: "2026-09-18T00:00:00Z".to_string(),
             duration_ms: None,
             config: RunConfigRecord {

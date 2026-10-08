@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment received — receipt for January 2025",
-    "body": "Hi Sarah,\n\nThis confirms that we received your payment for the January 2025 billing period. Your account is up to date, and no further action is needed. See the attached ledgerly-receipt-2025-01.pdf for the full transaction details.\n\nBest,\nLedgerly Billing Team\ninvoices@ledgerly.example",
+    "subject": "January invoice payment receipt",
+    "body": "Payment received for invoice INV-2025-01, due 15 January 2025. The amount has been applied in full and no further action is required. Your receipt is attached; see attached ledgerly-receipt-2025-01.pdf for your records. Questions about this receipt? Contact invoices@ledgerly.example and quote the invoice number. This is an automated confirmation from Ledgerly, https://ledgerly.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

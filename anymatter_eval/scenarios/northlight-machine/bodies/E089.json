@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Demande de devis pour une refonte de site vitrine",
-    "body": "Bonjour Sarah,\n\nPriya Shah m'a parlé de vous et de votre travail lors du souper du 11 septembre. Auriez-vous un devis pour la refonte d'un site vitrine ?\n\nMerci !",
-    "signature": "Isabelle"
+    "subject": "Avancement site vitrine",
+    "body": "Bonjour Sarah,\n\nPriya Shah m'a mentionnée lors d'un échange (le 11 septembre dernier, juste après l'arrivée de votre stagiaire) au sujet du Site vitrine redesign quote. Auriez-vous quelques nouvelles de l'avancement ?",
+    "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
-  "findings": [],
-  "vintage": 2
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
 }

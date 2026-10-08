@@ -237,13 +237,21 @@ pub(super) fn top_up_automated(
 /// Human-readable fill context per service purpose tag: the note is the
 /// eval intent for the future email-content generator, so the model
 /// needs to know what kind of email it is describing.
-fn purpose_context(purpose: &str, class: &EmailClass) -> String {
+pub(super) fn purpose_context(purpose: &str, class: &EmailClass) -> String {
     let what = match purpose {
         "esp" => "an e-statement receipt from the bank with a marketing footer",
         "receipt" => "an automated purchase or payment receipt",
         "notice" => "an account notification from an institution",
         "digest" => "a periodic newsletter digest",
-        "dsn" => "a mailer-daemon delivery-failure bounce report",
+        "dsn_mailbox" => {
+            "a mailer-daemon delivery-failure bounce: the recipient's mailbox is full, so the message was returned"
+        }
+        "dsn_no_user" => {
+            "a mailer-daemon delivery-failure bounce: no such recipient exists at the domain, address rejected"
+        }
+        "dsn_timeout" => {
+            "a mailer-daemon delivery-failure bounce: the receiving server timed out, delivery abandoned"
+        }
         "invoice" => "a subscription invoice from a SaaS provider",
         "price" => "a pricing-change announcement",
         "confirm" => "a no-reply signup or delivery confirmation",
@@ -255,6 +263,10 @@ fn purpose_context(purpose: &str, class: &EmailClass) -> String {
         "trio_receipt" => "the transactional leg of the same-sender trio (receipt)",
         "trio_notice" => "the notification leg of the same-sender trio (account notice)",
         "trio_digest" => "the newsletter leg of the same-sender trio (digest)",
+        "signage_order" => "a shopfront-signage vendor's order confirmation for studio client work",
+        "wise_in" => "a money-received notification from the transfer service",
+        "wise_out" => "a money-sent notification from the transfer service",
+        "occasion_invite" => "an institution's recurring calendar invitation, next year's occurrence of an annual series",
         other => return format!("note for an automated email ({other})"),
     };
     format!("note for {what} (class {class:?}, sent to the studio owner)")
@@ -405,12 +417,14 @@ pub(super) fn build_org_purposes(
                     ));
                 }
                 let daemon = org_ref.addresses.last().unwrap().clone();
-                for _ in 0..3 {
+                // The bank's three bounces fail for different reasons so
+                // their bodies never read as one template stamped thrice.
+                for purpose in ["dsn_mailbox", "dsn_no_user", "dsn_timeout"] {
                     purposes.push((
                         daemon.clone(),
                         EmailClass::Automated,
                         Flags::default(),
-                        "dsn",
+                        purpose,
                     ));
                 }
             }
@@ -513,6 +527,12 @@ pub(super) fn build_org_purposes(
                     ));
                 }
             }
+            // Story-planted org kinds (spec #112 §5): their mail is
+            // minted by the plantings pass after the last numbered
+            // email, so this loop must never add early purposes under
+            // their ids — the frozen E-numbering and the gold key over
+            // it stay byte-stable.
+            "signage" | "fintech" => {}
             _ => {
                 let info = org_ref.addresses[0].clone();
                 purposes.push((info, EmailClass::Transactional, Flags::default(), "receipt"));

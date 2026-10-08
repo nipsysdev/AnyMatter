@@ -10,6 +10,7 @@ fn slot(typo_budget: u32, phone_sent: bool) -> StyleSlot {
         signoff_family: "regards".to_string(),
         typo_budget,
         phone_sent,
+        subject_shape: "words_3_5".to_string(),
     }
 }
 

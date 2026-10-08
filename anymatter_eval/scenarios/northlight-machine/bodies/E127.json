@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Missing courier pickup",
-    "body": "Dear Sarah,\n\nThe courier never collected the package yesterday, and the tracking has shown nothing since. I've called twice and been passed around both times. I know you're waiting on it, so I wanted to flag it before any deadline sneaks up on us. I'll chase them again this morning and let you know the moment it actually moves.\n\nCheers",
-    "signature": "Isabelle"
+    "subject": "No courier came for the pickup scheduled at the studio",
+    "body": "Writing about Missing courier pickup because the package is still sitting here and nobody has claimed it. The pickup window passed two days ago. I called the dispatch line twice and got a recording both times. The box contains fired work from my Saturday morning class, so it is sturdy, but it should not wait indefinitely. Let me know if you can trace the driver or reroute the shipment.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

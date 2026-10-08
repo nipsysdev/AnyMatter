@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Typo on the printed program",
-    "body": "Hi Sarah,\n\nI spotted a typo in the printed collateral you sent over — my surname is spelled \"Buisson,\" with two s's, and the flyer has it with one. Could you correct it before anything else goes to print? Happy to proof the revised file if that helps.\n\nThanks!\nLaurent",
-    "signature": null
+    "subject": "typo question",
+    "body": "Sarah, a small thing about the Printed program typo fix. Where does that file live now? Should I mark up the page or send the correction as a note? Do you want just the one word changed, or a full re-proof of the spread? Also, is there a reprint date I should know about? Tell me which you prefer and I'll do it that way.",
+    "signature": "Inès"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

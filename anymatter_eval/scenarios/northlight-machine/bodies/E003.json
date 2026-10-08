@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Rebrand delivery timing + wire cutoff today",
-    "body": "Hi Marc,\n\nPicking this up now that the holidays are behind us. You said the funds would move in the first week of January once everything reopened, so here I am on 3 January 2024 — the wire cutoff for this round is 3 January 2024, which is today. If the transfer goes out this morning we're fine; if it slips again, I'd rather hear it straight than watch the inbox.\n\nOn the delivery date itself: you committed to the final files landing no later than the second week of January. Given the date has already moved twice, I want to pin down which day that actually is, because our print window is booked around it and shuffling it a third time would cost us real money with the vendor.\n\nOne thing that might help on the banking side: our contact at the bank is Bob Reyes, and he's back at his desk this week. If your side is having trouble getting the transfer queued, he can tell you exactly what's needed to clear it same-day, which would take the guesswork out of today's cutoff.\n\nA one-line reply with the actual delivery date and the wire status would be enough for now. Not chasing drama, just chasing two facts.\n\nThanks,\nS. C.",
-    "signature": null
+    "subject": "Re: Rebrand files deadline check",
+    "body": "Quick confirmation about Halcyon before I send the package. The deadline stands at 3 January 2024, so everything finalizes today. Can you verify by email that the versions you approved are the ones being finalized? The package will come to you first, mid-morning as requested. Is that window still good? Also, Bob Reyes asked whether the invoice should follow the files or wait — do you have a preference? Anything else you need from my side before we close this out for good?",
+    "signature": "Cheers,\nS. C."
   },
-  "attempts": 5,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Undeliverable Mail: bob.reyes@meridianbank.example",
-    "body": "Delivery to the following recipient failed permanently:\n\nbob.reyes@meridianbank.example\n\nReason: 550 5.1.1 Recipient address rejected: User unknown in virtual mailbox table.\n\nThe mail server has given up after repeated delivery attempts. Your original message headers and content are preserved in the attached undelivered-message.eml. This is an automated notice; no reply is required.",
+    "subject": "Undeliverable mail returned",
+    "body": "The message you attempted to send could not be delivered. The receiving mail server reported a permanent failure: no mailbox matching that recipient address exists at the destination domain. Delivery has been abandoned and will not be retried. For reference, your original message has been returned as the attached file undelivered-message.eml. This notice was generated automatically; please do not respond to it.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

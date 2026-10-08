@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Northbeam system notice: Studio anniversary review completed",
-    "body": "Northbeam automated notification for Sarah Chen: the scheduled review tied to the Studio anniversary event has been completed successfully. No action is required at this time. All records associated with this event are now up to date in your account. To view details or adjust notification preferences, sign in to your Northbeam account. You are receiving this message because you are the designated account contact. Do not reply to this email.",
+    "subject": "Invoice Awaiting Your Review",
+    "body": "An invoice issued to your account is now awaiting your review in the Northbeam billing portal. Please sign in to view the invoice details and approve or query it at your earliest convenience. No reply to this message is required; all actions are handled within the portal. Questions can be directed to invoices@northbeam.example. To stop receiving these notices, adjust your preferences in your account settings.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

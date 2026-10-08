@@ -1,6 +1,6 @@
 //! The header-matrix fixture table: class × flags -> the exact header
 //! set and MIME plan each combination produces, plus the frozen
-//! 151-email northlight-machine run asserting the matrix
+//! northlight-machine run asserting the matrix
 //! held for every email.
 
 use anymatter_eval::format::{
@@ -29,6 +29,7 @@ fn style_slot() -> StyleSlot {
         signoff_family: "best".into(),
         typo_budget: 0,
         phone_sent: false,
+        subject_shape: "words_3_5".into(),
     }
 }
 
@@ -318,6 +319,7 @@ fn table_world() -> World {
                 attachments: spec.attachments.clone(),
                 method: spec.method,
                 otp: spec.otp.clone(),
+                evidence: None,
                 notes: None,
             }
         })
@@ -421,6 +423,9 @@ fn table_world() -> World {
             formality: BTreeMap::new(),
             greeting_families: vec![],
             signoff_families: vec![],
+            greeting_weights: BTreeMap::new(),
+            signoff_weights: BTreeMap::new(),
+            subject_shapes: BTreeMap::new(),
             typo_rate: 0.0,
         },
         queries: vec![],
@@ -1030,7 +1035,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 151);
+    assert_eq!(corpus.messages.len(), 159);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
@@ -1235,7 +1240,7 @@ fn frozen_calendar_pairs_and_collision_negatives() {
         .filter(|e| e.method == Some(CalendarMethod::Cancel))
         .map(|e| e.id.as_str())
         .collect();
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 7);
     assert_eq!(cancels.len(), 2);
     for id in &requests {
         let text = String::from_utf8_lossy(&by_id[*id].bytes);

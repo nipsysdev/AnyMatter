@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly bulletin — issue #3",
-    "body": "Hi Sarah,\n\nIssue #3 of Fieldnotes Weekly has landed, and it's a good one.\n\nTHIS WEEK: we dig into how small studios keep their creative rhythm during busy seasons.\n\nELSEWHERE: quick notes on hand-lettering, plus a reader question about portfolio curation.\n\nThanks for reading along.\n\nBest,\nThe Fieldnotes Weekly editors\n\n--\nYou're receiving this because you subscribed to our bulletin.\nUnsubscribe: news-list@fieldnotesweekly.example",
+    "subject": "Fieldnotes Weekly issue #3",
+    "body": "Issue #3 of Fieldnotes Weekly is out. This week: a field report on signage refreshes along the rue Saint-Denis corridor, a look at how small studios balance client work with experiments, and a reader-submitted roundup of spring open houses. Thanks to everyone who wrote in after issue #2 — your notes shape what we cover next. Fieldnotes Weekly · news@fieldnotesweekly.example · Unsubscribe: news-list@fieldnotesweekly.example",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

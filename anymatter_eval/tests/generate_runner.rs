@@ -203,19 +203,19 @@ coverage:
   stress_cases: []
 "#;
 
-const E01_BODY: &str = "Hi Marc,\n\nThanks for making time on Monday. The kickoff gave us everything we need to start the rebrand work: I will draft the first mark explorations this week, share them with you for comments, and then we can plan the signage visit together. Does Thursday morning work for a quick call to walk through the direction before anything goes further?";
-const E02_BODY: &str = "Hello Sarah,\n\nThursday morning works well for me, and the call will help me explain the café side of the schedule. I have the old brand files ready to send over, including the signage drawings from the previous owner. If the studio can keep the invoice timeline we discussed, I will confirm everything by Friday afternoon so the team can move.";
-const E03_BODY: &str = "Morning Sarah,\n\nA quick palette update after the kickoff: the warm option needs one more pass under daylight, mostly because the wall paint at the café changes how the neutrals read in photographs. I will bring printed swatches to the studio on Tuesday so we can compare them against the current colors side by side before anything goes out.";
-const E04_BODY: &str = "Hey Sadie,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
-const E05_BODY: &str = "Dear Sarah,\n\nNina Patel from the framing workshop here. The three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. I can deliver everything to the studio on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
-const E06_BODY: &str = "Good morning Sarah,\n\nOmar Haddad at the print shop here. The paper samples for the new stationery arrived, and the uncoated stock you wanted weighs more than the previous batch, which changes the folding slightly. I will cut a trial set of letterheads tomorrow so you can judge the weight in person before we commit the full order this month.";
+const E01_BODY: &str = "Hi Marc,\n\nThanks for making time on Monday. The kickoff gave us everything we need to start the rebrand work: I will draft the first mark explorations this week, share them with you for comments, and then we can plan the signage visit together. Does Thursday morning work for a quick call to walk through the direction before anything goes further?\n\nThanks,";
+const E02_BODY: &str = "Hello Sarah,\n\nThursday morning works well for me, and the call will help me explain the café side of the schedule. I have the old brand files ready to send over, including the signage drawings from the previous owner. If the studio can keep the invoice timeline we discussed, I will confirm everything by Friday afternoon so the team can move.\n\nBest,";
+const E03_BODY: &str = "Morning Sarah,\n\nA quick palette update after the kickoff: the warm option needs one more pass under daylight, mostly because the wall paint at the café changes how the neutrals read in photographs. I will bring printed swatches to the studio on Tuesday so we can compare them against the current colors side by side before anything goes out.\n\nBest,";
+const E04_BODY: &str = "Hey Sadie,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.\n\nCheers,";
+const E05_BODY: &str = "Dear Sarah,\n\nNina Patel from the framing workshop here. The three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. I can deliver everything to the studio on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.\n\nRegards,";
+const E06_BODY: &str = "Good morning Sarah,\n\nOmar Haddad at the print shop here. The paper samples for the new stationery arrived, and the uncoated stock you wanted weighs more than the previous batch, which changes the folding slightly. I will cut a trial set of letterheads tomorrow so you can judge the weight in person before we commit the full order this month.\n\nBest,";
 
 const E04_BAD_BODY: &str = "Hey there,\n\nThe staging preview for the rebrand is live and ready for review. I pushed the new build last night after fixing the contact form, and the login link now survives a full session without expiring early. Try the preview on your phone before Friday, because I want to close the remaining tickets before the walkthrough next week.";
 const E05_BAD_BODY: &str = "Dear friend,\n\nThe three display boards you ordered arrived this morning, and the mounting hardware matches the specifications you sent in March. Bob Reyes dropped by the workshop and says the mounting hardware suits the studio walls. I can deliver everything on Wednesday afternoon, or you can collect the boards yourself if the delivery date conflicts with your production schedule this month.";
 
 const E01_LEAK_BODY: &str = "Hi Marc,\n\nBob Reyes asked me to pass along his thanks for making time on Monday. The kickoff gave us everything we need to start the rebrand work, and the first mark explorations will reach you this week before we plan the signage visit together at the studio.";
-const E03_SHORT_BODY: &str = "Morning Sarah,\n\nSwatches arrive Tuesday.";
-const E06_SHORT_BODY: &str = "Good morning Sarah,\n\nDone.";
+const E03_SHORT_BODY: &str = "Morning Sarah,\n\nSwatches arrive Tuesday.\n\nBest,";
+const E06_SHORT_BODY: &str = "Good morning Sarah,\n\nDone.\n\nBest,";
 const E06_LEAK_BODY: &str = "Good morning Sarah,\n\nBob Reyes stopped by the shop this morning and asked about the stationery order, so the paper samples you wanted will wait until he collects his own delivery from us later this week before anything else moves at the studio.";
 
 fn http_401() -> GlmError {
@@ -225,16 +225,19 @@ fn http_401() -> GlmError {
     }
 }
 
+const E01_SUBJECT: &str = "Kickoff follow-up for Marc Tremblay";
+/// The runner pins E02's reply subject to the opener's line with Re:
+/// applied once, and the prompt's Subject line becomes the pin
+/// directive — the fake client keys its scripts on that line.
+const E02_PINNED_SUBJECT: &str = "Re: Kickoff follow-up for Marc Tremblay";
+const E02_PINNED_KEY: &str =
+    "Subject pinned by the world: use EXACTLY \"Re: Kickoff follow-up for Marc Tremblay\"";
+
 const GOOD: &[(&str, &str, &str, &str)] = &[
+    ("E01 kickoff thanks", E01_SUBJECT, E01_BODY, "Sarah Chen"),
     (
-        "E01 kickoff thanks",
-        "Kickoff follow-up for Marc Tremblay",
-        E01_BODY,
-        "Sarah Chen",
-    ),
-    (
-        "E02 schedule confirmation",
-        "Re: schedule confirmation for Sarah Chen",
+        E02_PINNED_KEY,
+        E02_PINNED_SUBJECT,
         E02_BODY,
         "Marc Tremblay",
     ),
@@ -427,12 +430,171 @@ fn reply_prompt_quotes_the_parent_body_verbatim() {
     let out = temp_out("thread-order");
     run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
 
-    let prompts = fake.prompts_for("E02 schedule confirmation");
+    let prompts = fake.prompts_for(E02_PINNED_KEY);
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("### Previous email (verbatim)"));
     assert!(
         prompts[0].contains(E01_BODY),
         "the reply prompt must embed the parent's generated body verbatim"
+    );
+}
+
+const CHAIN3_WORLD: &str = r#"
+meta:
+  scenario_id: chain3-fixture
+  title: "Chain3 fixture"
+  seed: 21
+  span: {start: 2025-01-01, end: 2025-02-01}
+  calibration:
+    automated_share: {min: 0.0, max: 1.0}
+    top10_sender_share: {min: 0.0, max: 1.0}
+    senders_appearing_once: {min: 0.0, max: 1.0}
+    singleton_thread_share: {min: 0.0, max: 1.0}
+    min_span_months: 1
+    french_thread_min: 0
+    per_class_floor: {personal: 0, newsletter: 0, transactional: 0, notification: 0, calendar: 0, automated: 0}
+  taxonomy: [personal]
+  flags: []
+cast:
+  people:
+    - id: P01
+      canonical: {name: "Sarah Chen", organization: null, role: "director"}
+      addresses: ["sarah@studio.example"]
+      aliases:
+        - {form: "Sarah Chen", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+    - id: P02
+      canonical: {name: "Marc Tremblay", organization: null, role: "owner"}
+      addresses: ["marc@cafe.example"]
+      aliases:
+        - {form: "Marc Tremblay", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+  organizations: []
+personas: []
+timeline:
+  events: []
+matters: []
+threads:
+  - id: T01
+    kind: chain
+    subject_pinned: null
+    collides_with: null
+    emails: [E01, E02, E03]
+    structure:
+      - {email: E02, parent: E01, omit_references: false}
+      - {email: E03, parent: E02, omit_references: false}
+emails:
+  - id: E01
+    thread: T01
+    date: 2025-01-10T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "E01 opener opens the visit planning"
+  - id: E02
+    thread: T01
+    date: 2025-01-11T10:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "E02 middle confirms the visit window"
+  - id: E03
+    thread: T01
+    date: 2025-01-12T11:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    notes: "E03 tail posts the sign system status"
+value_tables: []
+style:
+  length_histogram: {"40-60": 1.0}
+  formality: {casual: 0.5, neutral: 0.5}
+  greeting_families: [hi_first, hello_first, none]
+  signoff_families: [thanks, best, none]
+  typo_rate: 0.0
+queries: []
+coverage:
+  stress_cases: []
+"#;
+
+const E01_CHAIN_BODY: &str = "Hi Marc,\n\nCan we lock the signage visit for the week after next? I want to walk the wall with the measurements in hand before the fabricator starts, and your morning window works best for me. If the café can keep that slot, I will book the survey and send the confirmation right after.\n\nThanks,";
+const E02_CHAIN_BODY: &str = "Hello Sarah,\n\nThe week after next works for the signage visit, and mornings stay quiet at the café until the lunch rush. I will have the wall clear and the old sign panel down by then, so the measurements can happen in one pass without waiting on anything from my side.\n\nBest,";
+const E03_CHAIN_BODY: &str = "The studio printer reports the toner kit is seated correctly and the queue is empty. The next maintenance window opens on the first Monday of next month, and the tray alignment finished without errors, so no action is needed before the current signage proof run completes at the studio.";
+
+#[test]
+fn a_chain_pins_every_reply_subject_to_the_opener_exactly_once() {
+    let world = parse_world(CHAIN3_WORLD).expect("chain3 fixture parses");
+    let fake = Arc::new(FakeClient::new());
+    let pin_key =
+        "Subject pinned by the world: use EXACTLY \"Re: Kickoff follow-up for Marc Tremblay\"";
+    fake.script(
+        "E01 opener opens the visit planning",
+        vec![Reply::Ok(envelope_json(
+            "Kickoff follow-up for Marc Tremblay",
+            E01_CHAIN_BODY,
+            Some("Sarah Chen"),
+        ))],
+    );
+    // E02 and E03 share the pinned Subject line, so one script serves
+    // both in generation order; E03 is automated and still gets the
+    // pinned reply subject.
+    fake.script(
+        pin_key,
+        vec![
+            Reply::Ok(envelope_json(
+                "Re: Kickoff follow-up for Marc Tremblay",
+                E02_CHAIN_BODY,
+                Some("Marc Tremblay"),
+            )),
+            Reply::Ok(envelope_json(
+                "Re: Kickoff follow-up for Marc Tremblay",
+                E03_CHAIN_BODY,
+                None,
+            )),
+        ],
+    );
+    let out = temp_out("chain3");
+    let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");
+
+    assert!(report.flagged.is_empty(), "{:?}", report.flagged);
+    assert_eq!(fake.calls(), 3, "every email generates in one attempt");
+    assert_eq!(
+        read_cache(&out, "E02").envelope.subject,
+        "Re: Kickoff follow-up for Marc Tremblay"
+    );
+    assert_eq!(
+        read_cache(&out, "E03").envelope.subject,
+        "Re: Kickoff follow-up for Marc Tremblay",
+        "an automated in-thread reply carries the pinned subject too"
+    );
+
+    let prompts = fake.prompts_for(pin_key);
+    assert_eq!(prompts.len(), 2);
+    for prompt in &prompts {
+        assert!(
+            prompt.contains("Subject: Subject pinned by the world: use EXACTLY"),
+            "the reply prompt carries the pinned directive: {prompt}"
+        );
+    }
+    assert!(
+        prompts[0].contains(E01_CHAIN_BODY),
+        "the first reply still sees the opener verbatim in the thread section"
     );
 }
 
@@ -911,7 +1073,7 @@ fn the_model_circuit_resets_on_an_accepted_email() {
     fake.script(
         "E08 breaker",
         vec![Reply::Ok(envelope_json(
-            "E08 breaker",
+            "Breaker check for Sarah Chen",
             E02_BODY,
             Some("Marc Tremblay"),
         ))],
@@ -1088,6 +1250,16 @@ fn a_flagged_parent_is_not_quoted_in_the_child_prompt() {
                 Some("Sarah Chen"),
             )),
         ],
+    );
+    // The opener never produced an envelope, so the reply stays
+    // unpinned and falls back to its compile-time brief.
+    fake.script(
+        "E02 schedule confirmation",
+        vec![Reply::Ok(envelope_json(
+            "Re: schedule confirmation for Sarah Chen",
+            E02_BODY,
+            Some("Marc Tremblay"),
+        ))],
     );
     let out = temp_out("flagged-parent");
     let report = run(&world, &out, fake.clone(), &RunnerConfig::default()).expect("run completes");

@@ -4,10 +4,12 @@
 //! detail so a failing run shows why.
 
 use super::compile;
+use super::realism;
 use super::spec::{BodyEnvelope, EmailJob};
 use super::validate::{strip_reply_prefix, term_present, STYLE_TOLERANCE};
+use crate::lint::evidence::strict_count_matters;
 use crate::lookup::answer_key_gate;
-use crate::schema::{EmailClass, Persona, World};
+use crate::schema::{EmailClass, Evidence, Persona, World};
 use std::collections::{BTreeMap, HashSet};
 
 /// A corpus where 15% of bodies miss their slot is drifting; 85% in
@@ -68,22 +70,97 @@ pub fn check(
     CorpusReport {
         trap_leaks: trap_leaks(world, jobs, envelopes),
         persona_bleeds: persona_bleeds(world, jobs, envelopes),
-        verdicts: vec![
-            length_fidelity(jobs, envelopes),
-            distinct2(jobs, envelopes),
-            nn_similarity(jobs, envelopes),
-            greeting_variety(jobs, envelopes),
-            subject_echo(world, jobs, envelopes),
-        ],
+        verdicts: corpus_verdicts(world, jobs, envelopes),
         gate_lines: answer_key_gate(world),
+    }
+}
+
+/// Every corpus-pass verdict in fixed order: the self-consistency
+/// floors, the fairness-law output scan, then the realism conformance
+/// yardstick.
+fn corpus_verdicts(
+    world: &World,
+    jobs: &[EmailJob],
+    envelopes: &BTreeMap<String, BodyEnvelope>,
+) -> Vec<Verdict> {
+    let mut verdicts = vec![
+        length_fidelity(jobs, envelopes),
+        distinct2(jobs, envelopes),
+        nn_similarity(jobs, envelopes),
+        greeting_variety(jobs, envelopes),
+        subject_echo(world, jobs, envelopes),
+        strict_evidence_surfaces(world, envelopes),
+    ];
+    verdicts.extend(realism::check(world, jobs, envelopes));
+    verdicts
+}
+
+/// Output side of the fairness gate: every name-evidenced member of a
+/// strict-count matter must carry one of the matter's evidence
+/// surfaces — the full name or its sanctioned short form — in its
+/// accepted envelope, so a reader counting the matter can actually
+/// find it. Content and chain members are world-authored; their
+/// derivability rides the authored note and the thread structure the
+/// lint-side gate checks.
+fn strict_evidence_surfaces(world: &World, envelopes: &BTreeMap<String, BodyEnvelope>) -> Verdict {
+    let strict = strict_count_matters(&world.queries);
+    let emails: BTreeMap<&str, &crate::schema::Email> = world
+        .emails
+        .iter()
+        .map(|email| (email.id.as_str(), email))
+        .collect();
+    let mut scanned = 0usize;
+    let mut offenders = Vec::new();
+    for matter in world.matters.iter().filter(|m| strict.contains(&m.id)) {
+        let surfaces = crate::expand::skeleton::vocabulary::matter_surfaces(&matter.name);
+        let mut seen = HashSet::new();
+        for link in &matter.emails {
+            let Some(email) = emails.get(link.email.as_str()) else {
+                continue;
+            };
+            if !seen.insert(email.id.as_str()) || email.evidence != Some(Evidence::Name) {
+                continue;
+            }
+            let Some(envelope) = envelopes.get(email.id.as_str()) else {
+                continue;
+            };
+            scanned += 1;
+            let text = whole_text(envelope);
+            if !surfaces
+                .iter()
+                .any(|surface| term_present(&text, surface, true))
+            {
+                offenders.push(format!(
+                    "{} misses the '{}' surface",
+                    email.id,
+                    surfaces.join("' / '")
+                ));
+            }
+        }
+    }
+    Verdict {
+        name: "strict-evidence-surfaces",
+        pass: offenders.is_empty(),
+        detail: format!(
+            "{}/{} name-evidenced members carry the matter surface{} {}",
+            scanned - offenders.len(),
+            scanned,
+            if offenders.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", offenders.join("; "))
+            },
+            "(spec-112 §7 evidence gate)"
+        ),
     }
 }
 
 /// Top-k emails the diversity-repair round should rewrite: score is the
 /// max same-sender 3-gram Jaccard (the echo the round's prompt targets)
-/// plus a full point each for a body outside its ±25% length band or
-/// membership in a shared-subject echo group. Ties break by email id so
-/// the list is deterministic.
+/// plus a full point each for a body outside its ±25% length band,
+/// membership in a shared-subject echo group, a persona-bleed finding,
+/// or a same-sender near-duplicate at or past the nn cap. Ties break by
+/// email id so the list is deterministic.
 pub fn worst_offenders(
     world: &World,
     jobs: &[EmailJob],
@@ -94,6 +171,10 @@ pub fn worst_offenders(
     let echo_members: HashSet<&str> = echo_groups
         .iter()
         .flat_map(|(_, ids)| ids.iter().map(String::as_str))
+        .collect();
+    let bleed_members: HashSet<String> = persona_bleed_hits(world, jobs, envelopes)
+        .into_iter()
+        .map(|(email_id, _)| email_id)
         .collect();
     let mut scored: Vec<(f64, String)> = Vec::new();
     for job in accepted(jobs, envelopes) {
@@ -108,7 +189,17 @@ pub fn worst_offenders(
         } else {
             0.0
         };
-        let score = similarity + length_miss + echo_miss;
+        let bleed_miss = if bleed_members.contains(&job.spec.email_id) {
+            1.0
+        } else {
+            0.0
+        };
+        let twin_miss = if similarity >= NN_JACCARD_CAP {
+            1.0
+        } else {
+            0.0
+        };
+        let score = similarity + length_miss + echo_miss + bleed_miss + twin_miss;
         if score > 0.0 {
             scored.push((score, job.spec.email_id.clone()));
         }
@@ -202,6 +293,35 @@ fn persona_bleeds(
     jobs: &[EmailJob],
     envelopes: &BTreeMap<String, BodyEnvelope>,
 ) -> Vec<String> {
+    let sender_of: std::collections::HashMap<&str, &str> = jobs
+        .iter()
+        .filter_map(|job| {
+            job.email
+                .sender
+                .person
+                .as_deref()
+                .map(|person| (job.spec.email_id.as_str(), person))
+        })
+        .collect();
+    persona_bleed_hits(world, jobs, envelopes)
+        .into_iter()
+        .map(|(email_id, persona_id)| {
+            format!(
+                "{email_id} (sender {}) echoes {persona_id}'s writing samples",
+                sender_of.get(email_id.as_str()).copied().unwrap_or("?")
+            )
+        })
+        .collect()
+}
+
+/// Every accepted email whose body echoes a persona's writing samples,
+/// paired with the persona — the id-level view the diversity-repair
+/// round targets.
+fn persona_bleed_hits(
+    world: &World,
+    jobs: &[EmailJob],
+    envelopes: &BTreeMap<String, BodyEnvelope>,
+) -> Vec<(String, String)> {
     let mut bleeds = Vec::new();
     for persona in &world.personas {
         let sample_grams = sample_grams(persona);
@@ -232,13 +352,7 @@ fn persona_bleeds(
                 .iter()
                 .any(|cluster| cluster.split(' ').count() >= BLEED_LIFTED_TOKENS);
             if clusters.len() >= BLEED_MIN_SHARED_GRAMS || lifted {
-                bleeds.push(format!(
-                    "{} (sender {}) echoes {}'s writing samples: {} shared phrases",
-                    job.spec.email_id,
-                    sender_id,
-                    persona.id,
-                    clusters.len()
-                ));
+                bleeds.push((job.spec.email_id.clone(), persona.id.clone()));
             }
         }
     }
@@ -460,7 +574,7 @@ fn body_opener(body: &str) -> String {
     }
 }
 
-fn starts_with_word(line: &str, word: &str) -> bool {
+pub(crate) fn starts_with_word(line: &str, word: &str) -> bool {
     match line.strip_prefix(word) {
         Some(rest) => rest.chars().next().is_none_or(|c| !c.is_alphanumeric()),
         None => false,
@@ -468,9 +582,13 @@ fn starts_with_word(line: &str, word: &str) -> bool {
 }
 
 /// Accepted emails grouped by normalized subject where the group is an
-/// echo (more than SUBJECT_ECHO_MAX members) and the subject is not a
-/// world pin — pinned subjects are deliberate (subject-collision pairs,
-/// fixed-thread subjects) and never count against the corpus.
+/// echo and the subject is not a world pin — pinned subjects are
+/// deliberate (subject-collision pairs, fixed-thread subjects) and
+/// never count against the corpus. A thread's own members share its
+/// subject line by the thread law (replies carry the opener's
+/// subject), so echo counts distinct threads, not emails: one thread
+/// repeating its subject never trips the cap no matter how long the
+/// conversation runs.
 fn subject_echo_offenders(
     world: &World,
     jobs: &[EmailJob],
@@ -482,7 +600,7 @@ fn subject_echo_offenders(
         .filter_map(|thread| thread.subject_pinned.as_deref())
         .map(normalize_subject)
         .collect();
-    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for job in accepted(jobs, envelopes) {
         let subject = normalize_subject(&envelopes[&job.spec.email_id].subject);
         if subject.is_empty() {
@@ -491,11 +609,21 @@ fn subject_echo_offenders(
         groups
             .entry(subject)
             .or_default()
-            .push(job.spec.email_id.clone());
+            .push((job.spec.thread_id.clone(), job.spec.email_id.clone()));
     }
     groups
         .into_iter()
-        .filter(|(subject, ids)| ids.len() > SUBJECT_ECHO_MAX && !pinned.contains(subject))
+        .filter(|(subject, members)| {
+            let threads: HashSet<&str> =
+                members.iter().map(|(thread, _)| thread.as_str()).collect();
+            threads.len() > SUBJECT_ECHO_MAX && !pinned.contains(subject)
+        })
+        .map(|(subject, members)| {
+            (
+                subject,
+                members.into_iter().map(|(_, email_id)| email_id).collect(),
+            )
+        })
         .collect()
 }
 
@@ -509,9 +637,7 @@ fn subject_echo(
         return Verdict {
             name: "subject-echo",
             pass: true,
-            detail: format!(
-                "no normalized subject shared by more than {SUBJECT_ECHO_MAX} accepted emails"
-            ),
+            detail: format!("no normalized subject spanning more than {SUBJECT_ECHO_MAX} threads"),
         };
     }
     let detail = offenders
@@ -522,15 +648,13 @@ fn subject_echo(
     Verdict {
         name: "subject-echo",
         pass: false,
-        detail: format!(
-            "subjects shared by more than {SUBJECT_ECHO_MAX} accepted emails: {detail}"
-        ),
+        detail: format!("subjects spanning more than {SUBJECT_ECHO_MAX} threads: {detail}"),
     }
 }
 
 /// Strip repeated reply/forward prefixes, trim, and fold case: two
 /// subjects echo when they share this form.
-fn normalize_subject(subject: &str) -> String {
+pub(crate) fn normalize_subject(subject: &str) -> String {
     let mut rest = subject.trim();
     while let Some(tail) = strip_reply_prefix(rest) {
         rest = tail;
@@ -561,7 +685,7 @@ fn sender_groups<'a>(
     groups
 }
 
-fn sender_key(job: &EmailJob) -> String {
+pub(crate) fn sender_key(job: &EmailJob) -> String {
     job.email
         .sender
         .person

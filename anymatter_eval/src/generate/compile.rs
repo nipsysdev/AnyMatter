@@ -1,12 +1,13 @@
 use super::spec::{
-    AliasDirective, Anchor, ContextPack, EmailJob, ForbiddenAlias, ForbiddenReason, OtpDirective,
-    ParticipantRole, SpecCard, META_TERMS,
+    pinned_subject_brief, AliasDirective, Anchor, ContextPack, EmailJob, ForbiddenAlias,
+    ForbiddenReason, OtpDirective, ParticipantRole, SpecCard, META_TERMS,
 };
 use super::stable_hash;
 use super::validate::is_annotation_clause;
+use super::validate::reply_subject_prefix;
 use crate::schema::{
-    Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Language, Organization, OtpFormat,
-    Participant, Person, Thread, ValueTable, World,
+    Alias, AliasKind, CalendarMethod, Email, EmailClass, Event, Evidence, Language, Organization,
+    OtpFormat, Participant, Person, Thread, ValueTable, World,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -137,6 +138,7 @@ fn compile_spec_card(
                 .iter()
                 .flat_map(|id| entity_surfaces(world, id, false)),
         )
+        .chain(name_evidence_surfaces(world, email))
         .collect();
     let required = required_anchors(index, email, &otp, position);
     let own_dates: HashSet<NaiveDate> = anchor_dates(&required)
@@ -146,12 +148,13 @@ fn compile_spec_card(
     let guidance = body_guidance(index, email, &required);
     let forbidden_aliases =
         compile_forbidden_aliases(world, email, &aliases, &designated, &sanctioned);
-    let brief = subject_brief(index, email, thread, &forbidden_aliases);
+    let pin = thread_subject_pin(thread, position, email);
+    let brief = subject_brief(index, email, pin.as_deref(), &forbidden_aliases);
     SpecCard {
         email_id: email.id.clone(),
         thread_id: email.thread.clone(),
         position_in_thread: position,
-        subject_pinned: thread.and_then(|t| t.subject_pinned.clone()),
+        subject_pinned: pin,
         cold_shape: is_cold_mail(email),
         newsletter_issue: newsletter_issue(index, email),
         forbidden_aliases,
@@ -219,6 +222,24 @@ fn distinctive_pin(world: &World, participant: &Participant) -> bool {
                 .unwrap_or(false)
         })
         .unwrap_or(false)
+}
+
+/// The matter surfaces any member of a matter is sanctioned to write,
+/// even when no participant carries them: a name-evidenced member MUST
+/// name its matter (the evidence gate scans for it), and its
+/// thread-neighbors naturally echo that phrase — so the cast-leakage
+/// forbidden list never fights the matter's own naming. Empty for
+/// emails outside every matter.
+fn name_evidence_surfaces(world: &World, email: &Email) -> Vec<String> {
+    world
+        .matters
+        .iter()
+        .filter(|matter| {
+            matter.threads.iter().any(|thread| thread == &email.thread)
+                || matter.emails.iter().any(|link| link.email == email.id)
+        })
+        .flat_map(|matter| crate::expand::skeleton::vocabulary::matter_surfaces(&matter.name))
+        .collect()
 }
 
 fn compile_forbidden_aliases(
@@ -522,7 +543,7 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
         .unwrap_or_default();
     match email.class {
         EmailClass::Newsletter => lines.push(
-            "Newsletter shape: a sectioned editorial issue closing with a marketing footer and an unsubscribe line."
+            "Newsletter shape: a sectioned editorial issue closing with a marketing footer and an unsubscribe line; the subject never contains the word 'newsletter'."
                 .to_string(),
         ),
         EmailClass::Transactional => lines.push(
@@ -578,6 +599,12 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
             "Bounce tone: a terse machine-generated delivery-status notice with a failure reason."
                 .to_string(),
         );
+        if let Some(reason) = bounce_failure_reason(&notes) {
+            lines.push(format!(
+                "This bounce failed because {reason}; state that failure in the notice wording \
+                 without quoting any email addresses."
+            ));
+        }
     }
     if is_ooo_tone(&notes) {
         lines.push("Auto-reply tone: an out-of-office notice that no human will read.".to_string());
@@ -614,6 +641,9 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
             "OTP mail: the code appears in the {placement} as a bare {shape_word} code with no neighboring digits."
         ));
     }
+    if let Some(line) = name_anchor_line(index, email) {
+        lines.push(line);
+    }
     for attachment in &email.attachments {
         let lead = if attachment.suspicious {
             "Name the archive attachment casually by filename, see attached"
@@ -643,6 +673,27 @@ fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<
         lines.push(FR_REGISTER_GUIDANCE.to_string());
     }
     lines
+}
+
+/// A name-evidenced member's body must carry the matter's reference
+/// form — the output-side evidence gate scans for it — so its prompt
+/// carries an explicit naming directive, overriding any softer
+/// avoid-the-name wording elsewhere in the email's context.
+fn name_anchor_line(index: &WorldIndex, email: &Email) -> Option<String> {
+    if email.evidence != Some(Evidence::Name) {
+        return None;
+    }
+    let matter = index.world.matters.iter().find(|matter| {
+        matter.threads.iter().any(|thread| thread == &email.thread)
+            || matter.emails.iter().any(|link| link.email == email.id)
+    })?;
+    let surfaces = crate::expand::skeleton::vocabulary::matter_surfaces(&matter.name);
+    let surface = surfaces.last()?;
+    Some(format!(
+        "Anchor the ongoing work in the body: refer to it by name naturally at least once, \
+         e.g. 'about {surface}' — this naming is required even if other guidance avoids \
+         naming the work."
+    ))
 }
 
 /// Where an anchor date sits relative to the send date, so the model
@@ -717,7 +768,29 @@ fn is_cold_mail(email: &Email) -> bool {
 fn is_bounce_tone(email: &Email, notes_lower: &str) -> bool {
     notes_lower.contains("bounce")
         || notes_lower.contains("dsn")
+        || notes_lower.contains("rebond")
         || email.sender.address.starts_with("mailer-daemon")
+}
+
+/// The distinguishing failure of one bounce, read from its authored
+/// note: which of the three bounces this is decides how its body
+/// reads, so same-sender notices never collapse into one template.
+/// The note contexts arrive in either language.
+fn bounce_failure_reason(notes: &str) -> Option<&'static str> {
+    let notes_lower = notes.to_lowercase();
+    let notes_lower = notes_lower.as_str();
+    if notes_lower.contains("pleine") || notes_lower.contains("mailbox is full") {
+        Some("the recipient's mailbox is full")
+    } else if notes_lower.contains("aucun destinataire")
+        || notes_lower.contains("no such recipient")
+        || notes_lower.contains("unknown recipient")
+    {
+        Some("no recipient of that address exists at the receiving domain")
+    } else if notes_lower.contains("expir") || notes_lower.contains("timed out") {
+        Some("the receiving server timed out before accepting the message")
+    } else {
+        None
+    }
 }
 
 pub(crate) fn is_ooo_tone(notes_lower: &str) -> bool {
@@ -779,22 +852,55 @@ pub(crate) fn own_list_address(address: &str) -> String {
     }
 }
 
+/// The subject line this email's spec card pins. Worlds carry the
+/// subject on the thread (schema `Thread.subject_pinned`), never per
+/// email: an opener keeps that line verbatim, and an in-thread reply
+/// — human or automated — carries the thread's base subject with the
+/// Re: prefix applied exactly once, the way a mail client answers.
+/// An original allocated the empty subject shape pins the empty
+/// string: the model never writes one on its own, so the shape lands
+/// mechanically. Emails outside threads pin nothing else here.
+fn thread_subject_pin(thread: Option<&Thread>, position: usize, email: &Email) -> Option<String> {
+    if let Some(pinned) = thread?.subject_pinned.as_deref() {
+        return Some(if position == 0 {
+            pinned.to_string()
+        } else {
+            reply_subject_prefix(pinned)
+        });
+    }
+    if position == 0
+        && email.class == EmailClass::Personal
+        && email.style_slot.subject_shape == "empty"
+    {
+        return Some(String::new());
+    }
+    None
+}
+
 /// The subject line's brief: pinned subjects verbatim; automated mail
 /// gets a class-shaped notice brief; human mail keeps its note's
 /// content clause unless the clause is authoring annotation, in which
-/// case the linked matter names the topic instead.
+/// case the linked matter names the topic instead. A subject shape
+/// other than the clause-shaped default (words_3_5/empty) is directed
+/// by its own prompt directive, so the brief must not force the
+/// clause's shape on top of it — those shapes fall through to the
+/// matter-based brief.
 fn subject_brief(
     index: &WorldIndex,
     email: &Email,
-    thread: Option<&Thread>,
+    pinned: Option<&str>,
     forbidden: &[ForbiddenAlias],
 ) -> String {
-    if let Some(pinned) = thread.and_then(|t| t.subject_pinned.as_deref()) {
-        return format!("Subject pinned by the world: use EXACTLY \"{pinned}\"");
+    if let Some(pinned) = pinned {
+        return pinned_subject_brief(pinned);
     }
     if email.class.is_automated() {
         return automated_subject_brief(index, email);
     }
+    let shape_directed = matches!(
+        email.style_slot.subject_shape.as_str(),
+        "le_2_words" | "words_6_plus"
+    );
     let clause = email
         .notes
         .as_deref()
@@ -802,7 +908,9 @@ fn subject_brief(
         .filter(|notes| !notes.is_empty())
         .map(first_clause);
     match clause {
-        Some(clause) if !clause.is_empty() && !is_annotation_clause(clause) => clause.to_string(),
+        Some(clause) if !shape_directed && !clause.is_empty() && !is_annotation_clause(clause) => {
+            clause.to_string()
+        }
         _ => fallback_subject_brief(index, email, forbidden),
     }
 }
@@ -817,7 +925,12 @@ fn automated_subject_brief(index: &WorldIndex, email: &Email) -> String {
         return "a short verification-code notice (subject names the code's purpose)".to_string();
     }
     if is_bounce_tone(email, &notes) {
-        return "undeliverable mail notice naming the failed recipient".to_string();
+        return match bounce_failure_reason(&notes) {
+            Some(reason) => {
+                format!("undeliverable mail notice naming the failed recipient ({reason})")
+            }
+            None => "undeliverable mail notice naming the failed recipient".to_string(),
+        };
     }
     if is_ooo_tone(&notes) {
         return "out-of-office notice naming the return date".to_string();
@@ -843,9 +956,12 @@ fn automated_subject_brief(index: &WorldIndex, email: &Email) -> String {
 
 /// The first matter the email informs — the one listing its thread or
 /// linking the email directly — names the topic when the note's clause
-/// is unusable. A matter whose name would quote a forbidden surface is
-/// skipped: the brief rides inside the spec section, and the subject it
-/// seeds must stay legal for this email.
+/// is unusable, gated by the email's evidence form: only name evidence
+/// may carry the matter name; content evidence refers to the work's
+/// substance, and chain-or-no evidence stays a plain thread follow-up.
+/// A matter whose name would quote a forbidden surface is skipped: the
+/// brief rides inside the spec section, and the subject it seeds must
+/// stay legal for this email.
 fn fallback_subject_brief(
     index: &WorldIndex,
     email: &Email,
@@ -859,7 +975,14 @@ fn fallback_subject_brief(
             matter.threads.iter().any(|thread| thread == &email.thread)
                 || matter.emails.iter().any(|link| link.email == email.id)
         })
-        .map(|matter| format!("a short note about {}", matter.name))
+        .map(|matter| match email.evidence {
+            Some(Evidence::Name) => format!("a short note about {}", matter.name),
+            Some(Evidence::Content) => format!(
+                "a short note about the {} work",
+                crate::expand::skeleton::vocabulary::distinctive_phrase(&matter.summary)
+            ),
+            _ => "a short follow-up note in an ongoing thread".to_string(),
+        })
         .find(|brief| !forbidden.iter().any(|f| brief.contains(&f.surface)))
         .unwrap_or_else(|| "a short personal note".to_string())
 }

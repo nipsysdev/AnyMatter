@@ -1,5 +1,6 @@
 use super::display_name;
 use super::filler::slot;
+use super::vocabulary::short_matter_name as short_name;
 use crate::schema::*;
 use std::collections::HashMap;
 
@@ -81,7 +82,7 @@ pub(super) fn templated_queries(
     }
     if let Some(matter) = world.matters.first() {
         push(
-            format!("How many emails inform {}?", matter.name),
+            format!("How many emails are about {}?", short_name(&matter.name)),
             vec![
                 LookupStep::EmailsOfMatter {
                     matter: matter.id.clone(),
@@ -112,7 +113,7 @@ pub(super) fn templated_queries(
     // lookup shape the downstream scorer must execute.
     if let Some(matter) = world.matters.first() {
         push(
-            format!("Which email opened the {} work?", matter.name),
+            format!("Which email opened the {} work?", short_name(&matter.name)),
             vec![
                 LookupStep::EmailsOfMatter {
                     matter: matter.id.clone(),
@@ -128,7 +129,7 @@ pub(super) fn templated_queries(
         e.class == EmailClass::Transactional && !e.flags.spam && e.sender.person.is_none()
     }) {
         push(
-            "Which organization issued the first purchase receipt in the archive?".to_string(),
+            "Which organization issued the first receipt in the archive?".to_string(),
             vec![
                 LookupStep::SenderOf {
                     email: receipt.id.clone(),
@@ -144,7 +145,10 @@ pub(super) fn templated_queries(
     }
     if let Some(matter) = world.matters.get(1).or_else(|| world.matters.first()) {
         push(
-            format!("How many threads does the {} span?", matter.name),
+            format!(
+                "How many threads does the {} work span?",
+                short_name(&matter.name)
+            ),
             vec![
                 LookupStep::ThreadsOfMatter {
                     matter: matter.id.clone(),
@@ -361,5 +365,37 @@ pub(crate) fn derive_coverage(world: &World) -> Coverage {
     }
     Coverage {
         stress_cases: cases,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::vocabulary::short_matter_name as short_name;
+
+    #[test]
+    fn strips_trailing_type_words_greedily() {
+        assert_eq!(short_name("Halcyon rebrand"), "Halcyon");
+        assert_eq!(short_name("Halcyon Rebrand"), "Halcyon");
+        assert_eq!(
+            short_name("Fondation Rivière annual report"),
+            "Fondation Rivière"
+        );
+        for word in [
+            "refresh", "project", "plan", "booking", "inquiry", "request", "review",
+        ] {
+            assert_eq!(short_name(&format!("Acme {word}")), "Acme");
+        }
+    }
+
+    #[test]
+    fn keeps_names_without_a_trailing_type_word() {
+        assert_eq!(short_name("Ferry Dock Repair"), "Ferry Dock Repair");
+        assert_eq!(short_name("Meridian Bank"), "Meridian Bank");
+    }
+
+    #[test]
+    fn never_strips_a_single_word_name() {
+        assert_eq!(short_name("Rebrand"), "Rebrand");
+        assert_eq!(short_name("report"), "report");
     }
 }

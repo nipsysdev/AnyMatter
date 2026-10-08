@@ -33,10 +33,22 @@ fn northlight_roster_skeleton_closes_every_axis_and_lints_clean() {
     );
 
     common::assert_enrichment_axes(&skeleton.world);
+    common::assert_planting_axes(&skeleton.world, &skeleton.slots);
     assert!(
         skeleton.slots.iter().any(|(_, kind, _)| kind == "question"),
         "the French question's text is a fill slot"
     );
+
+    // Census: every calibration verdict passes on the planted
+    // skeleton, exactly as the frozen ratchet demands post re-freeze.
+    let projected = anymatter_eval::census::Census::of(&skeleton.world, &[]);
+    for verdict in anymatter_eval::census::verdicts(&skeleton.world, &projected) {
+        assert!(
+            verdict.pass,
+            "census verdict {} fails: {}",
+            verdict.name, verdict.detail
+        );
+    }
 }
 
 /// Every cc address in a synthesized world is a reason address: the

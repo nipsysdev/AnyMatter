@@ -74,6 +74,7 @@ mod tests {
             scenario_id: "north".to_string(),
             world_hash: "w".to_string(),
             manifest_sha256: "m".to_string(),
+            corpus_vintage: None,
             created_utc: created.to_string(),
             duration_ms: duration,
             config: RunConfigRecord {

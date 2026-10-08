@@ -353,15 +353,15 @@ mod tests {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
         let payload = seed_payload(&manifest.scenario_id, &manifest.emails);
-        assert_eq!(payload.len(), 140);
+        assert_eq!(payload.len(), 147);
         let by_class: BTreeMap<String, usize> =
             payload.iter().fold(BTreeMap::new(), |mut counts, seed| {
                 *counts.entry(seed.sender_class.clone()).or_insert(0) += 1;
                 counts
             });
-        assert_eq!(by_class.get("person").copied(), Some(79));
+        assert_eq!(by_class.get("person").copied(), Some(83));
         assert_eq!(by_class.get("newsletter").copied(), Some(13));
-        assert_eq!(by_class.get("business").copied(), Some(22));
+        assert_eq!(by_class.get("business").copied(), Some(25));
         assert_eq!(by_class.get("system").copied(), Some(26));
         let mids: std::collections::HashSet<&str> = payload
             .iter()
@@ -371,24 +371,22 @@ mod tests {
     }
 
     /// FIXTURE VERIFICATION for the corpus sender-list window: the
-    /// final 14 days relative to the clock pin 2026-03-13T00:00:00Z
-    /// must hold ≥1 human-classified and ≥1 automated-classified
-    /// sender for the seeded-facts tier.
+    /// window past the pinned cutoff must hold ≥1 human-classified
+    /// and ≥1 automated-classified sender for the seeded-facts tier.
     ///
-    /// On the frozen corpus, both halves hold. The
-    /// human half — E136–E149 pin seven distinct persons (damien.
-    /// rocher, helene.vidal, frederic.bonnet, celine.aubry, vincent.
-    /// leclercq, tom.s.ferreira, yusuf.adeyemi, all Personal →
-    /// person; the calendar E137 stays unseeded by the calendar
-    /// rule). The automated half — the `recent_service` skeleton tag
-    /// mints two fresh bulletin@meridianbank emails inside the window
-    /// (E150 notification → system, E151 newsletter → newsletter), so
-    /// the bank's bulletin address resolves to its newest fact, the
-    /// issue-#4 digest. The livecheck corpus battery builds its
-    /// "automated sender in the last 14 days" fixture from these two
-    /// rows; if the corpus loses in-window machine mail or the
-    /// mapping changes, this assertion breaks and the inventory must
-    /// be re-derived deliberately.
+    /// On the frozen corpus v2, both halves hold. The human half —
+    /// seven distinct persons with Personal mail in the window
+    /// (damien.rocher, fanny.ollier, lucie.chevalier, sarah.kubler,
+    /// tom.s.ferreira, yohan.demange, yusuf.adeyemi, all → person;
+    /// calendar mail stays unseeded by the calendar rule). The
+    /// automated half — bulletin@meridianbank speaks as both a
+    /// notification (system) and the issue digest (newsletter, newest
+    /// wins), and the corpus-v2 Wise plantings add
+    /// notifications@wise.example money-in/out mail (business). The
+    /// livecheck corpus battery builds its "automated sender in the
+    /// last 14 days" fixture from these rows; if the corpus loses
+    /// in-window machine mail or the mapping changes, this assertion
+    /// breaks and the inventory must be re-derived deliberately.
     #[test]
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =
@@ -414,7 +412,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "E136", "E137", "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145",
-                "E146", "E147", "E148", "E149", "E150", "E151"
+                "E146", "E147", "E148", "E149", "E150", "E151", "E157", "E158", "E159",
             ],
             "the final 14 days of the corpus"
         );
@@ -429,12 +427,12 @@ mod tests {
         assert_eq!(
             humans,
             vec![
-                "celine.aubry@freemail.example",
-                "damien.rocher@freemail.example",
-                "frederic.bonnet@freemail.example",
-                "helene.vidal@freemail.example",
+                "damien.roche@freemail.example",
+                "fanny.ollier@freemail.example",
+                "lucie.chevalier@freemail.example",
+                "sarah.kubler@freemail.example",
                 "tom.s.ferreira@northlightstudio.example",
-                "vincent.leclercq@freemail.example",
+                "yohan.demange@freemail.example",
                 "yusuf.adeyemi@northlightstudio.example",
             ],
             "the human fixtures: seven persons pinned person"
@@ -457,6 +455,7 @@ mod tests {
             vec![
                 ("bulletin@meridianbank.example", "newsletter"),
                 ("bulletin@meridianbank.example", "system"),
+                ("notifications@wise.example", "business"),
             ],
             "the automated fixtures: the bank bulletin speaks in-window as both a \
              notification (E150 → system) and the issue-#4 digest (E151 → newsletter), \

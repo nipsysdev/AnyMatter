@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank system notice: wire transfer cutoff time change",
-    "body": "MERIDIAN BANK - SYSTEM NOTICE\n\nThe daily cutoff for outgoing wire transfers has changed from 2:00 PM to 12:00 noon local time.\n\nWire transfer requests submitted after 12:00 noon will be processed on the next business day.\n\nNo action is required. Questions: reply to this email or write to bulletin@meridianbank.example.\n\nThis is an automated message. Do not reply to unsubscribe.",
+    "subject": "Wire Transfer Cutoff Change",
+    "body": "SYSTEM NOTICE - Effective 1 January 2026, the daily cutoff for outgoing wire transfers is 12:00 PM local time. Wire instructions received after 12:00 PM will be processed the next business day. No action is required on your account. Questions may be directed to bulletin@meridianbank.example. This is an automated notification; please do not reply directly.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

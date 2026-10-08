@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "URGENT: Domain lumenhealth.example verification failure - immediate action required",
-    "body": "ALERT: Verification for the domain associated with Lumen Health has FAILED. Immediate action is required within 24 hours to prevent permanent deactivation of all associated services. Failure to respond will result in suspension of DNS records and loss of domain ownership. Verify your registrant information now: http://registrar-press.example/verify?id=LH8842. This notice is automated. Contact domains@registrar-press.example. To stop receiving these notices, reply with UNSUBSCRIBE.",
+    "subject": "Domain Expiration Notice",
+    "body": "URGENT: Our records show your domain is scheduled for suspension within 48 hours due to a failed verification. Immediate action is required to prevent permanent loss of your domain and all associated email services. You must verify your registrant information now at http://registrar-press.example/verify or your domain will be released and made available to the public. This notice is automated. To stop receiving these notices, reply with the word STOP.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

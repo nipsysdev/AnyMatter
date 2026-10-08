@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Transfer to Olivier Girard confirmed",
+    "body": "Your transfer of 1,450.00 EUR to Olivier Girard has been completed and the funds are now available to the recipient. The reference for this transaction is TRF-774102. The amount will appear on your statement as \"WISE-TRANSFER\". If you did not authorize this payment, reply to this message immediately. This is an automated receipt; no reply is required otherwise. The Wise team.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

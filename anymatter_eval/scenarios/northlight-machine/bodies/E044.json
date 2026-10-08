@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank bulletin — issue #2",
-    "body": "Hi Sarah,\n\nWelcome to issue #2 of Meridian Bank's bulletin.\n\nRates: our business savings rate holds steady this quarter.\n\nCommunity: reader Oncle Rémy wrote in asking about joint accounts for family businesses — see our FAQ.\n\nSecurity: we never ask for your password by phone or email.\n\nYou are receiving this because you subscribed to our updates. Unsubscribe anytime at bulletin-list@meridianbank.example.\n\nBest,\nThe Meridian Bank Bulletin Team",
+    "subject": "Meridian Bank bulletin issue #2",
+    "body": "Meridian Bank bulletin, issue #2.\n\nRates: our business savings rate holds steady this quarter.\n\nSecurity: card controls now support instant freezes in the mobile app.\n\nCommunity: reader Oncle Rémy asks how to set up joint accounts — answered in our FAQ.\n\nMeridian Bank, 24/7 support at any branch or by phone.\n\nYou receive this because you subscribed. Unsubscribe: bulletin-list@meridianbank.example",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

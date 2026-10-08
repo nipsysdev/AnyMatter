@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Request for Proposal - Website Accessibility Audit",
-    "body": "Dear Sarah Chen,\n\nI am writing on behalf of Lumen Health to request a proposal for a website accessibility audit. Our team has been reviewing vendors since our banking logistics changed back on 8 March 2025, and your studio came highly recommended. Could you send scope, timeline, and pricing at your earliest convenience?\n\nBest regards,\nRémi Fontaine",
+    "subject": "accessibility audit RFP question",
+    "body": "Apologies if this lands at an odd hour, I'm a pediatric nurse in Manchester and I just came off a run of night shifts, so my internal clock is basically decorative at this point. I wanted to reach out about the Website accessibility audit RFP, because a colleague on my floor mentioned it (her brother works in health communications and apparently everyone in that world is talking about it) and I've been trying to piece together what the process actually involves from the outside.\n\nThe reason I'm writing specifically is that the ward I work on has been pushing hard on accessible patient materials for the past year, and the gap between what we produce and what actually gets used by patients is, honestly, wider than I expected. When I read that there was an open RFP for a website accessibility audit, it clicked that this is exactly the kind of thing our own hospital trust should have done ages ago (we still have PDFs that a screen reader chokes on, from what a patient told me last month, which embarrassed all of us a bit).\n\nI realize this is a bit of a cold query, and you don't owe me a walkthrough or anything. But if there's a public summary of the scope, or even just a note on what standards the audit covers, I'd genuinely appreciate a pointer. I'd like to make the case internally that we need something similar, and having a real example to point at makes that conversation about ten times easier than an abstract argument (people in management respond badly to abstractions, I've learned this the hard way, repeatedly).\n\nOn a slightly related note, I was reminded how much invisible process sits behind any of this when a patient's family member mentioned their bank moved its wire cutoff from 2pm to noon back on 8 March 2025, and half their suppliers apparently missed payments for weeks before anyone noticed. Accessibility of information, in a broad sense, seems to fail quietly more than loudly.\n\nI also saw Lumen Health mentioned in connection with the RFP work, which is partly why it caught my attention, given where I work. Anyway, no rush on a reply, I'm back on nights tomorrow so I'll be slow myself. If it's easier to just send a link to whatever documentation exists, that's more than enough for my purposes, honestly, whatever you have on hand works fine for what I need here.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

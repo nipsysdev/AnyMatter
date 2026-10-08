@@ -609,15 +609,18 @@ fn value_kind(value: &Value) -> &'static str {
 
 /// The answer-key gate: every query's lookup must resolve. For
 /// expected_refusal queries TrapResolved is the pass; anything else is
-/// a failure. Returns one human-readable line per failing query; an
-/// empty vec means the gate passes.
+/// a failure. Strict-count evidence failures surface here too, so the
+/// corpus pass reports them at generate time. Returns one
+/// human-readable line per failure; an empty vec means the gate passes.
 pub fn answer_key_gate(world: &World) -> Vec<String> {
     let views = Views::from_world(world);
-    world
+    let mut lines: Vec<String> = world
         .queries
         .iter()
         .filter_map(|query| gate_failure(query, exec(&views, &query.lookup, &query.tie_break)))
-        .collect()
+        .collect();
+    lines.extend(crate::lint::evidence::strict_count_evidence(world));
+    lines
 }
 
 fn gate_failure(query: &Query, outcome: Result<Value, LookupError>) -> Option<String> {

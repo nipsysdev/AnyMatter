@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "842335 — Ledgerly verification code",
-    "body": "A request was made to verify your identity for your Ledgerly account sign-in. Enter this verification code in the application to continue.\n\n842335\n\nThis code expires in 10 minutes. If you did not request it, disregard this message and no changes will be made to your account.\n\nThis is an automated receipt from Ledgerly, ledgerly.example. To stop receiving these notices, reply with the word STOP.",
+    "subject": "Login verification code 842335",
+    "body": "A sign-in attempt was made on your Ledgerly account from an unrecognized browser. Use verification code 842335 to complete the login. The code expires in 10 minutes. If you did not attempt to sign in, reset your password immediately. This is an automated message — no reply is needed.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

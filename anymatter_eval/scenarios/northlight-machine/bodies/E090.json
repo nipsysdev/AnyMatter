@@ -1,8 +1,8 @@
 {
   "envelope": {
     "subject": "Charte graphique Fondation Rivière",
-    "body": "Bonjour Sarah,\n\nDepuis le lancement du relooking du 7 février, j'imagine que le dossier Fondation Rivière avance aussi. Auriez-vous une charte graphique à me partager pour un futur billet ?\n\nBien à vous,\nGrégoire",
-    "signature": "Grégoire Lambert"
+    "body": "Bonjour Sarah,\n\nJ'ai suivi le lancement de la refonte du 7 février dernier, super résultat ! Aujourd'hui, je me penche sur la charte graphique de la Fondation Rivière. Peux-tu m'envoyer les derniers indicateurs d'usage ?\n\nMerci,\nGrégoire",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
@@ -13,5 +13,5 @@
       "severity": "warn"
     }
   ],
-  "vintage": 2
+  "vintage": 3
 }

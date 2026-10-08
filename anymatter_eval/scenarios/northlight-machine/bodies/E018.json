@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Petite note au sujet du renouvellement de la marque Kestrel",
-    "body": "Bonjour Sarah,\n\nPetite note au sujet du renouvellement de la marque Kestrel : je pense que Northlight Studio pourrait vraiment tirer son épingle du jeu là-dessus. Qu'en pensez-vous ?\n\nBien à vous,\nMe Olivier Girard",
-    "signature": "Me Olivier Girard"
+    "subject": "petite question",
+    "body": "Bonjour Sarah, Au sujet du rafraîchissement de la marque Kestrel : Northlight Studio prévoit-il des besoins d'impression prochainement ? Souhaitez-vous un devis ? Quels formats ? J'attends votre retour,",
+    "signature": "Merci,\nM. Olivier Girard"
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 2
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
 }

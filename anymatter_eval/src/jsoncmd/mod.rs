@@ -410,6 +410,7 @@ pub(crate) mod fixture {
             scenario_id: SCENARIO.to_string(),
             world_hash: world_hash.to_string(),
             manifest_sha256: crate::expected::manifest_sha256(manifest).unwrap(),
+            corpus_vintage: None,
             created_utc: created.to_string(),
             duration_ms: None,
             config: RunConfigRecord {

@@ -381,14 +381,14 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .expect("frozen world parses");
     let bodies =
         load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
-    assert_eq!(bodies.len(), 151, "index.json excluded from the body map");
+    assert_eq!(bodies.len(), 159, "index.json excluded from the body map");
     let inputs = EmissionInputs {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("frozen scenario emits");
-    assert_eq!(corpus.messages.len(), 151);
+    assert_eq!(corpus.messages.len(), 159);
 
     let failures = validate(&world, &corpus.messages).err().unwrap_or_default();
     assert!(
@@ -404,11 +404,11 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .map(|m| (m.email_id.as_str(), m))
         .collect();
     assert_eq!(
-        by_id["E002"].subject, "Re: Rebrand delivery timing + wire cutoff today",
+        by_id["E002"].subject, "Re: Rebrand files deadline check",
         "stacked model prefixes collapse"
     );
     assert_eq!(
-        by_id["E006"].subject, "Quick feedback on the rebrand notes",
+        by_id["E006"].subject, "Halcyon rebrand feedback",
         "fork keeps the parent line"
     );
     assert_eq!(
@@ -452,14 +452,14 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .filter(|t| t.kind == ThreadKind::SubjectCollision)
         .filter_map(|t| t.subject_pinned.as_deref())
         .collect();
-    assert_eq!(collision_subjects, ["Planning meeting Thursday"; 2]);
+    assert_eq!(collision_subjects, ["Menu update"; 2]);
     for (id, message) in by_id.iter() {
         if world
             .threads
             .iter()
             .any(|t| t.kind == ThreadKind::SubjectCollision && t.emails.contains(&id.to_string()))
         {
-            assert_eq!(message.subject, "Planning meeting Thursday");
+            assert_eq!(message.subject, "Menu update");
         }
     }
 
@@ -468,8 +468,15 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .iter()
         .filter(|m| !m.subject.is_ascii())
         .count();
+    // Corpus v2 recalibrated this floor: real-mail subject shapes
+    // (style-guide-realism §1 — mean ~4.8 words, throwaway short
+    // forms) produce fewer accented French subjects than v1's long
+    // descriptive lines did; natural accent-free French subjects
+    // ("livraison samedi") cannot be forced without de-realizing the
+    // corpus. Eight keeps the encoded-word path exercised with
+    // regen margin while respecting the measured subject style.
     assert!(
-        non_ascii_subjects >= 20,
+        non_ascii_subjects >= 8,
         "encoded-word coverage: {non_ascii_subjects}"
     );
     let encodings: std::collections::BTreeSet<_> =

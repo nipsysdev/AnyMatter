@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Spring roadmap client workshop, 10 February 2026",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a client workshop on 10 February 2026, from 2:00pm to 3:30pm, to review the spring roadmap together. Chantal Dubois will also be attending. Please let me know whether the time works for you or if you'd prefer an earlier slot that day.\n\nBest,\nSophie",
+    "subject": "Workshop invite proposal",
+    "body": "About the Spring roadmap client workshop — shall I send an invite for 10 February 2026, say 2:00pm to 4:00pm? Would Chantal Dubois join from your side, or just your team? Morning or afternoon better? Happy to adjust the time if that date is tight.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

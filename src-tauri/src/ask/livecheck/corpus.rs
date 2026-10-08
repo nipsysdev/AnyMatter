@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn frozen_corpus_seed_payload_is_pinned() {
         let payload = corpus_seed_payload(&scenario().join("manifest_eval.db")).unwrap();
-        assert_eq!(payload.len(), 140);
+        assert_eq!(payload.len(), 147);
         let mut counts = std::collections::BTreeMap::new();
         let mut mids = std::collections::HashSet::new();
         for seed in &payload {
@@ -462,9 +462,9 @@ mod tests {
         assert_eq!(
             counts,
             std::collections::BTreeMap::from([
-                ("person", 79),
+                ("person", 83),
                 ("newsletter", 13),
-                ("business", 22),
+                ("business", 25),
                 ("system", 26),
             ])
         );
@@ -512,17 +512,20 @@ mod tests {
             "chantal.dubois@fondationriviere.example",
             "olivier.girard@atelierpresse.example",
         ]);
-        for (address, (_, member_count)) in [
-            "marc.tremblay@halcyoncafe.example",
-            "chantal.dubois@fondationriviere.example",
-            "olivier.girard@atelierpresse.example",
+        for ((address, count), (_, member_count)) in [
+            ("marc.tremblay@halcyoncafe.example", 2),
+            // Chantal's newest FR thread gained the corpus-v2 gesture
+            // reply (a planted pure "remerciements"), making it a
+            // three-member conversation.
+            ("chantal.dubois@fondationriviere.example", 3),
+            ("olivier.girard@atelierpresse.example", 2),
         ]
         .iter()
         .zip(joined)
         {
             assert_eq!(
-                member_count, 2,
-                "{address} was expected to have a joined two-member newest conversation"
+                member_count, *count,
+                "{address} was expected to have a joined newest conversation of {count} members"
             );
         }
 
@@ -559,11 +562,11 @@ mod tests {
             vec![
                 (
                     1_716_573_637,
-                    Some("a short note about Kestrel brand refresh".to_string())
+                    Some("Quelques mots au sujet du rafraîchissement de la marque Kestrel".to_string())
                 ),
                 (
                     1_717_524_037,
-                    Some("Re: petite note sur le rafraîchissement de marque Kestrel".to_string())
+                    Some("Re: Quelques mots au sujet du rafraîchissement de la marque Kestrel".to_string())
                 ),
             ]
         );

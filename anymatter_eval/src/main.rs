@@ -611,6 +611,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         scenario_id: expected.scenario_id.clone(),
         world_hash: expected.world_hash.clone(),
         manifest_sha256: expected.manifest_sha256.clone(),
+        corpus_vintage: expected.bodies_vintage,
         created_utc: chrono::Utc::now().to_rfc3339(),
         duration_ms: Some(run_started.elapsed().as_millis() as u64),
         config: anymatter_eval::record::RunConfigRecord {
@@ -1233,25 +1234,20 @@ fn expand_command(args: &[String]) -> ExitCode {
     let mut name: Option<String> = None;
     let mut out_dir: Option<String> = None;
     let mut outline_path: Option<String> = None;
+    let mut roster_path: Option<String> = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--name" => name = args.next().cloned(),
             "--out" => out_dir = args.next().cloned(),
+            "--roster" => roster_path = args.next().cloned(),
             path if !path.starts_with("--") => outline_path = Some(path.to_string()),
             _ => {}
         }
     }
-    let (Some(outline_path), Some(name)) = (outline_path, name) else {
-        eprintln!("usage: anymatter_eval expand <outline.md> --name <scenario-id> [--out <dir>]");
+    let Some(name) = name else {
+        eprintln!("usage: anymatter_eval expand <outline.md> --name <scenario-id> [--out <dir>] | expand --roster <roster.json> --name <scenario-id> [--out <dir>]");
         return ExitCode::from(2);
-    };
-    let outline = match std::fs::read_to_string(&outline_path) {
-        Ok(text) => text,
-        Err(err) => {
-            eprintln!("error: cannot read {outline_path}: {err}");
-            return ExitCode::from(2);
-        }
     };
     let out_dir = out_dir.unwrap_or_else(|| format!("scenarios/{name}"));
     let client = match ZaiClient::from_env() {
@@ -1261,8 +1257,43 @@ fn expand_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    println!("expanding {outline_path} -> {out_dir}/world.yaml");
-    match expand::Expander::new(&client, &name, std::path::Path::new(&out_dir)).run(&outline) {
+    let expander = expand::Expander::new(&client, &name, std::path::Path::new(&out_dir));
+    let result = match roster_path {
+        Some(path) => {
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    eprintln!("error: cannot read {path}: {err}");
+                    return ExitCode::from(2);
+                }
+            };
+            let roster = match serde_json::from_str::<expand::Roster>(&raw) {
+                Ok(roster) => roster,
+                Err(err) => {
+                    eprintln!("error: cannot parse roster {path}: {err}");
+                    return ExitCode::from(2);
+                }
+            };
+            eprintln!("rebuilding {path} -> {out_dir}/world.yaml");
+            expander.run_from_roster(&roster)
+        }
+        None => {
+            let Some(outline_path) = outline_path else {
+                eprintln!("usage: anymatter_eval expand <outline.md> --name <scenario-id> [--out <dir>] | expand --roster <roster.json> --name <scenario-id> [--out <dir>]");
+                return ExitCode::from(2);
+            };
+            let outline = match std::fs::read_to_string(&outline_path) {
+                Ok(text) => text,
+                Err(err) => {
+                    eprintln!("error: cannot read {outline_path}: {err}");
+                    return ExitCode::from(2);
+                }
+            };
+            println!("expanding {outline_path} -> {out_dir}/world.yaml");
+            expander.run(&outline)
+        }
+    };
+    match result {
         Ok(world) => {
             println!(
                 "world complete: {} emails, {} threads, lint-clean",

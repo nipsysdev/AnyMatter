@@ -74,6 +74,8 @@ struct RunRecordJson {
     scenario_id: String,
     world_hash: String,
     manifest_sha256: String,
+    /// Additive: absent on records from before the field.
+    corpus_vintage: Option<u64>,
     created_utc: String,
     /// Additive: absent on records from before the field.
     duration_ms: Option<u64>,
@@ -155,6 +157,7 @@ impl From<RunRecordJson> for RunRecord {
             scenario_id: json.scenario_id,
             world_hash: json.world_hash,
             manifest_sha256: json.manifest_sha256,
+            corpus_vintage: json.corpus_vintage,
             created_utc: json.created_utc,
             duration_ms: json.duration_ms,
             config: json.config.into(),
@@ -881,6 +884,7 @@ mod tests {
             scenario_id: "northlight-machine".to_string(),
             world_hash: "0123456789abcdef".to_string(),
             manifest_sha256: "a".repeat(64),
+            corpus_vintage: Some(2),
             created_utc: "2026-09-17T00:00:00Z".to_string(),
             duration_ms: Some(91_500),
             config: RunConfigRecord {
@@ -905,6 +909,7 @@ mod tests {
         let loaded = load_run(&path).unwrap();
         assert_eq!(loaded.scenario_id, "northlight-machine");
         assert_eq!(loaded.duration_ms, Some(91_500), "duration decodes");
+        assert_eq!(loaded.corpus_vintage, Some(2), "vintage decodes");
         assert_eq!(loaded.repeats.len(), 1);
         let repeat = &loaded.repeats[0];
         assert!(repeat.labels.is_some());
@@ -926,11 +931,15 @@ mod tests {
         // A record stored before duration_ms decodes with None.
         let mut old_style = record;
         old_style.duration_ms = None;
+        old_style.corpus_vintage = None;
         let old_path = dir.join("old-record.json");
         std::fs::write(&old_path, serde_json::to_string_pretty(&old_style).unwrap()).unwrap();
         let old_json = std::fs::read_to_string(&old_path).unwrap();
         assert!(!old_json.contains("duration_ms"));
-        assert_eq!(load_run(&old_path).unwrap().duration_ms, None);
+        assert!(!old_json.contains("corpus_vintage"));
+        let old_loaded = load_run(&old_path).unwrap();
+        assert_eq!(old_loaded.duration_ms, None);
+        assert_eq!(old_loaded.corpus_vintage, None, "pre-vintage stays None");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "[École de Design de Montréal] Notice: Portfolio Review Day 2025 registration",
-    "body": "This is an automated notice from École de Design de Montréal. Your registration for Portfolio Review Day 2025 has been received and is pending confirmation by the organizing committee. A follow-up message with scheduling details will be sent to this address. Questions may be directed to communications@edsmtl.example. To stop receiving notices, update your preferences in your account settings.",
+    "subject": "Portfolio Submission Window Opened",
+    "body": "This is an automated notice from École de Design de Montréal. The graduate portfolio submission window is now open for registered participants. Files may be uploaded through the student portal until the published deadline; late submissions cannot be accepted. Questions about your submission status can be sent to communications@edsmtl.example. No reply to this message is necessary.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

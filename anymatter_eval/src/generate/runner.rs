@@ -11,8 +11,10 @@ use super::corpus::{self, CorpusReport};
 use super::envelope::parse_envelope;
 use super::exemplars::{dir_for, ExemplarPack};
 use super::prompt::{dossier_for, render, PromptInputs};
-use super::spec::{gen_error, BodyEnvelope, EmailJob, GenFinding, Severity};
-use super::validate::validate_email;
+use super::spec::{
+    gen_error, pinned_subject_brief, BodyEnvelope, EmailJob, GenFinding, Severity, SpecCard,
+};
+use super::validate::{reply_subject_prefix, strip_all_reply_prefixes, validate_email};
 use super::GENERATOR_VINTAGE;
 use crate::glm::GlmClient;
 use crate::schema::World;
@@ -323,7 +325,14 @@ fn worker_loop(
             return Err(RunError::ModelEndpoint(error));
         }
         let mut previous: Option<BodyEnvelope> = None;
-        for (job, cached) in work.jobs {
+        let mut opener: Option<BodyEnvelope> = None;
+        for (mut job, cached) in work.jobs {
+            let is_opener = job.spec.position_in_thread == 0;
+            if !is_opener {
+                if let Some(opener_envelope) = &opener {
+                    pin_reply_to_opener(&mut job.spec, opener_envelope);
+                }
+            }
             let record = match cached {
                 Some(cached) => EmailRecord {
                     email_id: job.spec.email_id.clone(),
@@ -345,6 +354,9 @@ fn worker_loop(
             if let Some(error) = circuit.tripped() {
                 return Err(RunError::ModelEndpoint(error));
             }
+            if is_opener && record.accepted() {
+                opener = record.envelope.clone();
+            }
             previous = if record.accepted() {
                 record.envelope.clone()
             } else {
@@ -354,6 +366,31 @@ fn worker_loop(
         }
     }
     Ok(records)
+}
+
+/// The mechanical reply subject (the thread realism law: real mail
+/// keeps one subject line per thread): a spec card for an in-thread
+/// reply without a world pin is pinned here to "Re: " over the thread
+/// opener's base subject, applied exactly once. The model never
+/// authors a reply subject; the opener's own line stays model-written.
+/// A flagged opener leaves the reply with the compile-time brief and
+/// the reply-prefix validator as the guard. An opener whose subject is
+/// deliberately empty (the empty subject shape) still pins its replies
+/// to a bare "Re: " — every reply in the thread shares one line.
+fn pin_reply_to_opener(spec: &mut SpecCard, opener: &BodyEnvelope) {
+    if spec.subject_pinned.is_some() {
+        return;
+    }
+    let base = strip_all_reply_prefixes(&opener.subject);
+    // "Re:" without trailing space: the pinned check compares against
+    // the trimmed subject.
+    let pin = if base.is_empty() {
+        "Re:".to_string()
+    } else {
+        reply_subject_prefix(&base)
+    };
+    spec.subject_pinned = Some(pin.clone());
+    spec.subject_brief = pinned_subject_brief(&pin);
 }
 
 fn pop_group(queue: &Mutex<VecDeque<ThreadWork>>) -> Option<ThreadWork> {
@@ -456,7 +493,10 @@ fn repair_section(findings: &[GenFinding], previous: Option<&BodyEnvelope>) -> S
 
 fn diversity_section(neighbor_bodies: &[String]) -> String {
     let mut out = String::from(
-        "\n## Write differently from these similar emails (do not echo their phrasing)\n",
+        "\n## Write differently from these similar emails (do not echo their phrasing)\n\
+         These bodies are too close to yours. Keep every required fact, but change your \
+         opening, your sentence order, and the wording you use for each fact — overlap of \
+         three-word sequences with these neighbors must drop sharply.\n",
     );
     for body in neighbor_bodies {
         out.push_str(&format!("\n---\n{body}\n"));
@@ -496,9 +536,35 @@ fn diversity_repair_round(
 ) -> Result<(), RunError> {
     let envelopes = accepted_envelopes(records);
     for email_id in corpus::worst_offenders(world, jobs, &envelopes, DIVERSITY_REPAIR_K) {
-        let Some(job) = jobs.iter().find(|job| job.spec.email_id == email_id) else {
+        let Some(compile_job) = jobs.iter().find(|job| job.spec.email_id == email_id) else {
             continue;
         };
+        let mut job = compile_job.clone();
+        if job.spec.position_in_thread > 0 {
+            if let Some(opener) = opener_envelope(jobs, records, &job) {
+                pin_reply_to_opener(&mut job.spec, opener);
+            }
+        } else if job.spec.subject_pinned.is_none()
+            && world
+                .threads
+                .iter()
+                .any(|thread| thread.id == job.spec.thread_id && thread.emails.len() > 1)
+        {
+            // A rewritten opener must keep the subject its replies are
+            // already pinned to, or the thread splits lines mid-story.
+            if let Some(record) = records.get(&email_id) {
+                if record.accepted() {
+                    let held = record
+                        .envelope
+                        .as_ref()
+                        .map(|envelope| envelope.subject.clone());
+                    if let Some(subject) = held {
+                        job.spec.subject_brief = pinned_subject_brief(&subject);
+                        job.spec.subject_pinned = Some(subject);
+                    }
+                }
+            }
+        }
         let neighbors = corpus::nearest_same_sender(jobs, &envelopes, &email_id);
         let neighbor_bodies: Vec<String> = neighbors
             .iter()
@@ -506,13 +572,13 @@ fn diversity_repair_round(
             .map(|envelope| envelope.body.clone())
             .collect();
         let appendix = (!neighbor_bodies.is_empty()).then(|| diversity_section(&neighbor_bodies));
-        let previous = previous_envelope(jobs, records, job);
+        let previous = previous_envelope(jobs, records, &job);
         let replacement = generate_email(
             world,
             pack,
             client,
             config,
-            job,
+            &job,
             previous.as_ref(),
             appendix.as_deref(),
         );
@@ -527,7 +593,7 @@ fn diversity_repair_round(
         record.findings = replacement.findings;
         record.envelope = replacement.envelope;
         let snapshot = record.clone();
-        write_cache(bodies_dir, job, &snapshot)?;
+        write_cache(bodies_dir, &job, &snapshot)?;
     }
     Ok(())
 }
@@ -548,6 +614,26 @@ fn previous_envelope(
         .and_then(|other| records.get(&other.spec.email_id))
         .filter(|record| record.accepted())
         .and_then(|record| record.envelope.clone())
+}
+
+/// The accepted envelope of the thread's earliest email — the subject
+/// source for the diversity round's reply pins, mirroring what the
+/// worker loop tracks live.
+fn opener_envelope<'a>(
+    jobs: &[EmailJob],
+    records: &'a BTreeMap<String, EmailRecord>,
+    job: &EmailJob,
+) -> Option<&'a BodyEnvelope> {
+    let opener_id = jobs
+        .iter()
+        .find(|other| {
+            other.spec.thread_id == job.spec.thread_id && other.spec.position_in_thread == 0
+        })
+        .map(|other| other.spec.email_id.as_str())?;
+    records
+        .get(opener_id)
+        .filter(|record| record.accepted())
+        .and_then(|record| record.envelope.as_ref())
 }
 
 fn thread_groups(jobs: &[EmailJob], bodies_dir: &Path) -> Vec<ThreadWork> {
