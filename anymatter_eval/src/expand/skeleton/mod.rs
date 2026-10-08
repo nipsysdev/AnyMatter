@@ -6,15 +6,18 @@ mod cast;
 mod enrichment;
 mod filler;
 mod gold;
+mod plantings;
 mod queries;
 mod service_mail;
 mod stress_threads;
+pub mod vocabulary;
+pub(crate) mod voice;
 
 use cast::{expand_cast, mint_personas, pid};
 use enrichment::{
     apply_event_horizons, apply_style_slots, assign_positive_mentions, attach_receipts_and_bounces,
-    complete_matter_mentions, crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms,
-    enrich_calendar_and_otp, mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
+    crosslink_matters, designate_trap_hosts, emit_secondary_alias_forms, enrich_calendar_and_otp,
+    mint_reason_cc_notifications, mint_spam_trio, pin_core_aliases,
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
@@ -79,6 +82,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             ),
             emails: Vec::new(),
             threads: Vec::new(),
+            evidence_profile: None,
         });
     }
 
@@ -112,7 +116,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
 
     if roster.stress.iter().any(|s| s == "chain") {
         mint_chain_thread(
-            roster,
             &world,
             &owner_id,
             &primary_client_id,
@@ -442,14 +445,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // per-category fill notes ----
     assign_positive_mentions(roster, &person_ids, &org_ids, &mut emails, &mut slots);
 
-    // ---- matter-name mention completion: linked emails name whatever
-    // cast surface a matter name carries, so the ground truth (and the
-    // generate layer's designation) must record it — unambiguous,
-    // non-trap surfaces only. Runs after positive mentions so their
-    // eligibility window (mentions still empty) is untouched, and
-    // before queries mint ----
-    complete_matter_mentions(roster, &person_ids, &org_ids, &world, &mut emails);
-
     // ---- alias pins for the owner and the client core: the pinned
     // surface forms (canonical + initials) mark exactly which emails
     // must carry them verbatim ----
@@ -477,7 +472,7 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     attach_receipts_and_bounces(&world, &mut emails);
 
     // ---- style slots (exact allocation over personal mail) ----
-    apply_style_slots(&mut world, &mut emails);
+    apply_style_slots(&world, &threads, &mut emails);
 
     world.threads = threads;
     world.emails = emails;
@@ -495,6 +490,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // Runs after every enrichment pass — the pair joins no matter,
     // carries no anchors, and mints only its own note slots.
     mint_recent_service_mail(roster, &mut world, &mut mint, &mut slots);
+    // The story plantings (#18 shapes, #131 gold, #119 events) append
+    // after the last numbered email so the frozen ids stay put, and
+    // BEFORE the gold layer so the planted memberships ride along.
+    plantings::mint_story_plantings(name, roster, &mut world, &mut mint, &mut slots)?;
     // The answer key lands last of all, and only for the scenario it
     // was ruled over: the rulebook gold is northlight-machine's
     // email-by-email answer key, applied AFTER every pass that reads
@@ -504,6 +503,14 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     if name == "northlight-machine" {
         gold::apply(&mut world)?;
     }
+    // The evidence dial runs over the FINAL matters: the gold layer
+    // replaces world.matters wholesale, so per-matter profiles and
+    // per-member evidence must land after it. The mention pass
+    // follows the dial — name-bearing members mint their entity
+    // mentions against the final matter names, and members the dial
+    // left non-evidenced never do.
+    enrichment::apply_evidence_dial(&mut world, &mut slots);
+    enrichment::complete_matter_mentions(roster, &person_ids, &org_ids, &mut world, &slots);
     Ok(Skeleton { world, slots })
 }
 
@@ -587,10 +594,11 @@ fn empty_world(
 fn default_style() -> Style {
     Style {
         length_histogram: [
-            ("20-40".into(), 0.28),
-            ("40-80".into(), 0.45),
-            ("80-150".into(), 0.17),
-            ("150-300".into(), 0.10),
+            ("20-45".into(), 0.18),
+            ("45-110".into(), 0.35),
+            ("110-250".into(), 0.22),
+            ("250-500".into(), 0.13),
+            ("500-700".into(), 0.12),
         ]
         .into_iter()
         .collect(),
@@ -601,23 +609,65 @@ fn default_style() -> Style {
         ]
         .into_iter()
         .collect(),
-        greeting_families: ["hi_first", "hey", "dear_full", "none", "bonjour"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        greeting_weights: [
+            ("none".into(), 0.41),
+            ("bare_vocative".into(), 0.10),
+            ("hi".into(), 0.28),
+            ("hey".into(), 0.08),
+            ("dear".into(), 0.03),
+            ("other".into(), 0.10),
+        ]
+        .into_iter()
+        .collect(),
+        signoff_weights: [
+            ("none".into(), 0.38),
+            ("bare_name".into(), 0.14),
+            ("thanks".into(), 0.25),
+            ("best".into(), 0.11),
+            ("cheers".into(), 0.06),
+            ("regards".into(), 0.05),
+            ("other".into(), 0.01),
+        ]
+        .into_iter()
+        .collect(),
+        subject_shapes: [
+            ("empty".into(), 0.02),
+            ("le_2_words".into(), 0.20),
+            ("words_3_5".into(), 0.48),
+            ("words_6_plus".into(), 0.30),
+        ]
+        .into_iter()
+        .collect(),
+        // The families lists are the enumeration fallback (uniform
+        // weights) and the lint's declared-family universe: the EN
+        // weight keys plus the FR families.
+        greeting_families: [
+            "none",
+            "bare_vocative",
+            "hi",
+            "hey",
+            "dear",
+            "other",
+            "bonjour",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
         signoff_families: [
+            "none",
+            "bare_name",
             "thanks",
             "best",
             "cheers",
             "regards",
-            "none",
+            "other",
             "merci",
             "bien_a_vous",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect(),
-        typo_rate: 0.05,
+        typo_rate: 0.06,
     }
 }
 
@@ -625,10 +675,11 @@ fn default_slot() -> StyleSlot {
     StyleSlot {
         length_words: (45, 70),
         formality: "neutral".to_string(),
-        greeting_family: "hi_first".to_string(),
-        signoff_family: "best".to_string(),
+        greeting_family: "none".to_string(),
+        signoff_family: "none".to_string(),
         typo_budget: 0,
         phone_sent: false,
+        subject_shape: "words_3_5".to_string(),
     }
 }
 
@@ -706,6 +757,7 @@ pub(super) fn base_email(
         attachments: Vec::new(),
         method: None,
         otp: None,
+        evidence: None,
         notes,
     }
 }
@@ -864,4 +916,32 @@ pub(super) fn display_name(person: &Person) -> String {
         .find(|a| a.kind == AliasKind::DisplayName)
         .map(|a| a.form.clone())
         .unwrap_or_else(|| person.canonical.name.clone())
+}
+
+#[cfg(test)]
+mod style_knob_tests {
+    use super::default_style;
+
+    /// The length histogram mirrors docs/style-guide-realism.md §2;
+    /// this pin fails when one side drifts without the other.
+    #[test]
+    fn default_histogram_matches_the_style_guide() {
+        let style = default_style();
+        let expected = [
+            ("20-45", 0.18),
+            ("45-110", 0.35),
+            ("110-250", 0.22),
+            ("250-500", 0.13),
+            ("500-700", 0.12),
+        ];
+        for (bucket, share) in expected {
+            assert_eq!(
+                style.length_histogram.get(bucket),
+                Some(&share),
+                "bucket {bucket} drifted from the style guide"
+            );
+        }
+        let sum: f64 = style.length_histogram.values().sum();
+        assert!((sum - 1.0).abs() < 1e-9);
+    }
 }

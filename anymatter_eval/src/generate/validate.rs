@@ -118,9 +118,9 @@ pub fn validate_email(job: &EmailJob, envelope: &BodyEnvelope) -> Vec<GenFinding
     newsletter_scan(job, envelope, &mut findings);
     envelope_shape(&job.email, envelope, &mut findings);
     language_check(&job.email, envelope, &mut findings);
-    subject_language(&job.email, envelope, &mut findings);
+    subject_language(job, envelope, &mut findings);
     fr_register(&job.email, envelope, &mut findings);
-    style_check(&job.email, envelope, &mut findings);
+    style_check(job, envelope, &mut findings);
     findings
 }
 
@@ -247,9 +247,10 @@ fn anchor_presence(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
                 check: "alias-required",
                 target: format!("{}/{}", job.spec.email_id, directive.entity_id),
                 message: format!(
-                    "the {} {} is never named in the draft; use the exact form '{}' at least once",
+                    "the {} {} is never named in the draft; use the exact form '{}' at least once, verbatim — e.g. mention it inside a sentence ('{} says the proofs are ready') or use that exact form as the signature",
                     directive.role.as_str(),
                     directive.entity_id,
+                    directive.display,
                     directive.display
                 ),
             });
@@ -474,6 +475,24 @@ pub(crate) fn strip_reply_prefix(line: &str) -> Option<&str> {
         }
     }
     None
+}
+
+/// Peel every leading Re:/Fwd: prefix (case-insensitive) plus trailing
+/// whitespace, so a parent subject collapses to its base before the
+/// reply prefix is applied exactly once ("Re: Re: X" → "X").
+pub(crate) fn strip_all_reply_prefixes(subject: &str) -> String {
+    let mut rest = subject.trim();
+    while let Some(tail) = strip_reply_prefix(rest) {
+        rest = tail;
+    }
+    rest.to_string()
+}
+
+/// The mechanical reply subject: the parent's base subject with the
+/// Re: prefix applied exactly once. Real mail keeps threads on one
+/// subject line this way, so replies never author their own subject.
+pub(crate) fn reply_subject_prefix(parent_subject: &str) -> String {
+    format!("Re: {}", strip_all_reply_prefixes(parent_subject))
 }
 
 /// True when text carries authoring annotation: class labels,
@@ -881,7 +900,10 @@ fn list_address_tokens(body: &str) -> Vec<String> {
 }
 
 fn envelope_shape(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
-    if envelope.subject.trim().is_empty() {
+    // An empty subject is legal exactly when the style allocated the
+    // empty shape (compile pins it to the empty string); everywhere
+    // else it is a missing subject.
+    if envelope.subject.trim().is_empty() && email.style_slot.subject_shape != "empty" {
         findings.push(gen_error(
             "subject-empty",
             email.id.clone(),
@@ -957,15 +979,22 @@ fn language_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<Gen
 
 /// The subject's language must match the email's: an English email
 /// whose subject is mostly French function words (or a French email
-/// whose subject has none) betrays a mislabeled generation.
-fn subject_language(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
-    let words = envelope.subject.split_whitespace().count();
+/// whose subject has none) betrays a mislabeled generation. Pinned
+/// subjects are exempt — a reply inherits its thread opener's line
+/// whatever the two languages are.
+fn subject_language(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    if job.spec.subject_pinned.is_some() {
+        return;
+    }
+    let email = &job.email;
+    let subject = envelope.subject.as_str();
+    let words = subject.split_whitespace().count();
     if words == 0 {
         return;
     }
     let hits: usize = FRENCH_STOPWORDS
         .iter()
-        .map(|word| occurrences(&envelope.subject, word))
+        .map(|word| occurrences(subject, word))
         .sum();
     match email.language {
         Language::En if hits as f64 / words as f64 >= SUBJECT_FRENCH_RATIO_CAP => {
@@ -1027,7 +1056,8 @@ fn fr_register(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFin
     }
 }
 
-fn style_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+fn style_check(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let email = &job.email;
     let (min, max) = email.style_slot.length_words;
     let words = envelope.body.split_whitespace().count();
     let lower = min as f64 * (1.0 - STYLE_TOLERANCE);
@@ -1038,6 +1068,254 @@ fn style_check(email: &Email, envelope: &BodyEnvelope, findings: &mut Vec<GenFin
             email.id.clone(),
             format!(
                 "the body runs {words} words, outside the {min}-{max} word slot by more than 25%; relengthen or trim it"
+            ),
+        ));
+    }
+    if email.class == EmailClass::Personal {
+        signoff_slot_check(job, envelope, findings);
+        if job.spec.position_in_thread == 0 && job.spec.subject_pinned.is_none() {
+            subject_shape_check(job, envelope, findings);
+        }
+    }
+}
+
+/// Closer lead words each family accepts at the start of its closing
+/// line — natural variants included, mirroring the realism
+/// classifier's closer taxonomy so the validator enforces what the
+/// verdict measures.
+const SIGNOFF_FAMILY_LEADS: &[(&str, &[&str])] = &[
+    (
+        "thanks",
+        &["thanks", "thank you", "thx", "many thanks", "thanks again"],
+    ),
+    ("best", &["best"]),
+    ("cheers", &["cheers"]),
+    (
+        "regards",
+        &["regards", "warm regards", "kind regards", "best regards"],
+    ),
+    (
+        "other",
+        &[
+            "talk soon",
+            "take care",
+            "all the best",
+            "sincerely",
+            "yours",
+            "warmly",
+            "warm wishes",
+            "à bientôt",
+            "bise",
+        ],
+    ),
+    ("merci", &["merci", "merci beaucoup", "merci d'avance"]),
+    ("bien_a_vous", &["bien à vous"]),
+];
+
+/// Every closer lead word, EN and FR — what the none and bare_name
+/// families must NOT open their last line with.
+const ALL_CLOSER_LEADS: &[&str] = &[
+    "thanks",
+    "thank you",
+    "thx",
+    "many thanks",
+    "thanks again",
+    "best",
+    "cheers",
+    "regards",
+    "warm regards",
+    "kind regards",
+    "best regards",
+    "talk soon",
+    "take care",
+    "all the best",
+    "sincerely",
+    "yours",
+    "warmly",
+    "warm wishes",
+    "merci",
+    "merci beaucoup",
+    "merci d'avance",
+    "bien à vous",
+    "cordialement",
+    "à bientôt",
+    "bise",
+    "à plus",
+];
+
+/// FR closer leads only count on closer-shaped lines: "Merci," is a
+/// closer, while a sentence like "Merci infiniment, c'est trop gentil !"
+/// is gesture content — the realism classifier never reads FR leads.
+const FR_CLOSER_LEADS: &[&str] = &[
+    "merci",
+    "merci beaucoup",
+    "merci d'avance",
+    "bien à vous",
+    "cordialement",
+    "à bientôt",
+    "bise",
+    "à plus",
+];
+
+fn leads_with_closer(line: &str) -> Option<&'static str> {
+    let lowered = line.to_lowercase();
+    let tokens = line.split_whitespace().count();
+    ALL_CLOSER_LEADS.iter().copied().find(|lead| {
+        starts_with_lead(&lowered, lead) && (tokens <= 3 || !FR_CLOSER_LEADS.contains(lead))
+    })
+}
+
+fn starts_with_lead(lowered: &str, lead: &str) -> bool {
+    match lowered.strip_prefix(lead) {
+        Some(rest) => rest.chars().next().is_none_or(|c| !c.is_alphanumeric()),
+        None => false,
+    }
+}
+
+fn family_leads(family: &str) -> Option<&'static [&'static str]> {
+    SIGNOFF_FAMILY_LEADS
+        .iter()
+        .find(|(candidate, _)| *candidate == family)
+        .map(|(_, leads)| *leads)
+}
+
+fn first_non_empty_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+/// The body's last non-empty line — or the signature's first line when
+/// one is present — must carry the slot's sign-off family. The closer
+/// may open the last line directly, or sit on the line above a lone
+/// first name ("Thanks,\\nSarah"); a draft that ends against its slot
+/// drifts the corpus's closer mix, so a miss is an error the repair
+/// round can quote.
+fn signoff_slot_check(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let family = job.email.style_slot.signoff_family.as_str();
+    let body_lines: Vec<&str> = envelope
+        .body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let body_last = body_lines.last().copied();
+    let body_penultimate = body_lines
+        .len()
+        .checked_sub(2)
+        .and_then(|index| body_lines.get(index))
+        .copied();
+    let signature_first = envelope.signature.as_deref().and_then(first_non_empty_line);
+    let is_lone_name = |line: Option<&str>| {
+        line.is_some_and(|line| {
+            let tokens = line.split_whitespace().collect::<Vec<_>>();
+            (1..=2).contains(&tokens.len()) && leads_with_closer(line).is_none()
+        })
+    };
+    match family_leads(family) {
+        Some(leads) => {
+            let opens_with_lead = |leads: &[&str], line: Option<&str>| {
+                line.is_some_and(|line| {
+                    let lowered = line.to_lowercase();
+                    leads.iter().any(|lead| starts_with_lead(&lowered, lead))
+                })
+            };
+            // A closer above a lone name is a short closer line — a
+            // full sentence that merely opens with the lead word is
+            // body content.
+            let lone_name_over_closer = is_lone_name(body_last)
+                && body_penultimate.is_some_and(|line| {
+                    line.split_whitespace().count() <= 3 && opens_with_lead(leads, body_penultimate)
+                });
+            let matched = opens_with_lead(leads, body_last)
+                || opens_with_lead(leads, signature_first)
+                || lone_name_over_closer;
+            if !matched {
+                findings.push(gen_error(
+                    "style-signoff",
+                    job.spec.email_id.clone(),
+                    format!(
+                        "the last line reads \u{201c}{}\u{201d} but the style slot's sign-off family is \
+                         '{family}' — the final line must OPEN with a closer like '{lead},' and \
+                         your first name may follow it, never stand alone",
+                        body_last.unwrap_or("(nothing)"),
+                        lead = leads[0].trim_end_matches(',')
+                    ),
+                ));
+            }
+        }
+        None if family == "bare_name" => {
+            let bare = |line: Option<&str>| {
+                line.is_some_and(|line| {
+                    let tokens = line.split_whitespace().collect::<Vec<_>>();
+                    (1..=2).contains(&tokens.len()) && leads_with_closer(line).is_none()
+                })
+            };
+            let closer_above_name = is_lone_name(body_last)
+                && body_penultimate.is_some_and(|line| {
+                    // A closer line is short; a full sentence that merely
+                    // opens with "Thanks" is content, not a sign-off.
+                    line.split_whitespace().count() <= 4 && leads_with_closer(line).is_some()
+                });
+            if !bare(body_last) && !bare(signature_first) || closer_above_name {
+                findings.push(gen_error(
+                    "style-signoff",
+                    job.spec.email_id.clone(),
+                    format!(
+                        "the last line reads \"{}\" but the style slot's sign-off family is \
+                         'bare_name' — end with just your first name on its own line, no closer",
+                        body_last.unwrap_or("(nothing)")
+                    ),
+                ));
+            }
+        }
+        None if family == "none" => {
+            let offending = body_last
+                .and_then(leads_with_closer)
+                .or(signature_first.and_then(leads_with_closer))
+                .or(if is_lone_name(body_last) {
+                    body_penultimate.and_then(leads_with_closer)
+                } else {
+                    None
+                });
+            if let Some(lead) = offending {
+                findings.push(gen_error(
+                    "style-signoff",
+                    job.spec.email_id.clone(),
+                    format!(
+                        "the last line opens with '{lead}', a sign-off closer, but the style \
+                         slot's sign-off family is 'none' — end on the last content line with \
+                         no closer"
+                    ),
+                ));
+            }
+        }
+        None => {}
+    }
+}
+
+/// An original's unpinned subject must honor its allocated shape;
+/// pinned subjects are exact by the pin check and replies carry their
+/// thread's line.
+fn subject_shape_check(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<GenFinding>) {
+    let shape = job.email.style_slot.subject_shape.as_str();
+    let subject = envelope.subject.trim();
+    let words = super::realism::subject_words(subject);
+    let (ok, want) = match shape {
+        "empty" => (subject.is_empty(), "an empty subject line"),
+        "le_2_words" => ((1..=2).contains(&words), "a subject of at most two words"),
+        "words_3_5" => (
+            (3..=5).contains(&words),
+            "a plain three-to-five-word subject",
+        ),
+        "words_6_plus" => (words >= 6, "a subject of six or more words"),
+        _ => (true, ""),
+    };
+    if !ok {
+        findings.push(gen_error(
+            "style-subject-shape",
+            job.spec.email_id.clone(),
+            format!(
+                "the subject \"{subject}\" carries {words} words but its allocated shape is \
+                 '{shape}' — write {want}",
             ),
         ));
     }

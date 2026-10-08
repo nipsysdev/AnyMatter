@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Question sur vos tarifs d'identité visuelle",
-    "body": "Bonjour Sarah,\n\nJ'ai vu votre rebrand livré au printemps, repoussé au 27 mars après le report du 9 mars 2025. Pourriez-vous m'envoyer vos tarifs d'identité visuelle pour un petit projet ?\n\nMerci,\nHugo Tremblay",
+    "subject": "Tarifs identité",
+    "body": "Bonjour Sarah,\n\nPetite question sur Visual identity rates (encore moi, désolé) : depuis le report du 9 mars, je n'ai rien mis à jour. Peux-tu me confirmer les montants ? Je note tout ce soir.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 2
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
 }

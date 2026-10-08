@@ -44,3 +44,5 @@ golden/
 
 # agent session config (machine-local)
 kilo.jsonc
+
+.study-realmail/

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Rewards Desk Bulletin, Issue #1 - Immediate Action Required",
-    "body": "Hi Sarah,\n\nIssue #1 of our bulletin brings urgent news: our records flag your loyalty account, tied to partner offers from Lumen Health, for immediate suspension. You must verify within 48 hours or forfeit all accumulated rewards permanently.\n\nConfirm now through claims@winbig.example before the deadline.\n\nBest,\nThe Rewards Desk\n\nYou received this as a subscriber. Unsubscribe: promotions-list@winbig.example",
+    "subject": "Reward Bulletin Issue 1",
+    "body": "URGENT: Your reward account has been flagged for immediate deactivation. Unclaimed prize balances expire within 48 hours. In this issue #1: verify your account before midnight, confirm your claim code, and secure your pending payout. Act now — delayed verification forfeits all rewards permanently.\n\nRewards Desk, claims@winbig.example\nUnsubscribe: promotions-list@winbig.example",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

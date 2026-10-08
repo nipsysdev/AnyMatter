@@ -1,11 +1,11 @@
 {
   "envelope": {
     "subject": "Stock image subscription renewal",
-    "body": "Hey Sarah,\n\nOur stock image subscription is up for renewal next month and I wanted to check whether you still want it on the studio account. The renewal price has gone up a bit, so let me know if you'd like me to compare a couple of other options first, or just renew as usual.\n\nThanks,\nNathalie",
+    "body": "Hi Sarah,\n\nI wanted to flag something about the Stock image subscription renewal before it slips by. The account team sent updated terms last week, and the seat count looks higher than what we actually use. I can draft a short comparison of our download history against the proposed tiers if that would help the negotiation. Also, the auto-renewal date is closer than the invoice suggests, so a decision soon would be good.\n\nThanks,\nNicolas",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

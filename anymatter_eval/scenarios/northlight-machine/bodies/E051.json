@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "New invoice posted to your Ledgerly account",
-    "body": "A new invoice has been posted and delivered to your Ledgerly account on 2025-02-17. No action is required if payment is issued through automated processing. To review the document, log in to your Ledgerly dashboard. Questions regarding this notice can be directed to invoices@ledgerly.example. This is an automated system message; replies to this address are not monitored.",
+    "subject": "Invoice has been issued",
+    "body": "A new invoice has been generated for your account and is now available for review in your Ledgerly dashboard. The invoice was issued to Sarah Chen at the address on file. Please log in to view the full details, verify the charges, and download a PDF copy for your records. No reply is required. Questions can be directed to invoices@ledgerly.example.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

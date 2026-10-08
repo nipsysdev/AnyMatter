@@ -8,8 +8,19 @@ import {
   vintageMarkers,
 } from "./arrows";
 
-function point(created: string, worldHash: string, scores: Record<string, number>): TrendPointDoc {
-  return { run_id: created, created, world_hash: worldHash, scores };
+function point(
+  created: string,
+  worldHash: string,
+  scores: Record<string, number>,
+  corpusVintage?: number,
+): TrendPointDoc {
+  return {
+    run_id: created,
+    created,
+    world_hash: worldHash,
+    ...(corpusVintage === undefined ? {} : { corpus_vintage: corpusVintage }),
+    scores,
+  };
 }
 
 describe("movementOf", () => {
@@ -152,5 +163,64 @@ describe("movementsOf", () => {
     expect(all.map((m) => m.key)).toEqual(["ask", "trust"]);
     expect(all[0]?.word).toBe("improving");
     expect(all[1]?.word).toBe("slipping");
+  });
+});
+
+describe("corpus vintage partition", () => {
+  it("yields no arrow when the newest run started a new corpus vintage", () => {
+    const points = [
+      point("a", "w", { extraction: 0.6 }, 1),
+      point("b", "w", { extraction: 0.9 }, 1),
+      point("c", "w", { extraction: 0.1 }, 3),
+    ];
+    const movement = movementsOf(points, ["extraction"])[0];
+    expect(movement?.word).toBeNull();
+    expect(movement?.delta).toBeNull();
+  });
+
+  it("yields no cross arrows on a v1/v3 interleaving", () => {
+    const points = [
+      point("a", "w", { extraction: 0.6 }, 1),
+      point("b", "w", { extraction: 0.7 }, 3),
+      point("c", "w", { extraction: 0.8 }, 1),
+      point("d", "w", { extraction: 0.9 }, 3),
+    ];
+    expect(movementsOf(points, ["extraction"])[0]?.word).toBeNull();
+  });
+
+  it("refills from same-vintage runs only", () => {
+    const points = [
+      point("a", "w", { extraction: 0.1 }, 1),
+      point("b", "w", { extraction: 0.2 }, 1),
+      point("c", "w", { extraction: 0.5 }, 3),
+      point("d", "w", { extraction: 0.7 }, 3),
+    ];
+    const movement = movementsOf(points, ["extraction"])[0];
+    // The newest score against the mean of its vintage's prior runs
+    // alone — the v1 history never pulls it.
+    expect(movement?.delta).toBeCloseTo(0.2, 5);
+    expect(movement?.word).toBe("improving");
+  });
+
+  it("treats runs without the field as one shared legacy bucket", () => {
+    const points = [
+      point("a", "w", { extraction: 0.6 }),
+      point("b", "w", { extraction: 0.7 }),
+      point("c", "w", { extraction: 0.9 }, 3),
+    ];
+    expect(movementsOf(points, ["extraction"])[0]?.word).toBeNull();
+    const refilled = [...points, point("d", "w", { extraction: 0.95 }, 3)];
+    const movement = movementsOf(refilled, ["extraction"])[0];
+    expect(movement?.delta).toBeCloseTo(0.05, 5);
+    expect(movement?.word).toBe("improving");
+  });
+
+  it("keeps world-hash markers alongside the vintage reset", () => {
+    const points = [
+      point("a", "hash-one", { extraction: 0.6 }, 1),
+      point("b", "hash-two", { extraction: 0.1 }, 3),
+    ];
+    expect(vintageMarkers(points)).toEqual([{ atIndex: 1, stamp: "hash-t" }]);
+    expect(movementsOf(points, ["extraction"])[0]?.word).toBeNull();
   });
 });

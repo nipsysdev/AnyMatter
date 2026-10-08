@@ -1,0 +1,706 @@
+//! Story-decided corpus-v2 plantings (docs/spec-112-corpus-v2.md §5):
+//! the #18 shapes (a relation-bearing machine mail inside a matter,
+//! subject-anchored human one-offs, the thin-subject reveal seed),
+//! #131's gesture gold and the yearly-series matter pair, and #119's
+//! Wise money-in/out event mail. Every ruling that puts mail inside a
+//! matter keeps the rulebook law: a tie must be visible in the
+//! writing, never only in world-authoring notes.
+//!
+//! All minting appends AFTER the last numbered email so the frozen
+//! ids — and the gold key ruling over them — never shift, and every
+//! addition is census-guarded like every other post-solver mint: the
+//! simulated final volumes must keep every calibration range the lint
+//! measures. The gold layer adds the planted memberships right after
+//! this pass; the anchoring dial then runs over the final matters.
+
+use super::super::Roster;
+use super::filler::{extend_note_context, slot};
+use super::service_mail::purpose_context;
+use super::{base_email, org_participant, participant, DateMint};
+use crate::schema::*;
+
+/// Days the yearly-series occurrence must land inside (the occasion
+/// detector's strict window): the school visit matter's representative
+/// date (its only member, E074) plus this range must contain the new
+/// occurrence's own representative date, in a later calendar year.
+const OCCASION_GAP_DAYS: i64 = 363;
+
+pub(super) fn mint_story_plantings(
+    name: &str,
+    roster: &Roster,
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+) -> Result<(), String> {
+    if name != "northlight-machine" {
+        return Ok(());
+    }
+    let owner_id = world
+        .cast
+        .people
+        .first()
+        .map(|person| person.id.clone())
+        .ok_or("plantings: world has no owner person")?;
+    let signage_org = org_by_domain(world, roster, "Enseignes Lumière")?;
+    let wise_org = org_by_domain(world, roster, "Wise")?;
+    let halcyon_org = email_org(world, "E002")
+        .or_else(|| person_org(world, "E002"))
+        .ok_or("plantings: E002 carries no Halcyon org to mention")?;
+    let marc = email_person(world, "E002", true)
+        .ok_or("plantings: E002 names no sender person (Marc Tremblay)")?;
+    let devi = email_person(world, "E010", false)
+        .ok_or("plantings: E010 names no recipient person (Devi Rao)")?;
+    let hiroshi = email_person(world, "E010", true)
+        .ok_or("plantings: E010 names no sender person (the thin-subject writer)")?;
+    let chantal = email_person(world, "E016", true)
+        .ok_or("plantings: E016 names no sender person (Chantal Dubois)")?;
+    let olivier = email_person(world, "E018", true)
+        .ok_or("plantings: E018 names no sender person (Olivier Girard)")?;
+    let school = email_org(world, "E074")
+        .ok_or("plantings: E074 names no organization (the school sender)")?;
+    let school_address =
+        email_address(world, "E074").ok_or("plantings: E074 names no sender address")?;
+
+    census_guard(
+        world,
+        &signage_org,
+        &wise_org,
+        &marc,
+        &devi,
+        &chantal,
+        &hiroshi,
+        &school_address,
+    )?;
+
+    let noon = |year: i32, month: u32, day: u32| {
+        chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .and_then(|date| date.and_hms_opt(12, 0, 0))
+            .ok_or_else(|| format!("plantings: invalid date {year}-{month:02}-{day:02}"))
+    };
+    // -- #18: relation-bearing machine mail inside a matter. The
+    // signage vendor's order confirmation names the Halcyon rebrand
+    // work the way a vendor would; the gold files it under M01 and
+    // the dial name-evidences it from this note. --
+    {
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let address = signage_org
+            .addresses
+            .first()
+            .cloned()
+            .ok_or("plantings: signage org has no address")?;
+        let date = noon(2025, 6, 10)?;
+        let note = format!(
+            "{}; the confirmation covers the café's window-signage order for the Halcyon \
+             rebrand — the body names the Halcyon rebrand work and the client café the way \
+             a vendor would, states the panel count and the pickup week, and quotes the \
+             order reference",
+            purpose_context("signage_order", &EmailClass::Transactional),
+        );
+        push_singleton(
+            world,
+            mint,
+            slots,
+            &id,
+            &thread_id,
+            date,
+            EmailClass::Transactional,
+            org_participant(world, &signage_org.id, &address),
+            &owner_id,
+            &note,
+        );
+        let email = world.emails.last_mut().expect("signage email pushed");
+        email.mentions.push(halcyon_org.id.clone());
+    }
+
+    // -- #18: E036 is gold M03 (the kickoff confirmation ruling) but
+    // its written body never stated the tie. The receipt's charge line
+    // now names the work it pays for, machine-class-appropriately. --
+    extend_email_note(
+        world,
+        slots,
+        "E036",
+        "this receipt's charge line names the work it pays for — the body carries a line \
+         item for the Kestrel brand refresh kickoff package, the way a vendor system \
+         would, so a reader attributes the charge to that work",
+    )?;
+
+    // -- #18: subject-anchored human one-offs. Their subject IS the
+    // nameable thing; the pin holds the matter-named form verbatim
+    // and the note names the work so the dial marks the Name form. --
+    pin_oneoff_subject(world, slots, "T123", "Brochure proof approval")?;
+    pin_oneoff_subject(world, slots, "T095", "Outstanding invoice follow-up")?;
+
+    // -- #132's re-file seed. The thin-subject email (E010, "Planning
+    // meeting Thursday") keeps its own gold and its thin subject; a
+    // LATER email from the same correspondent reveals the relation in
+    // the writing, and the gold files the reveal under M01. The
+    // collision pair must stay a pair of singletons, so the reveal
+    // opens its own thread and refers back by prose, not by re-titling. --
+    {
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let date = noon(2024, 4, 3)?;
+        let note = "note for a follow-up sent weeks after the writer's own planning-meeting \
+                    note: the body refers back to the Thursday planning meeting and lays out \
+                    the Halcyon rebrand sequence agreed in that meeting, ending with one \
+                    small confirmation ask; the earlier note's subject is not repeated";
+        let to = email_to_participant(world, "E010")?;
+        let mut email = base_email(
+            &id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(date), chrono::Utc),
+            EmailClass::Personal,
+            participant(world, &hiroshi),
+            vec![to],
+            Some(slot(slots, "note", note)),
+        );
+        email.style_slot = StyleSlot {
+            length_words: (40, 90),
+            formality: "neutral".to_string(),
+            greeting_family: "none".to_string(),
+            signoff_family: "none".to_string(),
+            typo_budget: 0,
+            phone_sent: false,
+            subject_shape: "words_3_5".to_string(),
+        };
+        push_thread_with_email(
+            world,
+            Thread {
+                id: thread_id,
+                kind: ThreadKind::Singleton,
+                subject_pinned: None,
+                collides_with: None,
+                emails: vec![id],
+                structure: None,
+            },
+            email,
+        );
+    }
+
+    // -- #131 gesture gold: pure-gesture replies inside evidenced
+    // matter threads. The body adds nothing but the gesture, so the
+    // chain is the evidence — preset, and the dial counts it as
+    // already-evidenced without minting any anchor directive. --
+    let gesture = StyleSlot {
+        length_words: (5, 20),
+        formality: "casual".to_string(),
+        greeting_family: "none".to_string(),
+        signoff_family: "none".to_string(),
+        typo_budget: 0,
+        phone_sent: false,
+        subject_shape: "words_3_5".to_string(),
+    };
+    append_reply(
+        world,
+        mint,
+        slots,
+        "T001",
+        "E004",
+        &marc,
+        &owner_id,
+        noon(2024, 1, 8)?,
+        Language::En,
+        gesture.clone(),
+        "note for a short congratulation reply in the same thread: the entire body is the \
+         gesture, 1-8 words — no names, no organization references, no quoting; pure \
+         goodwill from the client toward the studio side, nothing else (no new substance, \
+         no question, no task)",
+    )?;
+    append_reply(
+        world,
+        mint,
+        slots,
+        "T002",
+        "E007",
+        &devi,
+        &owner_id,
+        noon(2024, 2, 12)?,
+        Language::En,
+        gesture.clone(),
+        "note for a brief well-wishes reply in the same thread: the entire body is the \
+         gesture, 1-8 words — no names, no organization references, no quoting; good-luck \
+         wishes ahead of the delivery week and nothing else (no new substance, no \
+         question, no task)",
+    )?;
+    append_reply(
+        world,
+        mint,
+        slots,
+        "T008",
+        "E017",
+        &chantal,
+        &owner_id,
+        noon(2024, 4, 18)?,
+        Language::Fr,
+        gesture,
+        "note pour une réponse de pur remerciement dans le même fil en français : tout le \
+         corps est le geste, 1 à 8 mots — aucun nom, aucune référence d'organisation, \
+         aucune citation ; des remerciements chaleureux et rien d'autre (aucun contenu \
+         nouveau, aucune question, aucune tâche)",
+    )?;
+
+    // -- #131 yearly-series pair. The school's studio visit recurs
+    // every September; next year's occurrence is its OWN matter (the
+    // occasion detector groups the pair by year-stripped name stem
+    // and a 300-430 day representative-date gap). Calendar mail keeps
+    // the blessed minimum: its own dedicated future-dated event. --
+    {
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let date = noon(2026, 9, 4)?;
+        let event_id = format!("EV{:02}", world.timeline.events.len() + 1);
+        let visit_date =
+            chrono::NaiveDate::from_ymd_opt(2026, 9, 16).ok_or("plantings: visit date invalid")?;
+        world.timeline.events.push(Event {
+            id: event_id.clone(),
+            date: visit_date,
+            description: slot(
+                slots,
+                "note",
+                &format!(
+                    "one short sentence describing the meeting itself (timeline event \
+                     {event_id}: what it is about and who takes part; no date)"
+                ),
+            ),
+            key: None,
+        });
+        let note = format!(
+            "{}; the body invites the studio to the studio visit on 2026-09-16 — the same \
+             September slot as last year's visit — and refers back to how useful that \
+             visit was; this invitation schedules a meeting on {visit_date} (timeline \
+             event {event_id})",
+            purpose_context("occasion_invite", &EmailClass::Calendar),
+        );
+        let sender = org_participant(world, &school.id, &school_address);
+        let mut email = base_email(
+            &id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(date), chrono::Utc),
+            EmailClass::Calendar,
+            sender,
+            vec![participant(world, &owner_id)],
+            Some(slot(slots, "note", &note)),
+        );
+        email.method = Some(CalendarMethod::Request);
+        email.event_refs.push(event_id);
+        push_thread_with_email(
+            world,
+            Thread {
+                id: thread_id,
+                kind: ThreadKind::Singleton,
+                subject_pinned: None,
+                collides_with: None,
+                emails: vec![id],
+                structure: None,
+            },
+            email,
+        );
+    }
+
+    // -- #119 corpus side: Wise money-in/out event mail. Digit-grounded
+    // notifications (counterparty, amount, date verbatim), relation-less
+    // by the rulebook — no gold rows, tags-only. --
+    {
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let address = wise_org
+            .addresses
+            .first()
+            .cloned()
+            .ok_or("plantings: wise org has no address")?;
+        let note = format!(
+            "{}; the body states verbatim that Marc Tremblay sent 1,850.00 CAD on \
+             2026-06-14 — the counterparty name, the amount in exactly that digit form, \
+             and the date are copied exactly, never reworded",
+            purpose_context("wise_in", &EmailClass::Transactional),
+        );
+        push_singleton(
+            world,
+            mint,
+            slots,
+            &id,
+            &thread_id,
+            noon(2026, 6, 15)?,
+            EmailClass::Transactional,
+            org_participant(world, &wise_org.id, &address),
+            &owner_id,
+            &note,
+        );
+        world
+            .emails
+            .last_mut()
+            .expect("wise money-in pushed")
+            .mentions
+            .push(marc.clone());
+    }
+    {
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let address = wise_org
+            .addresses
+            .first()
+            .cloned()
+            .ok_or("plantings: wise org has no address")?;
+        let note = format!(
+            "{}; the body states verbatim that the studio sent 420.00 CAD to Olivier \
+             Girard on 2026-09-23 for a print deposit — the counterparty name, the \
+             amount in exactly that digit form, and the date are copied exactly, never \
+             reworded",
+            purpose_context("wise_out", &EmailClass::Transactional),
+        );
+        push_singleton(
+            world,
+            mint,
+            slots,
+            &id,
+            &thread_id,
+            noon(2026, 9, 24)?,
+            EmailClass::Transactional,
+            org_participant(world, &wise_org.id, &address),
+            &owner_id,
+            &note,
+        );
+        world
+            .emails
+            .last_mut()
+            .expect("wise money-out pushed")
+            .mentions
+            .push(olivier);
+    }
+    Ok(())
+}
+
+fn org_by_domain(world: &World, roster: &Roster, name: &str) -> Result<Organization, String> {
+    let domain = roster
+        .organizations
+        .iter()
+        .find(|org| org.name == name)
+        .map(|org| org.domain.clone())
+        .ok_or_else(|| format!("plantings: roster names no organization {name}"))?;
+    world
+        .cast
+        .organizations
+        .iter()
+        .find(|org| org.domain == domain)
+        .cloned()
+        .ok_or_else(|| format!("plantings: cast carries no organization on {domain}"))
+}
+
+fn email_org(world: &World, id: &str) -> Option<Organization> {
+    let email = world.emails.iter().find(|email| email.id == id)?;
+    let org_id = email.sender.organization.as_deref()?;
+    world
+        .cast
+        .organizations
+        .iter()
+        .find(|org| org.id == org_id)
+        .cloned()
+}
+
+fn person_org(world: &World, id: &str) -> Option<Organization> {
+    let email = world.emails.iter().find(|email| email.id == id)?;
+    let person_id = email.sender.person.as_deref()?;
+    let org_id = world
+        .cast
+        .people
+        .iter()
+        .find(|person| person.id == person_id)?
+        .canonical
+        .organization
+        .as_deref()?;
+    world
+        .cast
+        .organizations
+        .iter()
+        .find(|org| org.id == org_id)
+        .cloned()
+}
+
+fn email_person(world: &World, id: &str, sender: bool) -> Option<String> {
+    let email = world.emails.iter().find(|email| email.id == id)?;
+    if sender {
+        return email.sender.person.clone();
+    }
+    email.to.first().and_then(|to| to.person.clone())
+}
+
+fn email_address(world: &World, id: &str) -> Option<String> {
+    world
+        .emails
+        .iter()
+        .find(|email| email.id == id)
+        .map(|email| email.sender.address.clone())
+}
+
+fn email_to_participant(world: &World, id: &str) -> Result<Participant, String> {
+    world
+        .emails
+        .iter()
+        .find(|email| email.id == id)
+        .and_then(|email| email.to.first().cloned())
+        .ok_or_else(|| format!("plantings: {id} names no recipient to mirror"))
+}
+
+fn extend_email_note(
+    world: &World,
+    slots: &mut [(String, String, String)],
+    id: &str,
+    extra: &str,
+) -> Result<(), String> {
+    let notes = world
+        .emails
+        .iter()
+        .find(|email| email.id == id)
+        .and_then(|email| email.notes.clone())
+        .ok_or_else(|| format!("plantings: {id} carries no note to extend"))?;
+    let notes = Some(notes);
+    extend_note_context(slots, &notes, extra);
+    Ok(())
+}
+
+fn pin_oneoff_subject(
+    world: &mut World,
+    slots: &mut [(String, String, String)],
+    thread_id: &str,
+    subject: &str,
+) -> Result<(), String> {
+    let thread = world
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == thread_id)
+        .ok_or_else(|| format!("plantings: thread {thread_id} missing for subject pin"))?;
+    if thread.emails.len() != 1 {
+        return Err(format!(
+            "plantings: thread {thread_id} is no one-off ({} emails) — subject pin refused",
+            thread.emails.len()
+        ));
+    }
+    thread.subject_pinned = Some(subject.to_string());
+    let email_id = thread.emails[0].clone();
+    extend_email_note(
+        world,
+        slots,
+        &email_id,
+        &format!(
+            "the subject line is exactly \"{subject}\" — this one-off is titled by the work itself"
+        ),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_singleton(
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+    id: &str,
+    thread_id: &str,
+    date: chrono::NaiveDateTime,
+    class: EmailClass,
+    sender: Participant,
+    owner_id: &str,
+    note: &str,
+) {
+    let email = base_email(
+        id,
+        thread_id,
+        chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(date), chrono::Utc),
+        class,
+        sender,
+        vec![participant(world, owner_id)],
+        Some(slot(slots, "note", note)),
+    );
+    push_thread_with_email(
+        world,
+        Thread {
+            id: thread_id.to_string(),
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![id.to_string()],
+            structure: None,
+        },
+        email,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_reply(
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+    thread_id: &str,
+    parent_id: &str,
+    sender_id: &str,
+    owner_id: &str,
+    date: chrono::NaiveDateTime,
+    language: Language,
+    style: StyleSlot,
+    note: &str,
+) -> Result<(), String> {
+    let id = format!("E{:03}", world.emails.len() + 1);
+    let to = vec![participant(world, owner_id)];
+    let sender = participant(world, sender_id);
+    let mut email = base_email(
+        &id,
+        thread_id,
+        chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(date), chrono::Utc),
+        EmailClass::Personal,
+        sender,
+        to,
+        Some(slot(slots, "note", note)),
+    );
+    email.language = language;
+    email.style_slot = style;
+    // A pure gesture carries no anchor; the reply chain is the whole
+    // evidence, so the dial never briefs it toward a name or content
+    // form.
+    email.evidence = Some(Evidence::Chain);
+    let parent_thread = world
+        .threads
+        .iter()
+        .find(|thread| thread.id == thread_id)
+        .ok_or_else(|| format!("plantings: gesture thread {thread_id} missing"))?;
+    if parent_thread.emails.last().map(String::as_str) != Some(parent_id) {
+        return Err(format!(
+            "plantings: gesture parent {parent_id} is not the last email of {thread_id}"
+        ));
+    }
+    let structure = parent_thread
+        .structure
+        .clone()
+        .ok_or_else(|| format!("plantings: gesture thread {thread_id} carries no structure"))?;
+    let thread = world
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == thread_id)
+        .expect("gesture thread located above");
+    thread.emails.push(id.clone());
+    let mut structure = structure;
+    structure.push(StructureEdge {
+        email: id,
+        parent: parent_id.to_string(),
+        omit_references: false,
+    });
+    thread.structure = Some(structure);
+    world.emails.push(email);
+    Ok(())
+}
+
+fn push_thread_with_email(world: &mut World, thread: Thread, email: Email) {
+    world.threads.push(thread);
+    world.emails.push(email);
+}
+
+/// Simulate every planned addition against the final calibration
+/// ranges, exactly the way the post-solver mint guards do: the top-10
+/// concentration, the automated share, the once-sender share, and the
+/// singleton-thread share must all hold AFTER the plantings land, or
+/// synthesis fails loudly here instead of in the calibration lint.
+#[allow(clippy::too_many_arguments)]
+fn census_guard(
+    world: &World,
+    signage: &Organization,
+    wise: &Organization,
+    marc: &str,
+    devi: &str,
+    chantal: &str,
+    hiroshi: &str,
+    school_address: &str,
+) -> Result<(), String> {
+    let added = 8usize;
+    let mut volumes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for email in &world.emails {
+        *volumes.entry(email.sender.address.as_str()).or_default() += 1;
+    }
+    for (address, extra) in [
+        (signage.addresses[0].as_str(), 1),
+        (wise.addresses[0].as_str(), 2),
+        (school_address, 1),
+    ] {
+        *volumes.entry(address).or_default() += extra;
+    }
+    for person in [marc, devi, chantal, hiroshi] {
+        let address = world
+            .cast
+            .people
+            .iter()
+            .find(|p| p.id == person)
+            .map(|p| p.addresses[0].as_str())
+            .ok_or_else(|| format!("plantings: person {person} missing from cast"))?;
+        *volumes.entry(address).or_default() += 1;
+    }
+    let cal = world.meta.calibration.clone();
+    let total_after = world.emails.len() + added;
+    let mut sorted: Vec<usize> = volumes.values().copied().collect();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    let top10: usize = sorted.iter().take(10).sum();
+    if top10 as f64 / total_after as f64 > cal.top10_sender_share.max {
+        return Err(format!(
+            "plantings: simulated top-10 share {} exceeds {}",
+            top10 as f64 / total_after as f64,
+            cal.top10_sender_share.max
+        ));
+    }
+    // Three of the additions are automated-class (signage + the Wise
+    // pair); the calendar invitation is human-initiated by the share's
+    // own convention.
+    let automated_after = world
+        .emails
+        .iter()
+        .filter(|email| email.class.is_automated())
+        .count()
+        + 3;
+    let automated_share = automated_after as f64 / total_after as f64;
+    if automated_share < cal.automated_share.min || automated_share > cal.automated_share.max {
+        return Err(format!(
+            "plantings: simulated automated share {automated_share:.3} outside the \
+             calibration range"
+        ));
+    }
+    let distinct = volumes.len();
+    let once = volumes.values().filter(|count| **count == 1).count();
+    let once_share = once as f64 / distinct as f64;
+    if once_share < cal.senders_appearing_once.min || once_share > cal.senders_appearing_once.max {
+        return Err(format!(
+            "plantings: simulated once-sender share {once_share:.3} outside the \
+             calibration range"
+        ));
+    }
+    // Five new singleton threads (signage, reveal, occurrence, Wise
+    // pair); the gestures join existing threads.
+    let singletons_after = world
+        .threads
+        .iter()
+        .filter(|thread| thread.emails.len() == 1)
+        .count()
+        + 5;
+    let threads_after = world.threads.len() + 5;
+    let singleton_share = singletons_after as f64 / threads_after as f64;
+    if singleton_share < cal.singleton_thread_share.min
+        || singleton_share > cal.singleton_thread_share.max
+    {
+        return Err(format!(
+            "plantings: simulated singleton share {singleton_share:.3} outside the \
+             calibration range"
+        ));
+    }
+    // The yearly-series pair keeps the occasion detector's strict
+    // window: E074 (2025-09-06) to the planted occurrence's date.
+    let occurrence = chrono::NaiveDate::from_ymd_opt(2026, 9, 4)
+        .and_then(|date| date.and_hms_opt(12, 0, 0))
+        .expect("occurrence date constant is valid");
+    let anchor = world
+        .emails
+        .iter()
+        .find(|email| email.id == "E074")
+        .map(|email| email.date)
+        .ok_or("plantings: E074 missing for the occasion gap check")?;
+    let gap = (occurrence.date() - anchor.date_naive()).num_days();
+    if gap != OCCASION_GAP_DAYS {
+        return Err(format!(
+            "plantings: occasion gap {gap} days is not the intended yearly cadence"
+        ));
+    }
+    Ok(())
+}

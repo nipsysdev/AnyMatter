@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Duplicate software license charges - refund request",
-    "body": "While reviewing our recent statements, I noticed our account was charged twice for the same license renewal in January. The two charges are identical in amount and reference the same order number. Could you please confirm the duplicate and process a refund to the original payment method?",
-    "signature": "Thanks,\nCamille Bouchard"
+    "subject": "License refund status",
+    "body": "Quick nudge on the refund for that software license — has anything moved on your end? I emailed last week but haven't heard back. Do you know who actually approves it? Should I follow up with the vendor directly, or will that slow things down? Also, do they refund to the original card or issue credit? Sorry for all the questions. My tutoring schedule changed, so afternoons are easier for a quick call if that helps.",
+    "signature": "Thanks,\nChloé"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

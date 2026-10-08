@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invoice INV-2041 assigned to you",
-    "body": "Hi Sarah Chen,\n\nThis is an automated notice: invoice INV-2041 has been assigned to you in the Ledgerly billing system. Please review the details and take any required action at your earliest convenience. Questions about this assignment can be sent to invoices@ledgerly.example. This is a system-generated message; replies to this address are not monitored.\n\n— Ledgerly Notifications",
+    "subject": "Invoice assignment confirmation",
+    "body": "Invoice INV-2024-0118 has been assigned to Sarah Chen for review and approval. You can view the full invoice record and take action by signing in to your Ledgerly account at ledgerly.example. This notice was sent automatically; replies to this address are not monitored. For help, contact support through your Ledgerly dashboard.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

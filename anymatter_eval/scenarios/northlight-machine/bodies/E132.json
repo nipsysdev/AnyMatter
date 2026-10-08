@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Onboarding handover checklist",
-    "body": "I went through the checklist Devi Rao prepared for the onboarding handover, and it looks complete. The steps are clearly sequenced, and the contact references are current. Two minor notes: the file access section could use clearer deadlines, and the archive links should be rechecked before the handover date.",
-    "signature": "Thanks,\nCamille"
+    "subject": "Quick questions about the Onboarding handover checklist status",
+    "body": "Devi Rao mentioned you by name in yesterday's standup notes — said you own the Onboarding handover checklist now? Is that right? I have a few gaps on my side. Who do I chase for the access bits? And is there a current version floating around, or is everyone working from different drafts? Happy to help tighten it up if useful. Also, is there a deadline I should know about?",
+    "signature": "Thanks,\nChloé"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

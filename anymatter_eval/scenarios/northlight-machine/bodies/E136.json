@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Shared password vault needs an update",
-    "body": "Following up on our last exchange about credential hygiene. The shared password vault is due for a round of updates: several entries still reference accounts that were rotated months ago, and a few client logins appear twice under different names, which makes auditing slower than it should be. Could you confirm which entries you currently rely on so I can flag the ones that are safe to archive? I would rather trim the vault down to what the team actually uses than keep carrying stale credentials forward. If it is easier, I can send a short list of the duplicates and you can mark the keepers. Nothing urgent, but worth doing before the next review cycle. Thanks in advance.",
+    "subject": "Quick note about Password vault update before the long weekend",
+    "body": "Hello,\n\nI wanted to flag something about Password vault update before it slips my mind again. I finished reviewing the shared credentials list Tuesday evening, after my literacy program shift, and a few entries are stale enough that someone will lock themselves out eventually. I'd rather fix it now than during a deadline week. Nothing urgent, but it should be on the list.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

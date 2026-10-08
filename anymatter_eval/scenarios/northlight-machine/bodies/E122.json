@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Billing statements cleared up",
-    "body": "Hey Sarah,\n\nJust a quick note to confirm we finally sorted out the inconsistency in the Kestrel Robotics billing statements. The figures now line up across all the months in question, and the corrected copies are attached for your records. Nothing else needs your attention on this one.\n\nCheers,\nChloé",
-    "signature": "Chloé Vasseur"
+    "subject": "quick note",
+    "body": "Quick thought about the Kestrel billing statements — I finally sat down and matched them against my receipt binder, month by month, and two of the statements don't line up with what Kestrel Robotics actually sent. Small amounts, but still! I've flagged the pages with sticky notes in case you want to compare. Tell me if I've misread anything, it wouldn't be the first time.\n\nThanks,",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

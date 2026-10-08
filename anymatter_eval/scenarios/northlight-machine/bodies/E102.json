@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Inquiry about print production timelines",
-    "body": "Hi Sarah,\n\nMy name is Julien Deschamps. Marc Tremblay suggested I contact you regarding print production timelines for an upcoming project of mine. I would greatly appreciate any information you could share about typical schedules and requirements. I am flexible and can provide further details as needed.\n\nCheers,\nJulien",
+    "subject": "Print timeline quick question",
+    "body": "Hey Sarah,\n\nI'm writing about Print production timelines, mostly because Marc Termblay keep asking me for numbers I don't have, and I'd rather send him something solid than another 'we're looking into it.'\n\nHere's where we sit on our end. The signage package for the streetscape project has to go to print before the spring construction season, and the print run is the one piece of the schedule I can't estimate myself (my training is in zoning, not ink). What I need from you is a realistic production window: how long from final files approved to finished material in hand, assuming no rush fees. If there's a difference between a standard run and a fast one, both numbers would help me decide whether the premium is worth it.\n\nThe complication is approvals. Our committee meets monthly, and if a file misses one meeting it waits four more weeks (which is exactly the kind of gap that pushes everything into construction season). So if your production time is, say, ten business days, I need to work backwards from the contractor's mobilization date and set an internal approval deadline with a week of cushion. If it's twenty days, the cushion disappears and I have to ask the committee for a special session, which they dislike (loudly, and usually in the local paper).\n\nThere's also a quantity question. We're producing wayfinding panels for the riverfront district, and the printer's minimum run may exceed what we actually install. I'd rather know now if we're paying for shelf stock than find out at delivery. And if you have a view on material — the aluminum composite versus the enamel option — I'd take it, since the maintenance crew has opinions but no data.\n\nOne small thing: Marc Tremblay asked whether proofs can be reviewed digitally or whether someone has to be on site. I suspect digital, but I don't want to promise it and be wrong. If you could confirm that too, it saves me an awkward correction later.\n\nHappy to jump on a call this week if that's faster than typing — afternoons are usually free once the site visits are done.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -641,16 +641,48 @@ fn worst_offenders_ranks_the_echo_pair_and_length_misses() {
         ("E02", BODY_A2),
         ("E03", "Thanks for the update today."),
     ]);
+    // The near-duplicate pair carries the raw similarity plus the
+    // at-cap twin boost, so it outranks a plain length miss — the
+    // repair round must spend its slots on the echo first.
     assert_eq!(
         worst_offenders(&world, &jobs, &with_length_miss, 1),
-        vec!["E03".to_string()],
-        "an out-of-band body outranks a near-duplicate pair"
+        vec!["E01".to_string()],
+        "the near-duplicate pair outranks an out-of-band body"
+    );
+    assert_eq!(
+        worst_offenders(&world, &jobs, &with_length_miss, 3),
+        vec!["E01".to_string(), "E02".to_string(), "E03".to_string()],
+        "the length miss still rides the list behind the twins"
     );
 
     let clean = envelopes(&[("E01", BODY_A), ("E03", BODY_C)]);
     assert!(
         worst_offenders(&world, &jobs, &clean, 2).is_empty(),
         "diverse in-band bodies produce no offenders"
+    );
+}
+
+#[test]
+fn worst_offenders_target_persona_bleed_offenders() {
+    let world = diversity_world();
+    let jobs = compile(&world);
+    // E05 (P02's email) lifts PER01's sample sentence; nothing else
+    // ails. The bleed alone must fund a repair slot.
+    let planted = envelopes(&[
+        ("E01", BODY_A),
+        ("E03", BODY_C),
+        ("E04", BODY_D),
+        ("E05", BODY_BLEED_PLANT),
+    ]);
+    let offenders = worst_offenders(&world, &jobs, &planted, 4);
+    assert!(
+        offenders.iter().any(|id| id == "E05"),
+        "the bleed offender rides the list: {offenders:?}"
+    );
+    assert_eq!(offenders.first(), Some(&"E05".to_string()));
+    assert!(
+        worst_offenders(&world, &jobs, &planted, 1) == vec!["E05".to_string()],
+        "with one slot the bleed takes it"
     );
 }
 
@@ -768,6 +800,15 @@ threads:
     collides_with: T06
     emails: [E07]
     structure: null
+  - id: T08
+    kind: chain
+    subject_pinned: null
+    collides_with: null
+    emails: [E08, E09, E10, E11]
+    structure:
+      - {email: E09, parent: E08, omit_references: false}
+      - {email: E10, parent: E09, omit_references: false}
+      - {email: E11, parent: E10, omit_references: false}
 emails:
   - id: E01
     thread: T01
@@ -839,6 +880,46 @@ emails:
       - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
     language: en
     style_slot: {length_words: [40, 60], formality: casual, greeting_family: hey, signoff_family: best, typo_budget: 0, phone_sent: false}
+  - id: E08
+    thread: T08
+    date: 2025-01-17T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+  - id: E09
+    thread: T08
+    date: 2025-01-18T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+  - id: E10
+    thread: T08
+    date: 2025-01-19T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+  - id: E11
+    thread: T08
+    date: 2025-01-20T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
 value_tables: []
 style:
   length_histogram: {"40-60": 1.0}
@@ -889,6 +970,44 @@ fn subject_echo_fails_past_two_accepts_and_exempts_pinned_pairs() {
         "the pinned subject-collision pair is exempt: {}",
         echo.detail
     );
+}
+
+#[test]
+fn subject_echo_ignores_a_thread_sharing_its_own_subject() {
+    let world = echo_world();
+    let jobs = compile(&world);
+    // One 4-email thread carrying its opener's subject on every reply:
+    // the thread law in action, never an echo.
+    let envelopes = envelopes_with_subjects(&[
+        ("E08", "Weekly status update", BODY_A),
+        ("E09", "Re: Weekly status update", BODY_C),
+        ("E10", "RE: weekly status update", BODY_D),
+        ("E11", "Fwd: weekly status update", BODY_BLEED_PLANT),
+    ]);
+    let report = check(&world, &jobs, &envelopes);
+    assert!(
+        verdict(&report, "subject-echo").pass,
+        "a thread repeating its own subject is not an echo"
+    );
+
+    // Three unrelated singleton threads join the subject: four distinct
+    // threads on one line trips the cap.
+    let mut crowded = envelopes.clone();
+    crowded.extend(envelopes_with_subjects(&[
+        ("E01", "Re: Weekly status update", BODY_A),
+        ("E02", "RE: weekly status update", BODY_C),
+        ("E03", "Weekly Status Update", BODY_D),
+    ]));
+    let report = check(&world, &jobs, &crowded);
+    let echo = verdict(&report, "subject-echo");
+    assert!(!echo.pass, "{}", echo.detail);
+    for id in ["E08", "E09", "E01", "E02", "E03"] {
+        assert!(
+            echo.detail.contains(id),
+            "every thread member on the echoed subject is named: {id}: {}",
+            echo.detail
+        );
+    }
 }
 
 #[test]

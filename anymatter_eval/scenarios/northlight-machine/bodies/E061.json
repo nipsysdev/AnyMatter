@@ -1,11 +1,11 @@
 {
   "envelope": {
     "subject": "Your Northbeam verification code",
-    "body": "Use this one-time code to verify your Northbeam account sign-in.\n\n2P63AFET\n\nThis code expires in 10 minutes. If you did not request it, someone may be trying to access your account — change your password immediately. This is an automated message; no reply is needed. Northbeam, invoices@northbeam.example.",
+    "body": "Use this one-time code to verify your sign-in.\n\n2P63AFET\n\nThis code expires in 10 minutes and can be used only once.\n\nIf you did not request this code, someone may be trying to access your account — reset your password immediately.\n\nThis is an automated message from Northbeam. No reply is necessary.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

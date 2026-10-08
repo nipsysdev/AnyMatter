@@ -3,6 +3,7 @@ pub mod corpus;
 pub mod envelope;
 pub mod exemplars;
 pub mod prompt;
+pub mod realism;
 pub mod runner;
 pub mod spec;
 pub mod validate;
@@ -21,7 +22,7 @@ pub use validate::{bare_month_day_forms, prose_dates, validate_email};
 /// entry whose vintage differs is regenerated, never reused. Bump
 /// when prompt or validator semantics change so a new generator
 /// never resumes an old generator's bodies.
-pub const GENERATOR_VINTAGE: u64 = 2;
+pub const GENERATOR_VINTAGE: u64 = 3;
 
 /// FNV-1a with the same constants as expand::skeleton::hash_seed; that
 /// fn is pub(super) and not importable here, and DefaultHasher output

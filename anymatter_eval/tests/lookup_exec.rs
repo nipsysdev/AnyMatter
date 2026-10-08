@@ -395,6 +395,7 @@ fn first_by_date_rejects_empty_list() {
         summary: String::new(),
         emails: vec![],
         threads: vec![],
+        evidence_profile: None,
     });
     let steps = vec![
         LookupStep::EmailsOfMatter {

@@ -45,7 +45,7 @@ pub(crate) fn padded_min(kind: &str) -> usize {
 
 /// Appends eval guidance to an email's fill-note slot without touching
 /// the minted token itself.
-fn extend_note_context(
+pub(super) fn extend_note_context(
     slots: &mut [(String, String, String)],
     notes: &Option<String>,
     extra: &str,

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Contract renewal terms for the Northlight Studio engagement",
-    "body": "I've been going over the renewal terms for the Northlight Studio engagement and wanted to flag a few points before we commit. The fee structure looks fine, but the revision clauses feel vaguer than last year's. Could you walk me through your thinking on the notice period? Happy to trade notes by phone if that's easier.",
-    "signature": null
+    "subject": "A short note about Northlight engagement contract renewal",
+    "body": "I'm writing about the Northlight engagement contract renewal, which I understand Northlight Studio is currently reviewing. I'd welcome the chance to discuss the terms before anything is finalized — I have a few observations on scope that might save everyone some back-and-forth later! Please let me know a convenient time this week or next. Happy to work around whatever suits your calendar best.",
+    "signature": "Regards,\nRémi"
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment received - receipt for invoice NB-2025-0236",
-    "body": "Hi Sarah,\n\nWe're confirming that payment for invoice NB-2025-0236 has cleared and your account shows a zero balance. Nothing further is owed. Your official receipt is attached as northbeam-receipt-2025-03.pdf for your files.\n\nBest,\nNorthbeam Billing Team\nQuestions? Reach us at invoices@northbeam.example. This is an automated receipt; no reply is required.",
+    "subject": "March invoice payment received",
+    "body": "Your payment for the March invoice has been received in full and applied to your account. No further amount is due. For your records, the official receipt is attached as northbeam-receipt-2025-03.pdf. Questions about this receipt can be sent to invoices@northbeam.example. Thank you.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

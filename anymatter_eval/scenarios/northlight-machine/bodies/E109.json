@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Updated contact details after our office move",
-    "body": "Hi Sarah,\n\nI wanted to let you know that our office has moved, so please update my contact details in your records before any future correspondence. The new address is 214 Rue Cartier, Suite 3. My telephone number remains the same, and this email address still works perfectly.\n\nDo confirm receipt when convenient, so nothing goes astray.\n\nCheers,\nJulien Marchand",
+    "subject": "quick heads up about the Office move contact update",
+    "body": "Hey Sarah,\n\nI finally went through the details you sent about Office move contact update. Most of it is clear, though I'm still not sure whose details should be listed as the main contact once everyone is settled in. I'll sort out my end this week so nothing lapses. Also, we should pick a time to catch up properly once the move dust settles.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

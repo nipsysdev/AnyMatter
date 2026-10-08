@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Product demo video inquiry",
-    "body": "Hey Sarah,\n\nI'm Priya Raman, reaching out on behalf of Kestrel Robotics. Since the brand refresh kickoff back on 6 June 2024, we've been considering a product demo video. Could you share availability and a rough scope?\n\nRegards,\nPriya Raman",
+    "subject": "Product demo video bounce",
+    "body": "Hi Sarah,\n\nDelivery failure: your message about Product demo video could not be delivered to the Kestrel Robotics mail server! The recipient mailbox was unavailable (status 5.2.1). Since the 6 June 2024 brand refresh kickoff, routing has changed — please resend to an alternate contact.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

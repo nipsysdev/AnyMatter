@@ -86,6 +86,11 @@ fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
         "newsletter" => vec!["news", "bureau"],
         "list" => vec!["list"],
         "school" => vec!["communications", "cantine"],
+        // Story-planted org kinds (spec #112 §5): the signage vendor
+        // confirms from its orders desk, the transfer service from
+        // its notifications desk.
+        "signage" => vec!["orders"],
+        "fintech" => vec!["notifications"],
         _ => vec!["info"],
     };
     local.iter().map(|l| format!("{l}@{domain}")).collect()

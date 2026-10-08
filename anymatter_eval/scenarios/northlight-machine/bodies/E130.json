@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Quick note",
-    "body": "I dug through my postcard box this weekend and found the Montréal ones I kept going on about — the 1950s series, streets barely recognizable now. Anyway, it made me think of you, and I realized I never properly thanked you for the coffee and the advice. It genuinely helped. If you're ever free before spring settles in, I'd love to return the favor. No rush, just a note.",
-    "signature": null
+    "subject": "Studio booking question",
+    "body": "Quick question about the Test shoot studio booking — do you know if lighting kits come with the space, or should I bring my own? I'd rather not haul everything across town if it's already there! Also, is there a preferred half-day slot, or is the calendar wide open? Either works for me, I just want to lock something in before it fills up. Thanks!",
+    "signature": "Regards,\nRémi"
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

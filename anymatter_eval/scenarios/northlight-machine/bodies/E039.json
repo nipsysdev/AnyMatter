@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your October 2024 account statement receipt",
-    "body": "Hi Sarah,\n\nThis confirms your business account statement for October 2024 has been generated and finalized. Your account remains in good standing with no action required on your part.\n\nPlease see attached meridianbank-receipt-2024-10.pdf for your records.\n\nThis is an automated notification. For questions, reply to this email or call the number on the back of your card.\n\nBest,\nMeridian Bank",
+    "subject": "October account statement confirmed",
+    "body": "Your October 2024 account statement has been generated and is now available. All transactions for the period have been processed and the statement balance is confirmed as final. Please see attached meridianbank-receipt-2024-10.pdf for the complete transaction record. Keep this message for your records. Questions about this statement can be directed to your account manager.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

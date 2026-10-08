@@ -1,17 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Rapport annuel Fondation Rivière",
-    "body": "Bonjour Marc,\n\nYusuf Adeyemi t'a cité vendredi pendant la critique, juste au sujet du budget d'impression de la Fondation Rivière. Rien ne change pour les délais, je t'envoie les chiffres finaux cette semaine.\n\nMerci,\nSarah",
+    "subject": "Re: petite question",
+    "body": "Bonjour Marc,\n\nYusuf Adeyemi a cité votre nom lors de notre critique de design de jeudi, en évoquant justement le dossier Fondation Rivière, donc votre message tombe bien. Vos blocs de trois ou quatre heures sont-ils déjà fixés ? Puis-je les verrouiller dès lundi ? Et côté chiffres en retard, quelle marge maximale la fondation accorde-t-elle ? Le tampon de deux jours avant l'envoi final me semble raisonnable — pouvez-vous me confirmer la date butoir exacte ? Enfin, seriez-vous d'accord pour qu'on retienne l'idée des encadrés statistiques, sans rien copier ?\n\nMerci,\nSarah",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [
-    {
-      "check": "subject-language",
-      "message": "the subject of this French email carries no French function words; write it in French",
-      "severity": "warn"
-    }
-  ],
-  "vintage": 2
+  "findings": [],
+  "vintage": 3
 }

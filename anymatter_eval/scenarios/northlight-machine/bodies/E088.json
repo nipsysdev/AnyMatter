@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank bulletin — issue #3",
-    "body": "Hi Sarah,\n\nWelcome to issue #3 of the Meridian Bank bulletin.\n\nWire cutoffs: a reminder that outgoing wire requests now close at noon.\n\nRates: updated savings rates are live on our site.\n\nSecurity: we continue to see reports of phishing calls; never share codes.\n\nThanks for banking with Meridian Bank. To unsubscribe, reply to bulletin-list@meridianbank.example.\n\nBest,\nThe Meridian Bank team",
+    "subject": "Bulletin issue #3",
+    "body": "Welcome to issue #3 of the Meridian Bank bulletin.\n\nWire schedule reminder: as of 8 March 2025, the daily wire cutoff is noon, not 2pm. Please submit payments before 12:00 to guarantee same-day processing.\n\nNew fraud alerts: instant notifications for unusual card activity are now enabled on all business accounts.\n\nRates update: fixed-term deposit rates have been refreshed for the spring season.\n\nThanks for banking with Meridian Bank. To stop receiving these messages, unsubscribe at bulletin-list@meridianbank.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

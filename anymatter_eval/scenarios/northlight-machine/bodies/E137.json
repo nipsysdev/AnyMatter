@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Cancellation: session on 8 March 2026",
-    "body": "Hi Sarah,\n\nJust a brief administrative note: the session scheduled for 8 March 2026 has been cancelled. Chantal Dubois asked me to let you know directly rather than leave you waiting on a calendar update. If a new date comes together, she'll confirm it.",
-    "signature": "Best,\nDamien"
+    "subject": "Brand presentation cancelled",
+    "body": "Confirming that the presentation scheduled for 8 March 2026 is cancelled. Chantal Dubois asked to pull it after the review meeting, and the room booking has been released. No replacement date yet. I'll flag it when something new is on the calendar. Nothing else needed from you in the meantime.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

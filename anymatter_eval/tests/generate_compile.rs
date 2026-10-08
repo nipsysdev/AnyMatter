@@ -175,14 +175,18 @@ fn e001_job() -> EmailJob {
 }
 
 fn clean_e001() -> BodyEnvelope {
-    envelope("Kickoff follow-up", E001_BODY, Some("S. Chen"))
+    envelope(
+        "Kickoff follow-up for the rebrand",
+        E001_BODY,
+        Some("S. Chen"),
+    )
 }
 
 #[test]
 fn northlight_world_compiles_into_the_frozen_job_set_deterministically() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 151, "one job per frozen email");
+    assert_eq!(jobs.len(), 159, "one job per frozen email");
     for (job, email) in jobs.iter().zip(world.emails.iter()) {
         assert_eq!(job.email.id, email.id);
         assert_eq!(job.email.thread, email.thread);
@@ -272,7 +276,7 @@ fn chain_email_requires_its_position_value_and_forbids_only_later_ones() {
     assert!(
         state
             .iter()
-            .any(|line| line == "T001/wire_cutoff (current): 2024-01-06"),
+            .any(|line| line == "T001/deadline (current): 2024-01-06"),
         "the current value line: {state:?}"
     );
 }
@@ -587,11 +591,18 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     attachment.spec.required.push(Anchor::AttachmentName {
         filename: "invoice.zip".to_string(),
     });
-    let with_attachment = format!("{}\n\nThe terms are in invoice.zip.", E001_BODY);
+    let with_attachment = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nThe terms are in invoice.zip.\n\nThanks,",
+    );
     cases.push((
         "attachment named in body passes",
         attachment.clone(),
-        envelope("Kickoff follow-up", &with_attachment, Some("S. Chen")),
+        envelope(
+            "Kickoff follow-up for the rebrand",
+            &with_attachment,
+            Some("S. Chen"),
+        ),
         Expect::Clean,
     ));
     cases.push((
@@ -634,7 +645,10 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         Expect::Finding("forbidden-alias", Severity::Error, "Sarah Chen".to_string()),
     ));
     let mut scars = clean_e001();
-    scars.body = format!("{}\nNo scars from the old brand at all.", scars.body);
+    scars.body = scars.body.replace(
+        "\n\nThanks,",
+        "\nNo scars from the old brand at all.\n\nThanks,",
+    );
     cases.push((
         "forbidden form inside a longer word stays quiet",
         e001_job(),
@@ -648,11 +662,18 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         thread: "T001".to_string(),
         exact: "2031-01-01".to_string(),
     });
-    let leaked_value = format!("{E001_BODY}\n\nWe already set the new date as 2031-01-01.");
+    let leaked_value = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nWe already set the new date as 2031-01-01.\n\nThanks,",
+    );
     cases.push((
         "future value revealed fails",
         future_value,
-        envelope("Kickoff follow-up", &leaked_value, Some("S. Chen")),
+        envelope(
+            "Kickoff follow-up for the rebrand",
+            &leaked_value,
+            Some("S. Chen"),
+        ),
         Expect::Finding("forbidden-value", Severity::Error, "2031-01-01".to_string()),
     ));
 
@@ -668,11 +689,18 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         clean_of_future,
         Expect::Clean,
     ));
-    let leaked_event = format!("{E001_BODY}\n\nWe can reconvene on 1 April 2025.");
+    let leaked_event = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nWe can reconvene on 1 April 2025.\n\nThanks,",
+    );
     cases.push((
         "post-horizon event in prose fails",
         future_event,
-        envelope("Kickoff follow-up", &leaked_event, Some("S. Chen")),
+        envelope(
+            "Kickoff follow-up for the rebrand",
+            &leaked_event,
+            Some("S. Chen"),
+        ),
         Expect::Finding(
             "forbidden-event-date",
             Severity::Error,
@@ -681,9 +709,9 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     ));
 
     let mut synthetic = clean_e001();
-    synthetic.body = format!(
-        "{}\n\nThis synthetic scenario doubles as a benchmark for the team.",
-        E001_BODY
+    synthetic.body = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nThis synthetic scenario doubles as a benchmark for the team.\n\nThanks,",
     );
     let meta_job = e001_job();
     let leaks = validate_email(&meta_job, &synthetic);
@@ -704,7 +732,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     );
 
     let mut ai_body = clean_e001();
-    ai_body.body = format!("{}\n\nThe AI draft was rejected.", E001_BODY);
+    ai_body.body = E001_BODY.replace("\n\nThanks,", "\n\nThe AI draft was rejected.\n\nThanks,");
     cases.push((
         "case-sensitive AI leaks",
         e001_job(),
@@ -712,7 +740,10 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         Expect::Finding("meta-leak", Severity::Error, "AI".to_string()),
     ));
     let mut said_body = clean_e001();
-    said_body.body = format!("{}\n\nHe said hello to the café team.", E001_BODY);
+    said_body.body = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nHe said hello to the café team.\n\nThanks,",
+    );
     cases.push((
         "the word said does not trip the AI scan",
         e001_job(),
@@ -721,7 +752,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     ));
 
     let mut llm_body = clean_e001();
-    llm_body.body = format!("{}\n\nAn llm drafted this once.", E001_BODY);
+    llm_body.body = E001_BODY.replace("\n\nThanks,", "\n\nAn llm drafted this once.\n\nThanks,");
     cases.push((
         "lowercase llm still leaks the case-insensitive term",
         e001_job(),
@@ -766,11 +797,11 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
         envelope("Le budget", english, None),
         Expect::Finding("language-fr", Severity::Warn, "French".to_string()),
     ));
-    let french = "Bonjour Sarah Chen,\n\nJe vous écris pour le budget du café. Nous pouvons garder le budget tel quel, mais j'aurais besoin de la facture avant la fin du mois, comme convenu ensemble. Merci encore pour votre patience, et dites-moi si vous préférez que nous en parlions par téléphone cette semaine.\n\nMarc Tremblay";
+    let french = "Bonjour Sarah Chen,\n\nJe vous écris pour le budget du café. Nous pouvons garder le budget tel quel, mais j'aurais besoin de la facture avant la fin du mois, comme convenu ensemble. Merci encore pour votre patience, et dites-moi si vous préférez que nous en parlions par téléphone cette semaine.\n\nMerci,";
     cases.push((
         "French body with function words passes",
         e010,
-        envelope("Le budget", french, None),
+        envelope("Le budget du café", french, None),
         Expect::Clean,
     ));
 
@@ -778,7 +809,7 @@ fn validators_table_drive_each_defect_class_with_repair_specifics() {
     cases.push((
         "far-under-slot body warns on style",
         e001_job(),
-        envelope("Kickoff follow-up", short, None),
+        envelope("Kickoff follow-up for the rebrand", short, None),
         Expect::Finding("style-length", Severity::Warn, "words".to_string()),
     ));
 
@@ -803,7 +834,10 @@ fn envelope_shape_errors_cover_subject_length_newlines_and_emptiness() {
     assert!(findings
         .iter()
         .any(|finding| finding.check == "subject-empty" && finding.severity == Severity::Error));
-    let findings = validate_email(&job, &envelope("Kickoff follow-up", "   ", Some("S. Chen")));
+    let findings = validate_email(
+        &job,
+        &envelope("Kickoff follow-up for the rebrand", "   ", Some("S. Chen")),
+    );
     assert!(findings
         .iter()
         .any(|finding| finding.check == "body-empty" && finding.severity == Severity::Error));
@@ -881,7 +915,7 @@ fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
         .spec
         .aliases
         .iter()
-        .any(|d| d.display == "Me Olivier Girard"));
+        .any(|d| d.display == "M. Olivier Girard"));
     assert!(e018
         .spec
         .forbidden_aliases
@@ -889,7 +923,7 @@ fn pinned_display_containing_a_forbidden_surface_does_not_self_incriminate() {
         .any(|f| f.surface == "Olivier Girard"));
     let envelope = BodyEnvelope {
         subject: "Signature block clarification".into(),
-        body: "Sarah — could you confirm the attached figure before Friday? Me Olivier Girard will sign off on the final version.".into(),
+        body: "Sarah — could you confirm the attached figure before Friday? M. Olivier Girard will sign off on the final version.".into(),
         signature: Some("Sarah Chen".into()),
     };
     assert!(
@@ -1288,6 +1322,268 @@ fn pinned_subjects_must_match_exactly_with_reply_prefixes_only_on_replies() {
             .any(|f| f.check == "subject-pinned" && f.message.contains("RE: Meeting")),
         "{findings:?}"
     );
+
+    // The runner-pinned form: the pin itself starts with Re: and the
+    // envelope reproduces it exactly, so the check passes by
+    // construction; dropping the prefix is a defect.
+    let mut runner_pinned = e008.clone();
+    runner_pinned.spec.subject_pinned = Some("Re: RE: Meeting".to_string());
+    let findings = validate_email(&runner_pinned, &envelope("Re: RE: Meeting", body, None));
+    assert!(
+        !findings.iter().any(|f| f.check == "subject-pinned"),
+        "{findings:?}"
+    );
+    let findings = validate_email(&runner_pinned, &envelope("RE: Meeting", body, None));
+    assert!(
+        findings.iter().any(|f| f.check == "subject-pinned"),
+        "a reply pinned to the Re: form must not drop the prefix: {findings:?}"
+    );
+}
+
+const THREAD_PIN_FIXTURE: &str = r#"
+meta:
+  scenario_id: thread-pin-fixture
+  title: "Thread pin fixture"
+  seed: 23
+  span: {start: 2025-01-01, end: 2025-02-01}
+  calibration:
+    automated_share: {min: 0.0, max: 1.0}
+    top10_sender_share: {min: 0.0, max: 1.0}
+    senders_appearing_once: {min: 0.0, max: 1.0}
+    singleton_thread_share: {min: 0.0, max: 1.0}
+    min_span_months: 1
+    french_thread_min: 0
+    per_class_floor: {personal: 0, newsletter: 0, transactional: 0, notification: 0, calendar: 0, automated: 0}
+  taxonomy: [personal]
+  flags: []
+cast:
+  people:
+    - id: P01
+      canonical: {name: "Sarah Chen", organization: null, role: "director"}
+      addresses: ["sarah@studio.example"]
+      aliases:
+        - {form: "Sarah Chen", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+    - id: P02
+      canonical: {name: "Marc Tremblay", organization: null, role: "owner"}
+      addresses: ["marc@cafe.example"]
+      aliases:
+        - {form: "Marc Tremblay", kind: display_name, emails: []}
+      collision_group: null
+      trap: false
+      appears_in: []
+  organizations: []
+personas: []
+timeline:
+  events: []
+matters: []
+threads:
+  - id: T91
+    kind: chain
+    subject_pinned: null
+    collides_with: null
+    emails: [E91, E92]
+    structure:
+      - {email: E92, parent: E91, omit_references: false}
+  - id: T92
+    kind: chain
+    subject_pinned: Planning meeting Thursday
+    collides_with: null
+    emails: [E94, E95]
+    structure:
+      - {email: E95, parent: E94, omit_references: false}
+  - id: T93
+    kind: chain
+    subject_pinned: "Re: Re: Status sync"
+    collides_with: null
+    emails: [E96, E97]
+    structure:
+      - {email: E97, parent: E96, omit_references: false}
+  - id: T94
+    kind: singleton
+    subject_pinned: null
+    collides_with: null
+    emails: [E98]
+    structure: null
+  - id: T95
+    kind: chain
+    subject_pinned: Planning meeting Thursday
+    collides_with: null
+    emails: [E99, E100]
+    structure:
+      - {email: E100, parent: E99, omit_references: false}
+emails:
+  - id: E91
+    thread: T91
+    date: 2025-01-10T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "Opens the unpinned chain."
+  - id: E92
+    thread: T91
+    date: 2025-01-11T09:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    notes: "Posts an automated status inside the unpinned chain."
+  - id: E94
+    thread: T92
+    date: 2025-01-10T10:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "Opens the pinned chain."
+  - id: E95
+    thread: T92
+    date: 2025-01-11T10:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "Replies inside the pinned chain."
+  - id: E96
+    thread: T93
+    date: 2025-01-10T11:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "Opens the stacked-prefix pin chain."
+  - id: E97
+    thread: T93
+    date: 2025-01-11T11:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: hello_first, signoff_family: best, typo_budget: 0, phone_sent: false}
+    notes: "Replies under a stacked-prefix pin."
+  - id: E98
+    thread: T94
+    date: 2025-01-12T09:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "A standalone original on its own subject."
+  - id: E99
+    thread: T95
+    date: 2025-01-12T10:00:00Z
+    class: personal
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    to:
+      - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    notes: "Opens the pinned chain that gets an automated reply."
+  - id: E100
+    thread: T95
+    date: 2025-01-13T10:00:00Z
+    class: notification
+    flags: {is_mailing_list: false, is_otp: false, spam: false}
+    sender: {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
+    to:
+      - {person: P01, organization: null, alias: "Sarah Chen", address: "sarah@studio.example"}
+    language: en
+    style_slot: {length_words: [40, 60], formality: neutral, greeting_family: none, signoff_family: none, typo_budget: 0, phone_sent: false}
+    notes: "Posts an automated status inside the pinned chain."
+value_tables: []
+style:
+  length_histogram: {"40-60": 1.0}
+  formality: {casual: 0.5, neutral: 0.5}
+  greeting_families: [hi_first, hello_first, none]
+  signoff_families: [thanks, best, none]
+  typo_rate: 0.0
+queries: []
+coverage:
+  stress_cases: []
+"#;
+
+fn thread_pin_fixture() -> Vec<EmailJob> {
+    let world = parse_world(THREAD_PIN_FIXTURE).unwrap();
+    compile(&world)
+}
+
+#[test]
+fn thread_pins_propagate_to_replies_and_originals_stay_unpinned() {
+    let jobs = thread_pin_fixture();
+
+    // An unpinned thread pins nothing at compile time — not even an
+    // automated reply, which keeps its class-shaped brief. The runner
+    // pins these from the opener's generated subject.
+    assert_eq!(job(&jobs, "E91").spec.subject_pinned, None);
+    assert_eq!(job(&jobs, "E92").spec.subject_pinned, None);
+    assert_eq!(
+        job(&jobs, "E92").spec.subject_brief,
+        "a brief system notice naming the event"
+    );
+
+    // A thread-level pin: the opener keeps it verbatim, the reply
+    // carries it with Re: applied exactly once.
+    assert_eq!(
+        job(&jobs, "E94").spec.subject_pinned.as_deref(),
+        Some("Planning meeting Thursday")
+    );
+    assert_eq!(
+        job(&jobs, "E94").spec.subject_brief,
+        "Subject pinned by the world: use EXACTLY \"Planning meeting Thursday\""
+    );
+    assert_eq!(
+        job(&jobs, "E95").spec.subject_pinned.as_deref(),
+        Some("Re: Planning meeting Thursday")
+    );
+    assert_eq!(
+        job(&jobs, "E95").spec.subject_brief,
+        "Subject pinned by the world: use EXACTLY \"Re: Planning meeting Thursday\""
+    );
+
+    // Prefix stacking collapses: the reply prefix is applied once over
+    // the parent's base subject.
+    assert_eq!(
+        job(&jobs, "E96").spec.subject_pinned.as_deref(),
+        Some("Re: Re: Status sync")
+    );
+    assert_eq!(
+        job(&jobs, "E97").spec.subject_pinned.as_deref(),
+        Some("Re: Status sync")
+    );
+
+    // Standalone originals are untouched.
+    assert_eq!(job(&jobs, "E98").spec.subject_pinned, None);
+
+    // An automated in-thread reply short-circuits to the pin instead
+    // of its class-shaped brief, matching real machine replies.
+    assert_eq!(
+        job(&jobs, "E100").spec.subject_brief,
+        "Subject pinned by the world: use EXACTLY \"Re: Planning meeting Thursday\""
+    );
 }
 
 #[test]
@@ -1601,6 +1897,7 @@ emails:
       - {person: P02, organization: null, alias: "Marc Tremblay", address: "marc@cafe.example"}
     language: en
     style_slot: {length_words: [40, 60], formality: casual, greeting_family: hi_first, signoff_family: thanks, typo_budget: 0, phone_sent: false}
+    evidence: name
     notes: "Courriel dans un fil en français; filler"
   - id: E12
     thread: T03
@@ -1791,7 +2088,21 @@ fn personal_subject_briefs_keep_clean_clauses_and_fall_back_on_annotation() {
     assert_eq!(
         job(&jobs, "E11").spec.subject_brief,
         "a short note about Halcyon rebrand",
-        "an annotation clause falls back to the email's first linked matter"
+        "an annotation clause falls back to the email's first linked matter when the evidence is the name"
+    );
+    let content_world =
+        parse_world(&SUBJECT_WORLD.replace("evidence: name", "evidence: content")).unwrap();
+    assert_eq!(
+        job(&compile(&content_world), "E11").spec.subject_brief,
+        "a short note about the Café rebrand tracking work",
+        "content evidence refers to the work's substance, never the matter name"
+    );
+    let chain_world =
+        parse_world(&SUBJECT_WORLD.replace("evidence: name", "evidence: chain")).unwrap();
+    assert_eq!(
+        job(&compile(&chain_world), "E11").spec.subject_brief,
+        "a short follow-up note in an ongoing thread",
+        "chain evidence keeps the subject to a plain follow-up"
     );
     assert_eq!(
         job(&jobs, "E12").spec.subject_brief,
@@ -1931,7 +2242,7 @@ fn subject_annotation_fires_on_authoring_vocabulary_and_stays_quiet_on_real_subj
     }
 
     for subject in [
-        "Kickoff follow-up",
+        "Kickoff follow-up for the rebrand",
         "Palette variants round two",
         "Your invoice for March",
         "Feedback on the bec design",
@@ -1995,6 +2306,29 @@ fn subject_language_flags_mismatched_subjects_in_both_directions() {
     assert!(
         !findings.iter().any(|f| f.check == "subject-language"),
         "{findings:?}"
+    );
+
+    // A pinned subject is exempt in both directions: a reply inherits
+    // its thread opener's line whatever the two languages are.
+    let mut fr_pinned_en = e23.clone();
+    fr_pinned_en.spec.subject_pinned = Some("Re: Budget question for March".to_string());
+    let findings = validate_email(
+        &fr_pinned_en,
+        &envelope("Re: Budget question for March", "Corps du message.", None),
+    );
+    assert!(
+        !findings.iter().any(|f| f.check == "subject-language"),
+        "a French reply pinned to an English thread subject is deliberate: {findings:?}"
+    );
+    let mut en_pinned_fr = e10.clone();
+    en_pinned_fr.spec.subject_pinned = Some("Re: Le budget du café".to_string());
+    let findings = validate_email(
+        &en_pinned_fr,
+        &envelope("Re: Le budget du café", "Body text.", None),
+    );
+    assert!(
+        !findings.iter().any(|f| f.check == "subject-language"),
+        "an English reply pinned to a French thread subject is deliberate: {findings:?}"
     );
 }
 
@@ -2363,7 +2697,7 @@ fn thread_opening_emails_gain_the_position0_value_anchor() {
     let northlight_jobs = northlight();
     let chain_root = job(&northlight_jobs, "E001");
     assert_eq!(
-        value_anchors(chain_root, "T001", "wire_cutoff"),
+        value_anchors(chain_root, "T001", "deadline"),
         vec!["2023-12-31".to_string()],
         "the frozen world's chain root anchors its position-0 value"
     );
@@ -2706,20 +3040,34 @@ fn bare_month_day_forbidden_forms_are_case_sensitive_but_year_forms_are_not() {
 
 #[test]
 fn iso_ban_ignores_hyphen_joined_identifiers_but_catches_standalone_dates() {
-    let with_invoice = format!("{E001_BODY}\n\nInvoice INV-2026-03-12 was settled last week.");
+    let with_invoice = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nInvoice INV-2026-03-12 was settled last week.\n\nThanks,",
+    );
     let findings = validate_email(
         &e001_job(),
-        &envelope("Kickoff follow-up", &with_invoice, Some("S. Chen")),
+        &envelope(
+            "Kickoff follow-up for the rebrand",
+            &with_invoice,
+            Some("S. Chen"),
+        ),
     );
     assert!(
         !findings.iter().any(|f| f.check == "date-iso-prose"),
         "the ISO run inside the invoice id is not prose: {findings:?}"
     );
 
-    let with_standalone = format!("{E001_BODY}\n\nWe closed the books on 2026-03-12.");
+    let with_standalone = E001_BODY.replace(
+        "\n\nThanks,",
+        "\n\nWe closed the books on 2026-03-12.\n\nThanks,",
+    );
     let findings = validate_email(
         &e001_job(),
-        &envelope("Kickoff follow-up", &with_standalone, Some("S. Chen")),
+        &envelope(
+            "Kickoff follow-up for the rebrand",
+            &with_standalone,
+            Some("S. Chen"),
+        ),
     );
     assert!(
         findings
@@ -2757,8 +3105,8 @@ fn reply_prefix_stripping_survives_case_folding_expansion_in_pinned_subjects() {
 #[test]
 fn generator_vintage_is_bumped_past_the_first_generator() {
     assert_eq!(
-        GENERATOR_VINTAGE, 2,
-        "cached vintage-1 bodies must regenerate"
+        GENERATOR_VINTAGE, 3,
+        "cached vintage-2 bodies must regenerate"
     );
 }
 

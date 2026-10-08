@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Planning meeting Thursday",
-    "body": "Hi Sarah,\n\nNoor Haddad will join us Thursday for the Fondation Rivière annual report planning. Please send any agenda items by Wednesday morning.\n\nThanks,\nChantal",
+    "subject": "Menu update",
+    "body": "Hi Sarah,\n\nI went back through the draft pages for the Fondation Rivière annual report and the menu of sections no longer matches what we agreed. The donor list has moved twice, the financial summary sits between two narrative blocks where it interrupts the flow, and the map section still carries the old numbering from the first pass. Reading the table of contents out loud made the jumps obvious. Every time the reader settles into a story, the report pulls them into a list.\n\nI have cut the duplicate program descriptions and merged the two grant sections into one. That frees roughly a page and a half. Noor Haddad asked earlier whether the health outcomes section could sit closer to the front, and I think that works now with the space saved.\n\nCan you send a revised section order by Wednesday so I can lock the pagination before the next review? I will do a full read-through the same day and flag anything that still breaks the rhythm.\n\nChantal",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

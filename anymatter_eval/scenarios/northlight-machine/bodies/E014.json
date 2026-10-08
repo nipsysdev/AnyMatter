@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Rapport annuel de la Fondation Rivière",
-    "body": "Bonjour Sarah,\n\nJ'ai vu le rapport annuel de la Fondation Rivière mentionné côté Lumen Health. Si le budget des maquettes vous intéresse, j'ai les chiffres en tête.\n\nBien à vous,\nMarc",
+    "subject": "petite question",
+    "body": "Je voulais revenir sur le rapport annuel de Fondation Rivière, parce qu'il y a un détail de calendrier qui m'empêche de bien verrouiller le planning. En gros : la fenêtre de production que j'avais réservée pour ce projet tombe en plein milieu d'une période chargée, et je dois décider si je la décale ou si je la protège telle quelle. (Vous connaissez ma règle — ces plages sans réunion, c'est sacré.)\n\nLe fond du problème, c'est que le travail de conception sur le rapport demande des blocs de trois ou quatre heures d'affilée. En morcelant, on perd le fil visuel, et les reprises coûtent plus cher que le décalage lui-même. J'ai donc envie de garder les blocs intacts et de faire glisser autre chose à la place. Le reste de l'équipe pourra absorber le mouvement sans trop de casse, du moins je l'espère.\n\nIl y a aussi la question des données à intégrer. D'après ce que je comprends du côté de la fondation, certains chiffres arriveront tard, ce qui complique la mise en page définitive. C'est exactement le genre de situation où un créneau tampon en fin de semaine sauve tout. (Je l'ai appris à mes dépens l'an dernier.) Donc si on peut garder une zone grise de deux jours avant l'envoi final, je dormirais mieux.\n\nAutre chose : j'ai remarqué que le modèle de présentation utilisé pour Lumen Health — dont j'ai croisé un exemplaire récemment — avait une structure par sections très lisible, avec des encadrés pour les chiffres clés. Ce n'est pas une demande de copier quoi que ce soit, mais je me disais qu'un traitement similaire rendrait les pages statistiques du rapport beaucoup plus digestes pour les donateurs. À garder en tête pendant que vous travaillez la grille.\n\nPour résumer : je protège les blocs de production, je décale ce qui peut l'être, et je réserve un tampon pour les retards de données. Si vous voyez un conflit avec vos propres échéances sur Fondation Rivière, dites-le-moi vite, parce qu'une fois que j'aurai figé le planning (je compte le faire d'ici la fin de la semaine), les ajustements deviendront plus pénibles pour tout le monde.\n\nRien d'urgent ce soir, mais une réponse dans les prochains jours m'aiderait à trancher sans improviser au dernier moment.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 2
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
 }

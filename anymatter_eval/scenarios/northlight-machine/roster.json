@@ -276,6 +276,18 @@
       "domain": "designmtl.example",
       "kind": "list",
       "language": "en"
+    },
+    {
+      "name": "Enseignes Lumière",
+      "domain": "enseigneslumiere.example",
+      "kind": "signage",
+      "language": "fr"
+    },
+    {
+      "name": "Wise",
+      "domain": "wise.example",
+      "kind": "fintech",
+      "language": "en"
     }
   ],
   "matters": [

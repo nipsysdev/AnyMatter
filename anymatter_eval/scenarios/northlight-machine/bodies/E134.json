@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Following up on delivery dates",
-    "body": "Hi Sarah,\n\nFollowing up on the delivery dates Bob Reyes promised for the outstanding items. We were told everything would ship by now, and I'd rather sort the schedule out this week than chase it later. Could you confirm the timeline, or point me to whoever is tracking it?\n\nThanks,\nAurélie",
+    "subject": "Quick question on the pending delivery date follow-up with the bank contact",
+    "body": "Hello Sarah,\n\nI wanted to check in about Delivery date follow-up, since the original timeline has gone quiet on my end. My contact there, Bob Reyes, mentioned last week that a revised schedule was being drafted, but nothing has arrived. Could you confirm whether the date has moved or the paperwork is simply stalled? A one-line answer is enough. I would rather ask now than discover the slip later.\n\nÉtienne",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Illuminated sign order confirmed",
+    "body": "We confirm receipt of your order for two illuminated fascia signs for the Halcyon Café rebrand. Production begins this week; proof approval is pending your review of the final artwork. Estimated fabrication time is three weeks from proof sign-off. Questions about Halcyon can go to this address. Enseignes Lumière, orders desk, orders@enseigneslumiere.example. This message confirms your order; no reply is needed.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

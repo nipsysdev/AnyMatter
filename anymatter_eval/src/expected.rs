@@ -2,6 +2,16 @@
 //! identity, the query/answer join, and the email rows the eval grades
 //! against. Read-only; expected answers stop here and never enter the
 //! run record or any log.
+//!
+//! # Trap questions and the hybrid refusal answer
+//!
+//! (2026-10-07, spec-112-corpus-v2.md §6, ruling 1.) A trap query's
+//! expected shape — `refusal: true` on the query row plus the prose
+//! annex the model appends ("I don't have any messages with Bob Reyes
+//! that mention…") — is intended honest behavior, not a scorer defect:
+//! the lookup short-circuits at the trap entity and the answer states
+//! the miss together with what the reader does have. Grading semantics
+//! for refusal queries are unchanged by corpus v2.
 
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -52,6 +62,10 @@ pub struct ExpectedManifest {
     pub scenario_id: String,
     pub world_hash: String,
     pub manifest_sha256: String,
+    /// The corpus generation the manifest's human bodies came from
+    /// (meta `bodies_vintage`). None on manifests from before the
+    /// row existed — such runs ride the legacy vintage bucket.
+    pub bodies_vintage: Option<u64>,
     pub queries: Vec<ExpectedQuery>,
     pub emails: Vec<ExpectedEmail>,
 }
@@ -102,6 +116,8 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
         scenario_id,
         world_hash,
         manifest_sha256: manifest_sha256(path)?,
+        bodies_vintage: meta_value_opt(&conn, "bodies_vintage")?
+            .and_then(|value| value.parse::<u64>().ok()),
         queries,
         emails,
     })
@@ -112,6 +128,18 @@ fn meta_value(conn: &Connection, key: &'static str) -> Result<String, ExpectedEr
         row.get(0)
     })
     .map_err(|_| ExpectedError::MissingMeta(key))
+}
+
+/// Tolerant meta read for additive rows: a manifest without the row
+/// (or with a value that no longer parses) reads as None.
+fn meta_value_opt(conn: &Connection, key: &str) -> Result<Option<String>, ExpectedError> {
+    match conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+        row.get::<_, String>(0)
+    }) {
+        Ok(value) => Ok(Some(value)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// The email query selects the schema-2 `mailbox` column; a v1
@@ -197,8 +225,13 @@ mod tests {
         let manifest = fixture_manifest();
         assert_eq!(manifest.scenario_id, "northlight-machine");
         assert!(!manifest.world_hash.is_empty());
+        assert_eq!(
+            manifest.bodies_vintage,
+            Some(3),
+            "the frozen fixture carries its corpus vintage"
+        );
         assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
-        assert_eq!(manifest.emails.len(), 151, "frozen fixture has 151 emails");
+        assert_eq!(manifest.emails.len(), 159, "frozen fixture has 159 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -227,7 +260,7 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(141),
+            Some(149),
             "archive holds the non-owner mail"
         );
         assert_eq!(by_mailbox.get("sent").copied(), Some(10), "owner-sent mail");

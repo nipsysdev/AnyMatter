@@ -209,6 +209,12 @@ pub struct TrendPointDoc {
     pub run_id: String,
     pub created: String,
     pub world_hash: String,
+    /// The run's recorded corpus generation (manifest meta
+    /// bodies_vintage). None on pre-vintage runs — those share one
+    /// legacy bucket, and a vintage boundary between points yields no
+    /// trend arrow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corpus_vintage: Option<u64>,
     /// Dimension key → mean primary score over the run's scored
     /// repeats (BTreeMap: stable key order).
     pub scores: BTreeMap<String, f64>,
@@ -523,6 +529,7 @@ mod tests {
                 run_id: "north-1".into(),
                 created: "2026-10-02T00:00:00Z".into(),
                 world_hash: "0123".into(),
+                corpus_vintage: Some(2),
                 scores,
             }],
             skipped: vec![TrendSkippedDoc {
@@ -533,6 +540,24 @@ mod tests {
         let json = serde_json::to_value(&doc).unwrap();
         assert_eq!(
             json["points"][0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            vec![
+                "corpus_vintage",
+                "created",
+                "run_id",
+                "scores",
+                "world_hash"
+            ]
+        );
+        // A pre-vintage point omits the field entirely.
+        let mut legacy = doc.clone();
+        legacy.points[0].corpus_vintage = None;
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        assert_eq!(
+            legacy_json["points"][0]
                 .as_object()
                 .unwrap()
                 .keys()

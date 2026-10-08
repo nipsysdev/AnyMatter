@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Payment received — Invoice NB-4471",
-    "body": "Hi Sarah,\n\nThis confirms we received your payment of $1,480.00 on 6 March 2025 for Invoice NB-4471, covering your February project management subscription. No further balance is due. If anything looks off, just reply to this email and we'll sort it out.\n\nBest,\nNorthbeam Billing — invoices@northbeam.example\nThis is an automated receipt; no reply is needed.",
+    "subject": "Payment received — invoice NB-4471",
+    "body": "We confirm receipt of your payment for invoice NB-4471, totaling $1,240.00 CAD, processed on 7 February 2025. The balance on this invoice is now zero, and no further payment is due. Keep this message for your records. Questions? Reply to this email or contact billing at invoices@northbeam.example. Thank you. — Northbeam Billing, northbeam.example",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

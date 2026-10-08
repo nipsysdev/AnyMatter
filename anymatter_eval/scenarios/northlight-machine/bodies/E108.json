@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Paper stock samples on their way",
-    "body": "Hi Sarah,\n\nA quick note to confirm that Atelier Presse shipped the paper stock samples this morning, as promised. They should reach the studio within a few days. I have kept the weights and finishes we discussed marked clearly in the box, so everything should be easy to compare at a glance.\n\nCheers,\nJulien",
-    "signature": "Julien Marchand"
+    "subject": "paper samples",
+    "body": "Hey Sarah,\n\nA short note about the Paper stock samples delivery. The courier from Atelier Presse has confirmed the shipment for later this week. I asked them to include the uncoated swatches you mentioned, since those were missing from the first batch. Please let me know if you want me to request anything additional before the delivery arrives. I will forward the tracking number as soon as they send it.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }
