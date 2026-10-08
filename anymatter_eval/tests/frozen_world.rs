@@ -21,7 +21,22 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
         .iter()
         .filter(|f| f.severity == lint::Severity::Warn)
         .count();
-    assert!(warnings <= 5, "warnings stay a handful: {warnings}");
+    assert!(warnings <= 6, "warnings stay a handful: {warnings}");
+
+    // The projection lane warns on exactly one query: the French
+    // org projection's tie exists only in the world file until the
+    // skeleton mints org-mention evidence. Every other projection
+    // query must stay evidenced — the collision query is covered by
+    // the planted org co-mention, byte-pinned below.
+    let projection: Vec<&lint::Finding> = findings
+        .iter()
+        .filter(|f| f.check == "projection-evidence")
+        .collect();
+    assert_eq!(projection.len(), 1, "{projection:?}");
+    assert!(
+        projection[0].target == "Q09",
+        "the deferred projection warning belongs to Q09: {projection:?}"
+    );
 
     // Census: every calibration verdict passes (empty plan — the world
     // is frozen, nothing left to author).
