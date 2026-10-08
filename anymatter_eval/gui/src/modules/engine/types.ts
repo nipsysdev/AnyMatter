@@ -108,6 +108,8 @@ export interface TrendPointDoc {
   run_id: string;
   created: string;
   world_hash: string;
+  /** The run's recorded corpus generation; absent on pre-vintage runs. */
+  corpus_vintage?: number | null;
   scores: Record<string, number>;
 }
 

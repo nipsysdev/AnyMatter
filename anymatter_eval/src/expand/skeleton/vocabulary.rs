@@ -204,6 +204,44 @@ const SHAPES: &[RefShape] = &[
     },
 ];
 
+/// Trailing matter type words name the work's kind, not the work
+/// itself — the reference form readers and questions quote — so the
+/// sanctioned short form strips them greedily while at least two words
+/// remain. Shared by query wording, the anchoring dial's note briefs,
+/// and the evidence surface set.
+const MATTER_TYPE_WORDS: [&str; 10] = [
+    "rebrand", "refresh", "report", "project", "plan", "booking", "inquiry", "request", "review",
+    "annual",
+];
+
+/// "Halcyon rebrand" -> "Halcyon", "Fondation Rivière annual report" ->
+/// "Fondation Rivière". A name with no trailing type word, or a
+/// single-word name, comes back unchanged.
+pub(crate) fn short_matter_name(matter_name: &str) -> String {
+    let mut words: Vec<&str> = matter_name.split_whitespace().collect();
+    while words.len() >= 2 {
+        let is_type_word = MATTER_TYPE_WORDS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(words[words.len() - 1]));
+        if !is_type_word {
+            break;
+        }
+        words.pop();
+    }
+    words.join(" ")
+}
+
+/// The surfaces that evidence a matter by name: the full name plus its
+/// sanctioned short form. A reader counting the matter may find either.
+pub(crate) fn matter_surfaces(matter_name: &str) -> Vec<String> {
+    let short = short_matter_name(matter_name);
+    let mut surfaces = vec![matter_name.to_string()];
+    if !short.is_empty() && !short.eq_ignore_ascii_case(matter_name) {
+        surfaces.push(short);
+    }
+    surfaces
+}
+
 pub fn matter_shapes(lang: Lang) -> Vec<RefShape> {
     SHAPES
         .iter()

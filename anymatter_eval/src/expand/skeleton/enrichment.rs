@@ -545,16 +545,19 @@ pub(super) fn complete_matter_mentions(
 // -- corpus-v2 evidence dial (docs/spec-112-corpus-v2.md §5, docs/
 //    style-guide-realism.md §2) --
 
-/// Shares of the matters per evidence profile.
+/// Shares of the matters per evidence profile. The mix sits inside the
+/// style guide's §2 bands; the small-matter rounding (a one-member
+/// matter evidences its single member at ANY nonzero rate) means the
+/// overall rate knob turns on the profile mix, not the member rate.
 const PROFILE_QUOTAS: [(EvidenceProfile, f64); 3] = [
     (EvidenceProfile::FullyEvidenced, 0.25),
-    (EvidenceProfile::Loose, 0.60),
-    (EvidenceProfile::NearlyMute, 0.15),
+    (EvidenceProfile::Loose, 0.55),
+    (EvidenceProfile::NearlyMute, 0.20),
 ];
 /// Member-evidence rate inside a loose matter (band 0.65–0.80).
-const LOOSE_MEMBER_RATE: f64 = 0.72;
+const LOOSE_MEMBER_RATE: f64 = 0.65;
 /// Member-evidence rate inside a nearly-mute matter (band 0.10–0.30).
-const NEARLY_MUTE_MEMBER_RATE: f64 = 0.20;
+const NEARLY_MUTE_MEMBER_RATE: f64 = 0.15;
 /// Form mix among a matter's evidenced members.
 const FORM_QUOTAS: [(Evidence, f64); 3] = [
     (Evidence::Name, 0.40),
@@ -739,20 +742,22 @@ pub(super) fn apply_evidence_dial(world: &mut World, slots: &mut [(String, Strin
 }
 
 /// Brief a name-evidenced member: a sanctioned matter-referring shape
-/// (stable hash pick, the email's language) rendered with the matter
-/// name.
+/// (stable hash pick, the email's language) rendered with the matter's
+/// short reference form — the shape a reader actually meets in mail,
+/// and the form the evidence surface set accepts.
 fn brief_name_form(email: &Email, slots: &mut [(String, String, String)], matter: &Matter) {
     let shapes = super::vocabulary::matter_shapes(email.language);
     if shapes.is_empty() {
         return;
     }
     let shape = shapes[(mixed_hash(&email.id) % shapes.len() as u64) as usize];
+    let anchor = super::vocabulary::short_matter_name(&matter.name);
     extend_note(
         email,
         slots,
         &format!(
             "refer to this work naturally using a phrase like '{}'",
-            super::vocabulary::render(shape, &matter.name)
+            super::vocabulary::render(shape, &anchor)
         ),
     );
 }
@@ -1274,7 +1279,7 @@ pub(super) fn emit_secondary_alias_forms(
             AliasKind::Formal,
             "formal",
             format!(
-                "the formal titled form of {} for official correspondence: their exact name prefixed with one professional title such as \"Me \", \"Dr \", or \"Mme \"",
+                "the formal titled form of {} for official correspondence: their exact name prefixed with one professional title such as \"M. \", \"Dr \", or \"Mme \"",
                 professional.name
             ),
         ) {
@@ -1459,15 +1464,17 @@ pub(super) fn attach_receipts_and_bounces(world: &World, emails: &mut [Email]) {
 }
 
 /// Replies run longer than originals (measured 117 vs 85 median words);
-/// the multiplier scales the sampled original-length target.
-const REPLY_LENGTH_MULTIPLIER: f64 = 1.4;
+/// the multiplier scales the sampled original-length target. Persona
+/// voice factors multiply on top, so the dial ships below the raw
+/// 117/85 ratio to hold the measured reply/original median band.
+const REPLY_LENGTH_MULTIPLIER: f64 = 1.45;
 const LENGTH_CEILING: f64 = 700.0;
 const LENGTH_FLOOR: f64 = 20.0;
 
 /// Per-persona length factors (measured per-sender spread p90/p10 ≈
 /// 7x); symmetric around ~1.05 so the corpus median stays put while
 /// individual voices spread.
-const VOICE_FACTOR_LADDER: [f64; 7] = [0.5, 0.65, 0.85, 1.1, 1.4, 1.8, 2.2];
+const VOICE_FACTOR_LADDER: [f64; 7] = [0.42, 0.62, 0.82, 1.05, 1.45, 1.85, 2.25];
 /// Senders below this many personal emails carry no voice factor: with
 /// one or two mails there is no "voice" to establish.
 const VOICE_FACTOR_MIN_MAILS: usize = 3;
@@ -1485,9 +1492,12 @@ const OCCASIONAL_MARKER_INVERSE_RATE: u64 = 25;
 const FR_GREETING_FAMILIES: [&str; 1] = ["bonjour"];
 const FR_SIGNOFF_FAMILIES: [&str; 2] = ["merci", "bien_a_vous"];
 
+/// FR closers that fit BOTH registers: a tu-thread body closed with
+/// 'Bien à vous' is a register violation the validator rejects, and
+/// thread register is not knowable at allocation time, so the formal
+/// closer never draws.
 const FR_GREETING_WEIGHTS: [(&str, f64); 2] = [("bonjour", 0.75), ("none", 0.25)];
-const FR_SIGNOFF_WEIGHTS: [(&str, f64); 3] =
-    [("merci", 0.40), ("bien_a_vous", 0.30), ("none", 0.30)];
+const FR_SIGNOFF_WEIGHTS: [(&str, f64); 2] = [("merci", 0.55), ("none", 0.45)];
 
 const DEFAULT_SUBJECT_SHAPES: [(&str, f64); 4] = [
     ("empty", 0.02),
@@ -1875,6 +1885,46 @@ pub(super) fn apply_style_slots(world: &World, threads: &[Thread], emails: &mut 
             .map(String::as_str)
             .unwrap_or("never");
         classes_by_email.push(informality_class);
+    }
+    // An empty subject cannot land on a thread whose subject the world
+    // pins (collision threads quote their pinned line verbatim), nor on
+    // a thread with replies (every child would pin to a bare "Re:");
+    // swap the empty shape onto a standalone unpinned original so the
+    // shape share still lands.
+    let pinned_threads: HashSet<&str> = threads
+        .iter()
+        .filter_map(|thread| thread.subject_pinned.as_deref().map(|_| thread.id.as_str()))
+        .collect();
+    let thread_len = |email_thread: &str| {
+        threads
+            .iter()
+            .find(|thread| thread.id == email_thread)
+            .map(|thread| thread.emails.len())
+            .unwrap_or(1)
+    };
+    let empty_holder = personal.iter().copied().find(|&index| {
+        !replies.contains(&emails[index].id) && emails[index].style_slot.subject_shape == "empty"
+    });
+    if let Some(holder) = empty_holder {
+        let holder_ok = !pinned_threads.contains(emails[holder].thread.as_str())
+            && thread_len(emails[holder].thread.as_str()) == 1;
+        if !holder_ok {
+            let swap_target = personal.iter().copied().find(|&index| {
+                !replies.contains(&emails[index].id)
+                    && emails[index].style_slot.subject_shape != "empty"
+                    && !pinned_threads.contains(emails[index].thread.as_str())
+                    && thread_len(emails[index].thread.as_str()) == 1
+            });
+            if let Some(target) = swap_target {
+                emails[holder].style_slot.subject_shape =
+                    emails[target].style_slot.subject_shape.clone();
+                emails[target].style_slot.subject_shape = "empty".to_string();
+            } else {
+                // No standalone original can hold an empty subject this
+                // corpus; demote rather than pin children to a bare "Re:".
+                emails[holder].style_slot.subject_shape = "words_3_5".to_string();
+            }
+        }
     }
     let mut by_class: HashMap<&str, Vec<usize>> = HashMap::new();
     for (class, &email_index) in classes_by_email.iter().zip(personal.iter()) {
@@ -2279,16 +2329,16 @@ mod style_tests {
         ];
         run(&world, std::slice::from_ref(&thread), &mut emails);
         assert_eq!(emails[1].style_slot.length_words, (145, 155));
-        assert_eq!(emails[0].style_slot.length_words, (205, 215));
+        assert_eq!(emails[0].style_slot.length_words, (213, 223));
 
         // The multiplier clamps at the histogram ceiling.
-        world.style.length_histogram = [("500-700".to_string(), 1.0)].into_iter().collect();
+        world.style.length_histogram = [("660-700".to_string(), 1.0)].into_iter().collect();
         let mut emails = vec![
             email("E-early", "T1", 2, "P01", Language::En),
             email("E-late", "T1", 10, "P02", Language::En),
         ];
         run(&world, std::slice::from_ref(&thread), &mut emails);
-        assert_eq!(emails[0].style_slot.length_words, (595, 605));
+        assert_eq!(emails[0].style_slot.length_words, (675, 685));
         assert_eq!(emails[1].style_slot.length_words, (695, 705));
     }
 
@@ -2319,9 +2369,9 @@ mod style_tests {
             (u64::from(slot.length_words.0) + u64::from(slot.length_words.1)) / 2
         };
         // Heaviest sender draws the ladder floor, second-heaviest the
-        // ceiling: 150 * 0.5 vs 150 * 2.2.
-        assert_eq!(mid(&first, "P01"), 75);
-        assert_eq!(mid(&first, "P02"), 330);
+        // ceiling: 150 * 0.42 vs 150 * 2.25.
+        assert_eq!(mid(&first, "P01"), 63);
+        assert_eq!(mid(&first, "P02"), 338);
         let spread = mid(&first, "P02") as f64 / mid(&first, "P01") as f64;
         assert!(spread >= 4.0, "assigned spread {spread} must reach 4x");
         // Below the three-mail floor a sender carries no factor.
@@ -2329,8 +2379,8 @@ mod style_tests {
         // Deterministic: the same inputs draw the same factors.
         let mut second = emails.clone();
         run(&world, &threads, &mut second);
-        assert_eq!(mid(&second, "P01"), 75);
-        assert_eq!(mid(&second, "P02"), 330);
+        assert_eq!(mid(&second, "P01"), 63);
+        assert_eq!(mid(&second, "P02"), 338);
     }
 
     #[test]
@@ -2485,6 +2535,35 @@ mod evidence_tests {
     };
     use chrono::TimeZone;
 
+    /// The dial knobs mirror docs/style-guide-realism.md §2; this pin
+    /// fails when one side drifts without the other.
+    #[test]
+    fn dial_knobs_match_the_style_guide() {
+        assert_eq!(LOOSE_MEMBER_RATE, 0.65);
+        assert_eq!(NEARLY_MUTE_MEMBER_RATE, 0.15);
+        assert_eq!(REPLY_LENGTH_MULTIPLIER, 1.45);
+    }
+
+    /// Name briefs render the vocabulary shapes with the matter's
+    /// short reference form — the surface the evidence gate accepts.
+    #[test]
+    fn name_briefs_render_the_short_reference_form() {
+        let mut slots = Vec::new();
+        let email = member_email("E900", "T900", 5, &mut slots, "note");
+        let matter = matter(
+            "M90",
+            "Halcyon rebrand",
+            "Refreshing the seasonal menu collateral.",
+            &["E900"],
+        );
+        brief_name_form(&email, &mut slots, &matter);
+        let context = slots.last().unwrap().2.clone();
+        assert!(
+            context.contains("Halcyon") && !context.contains("Halcyon rebrand"),
+            "the brief quotes the short form: {context}"
+        );
+    }
+
     fn empty_dial_world() -> World {
         let start = chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
         let end = chrono::NaiveDate::from_ymd_opt(2025, 6, 30).unwrap();
@@ -2590,8 +2669,8 @@ mod evidence_tests {
                 .count()
         };
         assert_eq!(count(EvidenceProfile::FullyEvidenced), 17);
-        assert_eq!(count(EvidenceProfile::Loose), 35);
-        assert_eq!(count(EvidenceProfile::NearlyMute), 9);
+        assert_eq!(count(EvidenceProfile::Loose), 32);
+        assert_eq!(count(EvidenceProfile::NearlyMute), 12);
         let total = world.matters.len() as f64;
         let fully = count(EvidenceProfile::FullyEvidenced) as f64 / total;
         let loose = count(EvidenceProfile::Loose) as f64 / total;

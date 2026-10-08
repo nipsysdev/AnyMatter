@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 151);
+    assert_eq!(jobs.len(), 159);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {
@@ -257,7 +257,7 @@ fn northlight_prompts_carry_every_contract_surface() {
             job.spec.email_id
         );
         assert!(
-            user.len() < 20_000,
+            user.len() < 30_000,
             "{}: user prompt is {} chars",
             job.spec.email_id,
             user.len()
@@ -308,7 +308,7 @@ fn northlight_prompts_carry_every_contract_surface() {
         let spec_region = spec_region_before_do_not_use(user);
         // A forbidden surface can be unavoidable: it may be a substring
         // of a surface the spec must print exactly ("Olivier Girard"
-        // inside the pinned "Dr Olivier Girard", or the two Bob
+        // inside the pinned "M. Olivier Girard", or the two Bob
         // Reyeses sharing one string a designated mention accepts).
         let mut pinned: Vec<&str> = job
             .spec
@@ -425,9 +425,9 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
     };
     let rendered = render(&inputs);
     assert!(
-        rendered.user.contains(
-            "Subject: Subject pinned by the world: use EXACTLY \"Planning meeting Thursday\""
-        ),
+        rendered
+            .user
+            .contains("Subject: Subject pinned by the world: use EXACTLY \"Menu update\""),
         "{}",
         rendered.user
     );

@@ -191,3 +191,280 @@ pub fn assert_enrichment_axes(world: &World) {
         "axis 10: professional formal-title pinned"
     );
 }
+
+/// The corpus-v2 story plantings (spec #112 §5): the #18 shapes, #131's
+/// gesture gold and yearly-series pair, and #119's Wise event mail.
+/// Shared by the northlight skeleton tests only — the FROZEN world
+/// predates the plantings, so the frozen ratchet must not call this
+/// until the combined v2 re-freeze lands.
+pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
+    use chrono::Datelike;
+
+    let note_context = |email: &anymatter_eval::schema::Email| -> String {
+        email
+            .notes
+            .as_deref()
+            .and_then(|token| {
+                token
+                    .strip_prefix("{{k:")
+                    .and_then(|rest| rest.strip_suffix("}}"))
+            })
+            .and_then(|key| {
+                slots
+                    .iter()
+                    .find(|(slot_key, _, _)| slot_key == key)
+                    .map(|(_, _, context)| context.as_str())
+            })
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    let email_of = |id: &str| world.emails.iter().find(|e| e.id == id);
+    let matter_of = |id: &str| world.matters.iter().find(|m| m.id == id);
+    let thread_of_email =
+        |email: &anymatter_eval::schema::Email| world.threads.iter().find(|t| t.id == email.thread);
+
+    assert_eq!(
+        world.matters.len(),
+        62,
+        "the yearly-series occurrence joins as matter 62"
+    );
+    let occurrence = matter_of("M04").expect("the yearly-series occurrence matter exists");
+    assert_eq!(
+        occurrence.name, "Studio visit (16 September 2026)",
+        "the occurrence shares the recurring series' name stem"
+    );
+
+    // #18 shape: relation-bearing machine mail inside a matter. M01
+    // carries the signage vendor's Transactional confirmation, and its
+    // note names the work — the tie is visible in the writing.
+    let m01 = matter_of("M01").expect("M01 exists");
+    assert_eq!(
+        m01.emails.len(),
+        16,
+        "Q03's gold: M01 grows by the plantings"
+    );
+    assert!(matches!(
+        m01.evidence_profile,
+        Some(anymatter_eval::schema::EvidenceProfile::FullyEvidenced)
+    ));
+    assert!(
+        m01.emails
+            .iter()
+            .all(|link| { email_of(&link.email).is_some_and(|e| e.evidence.is_some()) }),
+        "strict-count M01 keeps every member evidenced"
+    );
+    let signage = m01
+        .emails
+        .iter()
+        .map(|link| email_of(&link.email).expect("M01 member resolves"))
+        .find(|e| {
+            e.class == EmailClass::Transactional
+                && e.evidence == Some(anymatter_eval::schema::Evidence::Name)
+                && note_context(e).contains("halcyon rebrand")
+        })
+        .expect("M01 carries a relation-bearing Transactional member (the signage confirmation)");
+
+    // #18 shape: subject-anchored human one-offs — the pinned subject
+    // IS the matter's name.
+    let pinned_oneoffs = world
+        .matters
+        .iter()
+        .filter(|m| m.emails.len() == 1)
+        .filter(|m| {
+            let email = email_of(&m.emails[0].email).expect("one-off member resolves");
+            thread_of_email(email)
+                .and_then(|t| t.subject_pinned.as_deref())
+                .is_some_and(|pinned| pinned.eq_ignore_ascii_case(&m.name))
+        })
+        .count();
+    assert!(
+        pinned_oneoffs >= 2,
+        "{pinned_oneoffs} one-off matters titled by their matter name, need >= 2"
+    );
+
+    // #132's re-file seed: a later email reveals the thin-subject
+    // email's relation in the writing; the thin subject itself stays
+    // thin (a fill slot, never re-titled).
+    let reveal = world
+        .emails
+        .iter()
+        .filter(|e| {
+            let ctx = note_context(e);
+            ctx.contains("thursday planning meeting") && ctx.contains("halcyon rebrand")
+        })
+        .count();
+    assert_eq!(
+        reveal, 1,
+        "exactly one reveal email names the Thursday meeting's work"
+    );
+    let thin = email_of("E010").expect("the thin-subject email exists");
+    let thin_thread = thread_of_email(thin).expect("the thin thread exists");
+    assert_eq!(
+        thin_thread.emails.len(),
+        1,
+        "the collision pair member stays a singleton — the reveal opens its own thread"
+    );
+    assert!(
+        thin_thread
+            .subject_pinned
+            .as_deref()
+            .is_some_and(|pinned| pinned.starts_with("{{k:")),
+        "the thin subject stays the collision pair's shared fill slot"
+    );
+    assert!(
+        m01.emails.iter().any(|link| {
+            email_of(&link.email).is_some_and(|e| {
+                let ctx = note_context(e);
+                ctx.contains("thursday planning meeting") && ctx.contains("halcyon rebrand")
+            })
+        }),
+        "the reveal email files under M01 (the underlying project matter)"
+    );
+
+    // #131 gesture gold: pure-gesture replies, chain-evidenced, inside
+    // matter threads; at most one is French.
+    let gestures: Vec<&anymatter_eval::schema::Email> = world
+        .emails
+        .iter()
+        .filter(|e| {
+            e.evidence == Some(anymatter_eval::schema::Evidence::Chain)
+                && e.style_slot.length_words.1 <= 20
+                && thread_of_email(e).is_some_and(|t| t.emails.len() >= 2)
+                && world
+                    .matters
+                    .iter()
+                    .any(|m| m.emails.iter().any(|link| link.email == e.id))
+        })
+        .collect();
+    assert!(
+        gestures.len() >= 3,
+        "{} gesture members, need >= 3",
+        gestures.len()
+    );
+    let fr_gestures = gestures
+        .iter()
+        .filter(|e| e.language == anymatter_eval::schema::Language::Fr)
+        .count();
+    assert!(
+        fr_gestures <= 1,
+        "{fr_gestures} French gestures, at most one"
+    );
+    assert!(
+        gestures.iter().all(|e| {
+            let ctx = note_context(e);
+            ctx.contains("no new substance") || ctx.contains("aucun contenu nouveau")
+        }),
+        "every gesture's note holds the pure-gesture law (no substance, question, or task)"
+    );
+
+    // E036's body evidence: the kickoff-confirmation receipt names the
+    // Kestrel work it pays for.
+    let e036 = email_of("E036").expect("E036 exists");
+    assert_eq!(e036.class, EmailClass::Transactional);
+    assert_eq!(e036.evidence, Some(anymatter_eval::schema::Evidence::Name));
+    assert!(note_context(e036).contains("kestrel brand refresh"));
+
+    // #131 yearly-series pair: same year-stripped stem, ~1-year
+    // representative-date gap across distinct calendar years — the
+    // occasion detector's strict evidence.
+    let stem = |name: &str| -> String {
+        // Same semantics as the occasion detector: years strip as
+        // standalone alphanumeric runs, so "(2025)" yields "2025" and
+        // goes, while "AR2025" stays.
+        name.chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .to_lowercase()
+            .split_whitespace()
+            .filter(|word| {
+                !(word.len() == 4
+                    && word.chars().all(|c| c.is_ascii_digit())
+                    && (word.starts_with("19") || word.starts_with("20")))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut series: Vec<(&str, String, chrono::NaiveDate, i32)> = Vec::new();
+    for matter in &world.matters {
+        let representative = matter
+            .emails
+            .iter()
+            .filter_map(|link| email_of(&link.email).map(|e| e.date.date_naive()))
+            .max();
+        if let Some(date) = representative {
+            series.push((&matter.id, stem(&matter.name), date, date.year()));
+        }
+    }
+    let mut paired = false;
+    for a in 0..series.len() {
+        for b in a + 1..series.len() {
+            if series[a].1 == series[b].1 {
+                let gap = (series[b].2 - series[a].2).num_days().abs();
+                if (300..=430).contains(&gap) && series[a].3 != series[b].3 {
+                    paired = true;
+                }
+            }
+        }
+    }
+    assert!(
+        paired,
+        "a yearly-series matter pair satisfies the occasion detector's strict evidence"
+    );
+
+    // #119 corpus side: Wise money-in/out event mail — digit-grounded,
+    // relation-less, tags-only by the rulebook.
+    let wise: Vec<&anymatter_eval::schema::Email> = world
+        .emails
+        .iter()
+        .filter(|e| e.sender.address.ends_with("@wise.example"))
+        .collect();
+    assert!(wise.len() >= 2, "the Wise pair mints");
+    assert!(wise.iter().all(|e| e.class == EmailClass::Transactional));
+    assert!(
+        wise.iter().all(|e| {
+            !world
+                .matters
+                .iter()
+                .any(|m| m.emails.iter().any(|link| link.email == e.id))
+        }),
+        "Wise event mail joins no matter (tags-only)"
+    );
+    let wise_notes: Vec<String> = wise.iter().map(|e| note_context(e)).collect();
+    assert!(
+        wise_notes
+            .iter()
+            .any(|n| n.contains("money-received") && n.contains("1,850.00")),
+        "the money-in notification pins counterparty digits verbatim"
+    );
+    assert!(
+        wise_notes
+            .iter()
+            .any(|n| n.contains("money-sent") && n.contains("420.00")),
+        "the money-out notification pins counterparty digits verbatim"
+    );
+
+    // Strict-count M02 (Q07's matter) stays fully evidenced.
+    let m02 = matter_of("M02").expect("M02 exists");
+    assert_eq!(
+        m02.threads.len(),
+        5,
+        "Q07's gold: the gesture joins an existing M02 thread"
+    );
+    assert!(matches!(
+        m02.evidence_profile,
+        Some(anymatter_eval::schema::EvidenceProfile::FullyEvidenced)
+    ));
+    assert!(
+        m02.emails
+            .iter()
+            .all(|link| { email_of(&link.email).is_some_and(|e| e.evidence.is_some()) }),
+        "strict-count M02 keeps every member evidenced"
+    );
+    assert!(
+        signage
+            .sender
+            .address
+            .ends_with("@enseigneslumiere.example"),
+        "the relation-bearing machine mail comes from the signage vendor org"
+    );
+}

@@ -112,11 +112,12 @@ pub fn trend_command(
     let mut skipped = Vec::new();
     for (run_id, path, created) in graded.into_iter().rev() {
         match score_against(&path, &manifest_truth) {
-            Ok((scores, world_hash)) => points.push(TrendPointDoc {
+            Ok(rescored) => points.push(TrendPointDoc {
                 run_id,
                 created,
-                world_hash,
-                scores,
+                world_hash: rescored.world_hash,
+                corpus_vintage: rescored.corpus_vintage,
+                scores: rescored.scores,
             }),
             Err(reason) => skipped.push(TrendSkippedDoc { run_id, reason }),
         }
@@ -134,13 +135,17 @@ pub fn trend_command(
 
 /// Re-score one record against the loaded truth (fingerprint-checked)
 /// and reduce it to dimension-key → mean primary over its scored
-/// repeats, returning the record's own world_hash alongside (the
-/// point's vintage must be what the run recorded, not what the
-/// manifest says). Err carries the stable reason code for `skipped`.
-fn score_against(
-    path: &Path,
-    manifest_truth: &model::Truth,
-) -> Result<(BTreeMap<String, f64>, String), String> {
+/// repeats, returning the record's own world_hash and corpus vintage
+/// alongside (the point's vintage fields must be what the run
+/// recorded, not what the manifest says). Err carries the stable
+/// reason code for `skipped`.
+struct RescoredPoint {
+    scores: BTreeMap<String, f64>,
+    world_hash: String,
+    corpus_vintage: Option<u64>,
+}
+
+fn score_against(path: &Path, manifest_truth: &model::Truth) -> Result<RescoredPoint, String> {
     let record = predicted::load_run(path).map_err(|_| "unreadable-record".to_string())?;
     if record.world_hash != manifest_truth.world_hash
         || record.manifest_sha256 != manifest_truth.manifest_sha256
@@ -168,12 +173,14 @@ fn score_against(
     if scored == 0 {
         return Err("no-scoreable-repeats".to_string());
     }
-    Ok((
-        sums.into_iter()
+    Ok(RescoredPoint {
+        scores: sums
+            .into_iter()
             .map(|(key, (sum, count))| (key, sum / count as f64))
             .collect(),
-        record.world_hash.clone(),
-    ))
+        world_hash: record.world_hash.clone(),
+        corpus_vintage: record.corpus_vintage,
+    })
 }
 
 #[cfg(test)]
@@ -297,6 +304,37 @@ mod tests {
         );
         assert_eq!(capped.skipped.len(), 1);
         assert_eq!(capped.skipped[0].run_id, "jsonfix-mismatch");
+        std::fs::remove_dir_all(&eval_root).unwrap();
+    }
+
+    /// Each point carries the corpus vintage its own run recorded —
+    /// pre-vintage runs stay None, stamped runs ride their number —
+    /// so the GUI can partition arrows by vintage.
+    #[test]
+    fn trend_points_carry_the_runs_corpus_vintage() {
+        let eval_root = fixture::eval_root_with_scenario("trend-vintage");
+        let runs_dir = eval_root.join("runs");
+        let manifest = fixture::manifest_path(&eval_root);
+        for (suffix, created, vintage) in [
+            ("legacy", "2026-09-01T00:00:00Z", None),
+            ("stamped", "2026-10-01T00:00:00Z", Some(3)),
+        ] {
+            let mut record = fixture::scoreable_record(&manifest, created, 7, fixture::WORLD_HASH);
+            record.corpus_vintage = vintage;
+            let path = fixture::write_record(&runs_dir, &format!("jsonfix-{suffix}"), &record);
+            std::fs::write(report_path_of(&path), "graded").unwrap();
+        }
+        let doc = trend_command(
+            &eval_root,
+            &runs_dir,
+            &TrendArgs {
+                scenario: "jsonfix".to_string(),
+                last: 20,
+            },
+        )
+        .unwrap();
+        let vintages: Vec<Option<u64>> = doc.points.iter().map(|p| p.corpus_vintage).collect();
+        assert_eq!(vintages, vec![None, Some(3)], "oldest → newest");
         std::fs::remove_dir_all(&eval_root).unwrap();
     }
 }

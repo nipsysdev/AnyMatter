@@ -2,7 +2,7 @@ use super::exemplars::Exemplar;
 use super::spec::{Anchor, BodyEnvelope, EmailJob, ParticipantRole};
 use super::validate::prose_dates;
 use crate::expand::skeleton::voice;
-use crate::schema::{Language, OtpFormat, OtpPlacement, Persona, World};
+use crate::schema::{EmailClass, Language, OtpFormat, OtpPlacement, Persona, World};
 
 /// Everything one render needs: the job (spec card plus context
 /// pack), the sender's dossier only, one exemplar, and at most the
@@ -22,7 +22,7 @@ pub struct RenderedPrompt {
 const SYSTEM_PROMPT: &str = "You write one realistic email inside a fictional workplace corpus for an email-client benchmark. Stay in character; the recipient is real to you. Never mention being synthetic, an AI, a model, a benchmark, or a scenario, and never refer to this email as synthetic or AI-generated.
 
 Hard rules:
-- Use every participant name and address exactly as the spec gives it. Never invent a person, address, organization, product, or event; the cast list is the whole universe.
+- Use every participant name and address exactly as the spec gives it — including unusual prefixes like \"Me\", \"Dr.\" or \"M.\", spelled exactly as shown. Never invent a person, address, organization, product, or event; the cast list is the whole universe.
 - Never use a name or form from the Do-Not-Use list.
 - Include every Required fact. Where a literal is quoted, write it exactly as quoted.
 - Never mention anything on the Forbidden list: no future values, no dates past this email.
@@ -146,22 +146,44 @@ fn spec_section(out: &mut String, job: &EmailJob, dossier: Option<&Persona>) {
         ));
     }
     out.push_str(&format!("Subject: {}\n", spec.subject_brief));
-    if let Some(directive) = subject_shape_directive(&email.style_slot.subject_shape) {
+    if email.language == Language::Fr && spec.subject_pinned.is_none() {
+        out.push_str(
+            "Subject language: write the subject in French with its natural accents \
+             (é, è, à, ç, ô) wherever the words call for them.\n",
+        );
+    }
+    if let Some(directive) = subject_shape_directive(&email.style_slot.subject_shape, &email.id) {
         out.push_str(&format!("Subject shape: {directive}.\n"));
     }
     out.push_str("Body guidance:\n");
+    let slot = &email.style_slot;
     for line in &spec.body_guidance {
         out.push_str(&format!("- {line}\n"));
     }
-    let slot = &email.style_slot;
+    out.push_str("- Never name people or organizations that are not this email's participants.\n");
+    if email.class == EmailClass::Personal && !spec.cold_shape {
+        out.push_str(&format!("- {}\n", signoff_directive(&slot.signoff_family)));
+        // A designated sender alias that the draft must carry reads
+        // most naturally as the signature line — formal correspondents
+        // sign with their titled form.
+        if let Some(sender) = spec
+            .aliases
+            .iter()
+            .find(|directive| directive.role == ParticipantRole::Sender && directive.distinctive)
+        {
+            out.push_str(&format!(
+                "- Signature: below the sign-off, sign with the exact form \
+                 '{}' alone.\n",
+                sender.display
+            ));
+        }
+    }
     let mut style = format!(
         "{}-{} words, {} formality",
         slot.length_words.0, slot.length_words.1, slot.formality
     );
     style.push_str(", ");
     style.push_str(&greeting_directive(&slot.greeting_family));
-    style.push_str(", ");
-    style.push_str(&signoff_directive(&slot.signoff_family));
     if slot.typo_budget >= 1 {
         style.push_str(&format!(
             ", you may include up to {} natural typos (dropped apostrophe, transposed letters) — never more",
@@ -189,9 +211,23 @@ fn spec_section(out: &mut String, job: &EmailJob, dossier: Option<&Persona>) {
     out.push_str("Required facts:\n");
     for anchor in &spec.required {
         match anchor {
-            Anchor::Value { key, thread, exact } => out.push_str(&format!(
-                "- State that the {key} of {thread} is exactly `{exact}`.\n"
-            )),
+            Anchor::Value { key, thread, exact } => {
+                // A date-valued anchor on human mail must be written as
+                // words; quoting the ISO literal here teaches the exact
+                // form the ISO-in-prose check rejects.
+                let prose = chrono::NaiveDate::parse_from_str(exact, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|date| {
+                        prose_dates(date).first().cloned()
+                    });
+                let directive = match prose {
+                    Some(prose) => format!(
+                        "State that the {key} of {thread} is exactly \"{prose}\" — written as words like that, never as the ISO digits {exact}"
+                    ),
+                    None => format!("State that the {key} of {thread} is exactly `{exact}`"),
+                };
+                out.push_str(&format!("- {directive}.\n"));
+            }
             Anchor::EventDate { event_id, date } => {
                 let prose = prose_dates(*date).first().cloned().unwrap_or_default();
                 out.push_str(&format!(
@@ -310,29 +346,72 @@ fn greeting_directive(family: &str) -> String {
     }
 }
 
+/// Sign-off directives ride the Body guidance list as their own
+/// bullet, separate from the Style run-on, so the model reads them as
+/// an instruction about the body's last line rather than style
+/// flavor. FR closers must also match the thread's register.
 fn signoff_directive(family: &str) -> String {
     match family {
-        "none" => "no sign-off: end on the last content line".to_string(),
-        "bare_name" => "end with just your first name on its own line".to_string(),
-        "thanks" => "end with 'Thanks,' plus your first name".to_string(),
-        "best" => "end with 'Best,' plus your first name".to_string(),
-        "cheers" => "end with 'Cheers,' plus your first name".to_string(),
-        "regards" => "end with 'Regards,' plus your first name".to_string(),
-        "other" => "end with a short uncommon closer plus your first name".to_string(),
-        "merci" => "end with 'Merci,' plus your first name".to_string(),
-        "bien_a_vous" => "end with 'Bien à vous,' plus your first name".to_string(),
-        other => format!("sign-off family \"{other}\""),
+        "none" => "Sign-off: no sign-off — the last line is ordinary content, never a closer like \
+             'Thanks' or 'Best'."
+            .to_string(),
+        "bare_name" => {
+            "Sign-off: the last line is just your first name alone — no closer word before it."
+                .to_string()
+        }
+        closer => {
+            let lead = match closer {
+                "thanks" => "Thanks,",
+                "best" => "Best,",
+                "cheers" => "Cheers,",
+                "regards" => "Regards,",
+                "other" => "Talk soon,",
+                "merci" => "Merci,",
+                "bien_a_vous" => "Bien à vous,",
+                other => return format!("Sign-off: follow the sign-off family \"{other}\"."),
+            };
+            let mut line = format!(
+                "Sign-off: the final line must OPEN with '{lead}' — your first name may follow \
+                 on the same line or on the line below it, never alone."
+            );
+            if matches!(closer, "merci" | "bien_a_vous") {
+                line.push_str(" Match the tu/vous register of the thread.");
+            }
+            line
+        }
     }
 }
 
+/// Throwaway subject examples rotated by a stable hash of the email
+/// id, so no single example stamps the whole ≤2-word population.
+const LE2_EXAMPLES: [&str; 8] = [
+    "quick one",
+    "slides",
+    "thursday",
+    "invoice q3",
+    "one thing",
+    "the proofs",
+    "friday list",
+    "counter-offer",
+];
+
 /// Shape directives for subjects that must NOT simply restate the
-/// note's first clause; words_3_5 (the default) carries no directive
-/// because the subject brief already shapes it.
-fn subject_shape_directive(shape: &str) -> Option<&'static str> {
+/// note's first clause; every shape except the legacy default carries
+/// one, and the ≤2-word family rotates its example.
+fn subject_shape_directive(shape: &str, email_id: &str) -> Option<String> {
     match shape {
-        "le_2_words" => Some("at most two words, casual/throwaway (e.g. 'quick one')"),
-        "words_6_plus" => Some("a descriptive six-or-more-word summary"),
-        "empty" => Some("leave the subject empty"),
+        "le_2_words" => {
+            let example = LE2_EXAMPLES
+                [(super::stable_hash(&[email_id]) % LE2_EXAMPLES.len() as u64) as usize];
+            Some(format!(
+                "at most two words, casual/throwaway — in the spirit of '{example}' but a DIFFERENT subject of your own; do not write '{example}'"
+            ))
+        }
+        "words_3_5" => {
+            Some("a plain three-to-five-word subject naming the thing and the action — not a full sentence".to_string())
+        }
+        "words_6_plus" => Some("a descriptive six-or-more-word summary".to_string()),
+        "empty" => Some("leave the subject empty".to_string()),
         _ => None,
     }
 }

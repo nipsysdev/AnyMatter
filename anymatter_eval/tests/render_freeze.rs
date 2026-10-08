@@ -96,13 +96,13 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
 
     // The split: the owner's ten sends leave the archive for sent.mbox.
     assert_eq!(
-        report_a.email_count, 151,
+        report_a.email_count, 159,
         "the manifest still covers all emails"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&mbox_a).unwrap().len(),
-        141,
-        "archive holds the 141 non-owner messages"
+        149,
+        "archive holds the 149 non-owner messages"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&sent_a).unwrap().len(),
@@ -146,7 +146,7 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         );
     }
 
-    assert_eq!(report_a.email_count, 151);
+    assert_eq!(report_a.email_count, 159);
     assert_eq!(report_a.query_count, 10);
 
     let _ = std::fs::remove_dir_all(&first);

@@ -1,5 +1,6 @@
 // Pure dashboard math: movement arrows (the newest run's score
-// against the mean of the runs before it), the verdict sentence,
+// against the mean of the runs before it — same corpus vintage only,
+// so a corpus boundary resets the arrows), the verdict sentence,
 // vintage markers, and the window span label. No I/O — unit-tested
 // directly against trend fixtures.
 
@@ -57,7 +58,37 @@ export function movementOf(points: TrendPointDoc[], key: string): Movement {
 }
 
 export function movementsOf(points: TrendPointDoc[], keys: readonly string[]): Movement[] {
-  return keys.map((key) => movementOf(points, key));
+  return keys.map((key) => movementOf(sameVintageTail(points), key));
+}
+
+function vintageOf(point: TrendPointDoc): number | null {
+  return point.corpus_vintage ?? null;
+}
+
+/// The trend window split into consecutive runs of one corpus
+/// generation (None = the shared legacy bucket of pre-vintage runs).
+/// A corpus boundary between buckets starts a new bucket — movement
+/// math never reads across one.
+function vintageBuckets(points: TrendPointDoc[]): TrendPointDoc[][] {
+  const buckets: TrendPointDoc[][] = [];
+  for (const point of points) {
+    const bucket = buckets[buckets.length - 1];
+    const head = bucket?.[0];
+    if (bucket && head && vintageOf(head) === vintageOf(point)) {
+      bucket.push(point);
+    } else {
+      buckets.push([point]);
+    }
+  }
+  return buckets;
+}
+
+/// The bucket holding the window's newest run: arrows describe the
+/// newest corpus generation only, so a vintage boundary resets them
+/// to empty until same-vintage runs refill.
+function sameVintageTail(points: TrendPointDoc[]): TrendPointDoc[] {
+  const buckets = vintageBuckets(points);
+  return buckets[buckets.length - 1] ?? [];
 }
 
 /// The top-strip sentence: counts per word, naming every slipping

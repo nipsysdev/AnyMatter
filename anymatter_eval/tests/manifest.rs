@@ -932,7 +932,7 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     );
 
     // The distinctive pins survive as a subset of the region scan:
-    // E002's "Hi Sadie" greeting, and the sign-offs pinned on
+    // E002's "Chouchou" nickname greeting, and the sign-offs pinned on
     // E002/E003/E016/E018.
     for pinned in [
         "E002/P01/greeting",
@@ -953,8 +953,8 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     assert!(rows.iter().any(|row| row == "E001/P01/sign_off"));
     // Machine mail that names its addressee in the opening lines or its
     // sender in the footer carries rows because the text says so.
-    assert!(rows.iter().any(|row| row == "E063/P01/greeting"));
-    assert!(rows.iter().any(|row| row == "E063/O10/sign_off"));
+    assert!(rows.iter().any(|row| row == "E051/P01/greeting"));
+    assert!(rows.iter().any(|row| row == "E051/O07/sign_off"));
 
     let count = |surface: &str| {
         rows.iter()
@@ -966,19 +966,19 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     // pass inside a loose threshold.
     assert_eq!(
         count("greeting"),
-        122,
+        54,
         "greeting rows: {}",
         count("greeting")
     );
     assert_eq!(
         count("sign_off"),
-        132,
+        106,
         "sign_off rows: {}",
         count("sign_off")
     );
-    assert_eq!(count("header"), 299, "header rows: {}", count("header"));
-    assert_eq!(count("prose"), 76);
-    assert_eq!(rows.len(), 629, "total mention rows: {}", rows.len());
+    assert_eq!(count("header"), 315, "header rows: {}", count("header"));
+    assert_eq!(count("prose"), 69);
+    assert_eq!(rows.len(), 544, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")

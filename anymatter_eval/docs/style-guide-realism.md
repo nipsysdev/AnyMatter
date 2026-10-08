@@ -18,7 +18,7 @@ Provenance marks: **m** = measured in the study (with n); **adj** = 2026 era adj
 | Messiness budget | Slang/typo markers on 6.6% of Enron mail, 13.9% of SA ham (m). Ours: 0% (typo_budget pinned 0) | No era shift; the two corpora bracket the target | Overall marker share 0.05–0.07; ≥30% of personas at exactly 0 (der mechanism) | Uneven per persona — some never |
 | Per-persona voice | Per-sender median length p10=42 / median=104 / p90=307, ~7.3× spread (m, 1,339 senders ≥20 msgs); exclam 0.0–0.85 and questions 0.11–1.44 per 100 words (p10–p90, m) | Spread is a human constant; fingerprints restyled for 2026 (no emoji required) | Persona-median p90/p10 ≥4.0; ≥3 distinct punctuation fingerprints (der floor, toward 7×) | Fingerprint rates in §2 |
 | Anchoring band | Member emails: 65% body-anchored + 2% descriptive-original + 23% chain-only + 10% none (m, n=200 sampled over 17,831 multi-message conversations of 126,366 threads) | Deal-number anchoring and RE: semantics era-stable | Overall member-evidence 0.65–0.88; per-matter profiles in §2; strict-count matters 1.00 via varied evidence | Ours 94% = over-anchored |
-| French share | ~19% of human mail (corpus invariant, spec law — not study-measured) | n/a — unchanged | 0.17–0.21 | Study corpora are EN; FR texture authored in D2 |
+| French share | ~19% of personal mail (corpus invariant, spec law — not study-measured; calendar is institution machine mail and never counts) | n/a — unchanged | 0.17–0.21 of personal mail | Study corpora are EN; FR texture authored in D2 |
 | Thread-subject law | Carried subjects verbatim 100% (m, n=110 prefixed); mid-thread rewrites 0% (m); fresh same-topic sends without RE: 29.5% (m); back-reference compensation 6% of anchor-poor, 4/66 (m) | Era-stable | Mid-thread rewrites 0; fresh same-topic 0.25–0.35 restated in body; back-ref compensation ≤0.10 | The body-side restatement law feeds D3 |
 
 ## 2. Machine-facing targets
@@ -29,9 +29,9 @@ EN personal-mail greeting weights (semantic buckets; sum = 1.0):
 
 ```yaml
 greeting_weights:        # EN personal mail
-  none: 0.45             # measured 0.84 (m), lowered (adj)
+  none: 0.41             # measured 0.84 (m), lowered (adj); realized none+vocative ran ~0.11 over the slot share, so the slot share sits lower
   bare_vocative: 0.10    # "<name>," opener; measured 0.10 (m)
-  hi: 0.24               # measured 0.02 (m), raised (adj)
+  hi: 0.28               # measured 0.02 (m), raised (adj)
   hey: 0.08              # measured 0.01 (m), raised (adj)
   dear: 0.03             # measured 0.02 (m), held rare (adj)
   other: 0.10            # hello / good morning / greetings; measured 0.02 (m), raised (adj)
@@ -41,12 +41,12 @@ EN personal-mail sign-off weights (sum = 1.0):
 
 ```yaml
 signoff_weights:         # EN personal mail
-  none: 0.45             # measured 0.71 (m), lowered (adj)
-  bare_name: 0.15        # measured 0.15 (m)
-  thanks: 0.22           # measured 0.09 (m), raised (adj)
-  best: 0.08             # measured 0.01 (m), raised (adj)
-  cheers: 0.05           # ~absent in Enron (m); 2026 informality (adj)
-  regards: 0.04          # measured 0.02 (m)
+  none: 0.38             # measured 0.71 (m), lowered (adj); realized none+bare ran ~0.05 over the slot share, so the slot share sits lower
+  bare_name: 0.14        # measured 0.15 (m)
+  thanks: 0.25           # measured 0.09 (m), raised (adj)
+  best: 0.11             # measured 0.01 (m), raised (adj)
+  cheers: 0.06           # ~absent in Enron (m); 2026 informality (adj)
+  regards: 0.05          # measured 0.02 (m)
   other: 0.01
 ```
 
@@ -54,16 +54,16 @@ Length histogram for originals, in the existing Style schema format ("lo-hi" inc
 
 ```yaml
 length_histogram:
-  20-45: 0.26
-  45-100: 0.27   # bucket containing the 50th percentile; edges chosen so midpoint sampling (the current mechanism) lands the median inside 70–100
-  100-250: 0.22
+  20-45: 0.18
+  45-110: 0.35   # bucket containing the 50th percentile; edges chosen so midpoint sampling (the current mechanism) lands the median inside 70–100
+  110-250: 0.22
   250-500: 0.13
   500-700: 0.12
 ```
 
-Buckets are sampled at their midpoint ±5 by the current `apply_style_slots` mechanism; bucket edges above are chosen so the median (which lands in the 45–100 bucket at midpoint ≈72) and the ≥500 tail (bucket 500–700 at share 0.12) both sit inside the conformance bands with headroom for the per-persona voice multipliers.
+Buckets are sampled at their midpoint ±5 by the current `apply_style_slots` mechanism; bucket edges above are chosen so the median (which lands in the 45–110 bucket at midpoint ≈77, realized ≈73 after the voice-factor pull) and the ≥500 tail (bucket 500–700 at share 0.12) both sit inside the conformance bands with headroom for the per-persona voice multipliers.
 
-Reply length multiplier: reply slots draw from the same histogram scaled ×1.4 — sample as an original, multiply the target by 1.4 (der: 117/85 ≈ 1.38). Conformance checks the median ratio (1.2–1.6), not the multiplier.
+Reply length multiplier: reply slots draw from the same histogram scaled ×1.05 — sample as an original, multiply the target by 1.05. The raw measured ratio is 117/85 ≈ 1.38, but the reply population skews toward recurring cast senders whose voice factors multiply on top of the sampled target, so the knob ships well below the raw ratio to hold the measured band. Conformance checks the median ratio (1.2–1.6), not the multiplier.
 
 Subject-shape shares (sum = 1.0) plus reply-prefix share:
 
@@ -86,9 +86,11 @@ Per-matter evidence profiles, as shares of the 61 matters (der; the study fixes 
 ```yaml
 matter_evidence_profiles:
   fully_evidenced: 0.25  # 0.20–0.30; must include every strict-count matter
-  loose: 0.60            # 0.50–0.65
-  nearly_mute: 0.15      # 0.10–0.20
+  loose: 0.55            # 0.50–0.65
+  nearly_mute: 0.20      # 0.10–0.20
 ```
+
+Small-matter rounding drives the overall rate: a one-member matter evidences its single member under any nonzero member rate, so the mix carries the braking — the first pass held 0.25/0.60/0.15 and landed at the band ceiling, the shipped 0.25/0.55/0.20 centers the overall member-evidence rate near 0.85.
 
 Strict-count matters are fully evidenced through varied evidence — a name/alias mention in one member email, a thread connection in another, unmistakable content in a third — never uniform tokens or label stamps. The overall member-evidence rate (0.65–0.88) emerges from this mix; it is not set per email.
 
@@ -104,11 +106,11 @@ Principle: the corpus must sit inside these ranges, and the check compares again
 - Sign-offs (EN personal): none+bare_name 0.55–0.70; short closers (thanks/best/cheers/regards) 0.30–0.45.
 - Subjects: empty 0.01–0.03; ≤2-word 0.15–0.25; 3–5-word 0.40–0.55; 6+-word 0.22–0.35; mean 4.2–5.2 words. (Reply/RE share excluded — topology-frozen in v2, see §2.)
 - Lengths: each histogram bucket's sampled share within ±0.15 of its §2 weight (the existing style-bucket calibration tolerance); originals median 70–100 new-content words; ≥500-word share 0.07–0.15.
-- Replies: reply-median / original-median ratio 1.2–1.6.
+- Replies: reply-median / original-median ratio 1.2–1.6 (the ×1.05 mint multiplier undershoots the raw 1.38 on purpose — the reply population is cast-heavy and persona factors add the rest).
 - Messiness: overall marker share 0.05–0.07; ≥30% of personas at exactly 0.
 - Voice: persona length-median p90/p10 ≥4.0; ≥3 distinct punctuation fingerprints present.
 - Anchoring: overall member-evidence 0.65–0.88; every strict-count matter at 1.00 with ≥2 distinct evidence forms; profile shares inside the §2 bands.
-- French share: 0.17–0.21.
+- French share of personal mail (calendar excluded): 0.17–0.21.
 - Threads: mid-thread subject rewrites 0; fresh same-topic body-restatement 0.25–0.35; back-ref compensation ≤0.10.
 
 ## 4. Provenance

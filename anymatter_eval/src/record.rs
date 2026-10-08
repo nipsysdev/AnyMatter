@@ -108,6 +108,12 @@ pub struct RunRecord {
     pub scenario_id: String,
     pub world_hash: String,
     pub manifest_sha256: String,
+    /// Additive: the corpus generation this run graded against (the
+    /// manifest meta's bodies_vintage). Records from before the field
+    /// decode as None and ride the legacy bucket in trend comparisons;
+    /// a vintage boundary resets the trend arrows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corpus_vintage: Option<u64>,
     pub created_utc: String,
     /// Additive: wall-clock milliseconds from run start to record
     /// write. Records from before the field serialize without it;
@@ -276,6 +282,7 @@ mod tests {
             scenario_id: "northlight-machine".to_string(),
             world_hash: "0123456789abcdef".to_string(),
             manifest_sha256: "a".repeat(64),
+            corpus_vintage: None,
             created_utc: "2026-09-14T00:00:00Z".to_string(),
             duration_ms: None,
             config: RunConfigRecord {
@@ -402,6 +409,21 @@ mod tests {
         record.duration_ms = Some(184_320);
         let json = serde_json::to_string(&record).unwrap();
         assert!(json.contains(r#""duration_ms":184320"#), "{json}");
+    }
+
+    /// corpus_vintage is additive the same way: a pre-vintage record
+    /// serializes without it, a stamped record round-trips verbatim.
+    #[test]
+    fn corpus_vintage_is_additive() {
+        let old = serde_json::to_string(&sample_record()).unwrap();
+        assert!(
+            !old.contains("corpus_vintage"),
+            "absent stays absent: {old}"
+        );
+        let mut record = sample_record();
+        record.corpus_vintage = Some(3);
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""corpus_vintage":3"#), "{json}");
     }
 
     #[test]

@@ -113,7 +113,9 @@ impl ForbiddenReason {
         match self {
             ForbiddenReason::WrongFormForParticipant => "wrong form for this participant",
             ForbiddenReason::CollisionTwin => "collision-twin form",
-            ForbiddenReason::CastLeakage => "cast member not involved in this email",
+            ForbiddenReason::CastLeakage => {
+                "a cast entity that is NOT a participant of this email — remove the name and rephrase without naming or inventing any organization"
+            }
             ForbiddenReason::TrapNotDesignated => "trap entity not designated for this email",
         }
     }
@@ -195,6 +197,13 @@ impl GenFinding {
     pub fn cause(&self) -> String {
         format!("[{}] {}", self.check, self.message)
     }
+}
+
+/// The prompt line for a spec-pinned subject: one wording shared by
+/// the compile-side world pins and the runner-side reply pins, so the
+/// model sees a single directive style.
+pub fn pinned_subject_brief(pin: &str) -> String {
+    format!("Subject pinned by the world: use EXACTLY \"{pin}\"")
 }
 
 pub fn gen_error(check: &'static str, target: impl Into<String>, message: String) -> GenFinding {

@@ -6,6 +6,7 @@ mod cast;
 mod enrichment;
 mod filler;
 mod gold;
+mod plantings;
 mod queries;
 mod service_mail;
 mod stress_threads;
@@ -115,7 +116,6 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
 
     if roster.stress.iter().any(|s| s == "chain") {
         mint_chain_thread(
-            roster,
             &world,
             &owner_id,
             &primary_client_id,
@@ -490,6 +490,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // Runs after every enrichment pass — the pair joins no matter,
     // carries no anchors, and mints only its own note slots.
     mint_recent_service_mail(roster, &mut world, &mut mint, &mut slots);
+    // The story plantings (#18 shapes, #131 gold, #119 events) append
+    // after the last numbered email so the frozen ids stay put, and
+    // BEFORE the gold layer so the planted memberships ride along.
+    plantings::mint_story_plantings(name, roster, &mut world, &mut mint, &mut slots)?;
     // The answer key lands last of all, and only for the scenario it
     // was ruled over: the rulebook gold is northlight-machine's
     // email-by-email answer key, applied AFTER every pass that reads
@@ -590,9 +594,9 @@ fn empty_world(
 fn default_style() -> Style {
     Style {
         length_histogram: [
-            ("20-45".into(), 0.26),
-            ("45-100".into(), 0.27),
-            ("100-250".into(), 0.22),
+            ("20-45".into(), 0.18),
+            ("45-110".into(), 0.35),
+            ("110-250".into(), 0.22),
             ("250-500".into(), 0.13),
             ("500-700".into(), 0.12),
         ]
@@ -606,9 +610,9 @@ fn default_style() -> Style {
         .into_iter()
         .collect(),
         greeting_weights: [
-            ("none".into(), 0.45),
+            ("none".into(), 0.41),
             ("bare_vocative".into(), 0.10),
-            ("hi".into(), 0.24),
+            ("hi".into(), 0.28),
             ("hey".into(), 0.08),
             ("dear".into(), 0.03),
             ("other".into(), 0.10),
@@ -616,12 +620,12 @@ fn default_style() -> Style {
         .into_iter()
         .collect(),
         signoff_weights: [
-            ("none".into(), 0.45),
-            ("bare_name".into(), 0.15),
-            ("thanks".into(), 0.22),
-            ("best".into(), 0.08),
-            ("cheers".into(), 0.05),
-            ("regards".into(), 0.04),
+            ("none".into(), 0.38),
+            ("bare_name".into(), 0.14),
+            ("thanks".into(), 0.25),
+            ("best".into(), 0.11),
+            ("cheers".into(), 0.06),
+            ("regards".into(), 0.05),
             ("other".into(), 0.01),
         ]
         .into_iter()
@@ -912,4 +916,32 @@ pub(super) fn display_name(person: &Person) -> String {
         .find(|a| a.kind == AliasKind::DisplayName)
         .map(|a| a.form.clone())
         .unwrap_or_else(|| person.canonical.name.clone())
+}
+
+#[cfg(test)]
+mod style_knob_tests {
+    use super::default_style;
+
+    /// The length histogram mirrors docs/style-guide-realism.md §2;
+    /// this pin fails when one side drifts without the other.
+    #[test]
+    fn default_histogram_matches_the_style_guide() {
+        let style = default_style();
+        let expected = [
+            ("20-45", 0.18),
+            ("45-110", 0.35),
+            ("110-250", 0.22),
+            ("250-500", 0.13),
+            ("500-700", 0.12),
+        ];
+        for (bucket, share) in expected {
+            assert_eq!(
+                style.length_histogram.get(bucket),
+                Some(&share),
+                "bucket {bucket} drifted from the style guide"
+            );
+        }
+        let sum: f64 = style.length_histogram.values().sum();
+        assert!((sum - 1.0).abs() < 1e-9);
+    }
 }

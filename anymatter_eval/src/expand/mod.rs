@@ -59,10 +59,18 @@ impl<'a> Expander<'a> {
             serde_json::to_string_pretty(&roster).unwrap_or_default(),
         )?;
         eprintln!("[1/4] done in {:.0}s", started.elapsed().as_secs_f64());
+        self.run_from_roster(&roster)
+    }
 
+    /// Rebuild the world from an already-authored roster: same stages
+    /// as `run` minus the naming call. A corpus revision keeps the
+    /// committed roster as its source of truth and regenerates the
+    /// prose layer (fill) toward the current generator targets.
+    pub fn run_from_roster(&self, roster: &Roster) -> Result<World, ExpandError> {
+        std::fs::create_dir_all(&self.out_dir)?;
         eprintln!("[2/4] skeleton synthesis (deterministic)");
         let mut skeleton =
-            skeleton::synthesize(&roster, &self.name).map_err(|detail| ExpandError::Stage {
+            skeleton::synthesize(roster, &self.name).map_err(|detail| ExpandError::Stage {
                 stage: "skeleton",
                 detail,
             })?;
@@ -75,10 +83,7 @@ impl<'a> Expander<'a> {
 
         eprintln!("[3/4] prose fill (strings-only call)");
         let filled = self.stage_fill(&mut skeleton)?;
-        eprintln!(
-            "[3/4] done in {:.0}s ({filled} strings)",
-            started.elapsed().as_secs_f64()
-        );
+        eprintln!("[3/4] done ({filled} strings)");
 
         eprintln!("[4/4] assemble + lint");
         let world = skeleton.world;

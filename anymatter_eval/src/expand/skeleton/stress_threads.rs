@@ -11,13 +11,43 @@ use std::collections::{HashMap, HashSet};
 /// fill note still names a concrete project. Notes lead with content —
 /// an annotation opener ("email in a French-language thread") ships as
 /// prose the moment the fill model mirrors it.
-fn exchange_matter(world: &World, thread_index: usize) -> String {
-    world
+/// The work an exchange pair refers to: the matter's name on
+/// even-numbered threads, its distinctive substance on odd ones. The
+/// alternation is what lets the evidence dial land varied forms on the
+/// matter these threads inform — a reply never names the work at all
+/// (it anchors through its thread), and half the openings carry the
+/// name while the rest describe the substance.
+fn exchange_topic(world: &World, thread_index: usize) -> String {
+    let Some(matter) = world
         .matters
         .get(thread_index / 4)
         .or_else(|| world.matters.get(thread_index % world.matters.len().max(1)))
-        .map(|matter| matter.name.clone())
-        .unwrap_or_else(|| "the studio's ongoing work".to_string())
+    else {
+        return "the studio's ongoing work".to_string();
+    };
+    if thread_index.is_multiple_of(2) {
+        matter.name.clone()
+    } else {
+        format!(
+            "the {} work",
+            super::vocabulary::distinctive_phrase(&matter.summary)
+        )
+    }
+}
+
+fn exchange_note(opening: bool, topic: &str) -> String {
+    if opening {
+        format!(
+            "note for the opening message of a two-email exchange: the writer \
+             brings a question about {topic} to the studio and asks for a \
+             concrete answer; write the note in French"
+        )
+    } else {
+        "note for the reply in the same exchange: the studio answers the \
+         question from the opening note and settles the next step; write \
+         the note in French"
+            .to_string()
+    }
 }
 
 /// French-share targets: the pre-solver estimate aims 9% of the roster's
@@ -34,7 +64,6 @@ const SINGLETON_BACKSTOP: f64 = 0.955;
 /// minted by code from the thread's own email dates, never by the model.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mint_chain_thread(
-    roster: &Roster,
     world: &World,
     owner_id: &str,
     primary_client_id: &str,
@@ -44,11 +73,12 @@ pub(super) fn mint_chain_thread(
     threads: &mut Vec<Thread>,
     value_tables: &mut Vec<ValueTable>,
 ) {
-    let chain_value_key = roster
-        .events
-        .iter()
-        .find_map(|e| e.changes.clone())
-        .unwrap_or_else(|| "deadline".to_string());
+    // The value table's key must read as the word the thread's own
+    // mail vocabulary carries: the note describes a deadline chase, so
+    // the key is "deadline" — a roster-authored token like
+    // "wire_cutoff" would leak into the questions that quote the key
+    // while naming a term no reader encounters in the mail.
+    let chain_value_key = "deadline".to_string();
     let thread_id = "T001";
     let mut ids = Vec::new();
     let mut dates: Vec<chrono::NaiveDate> = Vec::new();
@@ -355,7 +385,7 @@ pub(super) fn mint_french_estimate_chains(
         for thread in 0..wanted.min(senders.len() * 2) {
             let fr_id = senders[thread % senders.len()].clone();
             let thread_id = format!("T{:03}", threads.len() + 1);
-            let matter = exchange_matter(world, threads.len());
+            let topic = exchange_topic(world, threads.len());
             let mut ids = Vec::new();
             for i in 0..2 {
                 let id = format!("E{:03}", emails.len() + 1);
@@ -364,18 +394,7 @@ pub(super) fn mint_french_estimate_chains(
                 } else {
                     (owner_id.to_string(), fr_id.clone())
                 };
-                let note = if i == 0 {
-                    format!(
-                        "note for the opening message of a two-email exchange: the writer \
-                         brings a question about {matter} to the studio and asks for a \
-                         concrete answer; write the note in French"
-                    )
-                } else {
-                    format!(
-                        "note for the reply in the same exchange: the studio answers the \
-                         {matter} question and settles the next step; write the note in French"
-                    )
-                };
+                let note = exchange_note(i == 0, &topic);
                 emails.push(Email {
                     language: Language::Fr,
                     ..base_email(
@@ -852,7 +871,7 @@ pub(super) fn complete_french_share(
             };
             *fr_extra_chains.entry(fr_id.clone()).or_default() += 1;
             let thread_id = format!("T{:03}", threads.len() + 1);
-            let matter = exchange_matter(world, threads.len());
+            let topic = exchange_topic(world, threads.len());
             let mut ids = Vec::new();
             for i in 0..2 {
                 let id = format!("E{:03}", emails.len() + 1);
@@ -861,18 +880,7 @@ pub(super) fn complete_french_share(
                 } else {
                     (owner_id.to_string(), fr_id.clone())
                 };
-                let note = if i == 0 {
-                    format!(
-                        "note for the opening message of a two-email exchange: the writer \
-                         brings a question about {matter} to the studio and asks for a \
-                         concrete answer; write the note in French"
-                    )
-                } else {
-                    format!(
-                        "note for the reply in the same exchange: the studio answers the \
-                         {matter} question and settles the next step; write the note in French"
-                    )
-                };
+                let note = exchange_note(i == 0, &topic);
                 emails.push(Email {
                     language: Language::Fr,
                     ..base_email(
