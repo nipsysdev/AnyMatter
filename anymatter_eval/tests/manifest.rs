@@ -977,8 +977,8 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
         count("sign_off")
     );
     assert_eq!(count("header"), 315, "header rows: {}", count("header"));
-    assert_eq!(count("prose"), 69);
-    assert_eq!(rows.len(), 544, "total mention rows: {}", rows.len());
+    assert_eq!(count("prose"), 70);
+    assert_eq!(rows.len(), 545, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")
