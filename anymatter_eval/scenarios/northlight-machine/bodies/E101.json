@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Rebrand rollout kickoff breakfast @ 28 January 2026",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a project kickoff breakfast on 28 January 2026 at 9:00am, covering the rebrand rollout. Attendees would be you, me, and Jonah Peters. Coffee and pastries on me. Please let me know if the time works.\n\nBest,\nNathalie",
+    "subject": "Breakfast invite confirmation",
+    "body": "Confirming the breakfast session: Wednesday, 28 January 2026, 8:30 to 10:00, at the usual café on Rue Ontario. You are invited as our host contact, with Jonah Peters attending to take notes on the rollout discussion. Please accept or decline by Monday so we can finalize numbers with the venue. Agenda to follow once headcount is settled.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

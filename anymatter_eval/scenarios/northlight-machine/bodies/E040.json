@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your November 2024 statement is confirmed",
-    "body": "Hi Sarah,\n\nThis confirms your business account monthly statement for November 2024 has been generated and finalized. The statement balance and all posted transactions are accurate as processed. For your records, see attached meridianbank-receipt-2024-11.pdf.\n\nIf anything looks off, reply to this message and we'll review.\n\nBest,\nMeridian Bank Notifications\nMeridian Bank · Customer Service",
+    "subject": "November account statement receipt",
+    "body": "Your November 2024 business account statement has been generated and is confirmed complete. The full transaction record for the statement period is provided in the attached document, see attached meridianbank-receipt-2024-11.pdf. No action is required. Questions about this statement can be directed to your account manager. This is an automated confirmation; please do not reply to this message.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

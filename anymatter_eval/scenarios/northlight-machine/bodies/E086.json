@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your December 2025 account statement is confirmed",
-    "body": "Hi Sarah,\n\nThis confirms your wire transfer processed on 10 December 2025 has completed successfully. The funds were debited from your account and delivered to the receiving institution as instructed. Your official record is attached, see attached meridianbank-receipt-2025-12.pdf.\n\nBest,\nMeridian Bank Bulletin Desk\nbulletin@meridianbank.example",
+    "subject": "December account statement confirmed",
+    "body": "Your December 2025 business account statement is now available. All transactions for the statement period have been processed and reconciled. No action is required on your part. The full statement is attached; see attached meridianbank-receipt-2025-12.pdf. This is an automated notification from Meridian Bank. Questions? Visit meridianbank.example/support.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

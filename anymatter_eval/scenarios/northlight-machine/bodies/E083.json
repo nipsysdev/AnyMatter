@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Out of office",
-    "body": "Hi Sarah,\n\nI'm out of the office and will return on 1 December 2025. I'll have limited access to email until then and will reply to your message when I'm back. If anything on the blocked requests list can't wait, please bring it to Monday's escalation on my behalf.\n\nBest,\nBob Reyes\nbob.reyes@northlightstudio.example",
+    "subject": "Out of office, back 4 December",
+    "body": "I'm away from my desk (offline entirely, actually) and not checking email until Thursday, 4 December 2025. Your message hasn't been forwarded anywhere; it will sit patiently in my inbox until I'm back. The staging link keeps running on its own (small favours). Responses may be slower than usual upon return.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

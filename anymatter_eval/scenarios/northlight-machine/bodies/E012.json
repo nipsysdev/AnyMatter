@@ -1,11 +1,17 @@
 {
   "envelope": {
-    "subject": "Rapport annuel de la Fondation Rivière",
-    "body": "Bonjour Sarah,\n\nJ'ai commencé à traduire le rapport annuel de la Fondation Rivière. Le format me rappelle celui de Kestrel Robotics, mais plus long. Je te montre ma première version cette semaine.\n\nBien à vous,\nAmélie",
-    "signature": "Bien à vous,\nAmélie"
+    "subject": "petit point",
+    "body": "Bonjour Sarah,\n\nJ'ai avancé sur le glossaire du rapport annuel, et il reste quelques termes à trancher. J'ai surtout un souci avec les libellés de Kestrel Robotics, parce que leurs noms de modules apparaissent parfois en anglais, parfois traduits, et je ne veux pas figer une version qui ne correspond pas à ce qu'ils utilisent eux-mêmes. Tu as leurs documents sous la main, je crois, alors si tu peux me confirmer l'orthographe exacte de trois ou quatre entrées, je termine la section cette semaine.\n\nSinon, la version française du chapitre sur les composants est quasi prête. Il me manque deux définitions, rien de bloquant. Je préfère attendre ta validation avant de lancer la traduction anglaise, sinon on risque de refaire le travail deux fois, et on n'a pas vraiment le budget temps pour ça.\n\nDis-moi quand tu as cinq minutes, on peut même le faire en passant au bureau. Je laisse le fichier partagé ouvert pour que tu puisses annoter directement.",
+    "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [],
-  "vintage": 2
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
 }

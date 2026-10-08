@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Receipt confirmation - Fondation Rivière payment",
-    "body": "Hi Sarah,\n\nWe confirm that your payment for the September 2024 statement has been received in full. No further amount is due at this time. Please see the attached fondationriviere-receipt-2024-09.pdf for your records.\n\nBest,\nFondation Rivière\ninfo@fondationriviere.example",
+    "subject": "September 2024 payment receipt",
+    "body": "This email confirms receipt of your payment for the September 2024 invoice. The invoice is now settled in full and no balance remains due. Payment method: bank transfer. Please see the attached fondationriviere-receipt-2024-09.pdf for your records. Questions about this receipt can be sent to info@fondationriviere.example. Thank you for your prompt payment. — Fondation Rivière, Accounts Office",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

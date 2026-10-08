@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Team retro and planning lunch, 12 February 2026",
-    "body": "Hi Sarah,\n\nI'd like to invite you to a team retro and planning lunch on Thursday, 12 February 2026, from 12:00 to 1:30pm, to close out the winter sprint. Amélie Lavoie will also be attending. Please let me know whether the time works for you, and I'll send the calendar invite.\n\nBest,\nNathalie",
+    "subject": "Team retro and planning lunch invite",
+    "body": "I am sending the calendar invitation for the Team retro and planning lunch, scheduled for Thursday, 12 February 2026, at 12:00. Amélie Lavoie and I will attend from our side. The plan is to review last cycle and set priorities before the afternoon. Please confirm the time works.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

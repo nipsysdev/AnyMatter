@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Follow-up on outstanding invoice",
-    "body": "Hi Sarah,\n\nI am writing to follow up on an invoice that appears to have been delayed in processing. It was routed through your vendor contact, Bob Reyes, and I have not yet received confirmation of payment.\n\nCould you kindly check on its status at your earliest convenience? I would appreciate any update you can provide.\n\nBest regards,\nCamille Berthier",
+    "subject": "Outstanding invoice follow-up",
+    "body": "Hi Sarah,\n\nI'm writing about the Outstanding invoice follow-up — the one that's been sitting on my desk (well, in my inbox, but you know what I mean) since the vendor negotiation meeting on 28 January 2026. You'll recall that's where procurement and the supplier's account team sat down to reconcile renewal terms, and the question of unpaid invoices came up more than once. Someone mentioned that the outstanding balance was supposed to be resolved before the quarter closed, and I've been chasing it quietly ever since.\n\nHere's where things stand, at least from my side. I've gone back through the payment records twice (the second time because I didn't trust my own first pass, frankly) and the amounts don't match what the supplier claims is outstanding. There's a discrepancy of a few hundred dollars, which isn't huge in the grand scheme of things, but it's the kind of thing that snowballs if nobody flags it early. I'd rather sort it out now than let it drift into the next budget cycle, especially with the quarterly forecast still fresh in everyone's minds from the review session back in September.\n\nThe one name that keeps coming up in the correspondence is Bob Reyes — he seems to be the person on the vendor side who handles payment reconciliation. If you have a direct line to him, or if you could nudge the account contact to loop him in, I think a short call would clear this up faster than another round of emails. I've found that these things resolve much faster when two people simply talk it through with the invoices open in front of them (old-fashioned, I know, but it works).\n\nCould you let me know by the end of next week whether you'd like me to draft the reconciliation summary for that call, or whether you'd prefer to handle the outreach yourself? Either works for me — I just don't want this hanging around unpaid for another month while everyone assumes someone else is on it. Happy to take a first pass at the numbers this weekend if that helps move things along.\n\nThanks for taking a look, and sorry for the slightly nagging tone — chasing invoices does that to a person.\n\nCheers,\nCamille",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

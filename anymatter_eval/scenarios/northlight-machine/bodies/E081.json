@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your subscription to the Design-MTL Community List is confirmed",
-    "body": "Hi Sarah,\n\nThis confirms your subscription to the Design-MTL Community List using the address sarah.chen@northlightstudio.example. Your subscription is now active, and you will begin receiving list announcements and digest messages right away. No further action is required.\n\nBest,\nThe Design-MTL Community List\nTo unsubscribe, reply to this message with the word \"unsubscribe\".",
+    "subject": "List subscription confirmed",
+    "body": "Your subscription to the Design-MTL Community List has been confirmed for the address sarah.chen@northlightstudio.example. You will now receive list messages at this address. To leave the list at any time, reply with the word unsubscribe in the subject line or write to list@designmtl.example. No further action is required.\n\n— Design-MTL Community List, list@designmtl.example",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Confirmation: brand refresh kickoff meeting booked for 6 June 2024",
-    "body": "Hi Sarah,\n\nThis confirms your brand refresh kickoff session with Kestrel Robotics on 6 June 2024. The meeting is booked, the agenda has been circulated, and no preparation is required from you beforehand. We look forward to working with you.\n\nBest,\nThe Kestrel Robotics team\n\nYou are receiving this because you are a designated contact for this engagement. Reply to this email with any questions about this confirmation.",
+    "subject": "Kickoff deposit payment confirmed",
+    "body": "This confirms receipt of the deposit invoice for the Kestrel brand refresh kickoff, dated 6 June 2024. Payment of the invoiced amount has been processed successfully. No further payment is due at this time. Work on the Kestrel brand refresh may proceed as scheduled. Questions about this receipt can be sent by replying to this email. Kestrel Robotics, info@kestrelrobotics.example. This is an automated confirmation.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

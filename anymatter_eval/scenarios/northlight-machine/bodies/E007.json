@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Quick follow-up on the Halcyon notes",
-    "body": "Hi Sarah,\n\nThanks for the summary, though I'll be honest — I read the feedback differently than you did. Where the board saw confidence in the type exploration, I saw a client being polite about options they don't fully understand yet. I've been keeping a note on my blocked requests list about getting clearer direction from their side, and this round didn't resolve it for me.\n\nI'll still post my comments on the wiki page before the critique, same as everyone else. Mine are going to push back a bit on the overall direction — I think we're solving for a mood when the café's actual constraints are more practical than that, and I'd rather surface that disagreement now than three rounds from now when the print work is already underway.\n\nOn that note, if we do move forward, we should get Olivier Girard involved early on production feasibility. He flagged last time that some of our colour choices get expensive fast on short runs, and that conversation goes better before the direction is locked, not after.\n\nNothing here is a hill I want to die on, to be clear. I just think the critique will be more useful if my reservations are on the page alongside everyone's enthusiasm. Happy to talk it through before Friday if you want the argument in advance.\n\nThanks,\nBob",
-    "signature": "Bob Reyes\nbob.reyes@northlightstudio.example"
+    "subject": "Re: Halcyon rebrand feedback",
+    "body": "Hello Sarah,\n\nJust catching up on this thread (I was heads-down in a build all morning) and the point about the sage and grey merging at print resolution is exactly right — I saw it myself when I mocked up the menu layout last week. On screen they read fine, but the moment you flatten it to CMYK they slump into one another. Not calm, just muddy.\n\nI'd go further than a clear value step, honestly. If we warm the grey a touch and drop the sage half a point in saturation, the two stop competing and the wordmark gets something to sit against. Send me the swatches as raw files rather than a write-up and I'll drop them straight into the prototype — I can turn both weight tests around in an hour once I have them, and we can click through the two versions side by side instead of arguing in the abstract (which we would, for an hour, minimum).\n\nOne print note from my side: Olivier Girard warned me that sage tones shift greener on uncoated stock, so whatever we settle on should be proofed on the actual menu paper before critique, not after. Cheap to check now, painful to discover later.\n\nI'll block a slot before critique once the weight tests exist. If the swatches land by tomorrow morning I'll have the clickable version up by lunch — that's the fastest path to a decision in the room rather than a debate.\n\nThanks, Bob",
+    "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

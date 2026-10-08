@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Out of office - returning 12 December 2025",
-    "body": "Hi Sarah,\n\nI am out of the office and will return on 12 December 2025. I will have limited access to email during this time and will reply to your message after my return. For anything urgent regarding client-facing documentation, please follow up with the studio directly.\n\nBest,\nAmélie Lavoie",
+    "subject": "Out of office, returning 15 December",
+    "body": "You are receiving this automatic reply because Amélie Lavoie mentioned you in a comment on a shared project document. Amélie Lavoie is out of the office from 5 December 2025 with limited access to email. She returns on 15 December 2025 and will respond to this mention after that date. For urgent matters before then, please contact the studio team directly.",
     "signature": null
   },
   "attempts": 2,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

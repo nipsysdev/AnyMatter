@@ -1,17 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: rapport annuel Fondation Rivière",
-    "body": "Bonjour Amélie,\n\nTomás Ferreira a cité ton nom hier en réunion : le format bilingue s'appliquera aussi au rapport de la Fondation Rivière. Garde donc ta mise en page telle quelle.\n\nMerci,\nSarah",
+    "subject": "Re: petit point",
+    "body": "Pour le glossaire, Tomás Ferreira m'a justement parlé de toi hier à la réunion d'équipe : il dit que tu es la seule à savoir comment leurs libellés sont réellement orthographiés dans les documents internes. Tu peux m'envoyer les trois ou quatre entrées exactes ? Et pour les définitions manquantes du chapitre sur les composants, tu préfères qu'on les tranch ensemble au bureau, ou tu valides en annotant le fichier partagé ? Je peux passer jeudi matin, ça te va ? Dis-moi aussi si je lance la traduction anglaise dès ta validation ou si on attend la version complète.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
-  "findings": [
-    {
-      "check": "subject-language",
-      "message": "the subject of this French email carries no French function words; write it in French",
-      "severity": "warn"
-    }
-  ],
-  "vintage": 2
+  "findings": [],
+  "vintage": 3
 }

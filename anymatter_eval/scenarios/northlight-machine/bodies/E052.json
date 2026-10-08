@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your Ledgerly invoice reminder settings were updated",
-    "body": "Hi Sarah,\n\nThis is an automated notice from Ledgerly confirming that your invoice reminder preferences were updated on your account. If you did not make this change, please contact our support desk from your account dashboard.\n\nBest,\nThe Ledgerly Notifications Team\n\nYou are receiving this message because you have an active Ledgerly account. Reply to this address is not monitored.",
+    "subject": "Invoice payment reminder",
+    "body": "This is an automated notice for Sarah Chen. Invoice INV-2041, originally issued on 10 January 2025, is now 7 days past its due date. The outstanding balance of $1,450.00 remains unpaid. To avoid a late fee, please remit payment through your billing portal or contact invoices@ledgerly.example with any questions. Do not reply to this address; it is not monitored.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Studio visit - 16 September 2025",
-    "body": "Hi Sarah,\n\nI'm pleased to invite you to our portfolio review session on 16 September 2025, from 2:00pm to 4:00pm, at our campus. Attendees will be you and our communications team. Please confirm whether you can join us.\n\nBest",
-    "signature": "École de Design de Montréal\nCommunications Office"
+    "subject": "Invitation: Studio visit September",
+    "body": "We would like to invite you to the Studio visit (16 September 2025), planned for Tuesday, 16 September 2025, from 10:00am to 12:00pm. Attendees will include our communications staff and yourself. Kindly confirm your availability so we can finalize the schedule for the visit.",
+    "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

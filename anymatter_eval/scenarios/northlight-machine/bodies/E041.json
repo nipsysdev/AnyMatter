@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Meridian Bank notice: scheduled account maintenance completed",
-    "body": "This is an automated notice from Meridian Bank. Scheduled online banking maintenance affecting your business account profile was completed on 2024-11-13 at 03:00 ET. All services have been restored. No action is required from you, Sarah Chen. If you did not expect this notice, contact support@meridianbank.example. To manage notification preferences, visit meridianbank.example/preferences.",
+    "subject": "Direct deposit received",
+    "body": "This is an automated notice. A direct deposit was received into your business chequing account on file. The funds are now available and the transaction has been posted to your account activity. To review details, sign in to your online banking dashboard. If you did not expect this deposit, contact Meridian Bank customer support. This message requires no reply.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

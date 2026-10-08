@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Invitation: Fall portfolio review session - 31 August 2025",
-    "body": "Hi Sarah,\n\nWe would like to invite you to a portfolio review session on Sunday, 31 August 2025, from 2:00pm to 4:00pm, in the main studio at our downtown campus. You would be joining our graduating students as a guest reviewer. Please let us know by Friday if you can attend.\n\nBest regards,\nCommunications Office",
+    "subject": "Invitation: Portfolio review session",
+    "body": "You are invited to \"Portfolio review session\" on Sunday, 31 August 2025, from 2:00pm to 4:00pm (EDT). Organizer: communications@edsmtl.example. Attendee: Sarah Chen <sarah.chen@northlightstudio.example>. Please accept or decline this invitation so we can confirm the final roster for the session.\n\nSee details ( https://calendar.example.com/event?action=VIEW&eid=portfolio-review-aug31 )",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Fieldnotes Weekly — issue #8",
-    "body": "Hi Sarah,\n\nIssue #8 of our weekly bulletin is out. Inside: a look at how small studios are rethinking client onboarding, a roundup of fresh typefaces catching our eye, and a short editorial on why slower revisions often beat faster ones.\n\nThanks for reading along with us.\n\nFieldnotes Weekly · news@fieldnotesweekly.example\nUnsubscribe or manage preferences at news-list@fieldnotesweekly.example\nBest,\nThe Fieldnotes Weekly team",
+    "subject": "Bulletin issue #8 out now",
+    "body": "Issue #8 of the Fieldnotes Weekly bulletin is out. This week: a look at studio workflows that survive deadline slips, a short piece on annual report design cycles, and reader notes on brief writing. The full issue sits on the site. You are receiving this because you subscribed. To stop getting these emails, unsubscribe at news-list@fieldnotesweekly.example or reply with the word stop. Fieldnotes Weekly, news@fieldnotesweekly.example.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

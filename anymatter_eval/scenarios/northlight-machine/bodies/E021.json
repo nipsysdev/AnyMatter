@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Re: Rafraîchissement de la marque Kestrel",
-    "body": "Bonjour Amélie,\n\nAtelier Presse t'a mentionnée dans leur note de ce matin au sujet du projet. Je t'envoie les textes avant traduction dès jeudi, et je posterai mes commentaires sur le wiki vendredi.\n\nMerci !\nSarah",
-    "signature": "Sarah"
+    "subject": "Re: Petit mot sur l'avancement du renouvellement de marque et de l'emballage",
+    "body": "Bonjour Amélie,\n\nOn m'a citée lors de la réunion d'hier, j'ai vu. Atelier Presse a-t-il livré les épreuves d'emballage ? Peut-on en discuter jeudi ?\n\nSarah",
+    "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

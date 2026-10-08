@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Your invoice has been received",
-    "body": "Hi Sarah,\n\nThis is an automated confirmation from Northbeam. We have received your recent invoice submission and it is now queued for processing. No action is required on your part at this time. You will receive a follow-up notice once processing is complete.\n\nBest,\nNorthbeam automated notifications",
+    "subject": "Invoice payment reminder",
+    "body": "This is an automated notice from Northbeam. Invoice NB-2024-0192, issued to your account, is now past due. Please log in to your Northbeam billing portal to review the balance and arrange payment. If you have already submitted payment, no further action is required. Questions: invoices@northbeam.example. To stop receiving these notices, adjust your settings at https://northbeam.example/settings/notifications.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }

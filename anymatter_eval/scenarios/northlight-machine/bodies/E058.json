@@ -1,11 +1,11 @@
 {
   "envelope": {
-    "subject": "Northbeam: Invoice NB-2025-0412 issued to your account",
-    "body": "Northbeam automated notice: invoice NB-2025-0412 has been issued to the account for Sarah Chen on 2025-04-12. The total due and itemized charges are available in your Northbeam billing portal. Payment terms remain as configured in your account settings. This mailbox is not monitored; do not reply. Questions: invoices@northbeam.example.",
+    "subject": "Invoice payment processed",
+    "body": "This is an automated notice from Northbeam. A payment associated with your account has been processed successfully. The transaction record is now available in your billing portal. No action is required on your part. If you did not expect this notification or believe a charge is incorrect, reply to this address or contact billing support through your account dashboard. Do not reply if no discrepancy is present.",
     "signature": null
   },
   "attempts": 1,
   "flagged": false,
   "findings": [],
-  "vintage": 2
+  "vintage": 3
 }
