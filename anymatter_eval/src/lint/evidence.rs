@@ -68,12 +68,13 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Finding> {
 /// organization field. The entity comes from an explicit tie-break
 /// when set; otherwise the alias form must resolve to exactly one cast
 /// entity through the shared surface derivation — ambiguous or
-/// unresolvable forms are skipped silently. A query passes when at
-/// least one email shows the entity (participant or designated
-/// mention) together with a designated mention of its canonical
-/// organization: the designated mention is the one surface the
-/// generator guarantees lands in a body (Anchor::Mention), so the tie
-/// stays reader-derivable.
+/// unresolvable forms emit their own warning, so the rule's own
+/// defect class cannot escape detection exactly when the tie-break is
+/// absent. A query passes when at least one email shows the entity
+/// (participant or designated mention) together with a designated
+/// mention of its canonical organization: the designated mention is
+/// the one surface the generator guarantees lands in a body
+/// (Anchor::Mention), so the tie stays reader-derivable.
 ///
 /// Severity is WARN, not ERROR. The violation class is real — the
 /// corpus-v2 defect this rule was written for was a collision query
@@ -82,15 +83,18 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Finding> {
 /// queries, so until that minting pass exists, dial-bearing worlds
 /// carry members that can only pass by hand-authoring mentions — the
 /// frozen corpus's French projection query (Q09) is exactly such a
-/// member and stays red until the minting pass lands. Promoting this
-/// rule to ERROR together with the skeleton-side evidence minting is
-/// story #99 scope. Until then, the interim regression protection for
-/// the fixed defect is the frozen byte-pins: the skeleton snapshot and
-/// frozen-world fixtures pin the planted org co-mention exactly, so
-/// losing it redds those tests even while this rule only warns.
-/// Non-organization fields, ValueAt and FirstByDate evidence,
-/// ambiguity semantics beyond the silent skip, and body-level
-/// checking are deferred scope.
+/// member and stays red until the minting pass lands. The rule
+/// remains WARN until the skeleton mints org-mention evidence for
+/// collision queries; promotion to ERROR happens together with that
+/// minting. An organization appearing as a participant (sender or
+/// recipient) rather than a designated mention does not satisfy the
+/// rule today; widening that surface is part of the same promotion.
+/// Until then, the interim regression protection for the fixed defect
+/// is the frozen byte-pins: the skeleton snapshot and frozen-world
+/// fixtures pin the planted org co-mention exactly, so losing it
+/// redds those tests even while this rule only warns. Non-organization
+/// fields, ValueAt and FirstByDate evidence, and body-level checking
+/// are deferred scope.
 pub fn projection_errors(world: &World) -> Vec<(String, String)> {
     if !dial_present(world) {
         return Vec::new();
@@ -113,16 +117,35 @@ pub fn projection_errors(world: &World) -> Vec<(String, String)> {
                 rule: crate::schema::TieBreakRule::Explicit,
                 entity: Some(id),
             } => Some(id.clone()),
-            _ => resolve_unique_form(world, form),
+            _ => match resolve_form(world, form) {
+                FormResolution::Unique(id) => Some(id),
+                FormResolution::Ambiguous => {
+                    out.push((
+                        query.id.clone(),
+                        format!(
+                            "projection evidence: {} alias form is ambiguous: '{form}' is claimed by multiple cast entities and no explicit tie-break names one",
+                            query.id
+                        ),
+                    ));
+                    None
+                }
+                FormResolution::NoEntity => {
+                    out.push((
+                        query.id.clone(),
+                        format!(
+                            "projection evidence: {} alias form resolves to no entity: '{form}' matches no cast surface",
+                            query.id
+                        ),
+                    ));
+                    None
+                }
+            },
         };
         let Some(entity) = entity else { continue };
-        let Some(org_id) = world
-            .cast
-            .people
-            .iter()
-            .find(|person| person.id == entity)
-            .and_then(|person| person.canonical.organization.clone())
-        else {
+        let Some(person) = world.cast.people.iter().find(|person| person.id == entity) else {
+            continue;
+        };
+        let Some(org_id) = person.canonical.organization.clone() else {
             continue;
         };
         let org_name = world
@@ -139,8 +162,11 @@ pub fn projection_errors(world: &World) -> Vec<(String, String)> {
             out.push((
                 query.id.clone(),
                 format!(
-                    "projection evidence: {} projects an organization onto {} but no email shows the entity together with a designated mention of {} — the tie must be reader-derivable from the mail",
-                    query.id, entity, org_name
+                    "projection evidence: {} projects an organization onto {} ({}) but no email shows the entity together with a designated mention of {} — the tie must be reader-derivable from the mail",
+                    query.id,
+                    entity,
+                    person.canonical.name,
+                    org_name
                 ),
             ));
         }
@@ -148,10 +174,17 @@ pub fn projection_errors(world: &World) -> Vec<(String, String)> {
     out
 }
 
-/// Resolve an alias form to exactly one cast entity through the
-/// shared surface derivation; zero or multiple claimants leave the
-/// form unresolved (deferred ambiguity scope).
-fn resolve_unique_form(world: &World, form: &str) -> Option<String> {
+/// How an alias form resolved against the cast through the shared
+/// surface derivation.
+enum FormResolution {
+    Unique(String),
+    Ambiguous,
+    NoEntity,
+}
+
+/// Resolve an alias form to exactly one cast entity; zero or multiple
+/// claimants report their own failure shape so the caller can warn.
+fn resolve_form(world: &World, form: &str) -> FormResolution {
     let mut hits = world
         .cast
         .people
@@ -163,8 +196,13 @@ fn resolve_unique_form(world: &World, form: &str) -> Option<String> {
                 .iter()
                 .any(|surface| surface == form)
         });
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first)
+    let Some(first) = hits.next() else {
+        return FormResolution::NoEntity;
+    };
+    if hits.next().is_some() {
+        return FormResolution::Ambiguous;
+    }
+    FormResolution::Unique(first)
 }
 
 /// True when the entity takes part in the email as sender, recipient,

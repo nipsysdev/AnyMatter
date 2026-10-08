@@ -125,12 +125,11 @@ pub(super) fn mint_story_plantings(
          would, so a reader attributes the charge to that work",
     )?;
 
-    // -- The Bob Reyes / Meridian Bank tie existed only in the world
-    // file: no email connected the person to his organization, so the
-    // collision question's gold was underivable from the mail. The
-    // invoice follow-up's reconciliation paragraph now names both, and
-    // the Meridian designated mention guarantees the org surface lands
-    // in the body. --
+    // -- The planting gives the collision tie a designated surface the
+    // projection lint can see: the invoice follow-up's reconciliation
+    // paragraph names Bob Reyes together with Meridian Bank, and the
+    // Meridian designated mention guarantees the org surface lands in
+    // the body. --
     {
         let meridian = org_by_domain(world, roster, "Meridian Bank")?;
         extend_email_note(

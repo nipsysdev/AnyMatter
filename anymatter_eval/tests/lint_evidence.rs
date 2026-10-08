@@ -281,8 +281,10 @@ fn gate_is_wired_into_the_lint_run_and_the_answer_key_gate() {
 /// The projection lane: a [resolve_alias, project(organization)]
 /// query must find the entity and its canonical org together in one
 /// email, with the org as a designated mention. Findings ship at WARN
-/// severity until the skeleton mints org-mention evidence (#99), so
-/// these pin the rule's red/green, not lint-run blocking.
+/// severity until the skeleton mints org-mention evidence for
+/// collision queries — promotion to ERROR happens together with that
+/// minting — so these pin the rule's red/green, not lint-run
+/// blocking.
 mod projection {
     use super::*;
 
@@ -329,6 +331,7 @@ mod projection {
             errors.len() == 1
                 && errors[0].contains("Q01")
                 && errors[0].contains("P02")
+                && errors[0].contains("Marc Tremblay")
                 && errors[0].contains("Ferry Yard Co"),
             "{errors:?}"
         );
@@ -340,13 +343,37 @@ mod projection {
     }
 
     #[test]
-    fn ambiguous_alias_form_is_skipped_silently() {
+    fn ambiguous_alias_form_emits_its_own_warning() {
         let yaml = projection_yaml(false).replacen(
             "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n",
             "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n        - {form: \"Marc Tremblay\", kind: display_name, emails: []}\n",
             1,
         );
-        assert_eq!(pgate(&yaml), Vec::<String>::new());
+        let errors = pgate(&yaml);
+        assert!(
+            errors.len() == 1
+                && errors[0].contains("Q01")
+                && errors[0].contains("Marc Tremblay")
+                && errors[0].contains("alias form is ambiguous"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn unresolvable_alias_form_emits_its_own_warning() {
+        let yaml = projection_yaml(false).replacen(
+            "        - {op: resolve_alias, form: \"Marc Tremblay\"}\n",
+            "        - {op: resolve_alias, form: \"Nobody Atall\"}\n",
+            1,
+        );
+        let errors = pgate(&yaml);
+        assert!(
+            errors.len() == 1
+                && errors[0].contains("Q01")
+                && errors[0].contains("Nobody Atall")
+                && errors[0].contains("alias form resolves to no entity"),
+            "{errors:?}"
+        );
     }
 
     /// The lane warns without blocking: WARN severity in the lint run,

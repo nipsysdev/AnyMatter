@@ -98,7 +98,9 @@ pub(super) fn templated_queries(
         let position = table.positions.last().map(|p| p.position).unwrap_or(0);
         // "in its thread" leaves an antecedent the mail never names;
         // the thread's first owning matter is the reference a reader
-        // can actually resolve.
+        // can actually resolve. The first listed owner of the
+        // value-table's thread is the naming owner — deterministic via
+        // the pinned fixture.
         let question = match world
             .matters
             .iter()
