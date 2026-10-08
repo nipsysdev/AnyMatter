@@ -278,6 +278,109 @@ fn gate_is_wired_into_the_lint_run_and_the_answer_key_gate() {
     );
 }
 
+/// The projection lane: a [resolve_alias, project(organization)]
+/// query must find the entity and its canonical org together in one
+/// email, with the org as a designated mention. Findings ship at WARN
+/// severity until the skeleton mints org-mention evidence (#99), so
+/// these pin the rule's red/green, not lint-run blocking.
+mod projection {
+    use super::*;
+
+    fn projection_yaml(co_mentioned: bool) -> String {
+        let yaml = EVIDENCE_WORLD
+            .replacen(
+                "        - {op: emails_of_matter, matter: M01}\n        - {op: count}\n",
+                "        - {op: resolve_alias, form: \"Marc Tremblay\"}\n        - {op: project, fields: [name, organization]}\n",
+                1,
+            )
+            .replacen(
+                "  organizations: []\n",
+                "  organizations:\n    - id: O01\n      name: \"Ferry Yard Co\"\n      domain: ferryyard.example\n      addresses: [\"desk@ferryyard.example\"]\n      aliases: []\n",
+                1,
+            )
+            .replacen(
+                "      canonical: {name: \"Marc Tremblay\", organization: null, role: \"owner\"}\n",
+                "      canonical: {name: \"Marc Tremblay\", organization: O01, role: \"owner\"}\n",
+                1,
+            );
+        if co_mentioned {
+            yaml.replacen(
+                "    evidence: name\n",
+                "    mentions:\n    - O01\n    evidence: name\n",
+                1,
+            )
+        } else {
+            yaml
+        }
+    }
+
+    fn pgate(yaml: &str) -> Vec<String> {
+        let world = parse_world(yaml).expect("projection fixture parses");
+        lint::evidence::projection_errors(&world)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    #[test]
+    fn projection_query_without_org_co_mention_is_red() {
+        let errors = pgate(&projection_yaml(false));
+        assert!(
+            errors.len() == 1
+                && errors[0].contains("Q01")
+                && errors[0].contains("P02")
+                && errors[0].contains("Ferry Yard Co"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn projection_query_with_org_co_mention_is_green() {
+        assert_eq!(pgate(&projection_yaml(true)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ambiguous_alias_form_is_skipped_silently() {
+        let yaml = projection_yaml(false).replacen(
+            "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n",
+            "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n        - {form: \"Marc Tremblay\", kind: display_name, emails: []}\n",
+            1,
+        );
+        assert_eq!(pgate(&yaml), Vec::<String>::new());
+    }
+
+    /// The lane warns without blocking: WARN severity in the lint run,
+    /// no ERROR-severity projection finding, and nothing from the
+    /// projection lane in the answer-key gate.
+    #[test]
+    fn projection_gate_warns_without_blocking_the_lint_run() {
+        let world = parse_world(&projection_yaml(false)).expect("projection fixture parses");
+        let findings = lint::run(&world);
+        assert!(
+            findings
+                .iter()
+                .any(|finding: &Finding| finding.check == "projection-evidence"
+                    && finding.severity == lint::Severity::Warn
+                    && finding.target == "Q01"),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .all(|finding: &Finding| !(finding.check == "projection-evidence"
+                    && finding.severity == lint::Severity::Error)),
+            "{findings:?}"
+        );
+        let lines = lookup::answer_key_gate(&world);
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.contains("projection evidence")),
+            "{lines:?}"
+        );
+    }
+}
+
 /// The mis-mint check reads the matter's full surface set — the full
 /// name plus its type-word-stripped short form — while a participant
 /// entity whose own name equals a surface masks out first.

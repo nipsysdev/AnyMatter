@@ -22,12 +22,12 @@ use super::{is_loopback_base_url, Router as _};
 const NORTHLIGHT: [&str; 10] = [
     "Who is Sarah Chen? Give their full name.",
     "Which Bob Reyes works at Meridian Bank?",
-    "How many emails inform Halcyon rebrand?",
-    "What is the final value of wire_cutoff in its thread?",
-    "Which email opened the Halcyon rebrand work?",
-    "Which organization issued the first purchase receipt in the archive?",
+    "How many emails are about Halcyon?",
+    "What is the final deadline in the Halcyon rebrand thread?",
+    "Which email opened the Halcyon work?",
+    "Which organization issued the first receipt in the archive?",
     "How many threads does the Fondation Rivière annual report span?",
-    "What was the wire_cutoff before its final change in the thread?",
+    "What was the deadline before its final change in the thread?",
     "Qui est Amélie Lavoie ? Donnez son nom et son organisation.",
     "Who is Jean Perron, mentioned in the newsletter?",
 ];

@@ -96,8 +96,22 @@ pub(super) fn templated_queries(
     }
     if let Some(table) = world.value_tables.first() {
         let position = table.positions.last().map(|p| p.position).unwrap_or(0);
+        // "in its thread" leaves an antecedent the mail never names;
+        // the thread's first owning matter is the reference a reader
+        // can actually resolve.
+        let question = match world
+            .matters
+            .iter()
+            .find(|matter| matter.threads.contains(&table.thread))
+        {
+            Some(owner) => format!(
+                "What is the final {} in the {} thread?",
+                table.key, owner.name
+            ),
+            None => format!("What is the final value of {} in its thread?", table.key),
+        };
         push(
-            format!("What is the final value of {} in its thread?", table.key),
+            question,
             vec![LookupStep::ValueAt {
                 thread: table.thread.clone(),
                 key: table.key.clone(),
@@ -144,11 +158,11 @@ pub(super) fn templated_queries(
         );
     }
     if let Some(matter) = world.matters.get(1).or_else(|| world.matters.first()) {
+        // The full matter name carries the disambiguating words the
+        // short form strips — "annual report" separates this matter
+        // from every other thread the short name admits.
         push(
-            format!(
-                "How many threads does the {} work span?",
-                short_name(&matter.name)
-            ),
+            format!("How many threads does the {} span?", matter.name),
             vec![
                 LookupStep::ThreadsOfMatter {
                     matter: matter.id.clone(),

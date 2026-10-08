@@ -125,6 +125,33 @@ pub(super) fn mint_story_plantings(
          would, so a reader attributes the charge to that work",
     )?;
 
+    // -- The Bob Reyes / Meridian Bank tie existed only in the world
+    // file: no email connected the person to his organization, so the
+    // collision question's gold was underivable from the mail. The
+    // invoice follow-up's reconciliation paragraph now names both, and
+    // the Meridian designated mention guarantees the org surface lands
+    // in the body. --
+    {
+        let meridian = org_by_domain(world, roster, "Meridian Bank")?;
+        extend_email_note(
+            world,
+            slots,
+            "E107",
+            "the body names Bob Reyes together with Meridian Bank — he is with Meridian Bank \
+             on the vendor side, the counterparty handling payment reconciliation for this \
+             account, so a reader can tell which organization he speaks for",
+        )?;
+        let email = world
+            .emails
+            .iter_mut()
+            .find(|email| email.id == "E107")
+            .ok_or("plantings: E107 missing for the Meridian tie")?;
+        if !email.mentions.contains(&meridian.id) {
+            email.mentions.push(meridian.id.clone());
+        }
+        email.mentions.sort();
+    }
+
     // -- #18: subject-anchored human one-offs. Their subject IS the
     // nameable thing; the pin holds the matter-named form verbatim
     // and the note names the work so the dial marks the Name form. --
