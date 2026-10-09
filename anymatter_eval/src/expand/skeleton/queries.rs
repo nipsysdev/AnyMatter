@@ -424,7 +424,7 @@ pub(super) fn templated_queries(
                     LookupStep::BeforeDate {
                         date: mid.to_string(),
                     },
-                    LookupStep::FirstByDate,
+                    LookupStep::LatestByDate,
                 ],
                 NO_TIE,
                 Some(shape(&[("email", "string")])),
@@ -488,10 +488,21 @@ pub(super) fn templated_queries(
         }
     }
     let span_days = (world.meta.span.end - world.meta.span.start).num_days();
-    let staleness_cuts = [
-        world.meta.span.start + chrono::Duration::days(span_days / 2),
-        world.meta.span.start + chrono::Duration::days(span_days * 3 / 4),
-    ];
+    // The question names a month, so the cut is that month's first
+    // day: a contact active any day of the month grades present, not
+    // quiet. The emptiness guard re-runs on the snapped date — a snap
+    // that empties the answer, or that lands both cuts in one month,
+    // degrades instead of forcing a dishonest row.
+    let month_start = |date: chrono::NaiveDate| {
+        chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap_or(date)
+    };
+    let mid_cut = month_start(world.meta.span.start + chrono::Duration::days(span_days / 2));
+    let late_cut = month_start(world.meta.span.start + chrono::Duration::days(span_days * 3 / 4));
+    let staleness_cuts = if mid_cut == late_cut {
+        vec![mid_cut]
+    } else {
+        vec![mid_cut, late_cut]
+    };
     for cut in &staleness_cuts {
         if quiet_person_count(world, *cut) > 0 {
             push(
@@ -586,7 +597,7 @@ pub(super) fn templated_queries(
                 LookupStep::BeforeDate {
                     date: mid.to_string(),
                 },
-                LookupStep::FirstByDate,
+                LookupStep::LatestByDate,
             ],
             NO_TIE,
             Some(shape(&[("email", "string")])),

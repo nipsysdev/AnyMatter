@@ -1760,7 +1760,7 @@ matters:
   - T081
   evidence_profile: loose
 - id: M13
-  name: Visual identity rates inquiry
+  name: Tarifs identité visuelle
   summary: New correspondent asking for pricing details on visual identity work.
   emails:
   - email: E094
@@ -10673,7 +10673,7 @@ queries:
       matter: M01
     - op: before_date
       date: 2024-05-02
-    - op: first_by_date
+    - op: latest_by_date
   tie_break:
     rule: none
     entity: null
@@ -10718,7 +10718,7 @@ queries:
   lookup:
     steps:
     - op: quiet_since
-      date: 2025-05-16
+      date: 2025-05-01
   tie_break:
     rule: none
     entity: null
@@ -10731,7 +10731,7 @@ queries:
   lookup:
     steps:
     - op: quiet_since
-      date: 2026-01-22
+      date: 2026-01-01
   tie_break:
     rule: none
     entity: null
@@ -10784,7 +10784,7 @@ queries:
       matter: M03
     - op: before_date
       date: 2024-05-17
-    - op: first_by_date
+    - op: latest_by_date
   tie_break:
     rule: none
     entity: null

@@ -215,11 +215,18 @@ impl LookupSource for Views {
         self.value_tables
             .get(&(thread.to_owned(), key.to_owned()))
             .map(|table| {
-                table
+                // Position order is the semantics both substrates share
+                // (value_at scans backwards, value_changed compares
+                // neighbours), so the world side sorts exactly like the
+                // manifest Reader's ORDER BY position — a hand-authored
+                // world with out-of-order entries reads identically.
+                let mut entries: Vec<(usize, TypedValue)> = table
                     .positions
                     .iter()
                     .map(|entry| (entry.position, entry.value.clone()))
-                    .collect()
+                    .collect();
+                entries.sort_by_key(|(position, _)| *position);
+                entries
             })
     }
 
@@ -1008,5 +1015,38 @@ fn question_prefix(question: &str) -> String {
         format!("{cut}…")
     } else {
         question.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LookupSource, Views};
+
+    /// A hand-authored world whose table rows are out of position
+    /// order reads exactly like the manifest Reader's ORDER BY
+    /// position: entries come back sorted, so value_at's backward
+    /// scan and value_changed's neighbour comparison stay correct on
+    /// both substrates.
+    #[test]
+    fn value_entries_sort_out_of_order_world_rows() {
+        let mut world = crate::parse_world(include_str!("../tests/fixtures/minimal.yaml"))
+            .expect("minimal fixture parses");
+        let table = world
+            .value_tables
+            .first()
+            .expect("fixture carries a value table")
+            .clone();
+        let mut out_of_order = table.clone();
+        out_of_order.positions.reverse();
+        world.value_tables[0] = out_of_order;
+
+        let views = Views::from_world(&world);
+        let entries = views
+            .value_entries(&table.thread, &table.key)
+            .expect("the table resolves");
+        let positions: Vec<usize> = entries.iter().map(|(position, _)| *position).collect();
+        let mut sorted = positions.clone();
+        sorted.sort_unstable();
+        assert_eq!(positions, sorted, "entries return in position order");
     }
 }

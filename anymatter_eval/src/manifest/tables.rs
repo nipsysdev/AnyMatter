@@ -9,7 +9,7 @@ const GENERATOR: &str = "anymatter_eval render";
 /// Readers gate on table presence, not this value: a manifest whose
 /// shape changed is re-rendered from the world, never migrated in
 /// place (see score::truth's MissingMentionsTable).
-const SCHEMA_VERSION: &str = "3";
+const SCHEMA_VERSION: &str = "4";
 
 /// The manifest's full schema, single-sourced: the writer creates these
 /// tables and every fixture that needs a manifest-shaped database

@@ -364,6 +364,91 @@ fn happy_path_single_repeat() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--with-drawer` opens the locked drawer end to end: the record
+/// carries the full manifest set (core plus the seven checkpoint
+/// rows), every drawer ask flows through the same typed envelope as
+/// the core, and the drawer rows' deterministic fake-router outcomes
+/// stay pinned without a real model. The strict/recorded grading of
+/// an opted-in drawer is the scorer's own contract, pinned by its
+/// unit tests; this test pins the run-mode half.
+#[test]
+fn with_drawer_run_unlocks_the_locked_drawer() {
+    let dir = scratch_dir("drawer");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--with-drawer",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let (record_path, record) = single_record(&runs);
+    let expected =
+        anymatter_eval::expected::read(&scenario_dir().join("manifest_eval.db")).unwrap();
+    let repeat = &record["repeats"].as_array().unwrap()[0];
+    let asks = repeat["asks"].as_array().unwrap();
+    // The whole set rides: one ask per manifest query, core and
+    // drawer alike, in query-id order — 42 on the frozen corpus.
+    assert_eq!(
+        asks.len(),
+        expected.queries.len(),
+        "--with-drawer asks every manifest question"
+    );
+    let ask_ids: Vec<&str> = asks
+        .iter()
+        .map(|ask| ask["query_id"].as_str().unwrap())
+        .collect();
+    let expected_ids: Vec<&str> = expected.queries.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(ask_ids, expected_ids, "drawer rows join in query-id order");
+
+    for ask in asks {
+        assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
+        assert_eq!(ask["status"], json!("ok"));
+        // The typed envelope survives identically for drawer rows:
+        // the fake router's count route answers with the whole-corpus
+        // count, and the deterministic backstop owns the who-is rows.
+        let outcome = ask["form"]["outcome"].as_str().unwrap();
+        assert!(["answered", "no_match"].contains(&outcome));
+        if ask["form"]["counts"].is_object() {
+            assert_eq!(ask["form"]["counts"]["total"], json!(175));
+        }
+    }
+    let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
+    // The drawer's deterministic fake-router outcomes. Q36 carries the
+    // canonical who-is shape, so the backstop rescues the count route
+    // into a sender-scoped search and the mirror answers with the
+    // contact's own mail. Q42's presupposition shape ("Do we know who
+    // … is?") is not a who-is form, so it rides the count route like
+    // Q37-Q41 — the fake router cannot specialize any of them; the
+    // trap refusal itself is proven against a real model.
+    assert_eq!(by_id("Q36")["form"]["outcome"], json!("answered"));
+    let q36_rows = by_id("Q36")["form"]["rows"].as_array().unwrap();
+    assert_eq!(
+        q36_rows.len(),
+        3,
+        "the backstop search finds the contact's mail: {q36_rows:?}"
+    );
+    for id in ["Q37", "Q38", "Q39", "Q40", "Q41", "Q42"] {
+        assert_eq!(by_id(id)["form"]["outcome"], json!("answered"), "{id}");
+        assert_eq!(by_id(id)["form"]["counts"]["total"], json!(175), "{id}");
+    }
+
+    let record_text = std::fs::read_to_string(&record_path).unwrap();
+    for query in &expected.queries {
+        assert!(
+            !record_text.contains(&query.answer_json),
+            "expected answer of {} leaked into the run record",
+            query.id
+        );
+    }
+
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--json-events` reserves stdout for one JSON object per line: the
 /// human stream (opening line, progress, card) moves to stderr, every
 /// stdout line decodes as a schema-1 event from the known envelope,

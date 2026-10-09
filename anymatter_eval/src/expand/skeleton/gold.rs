@@ -108,7 +108,7 @@ const GOLD: &[GoldRow] = &[
     },
     GoldRow {
         id: "M13",
-        name: "Visual identity rates inquiry",
+        name: "Tarifs identité visuelle",
         summary: "New correspondent asking for pricing details on visual identity work.",
         emails: &[("E094", true)],
         threads: &["T082"],

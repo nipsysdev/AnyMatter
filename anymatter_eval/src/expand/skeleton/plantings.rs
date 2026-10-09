@@ -364,9 +364,9 @@ pub(super) fn mint_story_plantings(
         );
     }
 
-    // -- #119 corpus side: Wise money-out event mail (two sends).
-    // Digit-grounded notifications (counterparty, amount, date verbatim),
-    // relation-less by the rulebook — no gold rows, tags-only. --
+    // Wise money-out event mail (two sends): digit-grounded
+    // notifications (counterparty, amount, date verbatim),
+    // relation-less by the rulebook — no gold rows, tags-only.
     {
         let id = format!("E{:03}", world.emails.len() + 1);
         let thread_id = format!("T{:03}", world.threads.len() + 1);

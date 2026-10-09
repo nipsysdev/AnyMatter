@@ -73,13 +73,25 @@ pub const OBSERVED_AS_OF_KEY: &str = "observed_as_of";
 /// manifest's `observed_as_of` row. Every manifest the renderer
 /// writes carries the row, so a missing row or an unreadable
 /// manifest is an error — silently pinning nothing would date every
-/// recency window from the wall clock. Resolved once at run startup,
+/// recency window from the wall clock. The override is
+/// parse-validated the same way: a garbage pin forwarded verbatim
+/// would send every child to its warn-and-fall-back wall clock, so
+/// the run refuses up front instead. Resolved once at run startup,
 /// beside the manifest's other validation.
 pub fn resolve_fixed_now(manifest: &Path) -> Result<Option<String>, String> {
     if let Some(value) = std::env::var_os(FIXED_NOW_ENV) {
-        return Ok(Some(value.to_string_lossy().into_owned()));
+        return validate_fixed_now(&value.to_string_lossy()).map(Some);
     }
     manifest_observed_as_of(manifest).map(Some)
+}
+
+/// RFC 3339 or nothing: the trimmed pin when parseable, the error
+/// naming the env var and the raw text otherwise.
+fn validate_fixed_now(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    chrono::DateTime::parse_from_rfc3339(trimmed)
+        .map(|_| trimmed.to_owned())
+        .map_err(|_| format!("{FIXED_NOW_ENV} is not an RFC 3339 timestamp (\"{raw}\")"))
 }
 
 /// The scenario's observation date from the manifest database. Every
@@ -398,6 +410,28 @@ mod tests {
                 "no env var: the manifest's observed_as_of pins the run"
             ),
         }
+    }
+
+    /// The env override is parse-validated like the manifest row: a
+    /// well-formed pin comes back trimmed, garbage is a hard error
+    /// naming the env var.
+    #[test]
+    fn the_fixed_now_env_override_rejects_garbage() {
+        assert_eq!(
+            validate_fixed_now("2030-05-06T00:00:00Z").unwrap(),
+            "2030-05-06T00:00:00Z"
+        );
+        assert_eq!(
+            validate_fixed_now("  2030-05-06T00:00:00Z  ").unwrap(),
+            "2030-05-06T00:00:00Z",
+            "surrounding whitespace is trimmed before forwarding"
+        );
+        let err = validate_fixed_now("next tuesday").unwrap_err();
+        assert!(
+            err.contains(FIXED_NOW_ENV) && err.contains("next tuesday"),
+            "{err}"
+        );
+        assert!(validate_fixed_now("").is_err());
     }
 
     /// A manifest without the `observed_as_of` row is a hard error:

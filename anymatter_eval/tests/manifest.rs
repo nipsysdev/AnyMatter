@@ -393,7 +393,7 @@ fn tables_carry_the_world() {
 
     for (key, want) in [
         ("scenario_id", "minimal-fixture"),
-        ("schema_version", "3"),
+        ("schema_version", "4"),
         ("generator", "anymatter_eval render"),
         ("realifier_severity", "nominal"),
         ("bodies_vintage", "2"),
