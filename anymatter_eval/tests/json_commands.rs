@@ -1,8 +1,9 @@
 //! End-to-end sweep of the JSON commands over one completed
 //! fake-server run: `run` writes a record, `score` grades it, then
 //! `runs`, `report`, `trend`, and `compare` read the artifacts back
-//! as JSON. This test drives real binaries and is therefore opt-in
-//! (`--ignored`).
+//! as JSON. Like the sibling run/score sweeps, this drives the real
+//! binaries (the fake SwiftLM answers instantly; the sweep takes
+//! seconds).
 
 mod common;
 
@@ -78,9 +79,7 @@ fn record_path_of(runs_dir: &Path) -> PathBuf {
 }
 
 /// One fake-server run, then the read commands over its artifacts.
-/// Opt-in: pass --ignored to run (real binaries, minutes of wall time).
 #[test]
-#[ignore = "drives the real eval + anymatter-cli binaries; run explicitly with --ignored"]
 fn json_commands_over_a_completed_fake_run() {
     let dir = scratch_dir("sweep");
     let runs_dir = dir.join("runs");
