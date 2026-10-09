@@ -2,7 +2,7 @@ use super::ManifestError;
 use crate::lookup::{self, EntityKind, LookupSource, Projection, Value};
 use crate::schema::{Lookup, LookupStep, TieBreak, TieBreakRule};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The JSON stored in `answers.answer`: the terminal lookup value keyed
 /// for scoring. `Fields` keeps its own keys, filtered to the declared
@@ -170,6 +170,14 @@ fn step_op(step: &LookupStep) -> &'static str {
         LookupStep::ValueAt { .. } => "value_at",
         LookupStep::Count => "count",
         LookupStep::FirstByDate => "first_by_date",
+        LookupStep::PeopleOfMatter { .. } => "people_of_matter",
+        LookupStep::EmailsOfPerson { .. } => "emails_of_person",
+        LookupStep::LatestByDate => "latest_by_date",
+        LookupStep::ValueChanged { .. } => "value_changed",
+        LookupStep::BeforeDate { .. } => "before_date",
+        LookupStep::AfterDate { .. } => "after_date",
+        LookupStep::QuietSince { .. } => "quiet_since",
+        LookupStep::MentionsIn { .. } => "mentions_in",
     }
 }
 
@@ -293,6 +301,127 @@ impl LookupSource for Reader<'_> {
                 .map(|(position, value)| (position as usize, value))
                 .collect()
         })
+    }
+
+    fn matter_persons(&self, matter_id: &str) -> Result<Vec<String>, lookup::LookupError> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut persons = Vec::new();
+        for email_id in self.matter_emails(matter_id)? {
+            let (from_addr, to_addrs): (String, String) = self
+                .conn
+                .query_row(
+                    "SELECT from_addr, to_addrs FROM emails WHERE id = ?1",
+                    params![email_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|_| lookup::LookupError::UnknownRef {
+                    what: "email",
+                    id: email_id.clone(),
+                })?;
+            // Addresses are pinned to one owner at write time, so the
+            // person filter sees exactly the email's human participants.
+            for address in std::iter::once(from_addr.as_str()).chain(to_addrs.split(',')) {
+                for entity in self.alias_candidates(address) {
+                    if self.entity_kind(&entity) == Some(EntityKind::Person) && seen.insert(entity.clone()) {
+                        persons.push(entity);
+                    }
+                }
+            }
+        }
+        Ok(persons)
+    }
+
+    fn person_emails(&self, person_id: &str) -> Result<Vec<String>, lookup::LookupError> {
+        if self.entity_kind(person_id) != Some(EntityKind::Person) {
+            return Err(lookup::LookupError::UnknownRef {
+                what: "person",
+                id: person_id.to_owned(),
+            });
+        }
+        // The entity's surfaces include its addresses; names never
+        // appear in from_addr/to_addrs, so matching against all of them
+        // is safe.
+        let surfaces: HashSet<String> =
+            query_strings(self.conn, "SELECT alias FROM entity_aliases WHERE entity_id = ?1", [
+                person_id,
+            ])
+            .into_iter()
+            .collect();
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT id, from_addr, to_addrs, date_utc, rowid FROM emails ORDER BY rowid",
+        ) else {
+            return Ok(Vec::new());
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        }) else {
+            return Ok(Vec::new());
+        };
+        let mut matched: Vec<(String, i64, String)> = Vec::new();
+        for (id, from_addr, to_addrs, date_utc, rowid) in rows.flatten() {
+            let participates = surfaces.contains(&from_addr)
+                || to_addrs.split(',').any(|address| surfaces.contains(address));
+            if participates {
+                matched.push((date_utc, rowid, id));
+            }
+        }
+        matched.sort();
+        Ok(matched.into_iter().map(|(_, _, id)| id).collect())
+    }
+
+    fn participating_persons(&self) -> Vec<String> {
+        // entities rows are inserted in cast order, so rowid order is
+        // the world's cast order.
+        query_strings(
+            self.conn,
+            "SELECT canonical_id FROM entities WHERE type = 'person' ORDER BY rowid",
+            [],
+        )
+        .into_iter()
+        .filter(|id| {
+            self.person_emails(id)
+                .map(|emails| !emails.is_empty())
+                .unwrap_or(false)
+        })
+        .collect()
+    }
+
+    fn thread_emails(&self, thread_id: &str) -> Vec<String> {
+        // Thread order is date-ascending and dates are world-unique, so
+        // this reproduces the world thread's email list exactly.
+        query_strings(
+            self.conn,
+            "SELECT id FROM emails WHERE thread_id = ?1 ORDER BY date_utc, rowid",
+            params![thread_id],
+        )
+    }
+
+    fn email_mentions(&self, email_id: &str) -> Result<Vec<String>, lookup::LookupError> {
+        if !exists(
+            self.conn,
+            "SELECT 1 FROM emails WHERE id = ?1",
+            params![email_id],
+        ) {
+            return Err(lookup::LookupError::UnknownRef {
+                what: "email",
+                id: email_id.to_owned(),
+            });
+        }
+        // The 'prose' surface is the manifest image of the world's
+        // `mentions` (trap ids dropped at write time), inserted in world
+        // order.
+        Ok(query_strings(
+            self.conn,
+            "SELECT entity_id FROM email_mentions WHERE email_id = ?1 AND surface = 'prose'
+             GROUP BY entity_id ORDER BY MIN(rowid)",
+            params![email_id],
+        ))
     }
 
     fn email_date(

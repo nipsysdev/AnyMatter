@@ -510,6 +510,247 @@ fn frozen_northlight_answers_match_world_lookups() {
     let _ = std::fs::remove_file(&db);
 }
 
+/// One lookup chain per new verb, derived from the manifest's SQL and
+/// from the world-backed views on the same fixture: identical answers
+/// are the whole contract of the dual-substrate DSL.
+#[test]
+fn new_lookup_verbs_answer_identically_on_both_substrates() {
+    let db = temp_db("new-verbs");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    world.queries = vec![
+        query(
+            "QV1",
+            vec![
+                LookupStep::PeopleOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QV2",
+            vec![LookupStep::PeopleOfMatter {
+                matter: "M01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV3",
+            vec![LookupStep::EmailsOfPerson {
+                person: "P04".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV4",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            false,
+        ),
+        query(
+            "QV5",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV6",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::BeforeDate {
+                    date: "2025-03-12".to_owned(),
+                },
+            ],
+            false,
+        ),
+        query(
+            "QV7",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::AfterDate {
+                    date: "2025-03-11".to_owned(),
+                },
+            ],
+            false,
+        ),
+        query(
+            "QV8",
+            vec![LookupStep::QuietSince {
+                date: "2025-03-15".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV9",
+            vec![LookupStep::MentionsIn {
+                email: "E001".to_owned(),
+            }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect("manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // Pin one answer's exact JSON so the yielded change shape (date +
+    // value fields, RFC 3339 timestamp) cannot drift silently.
+    let (answer, _) = answer_row(&conn, "QV5");
+    assert_eq!(
+        answer,
+        serde_json::json!({
+            "list": [
+                { "date": "2025-03-12T14:02:00+00:00", "value": "2025-03-27" }
+            ]
+        })
+    );
+    let (quiet, _) = answer_row(&conn, "QV8");
+    assert_eq!(
+        quiet,
+        serde_json::json!({
+            "list": [ { "entity": "P02" }, { "entity": "P04" } ]
+        })
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+/// The same per-verb parity check on the frozen corpus's real data:
+/// the scenario files stay untouched, the queries are swapped in on the
+/// parsed world only.
+#[test]
+fn frozen_northlight_new_verbs_answer_identically_on_both_substrates() {
+    let db = temp_db("frozen-new-verbs");
+    let _ = std::fs::remove_file(&db);
+    let mut world = northlight();
+    let mentioned = world
+        .emails
+        .iter()
+        .find(|email| !email.mentions.is_empty())
+        .map(|email| email.id.clone())
+        .expect("the frozen corpus names entities in prose");
+    world.queries = vec![
+        query(
+            "QF1",
+            vec![
+                LookupStep::PeopleOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF2",
+            vec![LookupStep::PeopleOfMatter {
+                matter: "M01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF3",
+            vec![LookupStep::EmailsOfPerson {
+                person: "P01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF4",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            false,
+        ),
+        query(
+            "QF5",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF6",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::BeforeDate {
+                    date: "2024-07-01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF7",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::AfterDate {
+                    date: "2024-07-01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF8",
+            vec![LookupStep::QuietSince {
+                date: "2024-07-01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF9",
+            vec![LookupStep::MentionsIn { email: mentioned }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &frozen_bodies(),
+        ManifestMeta::default(),
+    )
+    .expect("frozen manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // The frozen value table's own shape: positions 2 and 3 both change
+    // (position 1 is a gap covered by the position-0 value), announced
+    // by the thread's third and fourth emails.
+    let (changes, _) = answer_row(&conn, "QF5");
+    let items = changes
+        .get("list")
+        .and_then(|list| list.as_array())
+        .expect("value_changed yields a list");
+    assert_eq!(items.len(), 2, "{changes}");
+    let _ = std::fs::remove_file(&db);
+}
+
 #[test]
 fn writing_into_a_used_database_fails() {
     let db = temp_db("used");

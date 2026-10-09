@@ -53,6 +53,49 @@ pub enum LookupStep {
     },
     Count,
     FirstByDate,
+    /// Persons (never organizations) participating as sender or
+    /// to-recipient in the matter's emails, deduped in corpus order.
+    /// Yields a list of entities.
+    PeopleOfMatter {
+        matter: String,
+    },
+    /// The person's emails as sender or to-recipient, date-ordered.
+    /// Yields a list of emails; countable via count.
+    EmailsOfPerson {
+        person: String,
+    },
+    /// Reduces a preceding email set to its most recent email (the
+    /// mirror of first_by_date). Yields a single email.
+    LatestByDate,
+    /// Every entry of the table whose value differs from the value in
+    /// force at the previous position, as {date, value} pairs (the date
+    /// of the thread email at that position). Yields a list of fields.
+    ValueChanged {
+        thread: String,
+        key: String,
+    },
+    /// Keeps only the preceding email set's emails dated strictly
+    /// before the day. Yields a list of emails.
+    BeforeDate {
+        date: String,
+    },
+    /// Keeps only the preceding email set's emails dated strictly after
+    /// the day (the boundary day itself is excluded). Yields a list of
+    /// emails.
+    AfterDate {
+        date: String,
+    },
+    /// Persons whose LAST participation email predates the day; a
+    /// person with no participation email never qualifies. Yields a
+    /// list of entities.
+    QuietSince {
+        date: String,
+    },
+    /// Entities named in the email's prose (the world's `mentions`
+    /// minus trap ids). Yields a list of entities.
+    MentionsIn {
+        email: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]

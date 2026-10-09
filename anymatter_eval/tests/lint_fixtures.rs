@@ -832,3 +832,126 @@ fn collision_twins_sharing_an_identical_form_stay_clean() {
         .iter()
         .any(|f| f.check == "surface-nesting"));
 }
+
+#[test]
+fn people_of_matter_references_real_matters() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: people_of_matter, matter: M99}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("people_of_matter references unknown matter M99")));
+}
+
+#[test]
+fn emails_of_person_references_real_people() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: emails_of_person, person: P999}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("emails_of_person references unknown person P999")));
+}
+
+#[test]
+fn mentions_in_references_real_emails() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: mentions_in, email: E999}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("mentions_in references unknown email E999")));
+}
+
+#[test]
+fn value_changed_references_real_tables() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: value_changed, thread: T999, key: deadline}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("value_changed references unknown table T999/deadline")));
+}
+
+#[test]
+fn value_changed_positions_must_land_on_thread_emails() {
+    let mutated = MINIMAL
+        .replacen(
+            "      - {position: 1, value: \"2025-03-27\"}",
+            "      - {position: 9, value: \"2025-03-27\"}",
+            1,
+        )
+        .replacen(
+            "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+            "- {op: value_changed, thread: T001, key: deadline}",
+            1,
+        );
+    let world = parse_world(&mutated).expect("mutated world must still parse");
+    let findings = lint::run(&world);
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("value_changed position 9 is beyond thread T001's 2 emails")));
+}
+
+#[test]
+fn date_parameters_must_be_iso_dates() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: quiet_since, date: summer}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("quiet_since date 'summer' is not a YYYY-MM-DD date")));
+
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: before_date, date: \"March 3\"}",
+    );
+    assert_check(&findings, "query-ref");
+    assert!(findings
+        .iter()
+        .any(|f| f.message.contains("before_date date 'March 3' is not a YYYY-MM-DD date")));
+}
+
+#[test]
+fn email_set_steps_require_a_preceding_email_list() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: latest_by_date}",
+    );
+    assert_check(&findings, "query-chain");
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("latest_by_date needs a preceding email-list step")));
+
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: before_date, date: \"2025-03-01\"}",
+    );
+    assert_check(&findings, "query-chain");
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("before_date needs a preceding email-list step")));
+}
+
+#[test]
+fn chained_email_set_steps_pass_the_lint() {
+    let findings = lint_mutated(
+        "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
+        "- {op: emails_of_matter, matter: M01}\n        - {op: after_date, date: \"2025-03-11\"}\n        - {op: latest_by_date}",
+    );
+    assert!(
+        !findings.iter().any(|f| f.check == "query-chain"),
+        "a valid email-set chain must stay clean: {findings:#?}"
+    );
+}
