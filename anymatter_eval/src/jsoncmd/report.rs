@@ -118,6 +118,7 @@ pub fn report_command(
                 {
                     doc.expected_answer = query.answer_json.as_ref().map(|json| json.to_string());
                     doc.expected_refusal = Some(query.refusal);
+                    doc.drawer = Some(query.drawer);
                 }
                 doc.per_repeat_answers = Some(
                     scored

@@ -78,6 +78,7 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
         answer_shape: None,
         expected_refusal,
         difficulty: None,
+        drawer: false,
     }
 }
 
@@ -404,7 +405,7 @@ fn tables_carry_the_world() {
     assert_eq!(hash.len(), 16, "world_hash is 16 hex digits: {hash}");
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 
-    assert_eq!(scalar(&conn, "PRAGMA user_version"), 3);
+    assert_eq!(scalar(&conn, "PRAGMA user_version"), 4);
 
     assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
     assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
@@ -1520,7 +1521,8 @@ fn queries_table_carries_no_authoring_annotations() {
     // The difficulty label is design-only: it must never reach the
     // manifest the scorer reads, so the column set is pinned here and
     // a new annotation column fails loudly instead of leaking into
-    // grading.
+    // grading. `drawer` is the one behavioral marker: it gates run
+    // inclusion, so it must be present.
     let db = temp_db("query-columns");
     let _ = std::fs::remove_file(&db);
     let world = write_minimal(&db, &BTreeMap::new(), full_meta());
@@ -1541,7 +1543,8 @@ fn queries_table_carries_no_authoring_annotations() {
             "lookup_rule",
             "tie_break",
             "expected_refusal",
-            "answer_shape"
+            "answer_shape",
+            "drawer"
         ],
         "the queries table carries exactly the scorer-facing columns"
     );

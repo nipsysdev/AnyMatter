@@ -191,6 +191,11 @@ pub struct TruthQuery {
     pub expected_name: Option<String>,
     pub expected_org: Option<String>,
     pub answer_json: Option<serde_json::Value>,
+    /// The locked-drawer marker: checkpoint-only questions a default
+    /// run never asks. A drawer query with no ask in the predictions
+    /// is outside that run's protocol and grades as absent — not as a
+    /// miss — so core-only records keep their historical trend.
+    pub drawer: bool,
 }
 
 impl TruthQuery {
@@ -230,6 +235,7 @@ impl TruthQuery {
             expected_name,
             expected_org,
             answer_json,
+            drawer: false,
         }
     }
 

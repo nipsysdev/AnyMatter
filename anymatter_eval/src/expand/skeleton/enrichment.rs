@@ -2664,6 +2664,7 @@ mod evidence_tests {
             answer_shape: None,
             expected_refusal: false,
             difficulty: None,
+            drawer: false,
         }
     }
 

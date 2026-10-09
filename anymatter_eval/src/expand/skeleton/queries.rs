@@ -28,6 +28,7 @@ pub(super) fn templated_queries(
             answer_shape: shape,
             expected_refusal,
             difficulty: None,
+            drawer: false,
         });
     };
     let owner = world.cast.people.first().cloned();
@@ -304,6 +305,7 @@ pub(super) fn authored_queries() -> Vec<Query> {
             answer_shape: shape,
             expected_refusal,
             difficulty,
+            drawer: false,
         }
     };
     let project = |fields: Vec<ProjectField>| LookupStep::Project { fields };

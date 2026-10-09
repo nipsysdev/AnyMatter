@@ -10414,6 +10414,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q02
   question: Which {{k:person_name-17}} works at {{k:org_name-6}}?
   lookup:
@@ -10432,6 +10433,7 @@ queries:
     organization: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q03
   question: How many emails are about Halcyon?
   lookup:
@@ -10446,6 +10448,7 @@ queries:
     count: integer
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q04
   question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
@@ -10461,6 +10464,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q05
   question: Which email opened the Halcyon work?
   lookup:
@@ -10475,6 +10479,7 @@ queries:
     email: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q06
   question: Which company first confirmed that a payment of mine went through?
   lookup:
@@ -10491,6 +10496,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q07
   question: How many threads does the Fondation Rivière annual report span?
   lookup:
@@ -10505,6 +10511,7 @@ queries:
     count: integer
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q08
   question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
@@ -10520,6 +10527,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q09
   question: '{{k:question-401}}'
   lookup:
@@ -10538,6 +10546,7 @@ queries:
     organization: string
   expected_refusal: false
   difficulty: null
+  drawer: false
 - id: Q10
   question: Who is {{k:person_name-27}}, mentioned in the newsletter?
   lookup:
@@ -10554,6 +10563,7 @@ queries:
     name: string
   expected_refusal: true
   difficulty: null
+  drawer: false
 - id: Q11
   question: When did I last exchange with Chantal Dubois?
   lookup:
@@ -10568,6 +10578,7 @@ queries:
     email: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q12
   question: Which email reopened the annual-report work in 2026?
   lookup:
@@ -10584,6 +10595,7 @@ queries:
     email: string
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q13
   question: Has the deadline in the Halcyon work ever moved — and when?
   lookup:
@@ -10597,6 +10609,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q14
   question: Several Camilles write to me — which one works with Northlight Studio?
   lookup:
@@ -10615,6 +10628,7 @@ queries:
     organization: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q15
   question: Which of the two Tremblays in my mail is my contact at the café?
   lookup:
@@ -10631,6 +10645,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q16
   question: In the Halcyon rebrand work, how many emails landed after 1 April 2026?
   lookup:
@@ -10647,6 +10662,7 @@ queries:
     count: integer
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q17
   question: What did I promise the Fondation?
   lookup:
@@ -10662,6 +10678,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q18
   question: Any idea when the Fondation said their figures would land?
   lookup:
@@ -10677,6 +10694,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q19
   question: Over the course of the Fondation exchange, did the promise being made change?
   lookup:
@@ -10690,6 +10708,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q20
   question: What do I still owe Ledgerly?
   lookup:
@@ -10705,6 +10724,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
 - id: Q21
   question: How much did Ledgerly bill on the June invoice, before the partial payment?
   lookup:
@@ -10720,6 +10740,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
 - id: Q22
   question: Did the amount I owe Ledgerly change after the invoice?
   lookup:
@@ -10733,6 +10754,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q23
   question: Where does the Halcyon rebrand stand right now?
   lookup:
@@ -10748,6 +10770,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
 - id: Q24
   question: What stage came just before the rebrand signage's current one?
   lookup:
@@ -10763,6 +10786,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
 - id: Q25
   question: Which of my contacts have gone quiet since March 2026?
   lookup:
@@ -10775,6 +10799,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q26
   question: Who haven't I heard from at all since June 2026?
   lookup:
@@ -10787,6 +10812,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q27
   question: Which company sent the first order confirmation in the rebrand work after 1 June 2025?
   lookup:
@@ -10807,6 +10833,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q28
   question: Who sent the most recent email in the rebrand work?
   lookup:
@@ -10825,6 +10852,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q29
   question: Whose message opened the annual-report work?
   lookup:
@@ -10843,6 +10871,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: inference
+  drawer: false
 - id: Q30
   question: Who are all the people involved in the Halcyon rebrand work?
   lookup:
@@ -10855,6 +10884,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q31
   question: I wrote to Chantal about the report date — which organization came up by name in that message?
   lookup:
@@ -10867,6 +10897,7 @@ queries:
   answer_shape: null
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q32
   question: A newsletter mentioned someone called Oncle Rémy — who is that?
   lookup:
@@ -10883,6 +10914,7 @@ queries:
     name: string
   expected_refusal: true
   difficulty: comprehension
+  drawer: false
 - id: Q33
   question: What did I promise the sign shop?
   lookup:
@@ -10898,6 +10930,7 @@ queries:
     value: string
   expected_refusal: true
   difficulty: inference
+  drawer: false
 - id: Q34
   question: I don't suppose anyone remembers who handles the annual report on the Fondation's side?
   lookup:
@@ -10914,6 +10947,7 @@ queries:
     name: string
   expected_refusal: false
   difficulty: comprehension
+  drawer: false
 - id: Q35
   question: Long shot, but do we know how the rebrand work started off?
   lookup:
@@ -10929,6 +10963,7 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
 coverage:
   stress_cases:
   - case: esp_receipt_marketing_footer

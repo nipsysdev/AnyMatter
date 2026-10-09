@@ -1025,6 +1025,7 @@ fn answer_key_gate_truncates_long_questions() {
         answer_shape: None,
         expected_refusal: false,
         difficulty: None,
+        drawer: false,
     }];
     let failures = lookup::answer_key_gate(&world);
     assert_eq!(failures.len(), 1);
@@ -1053,5 +1054,6 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
         answer_shape: None,
         expected_refusal,
         difficulty: None,
+        drawer: false,
     }
 }

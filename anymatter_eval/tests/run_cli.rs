@@ -291,7 +291,15 @@ fn happy_path_single_repeat() {
         .count();
     assert_eq!(seeded_sender_classes, 163);
     let asks = repeat["asks"].as_array().unwrap();
-    assert_eq!(asks.len(), expected.queries.len());
+    // A default run asks the core set alone: the locked drawer
+    // (Q36-Q42) only joins with --with-drawer, so the record carries
+    // exactly the non-drawer questions no matter how the manifest
+    // grows.
+    assert_eq!(
+        asks.len(),
+        expected.queries.iter().filter(|q| !q.drawer).count(),
+        "a default run asks the core set alone — the drawer stays locked"
+    );
     for ask in asks {
         assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
         assert_eq!(ask["status"], json!("ok"));

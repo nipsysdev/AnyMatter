@@ -23,6 +23,13 @@ pub struct Query {
     /// inference mix is reviewable in the world file.
     #[serde(default)]
     pub difficulty: Option<Difficulty>,
+    /// The locked drawer: a checkpoint-only question excluded from
+    /// every default run and scored only when a run opts in with
+    /// `--with-drawer`. Scoring itself is identical — the marker only
+    /// gates inclusion, and a run record without drawer asks grades
+    /// as if the drawer did not exist.
+    #[serde(default)]
+    pub drawer: bool,
 }
 
 /// The authoring-side skill a question exercises. See

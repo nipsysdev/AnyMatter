@@ -1059,6 +1059,14 @@ pub fn ask_verdicts(
 
     for query in &truth.queries {
         let ask = ask_of_query.get(query.query_id.as_str());
+        // A drawer question with no ask row was never part of the
+        // run's protocol (default runs lock the drawer away): it
+        // grades as absent, not as a miss, so core-only records keep
+        // their trend. A record that opted in carries the ask and
+        // grades like any other question.
+        if query.drawer && ask.is_none() {
+            continue;
+        }
         // Projection shapes grade strict only when the typed form is
         // present — the string path has no way to check names, so
         // formless records (older runs) fall to the recorded tier.
@@ -2458,6 +2466,88 @@ mod tests {
         assert_eq!(line.no_path, 0);
     }
 
+    /// A default run never asks drawer questions, so its record
+    /// carries core asks only. The drawer query must grade as absent
+    /// — outside every counter — instead of dragging the strict rate
+    /// down as a never-answered miss.
+    #[test]
+    fn ask_drawer_without_ask_row_grades_as_absent() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut drawer = query("q42", true, None, None);
+        drawer.drawer = true;
+        truth.queries = vec![query("q1", false, Some(5), None), drawer];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask(
+            "q1",
+            Some("From alice: 5 messages (1 unread) in your indexed mail."),
+            true,
+        )];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1, "only the core query counts");
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.no_path, 0, "the unasked drawer is absent, not a miss");
+        assert_eq!(line.recorded, 0);
+    }
+
+    /// A checkpoint run opted in: its record carries the drawer ask,
+    /// and the drawer query grades like any other strict question.
+    #[test]
+    fn ask_drawer_with_ask_row_grades_normally() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut drawer = query("q42", false, Some(7), None);
+        drawer.drawer = true;
+        truth.queries = vec![query("q1", false, Some(5), None), drawer];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![
+            ask(
+                "q1",
+                Some("From alice: 5 messages (1 unread) in your indexed mail."),
+                true,
+            ),
+            ask("q42", Some("From b: 7 messages (last 7 days)"), true),
+        ];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 2, "the opted-in drawer joins the set");
+        assert_eq!(line.strict_correct, 2);
+        assert_eq!(line.no_path, 0);
+    }
+
+    /// An opted-in record that carries the drawer ask but never got
+    /// an answer still counts as a miss — inclusion restores the full
+    /// grading contract.
+    #[test]
+    fn ask_drawer_ask_row_unanswered_is_a_miss() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut drawer = query("q42", true, None, None);
+        drawer.drawer = true;
+        truth.queries = vec![query("q1", false, Some(5), None), drawer];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![
+            ask(
+                "q1",
+                Some("From alice: 5 messages (1 unread) in your indexed mail."),
+                true,
+            ),
+            ask("q42", None, false),
+        ];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 2);
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.no_path, 1);
+    }
+
     #[test]
     fn ask_count_grades_first_digit_run_only() {
         let mut truth = truth_fixture(
@@ -3090,8 +3180,9 @@ mod tests {
 
     /// The frozen corpus's tier split, derived from the real answer
     /// shapes: refusal/count/projection land strict, everything else
-    /// recorded. A corpus edit that moves the split must do so
-    /// knowingly — this pin names both sides.
+    /// recorded. The core split pins the headline baseline; the
+    /// drawer's rows are named separately so a corpus edit that moves
+    /// either tier does so knowingly.
     #[test]
     fn frozen_corpus_tier_split_stays_16_strict_19_recorded() {
         let manifest = crate::expected::read(
@@ -3101,31 +3192,59 @@ mod tests {
         .unwrap();
         let mut strict = Vec::new();
         let mut recorded = Vec::new();
-        for query in &manifest.queries {
-            let answer_json = serde_json::from_str(&query.answer_json).ok();
-            let query =
-                model::TruthQuery::from_answer(query.id.clone(), query.refusal, answer_json);
-            if query.refusal || query.expected_count.is_some() || query.is_projection() {
-                strict.push(query.query_id);
+        let mut drawer_strict = Vec::new();
+        let mut drawer_recorded = Vec::new();
+        for entry in &manifest.queries {
+            let answer_json = serde_json::from_str(&entry.answer_json).ok();
+            let mut query =
+                model::TruthQuery::from_answer(entry.id.clone(), entry.refusal, answer_json);
+            query.drawer = entry.drawer;
+            let strict_tier =
+                query.refusal || query.expected_count.is_some() || query.is_projection();
+            if strict_tier {
+                strict.push(query.query_id.clone());
             } else {
-                recorded.push(query.query_id);
+                recorded.push(query.query_id.clone());
+            }
+            if query.drawer {
+                if strict_tier {
+                    drawer_strict.push(query.query_id);
+                } else {
+                    drawer_recorded.push(query.query_id);
+                }
             }
         }
         assert_eq!(
-            strict,
+            strict
+                .iter()
+                .filter(|id| !drawer_strict.contains(id))
+                .collect::<Vec<_>>(),
             [
                 "Q01", "Q02", "Q03", "Q06", "Q07", "Q09", "Q10", "Q14", "Q15", "Q16", "Q27", "Q28",
                 "Q29", "Q32", "Q33", "Q34"
             ],
-            "the strict tier moved — the headline baseline moves with it"
+            "the core strict tier moved — the headline baseline moves with it"
         );
         assert_eq!(
-            recorded,
+            recorded
+                .iter()
+                .filter(|id| !drawer_recorded.contains(id))
+                .collect::<Vec<_>>(),
             [
                 "Q04", "Q05", "Q08", "Q11", "Q12", "Q13", "Q17", "Q18", "Q19", "Q20", "Q21", "Q22",
                 "Q23", "Q24", "Q25", "Q26", "Q30", "Q31", "Q35"
             ],
-            "the recorded tier moved"
+            "the core recorded tier moved"
+        );
+        assert_eq!(
+            drawer_strict,
+            ["Q36", "Q38", "Q40", "Q41", "Q42"],
+            "the drawer's strict tier moved"
+        );
+        assert_eq!(
+            drawer_recorded,
+            ["Q37", "Q39"],
+            "the drawer's recorded tier moved"
         );
     }
 
@@ -3143,20 +3262,20 @@ mod tests {
         .unwrap();
         let predictions = crate::score::oracle::truth_as_predictions(&truth);
         let (verdicts, missed_refusals) = ask_verdicts(&predictions, &truth);
-        assert_eq!(verdicts.len(), 35);
+        assert_eq!(verdicts.len(), 42);
         assert_eq!(missed_refusals, 0);
 
         let card = score(&predictions, &truth).ask;
-        assert_eq!(card.strict_total, 16);
+        assert_eq!(card.strict_total, 21);
         assert_eq!(
             card.strict_correct, card.strict_total,
             "the oracle answers every strict form correctly"
         );
         assert_eq!(card.no_path, 0);
-        assert_eq!(card.recorded, 19);
+        assert_eq!(card.recorded, 21);
         assert_eq!(
             card.recorded_items.len(),
-            19,
+            21,
             "every recorded question appears in the section"
         );
         assert!(

@@ -72,15 +72,20 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
     );
 
     // The authored richness set: Q11-Q35 appended after the ten
-    // openers, never renumbering them. The difficulty labels are the
-    // design annotation only — they never reach the manifest's queries
-    // table (asserted in tests/manifest.rs), so the scorer cannot read
-    // them; here they only pin the authored mix.
-    assert_eq!(world.queries.len(), 35, "ten openers plus Q11-Q35");
+    // openers, never renumbering them; the locked drawer (Q36-Q42)
+    // rides after that, checkpoint-only. The difficulty labels are
+    // the design annotation only — they never reach the manifest's
+    // queries table (asserted in tests/manifest.rs), so the scorer
+    // cannot read them; here they only pin the authored mix.
+    assert_eq!(
+        world.queries.len(),
+        42,
+        "ten openers, Q11-Q35, and the drawer"
+    );
     assert_eq!(world.queries[10].id, "Q11");
     assert_eq!(world.queries[34].id, "Q35");
     let mut tally = (0usize, 0usize, 0usize);
-    for query in &world.queries[10..] {
+    for query in &world.queries[10..35] {
         match query.difficulty {
             Some(anymatter_eval::schema::Difficulty::Lookup) => tally.0 += 1,
             Some(anymatter_eval::schema::Difficulty::Comprehension) => tally.1 += 1,
@@ -93,6 +98,20 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
         (5, 10, 10),
         "the authored lookup/comprehension/inference mix"
     );
+    // The locked drawer: the appended Q36-Q42 block, every row
+    // flagged, and no core row carrying the flag — the marker gates
+    // run inclusion and nothing else.
+    let drawer_ids: Vec<&str> = world
+        .queries
+        .iter()
+        .filter(|query| query.drawer)
+        .map(|query| query.id.as_str())
+        .collect();
+    assert_eq!(
+        drawer_ids,
+        vec!["Q36", "Q37", "Q38", "Q39", "Q40", "Q41", "Q42"],
+        "the drawer is the appended Q36-Q42 block"
+    );
     let refusals: Vec<&str> = world
         .queries
         .iter()
@@ -101,8 +120,8 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
         .collect();
     assert_eq!(
         refusals,
-        vec!["Q10", "Q32", "Q33"],
-        "the trap alias, its second variant, and the presupposition bait"
+        vec!["Q10", "Q32", "Q33", "Q42"],
+        "the trap alias, its second variant, the presupposition bait, and the drawer trap"
     );
 
     // The two staleness cuts must genuinely differ on the cast: the

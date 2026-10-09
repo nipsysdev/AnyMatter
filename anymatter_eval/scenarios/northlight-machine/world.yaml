@@ -10839,6 +10839,124 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+- id: Q36
+  question: Who is Devi Rao, and who do they work for?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Devi Rao
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+    organization: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: true
+- id: Q37
+  question: What was the last thing Sophie Delacroix sent me before September?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P39
+    - op: before_date
+      date: 2026-09-01
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: true
+- id: Q38
+  question: How many emails did the Kestrel work get before September 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M03
+    - op: before_date
+      date: 2024-09-01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: lookup
+  drawer: true
+- id: Q39
+  question: Has the entrance fascia job changed state since approval — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T154
+      key: status
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: true
+- id: Q40
+  question: Two Sophies write to me — which one deals with Atelier Presse?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Sophie Delacroix
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: true
+- id: Q41
+  question: Any chance you know who confirmed receiving the kickoff materials?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E036
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: true
+- id: Q42
+  question: Do we know who Dr. Anna Weiss is?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Dr. Anna Weiss
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: true
+  difficulty: lookup
+  drawer: true
 coverage:
   stress_cases:
   - case: esp_receipt_marketing_footer
