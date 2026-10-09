@@ -494,6 +494,13 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let fixed_now = match anymatter_eval::client::resolve_fixed_now(&manifest_path) {
+        Ok(fixed_now) => fixed_now,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let corpus_abs = match std::fs::canonicalize(&corpus_path) {
         Ok(path) => path,
         Err(err) => {
@@ -601,6 +608,7 @@ async fn run_command(args: &[String]) -> ExitCode {
             .collect(),
         seeds,
         model_base_url: model_session.child_base_url(),
+        fixed_now,
         timeouts,
     };
     out.line(&format!(

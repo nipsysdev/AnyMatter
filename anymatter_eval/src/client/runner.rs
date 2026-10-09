@@ -261,7 +261,7 @@ async fn repeat_phases<W: Write>(
         &spec.cli_path,
         &db_path,
         spec.model_base_url.as_deref(),
-        Some(&spec.corpus_path),
+        spec.fixed_now.as_deref(),
         stderr_tail,
         spec.timeouts.handshake,
     )

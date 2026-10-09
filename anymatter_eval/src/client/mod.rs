@@ -41,6 +41,10 @@ pub struct RepeatSpec {
     /// the engine holds the door); None leaves the children on the
     /// inherited env, which is today's external behavior.
     pub model_base_url: Option<String>,
+    /// The deterministic-clock pin (RFC 3339) resolved once at run
+    /// startup ([`resolve_fixed_now`]) and forwarded verbatim to
+    /// every child; None leaves the child on its own wall clock.
+    pub fixed_now: Option<String>,
     pub timeouts: Timeouts,
 }
 
@@ -55,31 +59,47 @@ pub const MODEL_ENV_KEYS: [&str; 4] = [
 
 /// The ask path's deterministic-clock pin (RFC 3339), forwarded when
 /// resolved so corpus runs observe a fixed "now" for every recency
-/// window. Resolution order: this env var when set (the manual
-/// override), else the scenario manifest's `observed_as_of` meta row,
-/// else nothing — the child falls back to its own wall clock.
+/// window. Resolution order ([`resolve_fixed_now`]): this env var
+/// when set (the manual override), else the scenario manifest's
+/// `observed_as_of` meta row.
 pub const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
 
 /// The manifest meta key carrying the scenario's observation date
 /// (rendered as the day after the newest email, at UTC midnight).
 pub const OBSERVED_AS_OF_KEY: &str = "observed_as_of";
 
-/// The scenario's observation date from the manifest beside
-/// `corpus_path`. Any missing piece — file, table, row — reads as
-/// None: a pre-observation-date manifest simply pins nothing.
-pub fn manifest_observed_as_of(corpus_path: &Path) -> Option<String> {
-    let manifest = corpus_path.with_file_name("manifest_eval.db");
-    let conn = rusqlite::Connection::open_with_flags(
-        &manifest,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .ok()?;
+/// The run's deterministic-clock pin: the operator's
+/// `ANYMATTER_FIXED_NOW` when set (the manual override), else the
+/// manifest's `observed_as_of` row. Every manifest the renderer
+/// writes carries the row, so a missing row or an unreadable
+/// manifest is an error — silently pinning nothing would date every
+/// recency window from the wall clock. Resolved once at run startup,
+/// beside the manifest's other validation.
+pub fn resolve_fixed_now(manifest: &Path) -> Result<Option<String>, String> {
+    if let Some(value) = std::env::var_os(FIXED_NOW_ENV) {
+        return Ok(Some(value.to_string_lossy().into_owned()));
+    }
+    manifest_observed_as_of(manifest).map(Some)
+}
+
+/// The scenario's observation date from the manifest database. Every
+/// manifest the renderer writes carries the row; a missing row or an
+/// unreadable database is an error.
+pub fn manifest_observed_as_of(manifest: &Path) -> Result<String, String> {
+    let conn =
+        rusqlite::Connection::open_with_flags(manifest, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|err| format!("open {}: {err}", manifest.display()))?;
     conn.query_row(
         "SELECT value FROM meta WHERE key = ?1",
         rusqlite::params![OBSERVED_AS_OF_KEY],
         |row| row.get(0),
     )
-    .ok()
+    .map_err(|err| {
+        format!(
+            "read {OBSERVED_AS_OF_KEY} from {}: {err}",
+            manifest.display()
+        )
+    })
 }
 
 pub const PHASES: [&str; 7] = [
@@ -129,14 +149,13 @@ fn env_set(key: &str) -> bool {
 /// resolved endpoint (`Some`) replaces the model-var forwarding: the
 /// child gets exactly that base URL (plus the model-id hints) and no
 /// sidecar var, so a child of a door-holding engine runs external-mode
-/// and takes no locks — the door contract. The clock pin resolves
-/// env-first: `ANYMATTER_FIXED_NOW` when the operator set it, else the
-/// scenario manifest's `observed_as_of` (`corpus_path`), else nothing
-/// and the child observes wall time.
+/// and takes no locks — the door contract. `fixed_now` is already
+/// resolved (see [`resolve_fixed_now`]) and is forwarded verbatim
+/// when present.
 pub fn apply_child_env(
     cmd: &mut tokio::process::Command,
     resolved_base_url: Option<&str>,
-    corpus_path: Option<&Path>,
+    fixed_now: Option<&str>,
 ) {
     cmd.env_clear();
     for key in ["PATH", "HOME"] {
@@ -161,13 +180,8 @@ pub fn apply_child_env(
             }
         }
     }
-    let pinned_now = std::env::var_os(FIXED_NOW_ENV).or_else(|| {
-        corpus_path
-            .and_then(manifest_observed_as_of)
-            .map(std::ffi::OsString::from)
-    });
-    if let Some(value) = pinned_now {
-        cmd.env(FIXED_NOW_ENV, value);
+    if let Some(pin) = fixed_now {
+        cmd.env(FIXED_NOW_ENV, pin);
     }
 }
 
@@ -283,34 +297,47 @@ mod tests {
         );
     }
 
-    /// A fixture scenario dir: `manifest_eval.db` beside a corpus.mbox
-    /// path, with or without the `observed_as_of` meta row. Removed on
-    /// drop so parallel tests never share it.
+    /// A fixture scenario dir: `manifest_eval.db` carrying the
+    /// `observed_as_of` meta row every rendered manifest has. Removed
+    /// on drop so parallel tests never share it.
     struct FixtureDir(PathBuf);
 
     impl FixtureDir {
-        fn create(tag: &str, observed_as_of: Option<&str>) -> Self {
+        fn create(tag: &str, observed_as_of: &str) -> Self {
+            let dir = Self::fresh_dir(tag);
+            let conn = rusqlite::Connection::open(dir.join("manifest_eval.db")).unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                .unwrap();
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                rusqlite::params![OBSERVED_AS_OF_KEY, observed_as_of],
+            )
+            .unwrap();
+            Self(dir)
+        }
+
+        /// The error-path shape: a manifest whose meta table lacks the
+        /// `observed_as_of` row entirely.
+        fn create_rowless(tag: &str) -> Self {
+            let dir = Self::fresh_dir(tag);
+            let conn = rusqlite::Connection::open(dir.join("manifest_eval.db")).unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                .unwrap();
+            Self(dir)
+        }
+
+        fn fresh_dir(tag: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!(
                 "anymatter-eval-client-fixednow-{tag}-{}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let conn = rusqlite::Connection::open(dir.join("manifest_eval.db")).unwrap();
-            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-                .unwrap();
-            if let Some(value) = observed_as_of {
-                conn.execute(
-                    "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-                    rusqlite::params![OBSERVED_AS_OF_KEY, value],
-                )
-                .unwrap();
-            }
-            Self(dir)
+            dir
         }
 
-        fn corpus_path(&self) -> PathBuf {
-            self.0.join("corpus.mbox")
+        fn manifest_path(&self) -> PathBuf {
+            self.0.join("manifest_eval.db")
         }
     }
 
@@ -328,60 +355,71 @@ mod tests {
         })
     }
 
-    /// The three-level precedence, read off the built child env. The
-    /// env-var arm branches on the ambient process env so the test
-    /// stays deterministic whether or not the operator exported a pin.
+    /// The forwarding is verbatim: a resolved pin lands on the child,
+    /// a None leaves it on wall clock.
     #[test]
-    fn fixed_now_resolves_env_override_then_manifest_then_wall_clock() {
-        let fixture = FixtureDir::create("prec", Some("2030-05-06T00:00:00Z"));
+    fn fixed_now_is_forwarded_verbatim_or_not_at_all() {
         let mut cmd = tokio::process::Command::new("unused");
-        apply_child_env(&mut cmd, None, Some(&fixture.corpus_path()));
-        match std::env::var_os(FIXED_NOW_ENV) {
-            Some(ambient) => assert_eq!(
-                child_fixed_now(&cmd),
-                Some(ambient),
-                "a set env var is the manual override, manifest loses"
-            ),
-            None => assert_eq!(
-                child_fixed_now(&cmd).as_deref(),
-                Some(std::ffi::OsStr::new("2030-05-06T00:00:00Z")),
-                "no env var: the manifest's observed_as_of pins the child"
-            ),
-        }
-
-        let no_row = FixtureDir::create("no-row", None);
+        apply_child_env(&mut cmd, None, Some("2030-05-06T00:00:00Z"));
         assert_eq!(
-            manifest_observed_as_of(&no_row.corpus_path()),
-            None,
-            "a manifest without the row pins nothing"
+            child_fixed_now(&cmd).as_deref(),
+            Some(std::ffi::OsStr::new("2030-05-06T00:00:00Z")),
+            "the resolved pin reaches the child"
         );
-        let mut cmd = tokio::process::Command::new("unused");
-        apply_child_env(&mut cmd, None, Some(&no_row.corpus_path()));
-        match std::env::var_os(FIXED_NOW_ENV) {
-            Some(ambient) => assert_eq!(child_fixed_now(&cmd), Some(ambient)),
-            None => assert_eq!(
-                child_fixed_now(&cmd),
-                None,
-                "no env var and no row: the child stays on wall clock"
-            ),
-        }
 
         let mut cmd = tokio::process::Command::new("unused");
         apply_child_env(&mut cmd, None, None);
+        assert_eq!(
+            child_fixed_now(&cmd),
+            None,
+            "no resolved pin: the child stays on wall clock"
+        );
+    }
+
+    /// The resolution precedence. The env-var arm branches on the
+    /// ambient process env so the test stays deterministic whether or
+    /// not the operator exported a pin.
+    #[test]
+    fn fixed_now_resolves_env_override_then_manifest() {
+        let fixture = FixtureDir::create("prec", "2030-05-06T00:00:00Z");
         match std::env::var_os(FIXED_NOW_ENV) {
-            Some(ambient) => assert_eq!(child_fixed_now(&cmd), Some(ambient)),
+            Some(ambient) => assert_eq!(
+                resolve_fixed_now(&fixture.manifest_path())
+                    .unwrap()
+                    .as_deref(),
+                Some(ambient.to_str().unwrap()),
+                "a set env var is the manual override, manifest loses"
+            ),
             None => assert_eq!(
-                child_fixed_now(&cmd),
-                None,
-                "no env var and no corpus path: the child stays on wall clock"
+                resolve_fixed_now(&fixture.manifest_path())
+                    .unwrap()
+                    .as_deref(),
+                Some("2030-05-06T00:00:00Z"),
+                "no env var: the manifest's observed_as_of pins the run"
             ),
         }
     }
 
+    /// A manifest without the `observed_as_of` row is a hard error:
+    /// pinning nothing would silently date every recency window from
+    /// the wall clock. (With an ambient pin set, the env override wins
+    /// before the manifest is ever consulted.)
     #[test]
-    fn manifest_reader_tolerates_a_missing_database() {
-        let nowhere = PathBuf::from("/nonexistent/anymatter-eval/corpus.mbox");
-        assert_eq!(manifest_observed_as_of(&nowhere), None);
+    fn a_manifest_without_the_observed_as_of_row_is_a_hard_error() {
+        let no_row = FixtureDir::create_rowless("rowless-error");
+        let err = manifest_observed_as_of(&no_row.manifest_path()).unwrap_err();
+        assert!(err.contains(OBSERVED_AS_OF_KEY), "{err}");
+        if std::env::var_os(FIXED_NOW_ENV).is_none() {
+            let err = resolve_fixed_now(&no_row.manifest_path()).unwrap_err();
+            assert!(err.contains(OBSERVED_AS_OF_KEY), "{err}");
+        }
+    }
+
+    #[test]
+    fn manifest_reader_errors_on_a_missing_database() {
+        let nowhere = PathBuf::from("/nonexistent/anymatter-eval/manifest_eval.db");
+        let err = manifest_observed_as_of(&nowhere).unwrap_err();
+        assert!(err.contains("manifest_eval.db"), "{err}");
     }
 
     #[test]

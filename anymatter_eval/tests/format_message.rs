@@ -351,7 +351,7 @@ fn date_header_roundtrips_the_instant_through_mail_parser() {
     let instant = DateTime::parse_from_rfc3339("2025-03-03T09:14:00Z")
         .unwrap()
         .with_timezone(&Utc);
-    message.date(instant, "northlight.studio");
+    message.date(instant, ZoneId::Montreal);
     let bytes = message.render();
     let parsed = parse_rendered(&bytes);
     assert_eq!(parsed.date().unwrap().to_timestamp(), instant.timestamp());
