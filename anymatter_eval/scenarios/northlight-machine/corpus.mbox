@@ -208,13 +208,13 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 
 TGUgMTYgamFudi4gMjAyNCDDoCAyMzoyMSwgU2FyYWggQ2hlbiBhIMOpY3JpdCA6Cj4gSGV5IERl
-dmksCj4KPiBCZWVuIHNpdHRpbmcgd2l0aCB0aGUgc2Vjb25kIGxvZ28gZGlyZWN0aW9uIHNpbmNl
-IHRoZSBkZWFkbGluZQo+IHNsaXBwZWQgb24gOSBKYW51YXJ5IDIwMjQsIGFuZCBob25lc3RseSB0
-aGUgd29yZG1hcmsgZmVlbHMgdG9vCj4gaGVhdnkgdG8gbWU/IExpa2UgdGhlIHN0cm9rZSB3ZWln
-aHQgZmlnaHRzIHRoZSBsZWFmIG1hcms/IERpZAo+IHdlIHRyeSBhIGxpZ2h0ZXIgY3V0PyBBbHNv
-LCBpcyB0aGUgYmFzZWxpbmUgbG9ja2VkPyBPbmUgbW9yZQo+IHRoaW5nIOKAlCBDaGFudGFsIER1
-Ym9pcyBtZW50aW9uZWQgdGhlIHNpZ25hZ2UgbW9ja3VwIHllc3RlcmRheSwKPiByaWdodD8gQXJl
-IHdlIGZpeGluZyB0aGUga2VybmluZyBvbiB0aGF0ICd5JyBiZWZvcmUgdGhlIG5leHQKPiBjcml0
+dmksCj4KPiBJIHdlbnQgdGhyb3VnaCB5b3VyIGxvZ28gY29uY2VwdHMgdGhpcyBtb3JuaW5nLiBP
+cHRpb24gdHdvCj4gZmVlbHMgY2xvc2VzdCB0byB0aGUgYnJpZWYsIG5vPyBUaGUgd29yZG1hcmsg
+c3BhY2luZyBpcyBuaWNlLAo+IGJ1dCBkb2VzIHRoZSBtYXJrIHJlYWQgY2xlYXJseSBhdCBzbWFs
+bCBzaXplcz8gQWxzbywgc2luY2UgdGhlCj4gZGVhZGxpbmUgc2xpcHBlZCBvbiA2IEphbnVhcnkg
+MjAyNCwgZG8gd2UgaGF2ZSByb29tIHRvIGV4cGxvcmUKPiBvbmUgbW9yZSB2YXJpYXRpb24/IENo
+YW50YWwgRHVib2lzIG1lbnRpb25lZCBzaGUgbGlrZWQgdGhlCj4gd2FybWVyIHBhbGV0dGUg4oCU
+IHNob3VsZCB3ZSBsZWFuIGludG8gdGhhdD8gV2FudCB0byB0YWxrIGJlZm9yZQo+IHRoZSBjcml0
 aXF1ZT8KCkRlYXIgU2FyYWgsCgpUaGFua3MgZm9yIHNpdHRpbmcgd2l0aCB0aGUgc2Vjb25kIGRp
 cmVjdGlvbiDigJQgdGhpcyBpcyBleGFjdGx5IHRoZQpraW5kIG9mIGZlZWRiYWNrIEkgbmVlZGVk
 IGJlZm9yZSB0aGUgbmV4dCBjcml0aXF1ZSEgWW91J3JlIHJpZ2h0CnRoYXQgdGhlIHdvcmRtYXJr
@@ -266,52 +266,49 @@ Content-Transfer-Encoding: quoted-printable
 On 2024-01-16, Sarah Chen wrote:
 > Hey Devi,
 >
-> Been sitting with the second logo direction since the deadline
-> slipped on 9 January 2024, and honestly the wordmark feels too
-> heavy to me? Like the stroke weight fights the leaf mark? Did
-> we try a lighter cut? Also, is the baseline locked? One more
-> thing =E2=80=94 Chantal Dubois mentioned the signage mockup yesterday,
-> right? Are we fixing the kerning on that 'y' before the next
-> critique?
+> I went through your logo concepts this morning. Option two
+> feels closest to the brief, no? The wordmark spacing is nice,
+> but does the mark read clearly at small sizes? Also, since the
+> deadline slipped on 6 January 2024, do we have room to explore
+> one more variation? Chantal Dubois mentioned she liked the
+> warmer palette =E2=80=94 should we lean into that? Want to talk before
+> the critique?
 
 Hello Sarah,
 
-Jumping in late on this thread (I was heads-down on the staging build all w=
-eek), but I read both
-takes on the wordmark and I'm with the lighter cut idea. At icon sizes the=
-=20=
-current one blobs out
-badly =E2=80=94 I threw the mark into a quick favicon test this morning and=
-=20=
-the counters basically
-vanished. Send me the raw files whenever the variants exist and I'll wire t=
-hem into a
-size-contrast page so nobody has to judge from memory. Honestly, a live pag=
-e beats squinting at
-exports every time.
+Saw the thread on the second direction and I mostly agree with where it's h=
+eading. The
+wordmark/leaf mark tension is real =E2=80=94 at button and favicon sizes th=
+e two are basically wrestling
+(and the leaf wins, which is maybe not what we want). If you're testing a l=
+ighter cut, send me
+the raw letterform files directly rather than a spec writeup. I can drop th=
+em into a quick
+size-contrast page and we can judge the two variants side by side in a brow=
+ser, which honestly
+beats squinting at static exports.
 
-The kerning pass thing came up on my end too. I forwarded the signage mocku=
-p questions to Olivier
-Girard at the print shop so he can tell us what stroke weight actually surv=
-ives on the vinyl
-cutter (he's the one who flagged the thin hairlines last time, and he was r=
-ight). Better to hear
-that now than after fabrication, I figure.
-
-Glad the deadline slipped on 9 January 2024, because that breathing room is=
+One thing worth remembering: the deadline already slipped once, back on 6 J=
+anuary 2024, so the
+breathing room we keep citing is technically the same breathing room. Not s=
+aying we're behind,
+just that I'd rather lock the baseline sooner than later so I can build the=
 =20=
-the only reason any
-of this is fixable. If the baseline stays fluid a bit longer I'd rather we=
-=20=
-lock the letterforms
-first and then I can snap the layout grid to whatever we end up with =E2=80=
-=94 cheaper than re-coding it
-twice.
+signage previews
+against something stable.
 
-I'll be around after three today if you want to look at the favicon test to=
-gether. Try breaking
-it with weird viewport sizes in the meantime, that's usually where I've mis=
-sed something.
+Also, the print vendor asked whether Olivier Girard would be handling the f=
+inal plate checks,
+since his name came up when the colour proofs were ordered. I told them I'd=
+=20=
+confirm once the
+critique settles the direction. If the letterforms move again after that, w=
+e'll need a re-proof,
+and nobody wants that invoice.
+
+The 'y' fix =E2=80=94 whenever the corrected files land, ping me and I'll r=
+e-export everything the same
+night so the preview build stays current.
 
 Thanks, Bob
 
@@ -19073,14 +19070,12 @@ Subject: =?UTF-8?Q?Tarifs_identit=C3=A9?=
 Message-ID: <37f2449565dd2aee78ecfd993c1a1f25@freemail.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: quoted-printable
+Content-Transfer-Encoding: base64
 
-Bonjour Sarah, une petite question au sujet de l'enqu=C3=AAte sur Visual
-identity rates : depuis le 10 avril 2025 (d=C3=A9j=C3=A0 loin, =C3=A7a pass=
-e vite), as-tu
-re=C3=A7u les grilles tarifaires demand=C3=A9es ? Je veux m'assurer que rie=
-n ne
-tra=C3=AEne dans les courriels.
+Qm9uam91ciBTYXJhaCwKCkF1IHN1amV0IGRlIFZpc3VhbCBpZGVudGl0eSByYXRlcyA6IHBvdXJy
+YWlzLXR1IG1lIGNvbmZpcm1lciBsZXMgdGFyaWZzCmFjdHVlbHMgKGRvc3NpZXIgc3VpdmkgZGVw
+dWlzIGxlIDEwIGF2cmlsIDIwMjUpID8gSidlbiBhdXJhaXMgYmVzb2luIHBvdXIKbGEgZmFjdHVy
+YXRpb24u
 
 From priya.raman@freemail.example Sat Jan 17 14:00:59 2026
 Return-Path: <priya.raman@freemail.example>
@@ -22201,53 +22196,56 @@ On Thu, Feb 8, 2024 at 7:54 PM, Bob Reyes wrote:
 > On 2024-01-16, Sarah Chen wrote:
 > > Hey Devi,
 > >
-> > Been sitting with the second logo direction since the deadline
-> > slipped on 9 January 2024, and honestly the wordmark feels too
-> > heavy to me? Like the stroke weight fights the leaf mark? Did
-> > we try a lighter cut? Also, is the baseline locked? One more
-> > thing =E2=80=94 Chantal Dubois mentioned the signage mockup yesterday,
-> > right? Are we fixing the kerning on that 'y' before the next
-> > critique?
+> > I went through your logo concepts this morning. Option two
+> > feels closest to the brief, no? The wordmark spacing is nice,
+> > but does the mark read clearly at small sizes? Also, since the
+> > deadline slipped on 6 January 2024, do we have room to explore
+> > one more variation? Chantal Dubois mentioned she liked the
+> > warmer palette =E2=80=94 should we lean into that? Want to talk before
+> > the critique?
 >
 > Hello Sarah,
 >
-> Jumping in late on this thread (I was heads-down on the staging build all=
+> Saw the thread on the second direction and I mostly agree with where it's=
 =20=
-week), but I read both
-> takes on the wordmark and I'm with the lighter cut idea. At icon sizes th=
-e current one blobs out
-> badly =E2=80=94 I threw the mark into a quick favicon test this morning a=
-nd the counters basically
-> vanished. Send me the raw files whenever the variants exist and I'll wire=
+heading. The
+> wordmark/leaf mark tension is real =E2=80=94 at button and favicon sizes=
 =20=
-them into a
-> size-contrast page so nobody has to judge from memory. Honestly, a live p=
-age beats squinting at
-> exports every time.
+the two are basically wrestling
+> (and the leaf wins, which is maybe not what we want). If you're testing a=
+=20=
+lighter cut, send me
+> the raw letterform files directly rather than a spec writeup. I can drop=
+=20=
+them into a quick
+> size-contrast page and we can judge the two variants side by side in a br=
+owser, which honestly
+> beats squinting at static exports.
 >
-> The kerning pass thing came up on my end too. I forwarded the signage moc=
-kup questions to Olivier
-> Girard at the print shop so he can tell us what stroke weight actually su=
-rvives on the vinyl
-> cutter (he's the one who flagged the thin hairlines last time, and he was=
+> One thing worth remembering: the deadline already slipped once, back on 6=
 =20=
-right). Better to hear
-> that now than after fabrication, I figure.
+January 2024, so the
+> breathing room we keep citing is technically the same breathing room. Not=
+=20=
+saying we're behind,
+> just that I'd rather lock the baseline sooner than later so I can build t=
+he signage previews
+> against something stable.
 >
-> Glad the deadline slipped on 9 January 2024, because that breathing room=
+> Also, the print vendor asked whether Olivier Girard would be handling the=
 =20=
-is the only reason any
-> of this is fixable. If the baseline stays fluid a bit longer I'd rather w=
-e lock the letterforms
-> first and then I can snap the layout grid to whatever we end up with =E2=
-=80=94 cheaper than re-coding it
-> twice.
+final plate checks,
+> since his name came up when the colour proofs were ordered. I told them I=
+'d confirm once the
+> critique settles the direction. If the letterforms move again after that,=
+=20=
+we'll need a re-proof,
+> and nobody wants that invoice.
 >
-> I'll be around after three today if you want to look at the favicon test=
+> The 'y' fix =E2=80=94 whenever the corrected files land, ping me and I'll=
 =20=
-together. Try breaking
-> it with weird viewport sizes in the meantime, that's usually where I've m=
-issed something.
+re-export everything the same
+> night so the preview build stays current.
 >
 > Thanks, Bob
 
@@ -22672,16 +22670,16 @@ Subject: Invoice INV-2026-06
 Message-ID: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: base64
+Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 
-SW52b2ljZSBJTlYtMjAyNi0wNiBoYXMgYmVlbiBpc3N1ZWQgZm9yIGFjY291bnQgVDE1My4gVGhl
-IGN1cnJlbnQKYmFsYW5jZSBvbiB0aGlzIGFjY291bnQgaXMgOTgwLCByZWZsZWN0aW5nIGFsbCBj
-aGFyZ2VzIGFuZCBwYXltZW50cwpwcm9jZXNzZWQgdG8gZGF0ZS4gWW91IGNhbiB2aWV3IHRoZSBm
-dWxsIHN0YXRlbWVudCBhbmQgZG93bmxvYWQgYQpQREYgY29weSBieSBsb2dnaW5nIGluIHRvIHlv
-dXIgZGFzaGJvYXJkLiBJZiBhbnl0aGluZyBsb29rcyBvZmYsCnJlcGx5IHRvIHRoaXMgbWVzc2Fn
-ZSBhbmQgb3VyIGJpbGxpbmcgdGVhbSB3aWxsIHRha2UgYSBsb29rLiBUaGlzCmlzIGFuIGF1dG9t
-YXRlZCByZWNvcmQgb2YgeW91ciBhY2NvdW50IHN0YXR1czsgbm8gcmVwbHkgaXMgbmVlZGVkLg==
+This notice confirms that invoice INV-2026-06 has been issued to
+your account. The current balance on account NL-04412 is 980.
+Payment is due by the date shown on the invoice. If you have any
+questions about this charge, reply to this email and our billing
+team will assist you. =E2=80=94 Ledgerly Billing,
+invoices@ledgerly.example. This is an automated receipt notice;
+keep it for your records.
 
 From billing@ledgerly.example Fri Jul 10 21:00:37 2026
 Return-Path: <billing@ledgerly.example>
@@ -22701,25 +22699,22 @@ Message-ID: <2fbe2f8ffa2a441d06a408d42980dd68.8609093@ledgerly.example>
 In-Reply-To: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
 References: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
 MIME-Version: 1.0
-Content-Type: text/plain; charset=us-ascii
-Content-Transfer-Encoding: 7bit
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
 Auto-Submitted: auto-generated
 
-On 2026-06-16, Ledgerly wrote:
-> Invoice INV-2026-06 has been issued for account T153. The current
-> balance on this account is 980, reflecting all charges and payments
-> processed to date. You can view the full statement and download a
-> PDF copy by logging in to your dashboard. If anything looks off,
-> reply to this message and our billing team will take a look. This
-> is an automated record of your account status; no reply is needed.
-
-A payment has been applied to account T153 since our last
-notice. The remaining balance on this account is now 490. Your
-dashboard shows the updated statement along with a downloadable
-PDF copy of the transaction history. This message was generated
-automatically to keep your records current; no response is
-expected. For questions about a charge, contact
-invoices@ledgerly.example.
+T24gMjAyNi0wNi0xNiwgTGVkZ2VybHkgd3JvdGU6Cj4gVGhpcyBub3RpY2UgY29uZmlybXMgdGhh
+dCBpbnZvaWNlIElOVi0yMDI2LTA2IGhhcyBiZWVuIGlzc3VlZCB0bwo+IHlvdXIgYWNjb3VudC4g
+VGhlIGN1cnJlbnQgYmFsYW5jZSBvbiBhY2NvdW50IE5MLTA0NDEyIGlzIDk4MC4KPiBQYXltZW50
+IGlzIGR1ZSBieSB0aGUgZGF0ZSBzaG93biBvbiB0aGUgaW52b2ljZS4gSWYgeW91IGhhdmUgYW55
+Cj4gcXVlc3Rpb25zIGFib3V0IHRoaXMgY2hhcmdlLCByZXBseSB0byB0aGlzIGVtYWlsIGFuZCBv
+dXIgYmlsbGluZwo+IHRlYW0gd2lsbCBhc3Npc3QgeW91LiDigJQgTGVkZ2VybHkgQmlsbGluZywK
+PiBpbnZvaWNlc0BsZWRnZXJseS5leGFtcGxlLiBUaGlzIGlzIGFuIGF1dG9tYXRlZCByZWNlaXB0
+IG5vdGljZTsKPiBrZWVwIGl0IGZvciB5b3VyIHJlY29yZHMuCgpBIHBheW1lbnQgaGFzIGJlZW4g
+YXBwbGllZCB0byBpbnZvaWNlIElOVi0yMDI2LTA2LiBUaGUKcmVtYWluaW5nIGJhbGFuY2Ugb24g
+YWNjb3VudCBOTC0wNDQxMiBpcyA0OTAuIE5vIGZ1cnRoZXIgYWN0aW9uCmlzIHJlcXVpcmVkIGF0
+IHRoaXMgdGltZS4gVGhpcyBpcyBhbiBhdXRvbWF0ZWQgbm90aWNlIGZyb20KTGVkZ2VybHkgQmls
+bGluZywgYmlsbGluZ0BsZWRnZXJseS5leGFtcGxlOyBrZWVwIGl0IGZvciB5b3VyCnJlY29yZHMu
 
 From production@enseigneslumiere.example Mon Apr 27 13:56:00 2026
 Return-Path: <production@enseigneslumiere.example>

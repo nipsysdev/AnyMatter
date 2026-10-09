@@ -1128,10 +1128,7 @@ fn thread_state_lines(
         if let Some(current) =
             applicable_value(&index.value_tables, &table.thread, &table.key, position)
         {
-            lines.push(format!(
-                "{}/{} (current): {}",
-                table.thread, table.key, current
-            ));
+            lines.push(format!("{} (current): {}", table.key, current));
         }
     }
     lines

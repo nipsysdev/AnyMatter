@@ -10,7 +10,7 @@
         "pass": true
       },
       {
-        "detail": "mean same-sender bigram type/token ratio 0.859 vs floor 0.35 over 15 senders",
+        "detail": "mean same-sender bigram type/token ratio 0.858 vs floor 0.35 over 15 senders",
         "name": "distinct-2",
         "pass": true
       },
@@ -650,8 +650,8 @@
     "E094": {
       "attempts": 1,
       "flagged": false,
-      "reused": true,
-      "warns": 1
+      "reused": false,
+      "warns": 0
     },
     "E095": {
       "attempts": 1,
@@ -1058,7 +1058,7 @@
     "E162": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E163": {
@@ -1100,23 +1100,23 @@
     "E169": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E170": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E171": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
       "reused": true,
       "warns": 0
     },
     "E172": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -1124,19 +1124,19 @@
     "E173": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E174": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E175": {
       "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     }
   },

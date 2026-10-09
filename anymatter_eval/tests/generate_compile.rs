@@ -276,7 +276,7 @@ fn chain_email_requires_its_position_value_and_forbids_only_later_ones() {
     assert!(
         state
             .iter()
-            .any(|line| line == "T001/deadline (current): 2024-01-06"),
+            .any(|line| line == "deadline (current): 2024-01-06"),
         "the current value line: {state:?}"
     );
 }

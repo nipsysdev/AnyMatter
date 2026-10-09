@@ -1,10 +1,10 @@
 {
   "envelope": {
     "subject": "Re: Invoice INV-2026-06",
-    "body": "A payment has been applied to account T153 since our last notice. The remaining balance on this account is now 490. Your dashboard shows the updated statement along with a downloadable PDF copy of the transaction history. This message was generated automatically to keep your records current; no response is expected. For questions about a charge, contact invoices@ledgerly.example.",
+    "body": "A payment has been applied to invoice INV-2026-06. The remaining balance on account NL-04412 is 490. No further action is required at this time. This is an automated notice from Ledgerly Billing, billing@ledgerly.example; keep it for your records.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
   "vintage": 3

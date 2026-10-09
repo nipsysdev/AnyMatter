@@ -328,9 +328,7 @@ pub(super) fn templated_queries(
     let matters_with_people: Vec<&Matter> = world
         .matters
         .iter()
-        .filter(|matter| {
-            matter_person_participants(world, matter).len() >= 2
-        })
+        .filter(|matter| matter_person_participants(world, matter).len() >= 2)
         .take(3)
         .collect();
     for matter in &matters_with_people {
@@ -662,7 +660,10 @@ fn matter_person_participants<'a>(world: &'a World, matter: &Matter) -> Vec<&'a 
 /// participation surface the person-email executor matches on.
 fn person_participates(email: &Email, person_id: &str) -> bool {
     email.sender.person.as_deref() == Some(person_id)
-        || email.to.iter().any(|p| p.person.as_deref() == Some(person_id))
+        || email
+            .to
+            .iter()
+            .any(|p| p.person.as_deref() == Some(person_id))
 }
 
 /// The person's participation email count over the whole corpus.
@@ -751,7 +752,10 @@ pub(super) fn mint_mentions_query(world: &mut World, index: usize) {
     };
     let question = match email.sender.person.as_deref() {
         Some(sender) if Some(sender) != owner_id => {
-            format!("In a note from {}, which names came up?", display_name(anchor))
+            format!(
+                "In a note from {}, which names came up?",
+                display_name(anchor)
+            )
         }
         _ => format!(
             "In the note I sent {}, which names came up?",
@@ -794,8 +798,7 @@ fn mention_question_email<'a>(
             .person
             .as_deref()
             .filter(|id| Some(*id) != owner_id);
-        let id = sender_other
-            .or_else(|| email.to.iter().find_map(|p| p.person.as_deref()))?;
+        let id = sender_other.or_else(|| email.to.iter().find_map(|p| p.person.as_deref()))?;
         world.cast.people.iter().find(|p| p.id == id)
     }
     world.emails.iter().find_map(|email| {
@@ -826,16 +829,11 @@ fn org_bridge_candidate(world: &World) -> Option<(&Matter, &Email)> {
                 continue;
             }
             let day = candidate.date.date_naive();
-            if emails
-                .iter()
-                .filter(|e| e.date.date_naive() == day)
-                .count()
-                != 1
-            {
+            if emails.iter().filter(|e| e.date.date_naive() == day).count() != 1 {
                 continue;
             }
-            let prev_clear = index == 0
-                || (day - emails[index - 1].date.date_naive()).num_days() >= 3;
+            let prev_clear =
+                index == 0 || (day - emails[index - 1].date.date_naive()).num_days() >= 3;
             let next_clear = index + 1 == emails.len()
                 || (emails[index + 1].date.date_naive() - day).num_days() >= 3;
             if prev_clear && next_clear {

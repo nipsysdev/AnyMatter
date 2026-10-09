@@ -1370,13 +1370,13 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     );
     assert_eq!(
         count("sign_off"),
-        119,
+        120,
         "sign_off rows: {}",
         count("sign_off")
     );
     assert_eq!(count("header"), 347, "header rows: {}", count("header"));
     assert_eq!(count("prose"), 77);
-    assert_eq!(rows.len(), 605, "total mention rows: {}", rows.len());
+    assert_eq!(rows.len(), 606, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")

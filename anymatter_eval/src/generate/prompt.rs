@@ -211,10 +211,14 @@ fn spec_section(out: &mut String, job: &EmailJob, dossier: Option<&Persona>) {
     out.push_str("Required facts:\n");
     for anchor in &spec.required {
         match anchor {
-            Anchor::Value { key, thread, exact } => {
+            Anchor::Value { key, exact, .. } => {
                 // A date-valued anchor on human mail must be written as
                 // words; quoting the ISO literal here teaches the exact
-                // form the ISO-in-prose check rejects.
+                // form the ISO-in-prose check rejects. The thread id
+                // stays out of the wording: bodies that quote it leak
+                // internal scheme into prose (the Ledgerly account
+                // defect), and the key alone disambiguates — a card's
+                // required facts only ever cover the email's own thread.
                 let prose = chrono::NaiveDate::parse_from_str(exact, "%Y-%m-%d")
                     .ok()
                     .and_then(|date| {
@@ -222,9 +226,9 @@ fn spec_section(out: &mut String, job: &EmailJob, dossier: Option<&Persona>) {
                     });
                 let directive = match prose {
                     Some(prose) => format!(
-                        "State that the {key} of {thread} is exactly \"{prose}\" — written as words like that, never as the ISO digits {exact}"
+                        "State that the {key} is exactly \"{prose}\" — written as words like that, never as the ISO digits {exact}"
                     ),
-                    None => format!("State that the {key} of {thread} is exactly `{exact}`"),
+                    None => format!("State that the {key} is exactly `{exact}`"),
                 };
                 out.push_str(&format!("- {directive}.\n"));
             }

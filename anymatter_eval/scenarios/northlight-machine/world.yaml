@@ -1488,7 +1488,7 @@ timeline:
     description: Meridian Bank wire cutoff changes from 2pm to noon
     key: wire_cutoff
   - id: EV05
-    date: 2024-01-09
+    date: 2024-01-06
     description: Halcyon rebrand deadline slips from 31 December 2023 to 6 January 2024
     key: deadline
   - id: EV06
@@ -2246,7 +2246,7 @@ threads:
     omit_references: false
 - id: T002
   kind: fork
-  subject_pinned: null
+  subject_pinned: Logo direction feedback
   collides_with: null
   emails:
   - E005
@@ -2850,7 +2850,7 @@ threads:
   structure: null
 - id: T082
   kind: singleton
-  subject_pinned: null
+  subject_pinned: Tarifs identité
   collides_with: null
   emails:
   - E094
@@ -3586,7 +3586,7 @@ emails:
   method: null
   otp: null
   evidence: content
-  notes: This is one of two replies to the same first message in a design review, giving feedback distinct from its sibling reply; it names Chantal Dubois in passing and refers to the work only as the seasonal menu collateral, testing whether the model treats the two replies as separate takes on one thread.
+  notes: This is one of two replies to the same first message in a design review, giving feedback distinct from its sibling reply; it names Chantal Dubois in passing and refers to the work only as the seasonal menu collateral, testing whether the model treats the two replies as separate takes on one thread. Date roles — the deadline itself stands at 6 January 2024 after slipping from 31 December 2023; the body cites it as the settled deadline and never dates the deadline itself any later.
 - id: E006
   thread: T002
   date: 2024-01-29T16:37:39Z
@@ -7055,7 +7055,7 @@ emails:
   method: null
   otp: null
   evidence: name
-  notes: Premier message d'un nouveau correspondant qui écrit pour revenir à Visual identity rates ; aucune réponse n'a suivi, le message ayant été noyé parmi les courriers de fin de mois.
+  notes: Premier message d'un nouveau correspondant ; il a découvert le studio par le rapport annuel de la Fondation Rivière (le cycle lancé le 10 avril 2025) et demande vos tarifs pour un travail d'identité visuelle ; aucune réponse n'a suivi, le message ayant été noyé parmi les courriers de fin de mois.
 - id: E095
   thread: T083
   date: 2026-01-17T14:00:59Z
@@ -10040,7 +10040,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: 'Note for a SaaS provider''s subscription invoice (Transactional, to the studio owner): body confirms invoice INV-2026-06 for the studio plan at the updated rate — balance due $980.00 by 2026-07-01 — quoting the reference, the amount in exactly that digit form, and the due date verbatim. Eval checks exact amount, reference, and date. The subject and body stay in plain business prose and never quote internal tracking codes.'
+  notes: 'Note for a SaaS provider''s subscription invoice (Transactional, to the studio owner): body confirms invoice INV-2026-06 for the studio plan at the updated rate — balance due $980.00 by 2026-07-01 — quoting the invoice reference, the amount in exactly that digit form, and the due date verbatim; wherever the customer account is named, it is account NL-04412 (the studio''s Ledgerly account reference — use exactly this identifier, never a bare internal code). Eval checks exact amount, reference, and date. The subject and body stay in plain business prose and never quote internal tracking codes.'
 - id: E172
   thread: T153
   date: 2026-07-10T21:00:37Z
@@ -10074,13 +10074,16 @@ emails:
   - thread: T153
     key: balance
     position: 1
+  - thread: T153
+    key: account
+    position: 0
   mentions: []
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: 'Note for a billing-system payment reminder (Notification, to the studio owner): reminder for invoice INV-2026-06 stating that after the 2026-06-28 partial payment the outstanding balance is $490.00, payable by 2026-07-24 — amount in exactly that digit form, dates verbatim. Eval checks the recalculated balance and dates. The subject and body stay in plain business prose and never quote internal tracking codes.'
+  notes: 'Note for a billing-system payment reminder (Notification, to the studio owner): reminder for invoice INV-2026-06 stating that after the 2026-06-28 partial payment the outstanding balance is $490.00, payable by 2026-07-24 — amount in exactly that digit form, dates verbatim; wherever the customer account is named, it is account NL-04412 (the studio''s Ledgerly account reference — use exactly this identifier, never a bare internal code). Eval checks the recalculated balance and dates. The subject and body stay in plain business prose and never quote internal tracking codes.'
 - id: E173
   thread: T154
   date: 2026-04-27T13:56:00Z
@@ -10242,6 +10245,13 @@ value_tables:
     value:
       kind: number
       number: 490.0
+- thread: T153
+  key: account
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: NL-04412
 - thread: T154
   key: status
   positions:
@@ -10588,7 +10598,7 @@ queries:
   expected_refusal: false
   difficulty: comprehension
 - id: Q19
-  question: Over the course of the Fondation exchange, did the promise being made change?
+  question: What did the Fondation exchange settle on once both sides had written?
   lookup:
     steps:
     - op: value_changed
@@ -10644,7 +10654,7 @@ queries:
   expected_refusal: false
   difficulty: comprehension
 - id: Q23
-  question: Where does the Halcyon rebrand stand right now?
+  question: Where does the entrance fascia job stand right now?
   lookup:
     steps:
     - op: value_at
@@ -10825,7 +10835,7 @@ queries:
   expected_refusal: false
   difficulty: comprehension
 - id: Q35
-  question: Long shot, but do we know how the rebrand work started off?
+  question: What state did the sign shop first log for the fascia job?
   lookup:
     steps:
     - op: value_at

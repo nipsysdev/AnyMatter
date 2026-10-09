@@ -1,10 +1,10 @@
 {
   "envelope": {
     "subject": "Invoice INV-2026-06",
-    "body": "Invoice INV-2026-06 has been issued for account T153. The current balance on this account is 980, reflecting all charges and payments processed to date. You can view the full statement and download a PDF copy by logging in to your dashboard. If anything looks off, reply to this message and our billing team will take a look. This is an automated record of your account status; no reply is needed.",
+    "body": "This notice confirms that invoice INV-2026-06 has been issued to your account. The current balance on account NL-04412 is 980. Payment is due by the date shown on the invoice. If you have any questions about this charge, reply to this email and our billing team will assist you. — Ledgerly Billing, invoices@ledgerly.example. This is an automated receipt notice; keep it for your records.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 1,
   "flagged": false,
   "findings": [],
   "vintage": 3
