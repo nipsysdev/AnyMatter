@@ -2,9 +2,11 @@
 //! the #18 shapes (a relation-bearing machine mail inside a matter,
 //! subject-anchored human one-offs, the thin-subject reveal seed),
 //! #131's gesture gold and the yearly-series matter pair, and #119's
-//! Wise money-in/out event mail. Every ruling that puts mail inside a
-//! matter keeps the rulebook law: a tie must be visible in the
-//! writing, never only in world-authoring notes.
+//! Wise money-in/out event mail, plus the dated gold families —
+//! promises, invoice/balance mail, and the signage status stream —
+//! whose value tables feed the query layer. Every ruling that puts
+//! mail inside a matter keeps the rulebook law: a tie must be visible
+//! in the writing, never only in world-authoring notes.
 //!
 //! All minting appends AFTER the last numbered email so the frozen
 //! ids — and the gold key ruling over them — never shift, and every
@@ -17,7 +19,8 @@ use super::super::Roster;
 use super::clocks::org_zone;
 use super::enrichment::meeting_local_times;
 use super::filler::{extend_note_context, slot};
-use super::service_mail::purpose_context;
+use super::outgoing_style;
+use super::service_mail::{purpose_context, register_extra_addresses};
 use super::{base_email, org_participant, participant, DateMint};
 use crate::schema::*;
 
@@ -63,15 +66,45 @@ pub(super) fn mint_story_plantings(
     let school_address =
         email_address(world, "E074").ok_or("plantings: E074 names no sender address")?;
 
+    let ledgerly = org_by_domain(world, roster, "Ledgerly")?;
+    let ledgerly_invoices = org_address(&ledgerly, "invoices@")?;
+    // The reminder and the status stream speak from their own desks on
+    // the sender orgs' domains — fresh registered addresses, the same
+    // way the service-mail spread caps issue them — so the billing
+    // notices never tip an existing sender into the top-10 band.
+    let ledgerly_billing = "billing@ledgerly.example".to_string();
+    let signage_production = "production@enseigneslumiere.example".to_string();
+    register_extra_addresses(
+        world,
+        &[
+            (ledgerly.id.clone(), ledgerly_billing.clone()),
+            (signage_org.id.clone(), signage_production.clone()),
+        ],
+    );
+    let owner_address = person_address(world, &owner_id)?;
+    let chantal_address = person_address(world, &chantal)?;
+    let marc_address = person_address(world, &marc)?;
+    let devi_address = person_address(world, &devi)?;
+    let hiroshi_address = person_address(world, &hiroshi)?;
+
     census_guard(
         world,
-        &signage_org,
-        &wise_org,
-        &marc,
-        &devi,
-        &chantal,
-        &hiroshi,
-        &school_address,
+        &[
+            (signage_org.addresses[0].as_str(), 1), // the order confirmation
+            (wise_org.addresses[0].as_str(), 2),
+            (school_address.as_str(), 1),
+            (ledgerly_invoices.as_str(), 1),
+            (ledgerly_billing.as_str(), 1),   // the payment reminder
+            (signage_production.as_str(), 3), // the status stream
+            (owner_address.as_str(), 1),      // the dated promise
+            (chantal_address.as_str(), 2),    // the gesture + the acknowledgement
+            (marc_address.as_str(), 1),
+            (devi_address.as_str(), 1),
+            (hiroshi_address.as_str(), 1),
+        ],
+        8, // automated additions: the signage order, the Wise pair, the invoice, the reminder, the status stream
+        5, // new singleton threads: signage, reveal, occurrence, the Wise pair
+        8, // new threads: those five singletons plus the three gold chains
     )?;
 
     let noon = |year: i32, month: u32, day: u32| {
@@ -400,6 +433,206 @@ pub(super) fn mint_story_plantings(
             .mentions
             .push(olivier);
     }
+
+    // -- Dated gold for the query families: promises with due dates on
+    // the Fondation Rivière arc, Ledgerly invoice/balance mail, and the
+    // rebrand signage status stream. Each family is a short reply chain
+    // whose value table is minted from the same constants as the fill
+    // notes — a thread's opening email states its table's position-0
+    // value by construction and each change position carries the
+    // announcing value_ref, so the tables and the bodies-to-be cannot
+    // drift apart. The families join no matter: tags-only, like the
+    // Wise pair. --
+    let fondation = org_by_domain(world, roster, "Fondation Rivière")?;
+
+    // The promise exchange: the studio owner commits to the
+    // annual-report draft date, and the foundation contact's reply
+    // commits to the figure hand-off that keeps the date reachable.
+    {
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let open_clause = "the annual-report draft will be delivered by 8 May 2026";
+        let reply_clause = "the foundation's final numbers will reach the studio by 22 May 2026";
+        let open_id = format!("E{:03}", world.emails.len() + 1);
+        let open_note = format!(
+            "note for the studio owner's message opening a short exchange with the \
+             foundation contact about the annual report: she confirms the deliverable \
+             and commits to a date — the body carries, word for word, that \
+             {open_clause}; the message names the client organization naturally"
+        );
+        let mut open = base_email(
+            &open_id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(
+                mint.at_instant(noon(2026, 4, 14)?),
+                chrono::Utc,
+            ),
+            EmailClass::Personal,
+            participant(world, &owner_id),
+            vec![participant(world, &chantal)],
+            Some(slot(slots, "note", &open_note)),
+        );
+        open.style_slot = outgoing_style(&open_id, Language::En, false);
+        open.mentions.push(fondation.id.clone());
+        world.emails.push(open);
+        let reply_id = format!("E{:03}", world.emails.len() + 1);
+        let reply_note = format!(
+            "note for the foundation contact's reply in the same exchange: she is glad \
+             the date works and makes a commitment of her own — the body carries, word \
+             for word, that {reply_clause}; the reply names the client organization \
+             naturally"
+        );
+        let mut reply = base_email(
+            &reply_id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(
+                mint.at_instant(noon(2026, 4, 16)?),
+                chrono::Utc,
+            ),
+            EmailClass::Personal,
+            participant(world, &chantal),
+            vec![participant(world, &owner_id)],
+            Some(slot(slots, "note", &reply_note)),
+        );
+        reply.style_slot = outgoing_style(&reply_id, Language::En, true);
+        reply.mentions.push(fondation.id.clone());
+        world.emails.push(reply);
+        push_gold_family(
+            world,
+            "promise",
+            vec![
+                TypedValue::Text {
+                    text: open_clause.to_string(),
+                },
+                TypedValue::Text {
+                    text: reply_clause.to_string(),
+                },
+            ],
+            &[open_id, reply_id],
+        );
+    }
+
+    // The Ledgerly money pair: the invoice states what the new plan
+    // rate costs, and the reminder moves the balance once a partial
+    // payment lands. The reference, amounts, and dates recur verbatim
+    // in the bodies so the balance table reads as the mail reads.
+    {
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let invoice_note = format!(
+            "{}; the body confirms invoice INV-2026-06 for the studio plan at the \
+             updated rate — balance due $980.00 by 2026-07-01 — quoting the reference, \
+             the amount in exactly that digit form, and the due date verbatim",
+            purpose_context("invoice", &EmailClass::Transactional),
+        );
+        let invoice_id = format!("E{:03}", world.emails.len() + 1);
+        world.emails.push(base_email(
+            &invoice_id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(
+                mint.at_instant(noon(2026, 6, 16)?),
+                chrono::Utc,
+            ),
+            EmailClass::Transactional,
+            org_participant(world, &ledgerly.id, &ledgerly_invoices),
+            vec![participant(world, &owner_id)],
+            Some(slot(slots, "note", &invoice_note)),
+        ));
+        let reminder_note = format!(
+            "{}; the body is a payment reminder for invoice INV-2026-06: after the \
+             2026-06-28 partial payment the outstanding balance is $490.00, to be paid \
+             by 2026-07-24 — the amount in exactly that digit form and the dates \
+             verbatim",
+            purpose_context("balance_reminder", &EmailClass::Notification),
+        );
+        let reminder_id = format!("E{:03}", world.emails.len() + 1);
+        world.emails.push(base_email(
+            &reminder_id,
+            &thread_id,
+            chrono::DateTime::from_naive_utc_and_offset(
+                mint.at_instant(noon(2026, 7, 10)?),
+                chrono::Utc,
+            ),
+            EmailClass::Notification,
+            org_participant(world, &ledgerly.id, &ledgerly_billing),
+            vec![participant(world, &owner_id)],
+            Some(slot(slots, "note", &reminder_note)),
+        ));
+        push_gold_family(
+            world,
+            "balance",
+            vec![
+                TypedValue::Number { number: 980.0 },
+                TypedValue::Number { number: 490.0 },
+            ],
+            &[invoice_id, reminder_id],
+        );
+    }
+
+    // The signage status stream: the vendor reports the fascia job's
+    // march from approved artwork through fabrication to a mounted
+    // sign, a 2026 continuation of the rebrand's signage phase.
+    {
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let statuses = [
+            (
+                (2026, 4, 27),
+                "the client signed off on the final artwork, so the shop records the \
+                 entrance-fascia job as design approved — the status words appear \
+                 exactly, and the body names the café",
+            ),
+            (
+                (2026, 5, 19),
+                "the fascia panels are in production — the status words appear exactly \
+                 — with installation to follow once the crew confirms a week; the body \
+                 names the café",
+            ),
+            (
+                (2026, 6, 18),
+                "the crew finished mounting the fascia, the job is signage installed — \
+                 the status words appear exactly — and photos plus the final receipt \
+                 follow separately; the body names the café",
+            ),
+        ];
+        let mut ids = Vec::new();
+        for ((year, month, day), status_note) in statuses {
+            let id = format!("E{:03}", world.emails.len() + 1);
+            let note = format!(
+                "{}; {}",
+                purpose_context("signage_status", &EmailClass::Transactional),
+                status_note
+            );
+            let mut email = base_email(
+                &id,
+                &thread_id,
+                chrono::DateTime::from_naive_utc_and_offset(
+                    mint.at_instant(noon(year, month, day)?),
+                    chrono::Utc,
+                ),
+                EmailClass::Transactional,
+                org_participant(world, &signage_org.id, &signage_production),
+                vec![participant(world, &owner_id)],
+                Some(slot(slots, "note", &note)),
+            );
+            email.mentions.push(halcyon_org.id.clone());
+            world.emails.push(email);
+            ids.push(id);
+        }
+        push_gold_family(
+            world,
+            "status",
+            vec![
+                TypedValue::Text {
+                    text: "design approved".to_string(),
+                },
+                TypedValue::Text {
+                    text: "in production".to_string(),
+                },
+                TypedValue::Text {
+                    text: "signage installed".to_string(),
+                },
+            ],
+            &ids,
+        );
+    }
     Ok(())
 }
 
@@ -472,6 +705,76 @@ fn email_to_participant(world: &World, id: &str) -> Result<Participant, String> 
         .find(|email| email.id == id)
         .and_then(|email| email.to.first().cloned())
         .ok_or_else(|| format!("plantings: {id} names no recipient to mirror"))
+}
+
+fn org_address(org: &Organization, prefix: &str) -> Result<String, String> {
+    org.addresses
+        .iter()
+        .find(|address| address.starts_with(prefix))
+        .cloned()
+        .ok_or_else(|| format!("plantings: {} exposes no {prefix} address", org.name))
+}
+
+fn person_address(world: &World, person_id: &str) -> Result<String, String> {
+    world
+        .cast
+        .people
+        .iter()
+        .find(|person| person.id == person_id)
+        .and_then(|person| person.addresses.first().cloned())
+        .ok_or_else(|| format!("plantings: person {person_id} carries no address"))
+}
+
+/// Wire a minted reply chain into a dated gold family: change
+/// positions carry the announcing value_ref, the thread lands as a
+/// linear chain, and the value table is minted from the same constants
+/// the notes pin. The opener needs no value_ref — a thread's opening
+/// email states its table's position-0 value by construction.
+fn push_gold_family(world: &mut World, key: &str, values: Vec<TypedValue>, ids: &[String]) {
+    let thread_id = world
+        .emails
+        .iter()
+        .find(|email| email.id == ids[0])
+        .map(|email| email.thread.clone())
+        .expect("gold family opener pushed before wiring");
+    for (position, id) in ids.iter().enumerate().skip(1) {
+        world
+            .emails
+            .iter_mut()
+            .find(|email| email.id == *id)
+            .expect("gold family email pushed before wiring")
+            .value_refs
+            .push(ValueRef {
+                thread: thread_id.clone(),
+                key: key.to_string(),
+                position,
+            });
+    }
+    world.threads.push(Thread {
+        id: thread_id.clone(),
+        kind: ThreadKind::Chain,
+        subject_pinned: None,
+        collides_with: None,
+        emails: ids.to_vec(),
+        structure: Some(
+            ids.windows(2)
+                .map(|pair| StructureEdge {
+                    email: pair[1].clone(),
+                    parent: pair[0].clone(),
+                    omit_references: false,
+                })
+                .collect(),
+        ),
+    });
+    world.value_tables.push(ValueTable {
+        thread: thread_id,
+        key: key.to_string(),
+        positions: values
+            .into_iter()
+            .enumerate()
+            .map(|(position, value)| ValueAt { position, value })
+            .collect(),
+    });
 }
 
 fn extend_email_note(
@@ -629,38 +932,22 @@ fn push_thread_with_email(world: &mut World, thread: Thread, email: Email) {
 /// concentration, the automated share, the once-sender share, and the
 /// singleton-thread share must all hold AFTER the plantings land, or
 /// synthesis fails loudly here instead of in the calibration lint.
-#[allow(clippy::too_many_arguments)]
+/// The planned additions arrive as per-address send counts plus the
+/// automated/singletons/threads deltas they imply.
 fn census_guard(
     world: &World,
-    signage: &Organization,
-    wise: &Organization,
-    marc: &str,
-    devi: &str,
-    chantal: &str,
-    hiroshi: &str,
-    school_address: &str,
+    volume_additions: &[(&str, usize)],
+    automated_additions: usize,
+    singleton_additions: usize,
+    thread_additions: usize,
 ) -> Result<(), String> {
-    let added = 8usize;
+    let added: usize = volume_additions.iter().map(|(_, count)| count).sum();
     let mut volumes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for email in &world.emails {
         *volumes.entry(email.sender.address.as_str()).or_default() += 1;
     }
-    for (address, extra) in [
-        (signage.addresses[0].as_str(), 1),
-        (wise.addresses[0].as_str(), 2),
-        (school_address, 1),
-    ] {
+    for (address, extra) in volume_additions {
         *volumes.entry(address).or_default() += extra;
-    }
-    for person in [marc, devi, chantal, hiroshi] {
-        let address = world
-            .cast
-            .people
-            .iter()
-            .find(|p| p.id == person)
-            .map(|p| p.addresses[0].as_str())
-            .ok_or_else(|| format!("plantings: person {person} missing from cast"))?;
-        *volumes.entry(address).or_default() += 1;
     }
     let cal = world.meta.calibration.clone();
     let total_after = world.emails.len() + added;
@@ -674,15 +961,12 @@ fn census_guard(
             cal.top10_sender_share.max
         ));
     }
-    // Three of the additions are automated-class (signage + the Wise
-    // pair); the calendar invitation is human-initiated by the share's
-    // own convention.
     let automated_after = world
         .emails
         .iter()
         .filter(|email| email.class.is_automated())
         .count()
-        + 3;
+        + automated_additions;
     let automated_share = automated_after as f64 / total_after as f64;
     if automated_share < cal.automated_share.min || automated_share > cal.automated_share.max {
         return Err(format!(
@@ -699,15 +983,13 @@ fn census_guard(
              calibration range"
         ));
     }
-    // Five new singleton threads (signage, reveal, occurrence, Wise
-    // pair); the gestures join existing threads.
     let singletons_after = world
         .threads
         .iter()
         .filter(|thread| thread.emails.len() == 1)
         .count()
-        + 5;
-    let threads_after = world.threads.len() + 5;
+        + singleton_additions;
+    let threads_after = world.threads.len() + thread_additions;
     let singleton_share = singletons_after as f64 / threads_after as f64;
     if singleton_share < cal.singleton_thread_share.min
         || singleton_share > cal.singleton_thread_share.max

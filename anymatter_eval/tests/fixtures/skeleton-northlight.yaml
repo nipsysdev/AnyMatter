@@ -1005,13 +1005,13 @@ cast:
     appears_in: []
   - id: P59
     canonical:
-      name: '{{k:person_name-413}}'
+      name: '{{k:person_name-420}}'
       organization: null
       role: external
     addresses:
     - desk@vregelgraphics.example
     aliases:
-    - form: '{{k:person_name-413}}'
+    - form: '{{k:person_name-420}}'
       kind: display_name
       emails: []
     persona: null
@@ -1020,13 +1020,13 @@ cast:
     appears_in: []
   - id: P60
     canonical:
-      name: '{{k:person_name-415}}'
+      name: '{{k:person_name-422}}'
       organization: null
       role: external
     addresses:
     - contato@estudiolume.example
     aliases:
-    - form: '{{k:person_name-415}}'
+    - form: '{{k:person_name-422}}'
       kind: display_name
       emails: []
     persona: null
@@ -1035,13 +1035,13 @@ cast:
     appears_in: []
   - id: P61
     canonical:
-      name: '{{k:person_name-417}}'
+      name: '{{k:person_name-424}}'
       organization: null
       role: external
     addresses:
     - team@harborline.example
     aliases:
-    - form: '{{k:person_name-417}}'
+    - form: '{{k:person_name-424}}'
       kind: display_name
       emails: []
     persona: null
@@ -1090,6 +1090,8 @@ cast:
     - notices1@meridianbank.example
     - notices2@meridianbank.example
     - notices3@meridianbank.example
+    - notices4@meridianbank.example
+    - notices5@meridianbank.example
     aliases: []
   - id: O07
     name: '{{k:org_name-7}}'
@@ -1101,6 +1103,7 @@ cast:
     - mention@noreply.ledgerly.example
     - assign@noreply.ledgerly.example
     - push@noreply.ledgerly.example
+    - billing@ledgerly.example
     aliases: []
   - id: O08
     name: '{{k:org_name-8}}'
@@ -1144,6 +1147,7 @@ cast:
     domain: enseigneslumiere.example
     addresses:
     - orders@enseigneslumiere.example
+    - production@enseigneslumiere.example
     aliases: []
   - id: O14
     name: '{{k:org_name-14}}'
@@ -3270,67 +3274,118 @@ threads:
   - E159
   structure: null
 - id: T143
-  kind: singleton
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E160
-  structure: null
-- id: T144
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E161
-  structure: null
-- id: T145
-  kind: singleton
+  structure:
+  - email: E161
+    parent: E160
+    omit_references: false
+- id: T144
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E162
-  structure: null
-- id: T146
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E163
-  structure: null
-- id: T147
-  kind: singleton
+  structure:
+  - email: E163
+    parent: E162
+    omit_references: false
+- id: T145
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E164
-  structure: null
-- id: T148
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E165
-  structure: null
-- id: T149
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E166
-  structure: null
-- id: T150
+  structure:
+  - email: E165
+    parent: E164
+    omit_references: false
+  - email: E166
+    parent: E165
+    omit_references: false
+- id: T146
   kind: singleton
   subject_pinned: null
   collides_with: null
   emails:
   - E167
   structure: null
-- id: T151
+- id: T147
   kind: singleton
   subject_pinned: null
   collides_with: null
   emails:
   - E168
+  structure: null
+- id: T148
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E169
+  structure: null
+- id: T149
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E170
+  structure: null
+- id: T150
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E171
+  structure: null
+- id: T151
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E172
+  structure: null
+- id: T152
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E173
+  structure: null
+- id: T153
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E174
+  structure: null
+- id: T154
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E175
+  structure: null
+- id: T155
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E176
+  structure: null
+- id: T156
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E177
   structure: null
 emails:
 - id: E001
@@ -5082,7 +5137,7 @@ emails:
   notes: '{{k:note-89}}'
 - id: E045
   thread: T033
-  date: 2024-12-19T23:35:09Z
+  date: 2024-12-19T16:51:38Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5121,13 +5176,13 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E160
+    wrapped_sent: E167
     final_recipient: desk@vregelgraphics.example
     status_code: 5.2.2
   notes: '{{k:note-90}}'
 - id: E046
   thread: T034
-  date: 2024-12-30T22:03:07Z
+  date: 2024-12-30T21:31:28Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5166,13 +5221,13 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E161
+    wrapped_sent: E168
     final_recipient: contato@estudiolume.example
     status_code: 5.1.1
   notes: '{{k:note-91}}'
 - id: E047
   thread: T035
-  date: 2025-01-06T20:10:09Z
+  date: 2025-01-06T19:38:30Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5211,7 +5266,7 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E162
+    wrapped_sent: E169
     final_recipient: team@harborline.example
     status_code: 5.1.2
   notes: '{{k:note-92}}'
@@ -9539,7 +9594,283 @@ emails:
   notes: '{{k:note-412}}'
 - id: E160
   thread: T143
-  date: 2024-12-19T21:50:04Z
+  date: 2026-04-14T20:50:04Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: '{{k:person_name-23}}'
+    address: chantal.dubois@fondationriviere.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-413}}'
+- id: E161
+  thread: T143
+  date: 2026-04-16T17:33:35Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: '{{k:person_name-23}}'
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T143
+    key: promise
+    position: 1
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-414}}'
+- id: E162
+  thread: T144
+  date: 2026-06-16T14:17:06Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: '{{k:org_name-7}}'
+    address: invoices@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-415}}'
+- id: E163
+  thread: T144
+  date: 2026-07-10T21:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: '{{k:org_name-7}}'
+    address: billing@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T144
+    key: balance
+    position: 1
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-416}}'
+- id: E164
+  thread: T145
+  date: 2026-04-27T13:56:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-417}}'
+- id: E165
+  thread: T145
+  date: 2026-05-19T20:39:31Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T145
+    key: status
+    position: 1
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-418}}'
+- id: E166
+  thread: T145
+  date: 2026-06-18T17:23:02Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T145
+    key: status
+    position: 2
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-419}}'
+- id: E167
+  thread: T146
+  date: 2024-12-19T15:06:33Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9553,16 +9884,16 @@ emails:
   to:
   - person: P59
     organization: null
-    alias: '{{k:person_name-413}}'
+    alias: '{{k:person_name-420}}'
     address: desk@vregelgraphics.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: casual
-    greeting_family: bare_vocative
-    signoff_family: thanks
+    formality: neutral
+    greeting_family: other
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -9573,10 +9904,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-414}}'
-- id: E161
-  thread: T144
-  date: 2024-12-30T18:33:35Z
+  notes: '{{k:note-421}}'
+- id: E168
+  thread: T147
+  date: 2024-12-30T18:01:56Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9590,14 +9921,14 @@ emails:
   to:
   - person: P60
     organization: null
-    alias: '{{k:person_name-415}}'
+    alias: '{{k:person_name-422}}'
     address: contato@estudiolume.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: neutral
+    formality: casual
     greeting_family: hi
     signoff_family: bare_name
     typo_budget: 0
@@ -9610,10 +9941,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-416}}'
-- id: E162
-  thread: T145
-  date: 2025-01-06T15:17:06Z
+  notes: '{{k:note-423}}'
+- id: E169
+  thread: T148
+  date: 2025-01-06T14:45:27Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9627,16 +9958,16 @@ emails:
   to:
   - person: P61
     organization: null
-    alias: '{{k:person_name-417}}'
+    alias: '{{k:person_name-424}}'
     address: team@harborline.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: casual
-    greeting_family: hi
-    signoff_family: best
+    formality: neutral
+    greeting_family: hey
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -9647,10 +9978,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-418}}'
-- id: E163
-  thread: T146
-  date: 2026-03-23T21:00:37Z
+  notes: '{{k:note-425}}'
+- id: E170
+  thread: T149
+  date: 2026-03-23T13:38:13Z
   class: notification
   flags:
     is_mailing_list: false
@@ -9684,10 +10015,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-419}}'
-- id: E164
-  thread: T147
-  date: 2026-03-30T13:56:00Z
+  notes: '{{k:note-426}}'
+- id: E171
+  thread: T150
+  date: 2026-03-30T16:54:42Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -9721,10 +10052,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-420}}'
-- id: E165
-  thread: T148
-  date: 2026-04-08T20:39:31Z
+  notes: '{{k:note-427}}'
+- id: E172
+  thread: T151
+  date: 2026-04-08T20:11:11Z
   class: notification
   flags:
     is_mailing_list: false
@@ -9758,10 +10089,84 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-421}}'
-- id: E166
-  thread: T149
-  date: 2026-09-21T21:53:02Z
+  notes: '{{k:note-428}}'
+- id: E173
+  thread: T152
+  date: 2026-04-17T13:27:40Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: notices4@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-429}}'
+- id: E174
+  thread: T153
+  date: 2026-04-27T16:44:09Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: notices5@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-430}}'
+- id: E175
+  thread: T154
+  date: 2026-09-21T15:30:38Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9783,7 +10188,7 @@ emails:
     - 60
     - 100
     formality: casual
-    greeting_family: bare_vocative
+    greeting_family: hey
     signoff_family: bare_name
     typo_budget: 0
     phone_sent: false
@@ -9795,10 +10200,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-422}}'
-- id: E167
-  thread: T150
-  date: 2026-09-16T22:36:33Z
+  notes: '{{k:note-431}}'
+- id: E176
+  thread: T155
+  date: 2026-09-16T14:47:07Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9820,8 +10225,8 @@ emails:
     - 60
     - 100
     formality: neutral
-    greeting_family: other
-    signoff_family: best
+    greeting_family: hi
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -9832,10 +10237,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-423}}'
-- id: E168
-  thread: T151
-  date: 2026-09-11T17:31:56Z
+  notes: '{{k:note-432}}'
+- id: E177
+  thread: T156
+  date: 2026-09-11T14:03:36Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9857,7 +10262,7 @@ emails:
     - 60
     - 100
     formality: casual
-    greeting_family: hi
+    greeting_family: other
     signoff_family: bare_name
     typo_budget: 0
     phone_sent: false
@@ -9869,7 +10274,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-424}}'
+  notes: '{{k:note-433}}'
 value_tables:
 - thread: T001
   key: deadline
@@ -9886,6 +10291,43 @@ value_tables:
     value:
       kind: date
       date: 2024-01-06
+- thread: T143
+  key: promise
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: the annual-report draft will be delivered by 8 May 2026
+  - position: 1
+    value:
+      kind: text
+      text: the foundation's final numbers will reach the studio by 22 May 2026
+- thread: T144
+  key: balance
+  positions:
+  - position: 0
+    value:
+      kind: number
+      number: 980.0
+  - position: 1
+    value:
+      kind: number
+      number: 490.0
+- thread: T145
+  key: status
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: design approved
+  - position: 1
+    value:
+      kind: text
+      text: in production
+  - position: 2
+    value:
+      kind: text
+      text: signage installed
 style:
   length_histogram:
     110-250: 0.22

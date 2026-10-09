@@ -2065,62 +2065,107 @@
     "note for a money-sent notification from the transfer service (class Transactional, sent to the studio owner); the body states verbatim that the studio sent 1,450.00 EUR to Olivier Girard on 2026-09-24 — the counterparty name, the amount in exactly that digit form, and the date are copied exactly, never reworded"
   ],
   [
-    "person_name-413",
-    "person_name",
-    "external contact 59 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+    "note-413",
+    "note",
+    "note for the studio owner's message opening a short exchange with the foundation contact about the annual report: she confirms the deliverable and commits to a date — the body carries, word for word, that the annual-report draft will be delivered by 8 May 2026; the message names the client organization naturally"
   ],
   [
     "note-414",
     "note",
-    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+    "note for the foundation contact's reply in the same exchange: she is glad the date works and makes a commitment of her own — the body carries, word for word, that the foundation's final numbers will reach the studio by 22 May 2026; the reply names the client organization naturally"
   ],
   [
-    "person_name-415",
-    "person_name",
-    "external contact 60 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+    "note-415",
+    "note",
+    "note for a subscription invoice from a SaaS provider (class Transactional, sent to the studio owner); the body confirms invoice INV-2026-06 for the studio plan at the updated rate — balance due $980.00 by 2026-07-01 — quoting the reference, the amount in exactly that digit form, and the due date verbatim"
   ],
   [
     "note-416",
     "note",
-    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+    "note for a payment reminder from the billing system for an outstanding invoice (class Notification, sent to the studio owner); the body is a payment reminder for invoice INV-2026-06: after the 2026-06-28 partial payment the outstanding balance is $490.00, to be paid by 2026-07-24 — the amount in exactly that digit form and the dates verbatim"
   ],
   [
-    "person_name-417",
-    "person_name",
-    "external contact 61 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+    "note-417",
+    "note",
+    "note for a signage vendor's production-status update for studio client work (class Transactional, sent to the studio owner); the client signed off on the final artwork, so the shop records the entrance-fascia job as design approved — the status words appear exactly, and the body names the café"
   ],
   [
     "note-418",
     "note",
-    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+    "note for a signage vendor's production-status update for studio client work (class Transactional, sent to the studio owner); the fascia panels are in production — the status words appear exactly — with installation to follow once the crew confirms a week; the body names the café"
   ],
   [
     "note-419",
     "note",
-    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+    "note for a signage vendor's production-status update for studio client work (class Transactional, sent to the studio owner); the crew finished mounting the fascia, the job is signage installed — the status words appear exactly — and photos plus the final receipt follow separately; the body names the café"
   ],
   [
-    "note-420",
-    "note",
-    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+    "person_name-420",
+    "person_name",
+    "external contact 59 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
   ],
   [
     "note-421",
     "note",
-    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
   ],
   [
-    "note-422",
-    "note",
-    "note for a recent message from this correspondent, some time after their earlier mail: a friendly catch-up — what they have been doing lately and one question or piece of news they share; casual and warm"
+    "person_name-422",
+    "person_name",
+    "external contact 60 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
   ],
   [
     "note-423",
     "note",
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+  ],
+  [
+    "person_name-424",
+    "person_name",
+    "external contact 61 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+  ],
+  [
+    "note-425",
+    "note",
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+  ],
+  [
+    "note-426",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-427",
+    "note",
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+  ],
+  [
+    "note-428",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-429",
+    "note",
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+  ],
+  [
+    "note-430",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-431",
+    "note",
+    "note for a recent message from this correspondent, some time after their earlier mail: a friendly catch-up — what they have been doing lately and one question or piece of news they share; casual and warm"
+  ],
+  [
+    "note-432",
+    "note",
     "note for a recent short message from this correspondent: a quick note touching base — a thanks, a reminder, or a one-line follow-up on something they mentioned before; casual and warm"
   ],
   [
-    "note-424",
+    "note-433",
     "note",
     "note for a recent short message from this correspondent: a quick note touching base — a thanks, a reminder, or a one-line follow-up on something they mentioned before; casual and warm"
   ]
