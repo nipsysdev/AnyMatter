@@ -409,6 +409,25 @@ fn real_tld_org_domain_is_rejected_at_validation() {
     );
 }
 
+/// A model-minted domain carrying anything but lowercase
+/// [a-z0-9.-] is refused before it can ride into an address, a
+/// Received line, or any other trace header.
+#[test]
+fn non_hostname_org_domain_is_rejected_at_validation() {
+    let mut roster: Roster = serde_json::from_str(include_str!("fixtures/studio-roster.json"))
+        .expect("studio roster fixture parses");
+    if let Some(org) = roster.organizations.first_mut() {
+        org.domain = "north light@example.example".to_string();
+    }
+    let errors = validate_roster(&roster);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("not hostname-shaped") && e.contains("north light@example")),
+        "space/@ in a domain fails the charset gate: {errors:?}"
+    );
+}
+
 /// The span comes from the calendar extremes of the event months, not
 /// the roster's list order: reversing the events must leave every
 /// minted email date identical.
@@ -498,12 +517,14 @@ fn francophone_candidates(
 /// The French-share completion pass must stop when one more 2-email
 /// chain would sink the automated share under its calibration floor:
 /// calibration errors outrank best-effort shares. The thin roster at
-/// target 52 sits on that edge — after one completion chain the world
-/// holds 55 automated of 152 total (0.362, a hair over the 0.36
-/// floor), while 55/154 for the simulated next chain sits below it.
-/// The estimate alone mints the 3 French chains the roster predicts
-/// (ceil(52·0.09)=5 emails → 3 threads, under the 2-per-francophone
-/// cap), so exactly one completion chain may appear.
+/// target 52 sits on that edge — the pass mints exactly one
+/// completion chain (the simulated next chain's 55/154 pre-additions
+/// sits below the 0.36 floor). The estimate alone mints the 3 French
+/// chains the roster predicts (ceil(52·0.09)=5 emails → 3 threads,
+/// under the 2-per-francophone cap). The DSN rework mints AFTER the
+/// pass (3 owner-sent wrappers + automated dilution), so the pass's
+/// decision is unchanged and shows in the chain count; the final-share
+/// numbers below pin those deterministic additions.
 #[test]
 fn french_share_completion_stops_at_the_automated_floor() {
     let mut roster: Roster =
@@ -535,11 +556,10 @@ fn french_share_completion_stops_at_the_automated_floor() {
         automated,
         total
     );
-    assert!(
-        automated as f64 / ((total + 2) as f64) < floor,
-        "one more personal chain would break the floor: {}/{} < {floor} must hold",
-        automated,
-        total + 2
+    assert_eq!(
+        (total, automated),
+        (159, 59),
+        "deterministic post-solver additions: 3 DSN wrappers + 4 dilution emails"
     );
 
     let fr = world
@@ -1538,4 +1558,449 @@ fn matter_name_completion_is_deterministic() {
         "matter-name completion must not introduce ambient state"
     );
     assert_eq!(first.slots, second.slots);
+}
+
+/// Persona clocks: every email's instant lands inside its sender's
+/// local sending window (business hours, friend hours, the owner's
+/// waking window for passcodes, the receiver's morning slot for
+/// newsletters), the times scatter across seconds and minutes (no
+/// shared-nudge monoculture), every instant stays unique, replies
+/// stay after their thread predecessors, and nothing leaves the span.
+#[test]
+fn persona_clocks_window_scatter_uniqueness_and_order_hold() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    use anymatter_eval::format::local_offset_at;
+    use anymatter_eval::schema::ZoneId;
+    use chrono::{Datelike, Timelike};
+
+    // The shared zone rule (org wins over person, matching
+    // `format::received::sender_zone`): windows and Date headers
+    // always agree.
+    let zone_of = |email: &anymatter_eval::schema::Email| -> ZoneId {
+        if let Some(person_id) = &email.sender.person {
+            if let Some(person) = world.cast.people.iter().find(|p| &p.id == person_id) {
+                if let Some(org_id) = &person.canonical.organization {
+                    if let Some(org) = world.cast.organizations.iter().find(|o| &o.id == org_id) {
+                        if let Some(zone) = org.zone {
+                            return zone;
+                        }
+                    }
+                }
+                return ZoneId::resolve(person.zone);
+            }
+        }
+        if let Some(org_id) = &email.sender.organization {
+            if let Some(org) = world.cast.organizations.iter().find(|o| &o.id == org_id) {
+                return ZoneId::resolve(org.zone);
+            }
+        }
+        ZoneId::Montreal
+    };
+    let owner_zone = ZoneId::resolve(world.cast.people[0].zone);
+    let mut seen = std::collections::HashSet::new();
+    for email in &world.emails {
+        assert!(
+            seen.insert(email.date.to_rfc3339()),
+            "{}: instants stay unique",
+            email.id
+        );
+        assert!(
+            email.date.date_naive() >= world.meta.span.start
+                && email.date.date_naive() <= world.meta.span.end,
+            "{} stays inside the span",
+            email.id
+        );
+        // Bounces follow their wrapped send's 5min..6h queue delay, not
+        // a sending window — an MTA returns mail at any hour.
+        if email.dsn.is_some() {
+            continue;
+        }
+        let (zone, bounds) = if email.flags.is_otp {
+            (owner_zone, (8 * 3600, 23 * 3600))
+        } else if email.class == anymatter_eval::schema::EmailClass::Newsletter {
+            (owner_zone, (5 * 3600 + 1800, 9 * 3600 + 1800))
+        } else if email.class == anymatter_eval::schema::EmailClass::Calendar {
+            (zone_of(email), (9 * 3600, 16 * 3600))
+        } else if world
+            .cast
+            .people
+            .iter()
+            .find(|p| Some(&p.id) == email.sender.person.as_ref())
+            .and_then(|p| p.canonical.role.as_deref())
+            == Some("oneoff")
+        {
+            (zone_of(email), (9 * 3600, 22 * 3600 + 1800))
+        } else {
+            (zone_of(email), (8 * 3600 + 1800, 18 * 3600 + 1800))
+        };
+        let offset = local_offset_at(email.date, zone);
+        let local = email.date.with_timezone(&offset);
+        let secs = local.time().num_seconds_from_midnight() as i64;
+        assert!(
+            secs >= bounds.0 && secs < bounds.1,
+            "{} lands at {} local, outside {:?}",
+            email.id,
+            local.time(),
+            bounds
+        );
+        // Calendar mail pins its day and passcodes/publications run
+        // daily; business-window mail never lands on Sunday, and the
+        // 1-in-8 Saturday residue reads as human overtime.
+        let oneoff_sender = world
+            .cast
+            .people
+            .iter()
+            .find(|p| Some(&p.id) == email.sender.person.as_ref())
+            .and_then(|p| p.canonical.role.as_deref())
+            == Some("oneoff");
+        let weekday_ok = email.class == anymatter_eval::schema::EmailClass::Calendar
+            || email.flags.is_otp
+            || email.class == anymatter_eval::schema::EmailClass::Newsletter
+            || oneoff_sender
+            || !matches!(local.weekday(), chrono::Weekday::Sun);
+        assert!(weekday_ok, "{} is business mail on a Sunday", email.id);
+    }
+    for thread in &world.threads {
+        let instants: Vec<_> = thread
+            .emails
+            .iter()
+            .map(|id| {
+                world
+                    .emails
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .map(|e| e.date)
+                    .unwrap()
+            })
+            .collect();
+        for pair in instants.windows(2) {
+            assert!(
+                pair[1] > pair[0],
+                "{} keeps replies after parents",
+                thread.id
+            );
+        }
+    }
+    let seconds: std::collections::HashSet<_> =
+        world.emails.iter().map(|e| e.date.second()).collect();
+    let minutes: std::collections::HashSet<_> =
+        world.emails.iter().map(|e| e.date.minute()).collect();
+    assert!(
+        seconds.len() > 40,
+        "seconds scatter across the corpus: {} distinct",
+        seconds.len()
+    );
+    assert!(
+        minutes.len() > 40,
+        "minutes scatter across the corpus: {} distinct",
+        minutes.len()
+    );
+}
+
+/// Weekend thinning: business-window mail (staff, clients, vendors,
+/// org senders) lands on weekends at a visibly lower daily rate than
+/// on weekdays, while one-off personal correspondents keep their
+/// weekend presence.
+#[test]
+fn business_weekend_density_thins_while_personal_keeps_weekends() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    use chrono::Datelike;
+
+    let is_weekend = |email: &anymatter_eval::schema::Email| {
+        matches!(
+            email.date.date_naive().weekday(),
+            chrono::Weekday::Sat | chrono::Weekday::Sun
+        )
+    };
+    let is_oneoff = |email: &anymatter_eval::schema::Email| {
+        world
+            .cast
+            .people
+            .iter()
+            .find(|p| Some(&p.id) == email.sender.person.as_ref())
+            .and_then(|p| p.canonical.role.as_deref())
+            == Some("oneoff")
+    };
+    let personal: Vec<_> = world
+        .emails
+        .iter()
+        .filter(|e| e.class == anymatter_eval::schema::EmailClass::Personal)
+        .collect();
+    let business: Vec<_> = personal.iter().filter(|e| !is_oneoff(e)).copied().collect();
+    let friends: Vec<_> = personal.iter().filter(|e| is_oneoff(e)).copied().collect();
+    assert!(business.len() >= 20, "fixture yields business mail");
+    assert!(friends.len() >= 8, "fixture yields friend mail");
+
+    let weekend_rate = |mail: &Vec<&anymatter_eval::schema::Email>| -> f64 {
+        mail.iter().filter(|e| is_weekend(e)).count() as f64 / mail.len() as f64
+    };
+    // 2 weekend days of 7: uniform density is ~0.286. A thinned corpus
+    // sits well under that; friends/family stay near or above it.
+    assert!(
+        weekend_rate(&business) < 0.18,
+        "business weekend rate {} should drop visibly",
+        weekend_rate(&business)
+    );
+    assert!(
+        weekend_rate(&friends) > weekend_rate(&business) + 0.08,
+        "friends keep weekend presence ({} vs {})",
+        weekend_rate(&friends),
+        weekend_rate(&business)
+    );
+}
+
+/// The DSN fiction is coherent: every daemon bounce wraps an
+/// owner-sent message to an external party, the bounce arrives after
+/// the wrapped send, the final recipient is never the owner, and the
+/// three status codes cover the failure trio.
+#[test]
+fn dsn_bounces_wrap_owner_sent_mail_to_external_parties() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let owner = world.cast.people.first().unwrap();
+    let owner_address = &owner.addresses[0];
+
+    let bounces: Vec<_> = world.emails.iter().filter(|e| e.dsn.is_some()).collect();
+    assert_eq!(bounces.len(), 3, "the three daemon bounces gain facts");
+    let mut statuses = std::collections::BTreeSet::new();
+    for bounce in &bounces {
+        let facts = bounce.dsn.as_ref().unwrap();
+        statuses.insert(facts.status_code.as_str());
+        let sent = world
+            .emails
+            .iter()
+            .find(|e| e.id == facts.wrapped_sent)
+            .unwrap_or_else(|| panic!("wrapped send {} exists", facts.wrapped_sent));
+        assert_eq!(
+            sent.sender.person.as_deref(),
+            Some(owner.id.as_str()),
+            "the wrapped message is owner-sent"
+        );
+        assert!(
+            sent.date < bounce.date,
+            "{} bounces after its wrapped send",
+            bounce.id
+        );
+        let delay = bounce.date - sent.date;
+        assert!(
+            delay >= chrono::Duration::minutes(5) - chrono::Duration::seconds(60)
+                && delay <= chrono::Duration::hours(6) + chrono::Duration::seconds(60),
+            "{} delay {delay:?} stays in the 5min..6h queue band",
+            bounce.id
+        );
+        assert_ne!(
+            facts.final_recipient, *owner_address,
+            "the failed party is external, never the owner"
+        );
+        assert_eq!(
+            sent.to[0].address, facts.final_recipient,
+            "the wrapped send targeted the failed party"
+        );
+        assert!(
+            world
+                .cast
+                .people
+                .iter()
+                .any(|p| p.addresses.contains(&facts.final_recipient)),
+            "the external party is a cast person owning the address"
+        );
+    }
+    assert_eq!(
+        statuses,
+        std::collections::BTreeSet::from(["5.1.1", "5.1.2", "5.2.2"]),
+        "the failure trio: unknown user, routing, mailbox full"
+    );
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "the DSN additions keep the world lint-clean"
+    );
+}
+
+/// Calendar events carry their local meeting window: every calendar
+/// email's dedicated event has HH:MM start/end bounds in the
+/// organizer's zone, end after start, and the invitation note states
+/// them so body prose and the DTSTART derivation share one source.
+#[test]
+fn calendar_events_carry_local_meeting_windows() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let calendars: Vec<_> = world
+        .emails
+        .iter()
+        .filter(|e| e.class == anymatter_eval::schema::EmailClass::Calendar)
+        .collect();
+    assert!(calendars.len() >= 5, "fixture has calendar mail");
+    for email in &calendars {
+        let event = world
+            .timeline
+            .events
+            .iter()
+            .find(|ev| email.event_refs.contains(&ev.id))
+            .expect("calendar email has its dedicated event");
+        let (start, end) = (
+            event.local_start.as_deref().expect("local_start set"),
+            event.local_end.as_deref().expect("local_end set"),
+        );
+        assert!(event.zone.is_some(), "organizer zone set");
+        for value in [start, end] {
+            let parsed = chrono::NaiveTime::parse_from_str(value, "%H:%M");
+            assert!(parsed.is_ok(), "{value} is HH:MM");
+        }
+        let start_t = chrono::NaiveTime::parse_from_str(start, "%H:%M").unwrap();
+        let end_t = chrono::NaiveTime::parse_from_str(end, "%H:%M").unwrap();
+        assert!(end_t > start_t, "{start}-{end} is a real window");
+        assert!(
+            start_t >= chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap()
+                && end_t <= chrono::NaiveTime::from_hms_opt(17, 30, 0).unwrap(),
+            "meeting window {start}-{end} stays inside extended office hours"
+        );
+    }
+}
+
+/// Cast geography: the world pins a handful of org-less correspondents
+/// to the deliberate outlier zones (3..=6 people, never staff, never
+/// org-bound), everyone else resolving to the local default.
+#[test]
+fn cast_geography_pins_a_handful_of_outliers() {
+    let roster = studio_roster();
+    let skeleton = synthesize(&roster, "studio-test").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let outliers: Vec<_> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.zone.is_some())
+        .collect();
+    assert!(
+        (3..=6).contains(&outliers.len()),
+        "3..=6 outliers, got {}",
+        outliers.len()
+    );
+    for person in &outliers {
+        assert!(
+            person.canonical.organization.is_none()
+                && person.canonical.role.as_deref() != Some("studio")
+                && !person.trap,
+            "outlier {} is an org-less correspondent",
+            person.id
+        );
+    }
+    assert!(
+        world.cast.organizations.iter().all(|o| o.zone.is_none()),
+        "orgs stay on the local default"
+    );
+}
+
+/// The recent-person planting law: with the stress tag on, the final
+/// 14-day window (ending at the day after the newest email — the
+/// manifest's observed-as-of) always holds at least two person-sent
+/// emails. The additions are one-off correspondents' matter-free
+/// singletons, and the pass no-ops when the window is already
+/// populated: the tagged world is the untagged one plus 0..=3
+/// plants.
+#[test]
+fn recent_person_planting_fills_the_observation_window() {
+    let mut roster = studio_roster();
+    let untagged = synthesize(&roster, "studio-test").expect("untagged synthesis");
+    roster.stress.push("recent_person".to_string());
+    let skeleton = synthesize(&roster, "studio-test").expect("tagged synthesis");
+    let world = &skeleton.world;
+
+    let latest = world.emails.iter().map(|e| e.date).max().unwrap();
+    let observed = latest.date_naive() + chrono::Duration::days(1);
+    let start = observed - chrono::Duration::days(14);
+    let in_window = |email: &anymatter_eval::schema::Email| {
+        let day = email.date.date_naive();
+        day >= start && day < observed
+    };
+    let person_mail: Vec<_> = world
+        .emails
+        .iter()
+        .filter(|e| in_window(e) && e.sender.person.is_some() && !e.class.is_automated())
+        .collect();
+    assert!(
+        person_mail.len() >= 2,
+        "the observation window holds {} person emails",
+        person_mail.len()
+    );
+    assert!(
+        world.emails.len() >= untagged.world.emails.len()
+            && world.emails.len() <= untagged.world.emails.len() + 3,
+        "the pass adds at most three plants: {} -> {}",
+        untagged.world.emails.len(),
+        world.emails.len()
+    );
+    let added = world.emails.len() - untagged.world.emails.len();
+    if added > 0 {
+        for email in &person_mail {
+            let sender = world
+                .cast
+                .people
+                .iter()
+                .find(|p| Some(&p.id) == email.sender.person.as_ref())
+                .unwrap();
+            assert_eq!(
+                sender.canonical.role.as_deref(),
+                Some("oneoff"),
+                "{} comes from a friends/family correspondent",
+                email.id
+            );
+            assert!(
+                email.event_refs.is_empty() && email.value_refs.is_empty(),
+                "{} carries no anchors",
+                email.id
+            );
+            assert!(
+                world
+                    .matters
+                    .iter()
+                    .all(|matter| !matter.emails.iter().any(|link| link.email == email.id)),
+                "{} joins no matter",
+                email.id
+            );
+        }
+    }
+    assert!(
+        common::lint_errors(world).is_empty(),
+        "the planted window keeps the world lint-clean"
+    );
+
+    let again = synthesize(&roster, "studio-test").expect("second tagged synthesis");
+    assert_eq!(
+        serde_yaml_ng::to_string(&world).unwrap(),
+        serde_yaml_ng::to_string(&again.world).unwrap(),
+        "the planting stays deterministic"
+    );
+}
+
+/// The scenario's own roster carries the tag: the northlight window
+/// (empty of person mail before the law) now holds the floor.
+#[test]
+fn northlight_recent_person_window_meets_the_floor() {
+    let roster: Roster =
+        serde_json::from_str(include_str!("../scenarios/northlight-machine/roster.json"))
+            .expect("northlight roster parses");
+    let skeleton = synthesize(&roster, "northlight-machine").expect("skeleton synthesizes");
+    let world = &skeleton.world;
+    let latest = world.emails.iter().map(|e| e.date).max().unwrap();
+    let observed = latest.date_naive() + chrono::Duration::days(1);
+    let start = observed - chrono::Duration::days(14);
+    let count = world
+        .emails
+        .iter()
+        .filter(|e| {
+            let day = e.date.date_naive();
+            day >= start && day < observed && e.sender.person.is_some() && !e.class.is_automated()
+        })
+        .count();
+    assert!(
+        (2..=3).contains(&count),
+        "northlight plants land in the window: {count}"
+    );
 }

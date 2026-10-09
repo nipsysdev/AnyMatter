@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Wire transfer confirmation received",
+    "body": "This confirms that an outgoing wire transfer from your business account was processed successfully today before the noon cutoff. Reference number WT-4471203. Amount debited: CAD 3,850.00. The beneficiary bank has acknowledged receipt. No further action is required. This is an automated notice from Meridian Bank, 400 Royal Avenue. Questions? Contact our client care line listed on your account statement. Please do not reply to this address.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

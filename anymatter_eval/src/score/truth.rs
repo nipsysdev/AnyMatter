@@ -64,7 +64,7 @@ pub fn load_truth(manifest_path: &Path) -> Result<model::Truth, TruthError> {
     let scenario_id = meta_value(&conn, "scenario_id")?;
     let world_hash = meta_value(&conn, "world_hash")?;
     let rows = email_rows(&conn)?;
-    let emails = truth_emails(&rows, &scenario_id);
+    let emails = truth_emails(&rows, &scenario_id)?;
     let threads = truth_threads(&rows);
     let matters = truth_matters(&conn)?;
     let entities = truth_entities(&conn)?;
@@ -122,6 +122,7 @@ struct EmailRow {
     thread_id: String,
     from_addr: String,
     date_utc: String,
+    sender_is_person: bool,
 }
 
 fn meta_value(conn: &Connection, key: &'static str) -> Result<String, TruthError> {
@@ -133,9 +134,13 @@ fn meta_value(conn: &Connection, key: &'static str) -> Result<String, TruthError
 
 fn email_rows(conn: &Connection) -> Result<Vec<EmailRow>, TruthError> {
     let mut stmt = conn.prepare(
-        "SELECT id, class, is_mailing_list, is_otp, spam_flag, thread_id, from_addr, date_utc
-           FROM emails
-          ORDER BY id",
+        "SELECT e.id, e.class, e.is_mailing_list, e.is_otp, e.spam_flag, e.thread_id,
+                e.from_addr, e.date_utc,
+                EXISTS(SELECT 1 FROM entity_aliases a
+                        JOIN entities en ON en.canonical_id = a.entity_id
+                       WHERE a.alias = e.from_addr AND en.type = 'person')
+           FROM emails e
+          ORDER BY e.id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(EmailRow {
@@ -147,24 +152,34 @@ fn email_rows(conn: &Connection) -> Result<Vec<EmailRow>, TruthError> {
             thread_id: row.get(5)?,
             from_addr: row.get(6)?,
             date_utc: row.get(7)?,
+            sender_is_person: row.get::<_, i64>(8)? != 0,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(TruthError::from)
 }
 
-fn truth_emails(rows: &[EmailRow], scenario_id: &str) -> Vec<TruthEmail> {
+fn truth_emails(rows: &[EmailRow], scenario_id: &str) -> Result<Vec<TruthEmail>, TruthError> {
     rows.iter()
-        .map(|row| TruthEmail {
-            rfc_message_id: expected_rfc_message_id_bare(&row.id, scenario_id, &row.from_addr),
-            id: row.id.clone(),
-            class: row.class.clone(),
-            flags: Flags {
-                is_mailing_list: row.is_mailing_list != 0,
-                is_otp: row.is_otp != 0,
-                spam: row.spam != 0,
-            },
-            thread_id: row.thread_id.clone(),
+        .map(|row| {
+            Ok(TruthEmail {
+                rfc_message_id: expected_rfc_message_id_bare(
+                    &row.id,
+                    scenario_id,
+                    &row.from_addr,
+                    row.sender_is_person,
+                    row.is_mailing_list != 0,
+                    &row.date_utc,
+                )?,
+                id: row.id.clone(),
+                class: row.class.clone(),
+                flags: Flags {
+                    is_mailing_list: row.is_mailing_list != 0,
+                    is_otp: row.is_otp != 0,
+                    spam: row.spam != 0,
+                },
+                thread_id: row.thread_id.clone(),
+            })
         })
         .collect()
 }
@@ -562,16 +577,41 @@ mod tests {
             ["E1", "E2", "E3"]
         );
         assert_eq!(
-            truth.emails[0].rfc_message_id, "e1.truth-fixture@north.example",
-            "bare join key: lowercase id, no angle brackets, domain after the last @"
+            truth.emails[0].rfc_message_id,
+            crate::expected::expected_rfc_message_id_bare(
+                "E1",
+                "truth-fixture",
+                "sarah@north.example",
+                false,
+                false,
+                "2026-01-02T09:00:00+00:00"
+            )
+            .unwrap(),
+            "the join key derives from the shared minting fn, no angle brackets"
         );
         assert_eq!(
             truth.emails[1].rfc_message_id,
-            "e2.truth-fixture@bank.example"
+            crate::expected::expected_rfc_message_id_bare(
+                "E2",
+                "truth-fixture",
+                "alerts@bank.example",
+                false,
+                false,
+                "2026-01-01T09:00:00+00:00"
+            )
+            .unwrap()
         );
         assert_eq!(
             truth.emails[2].rfc_message_id,
-            "e3.truth-fixture@list.example"
+            crate::expected::expected_rfc_message_id_bare(
+                "E3",
+                "truth-fixture",
+                "news@list.example",
+                false,
+                true,
+                "2026-01-03T09:00:00+00:00"
+            )
+            .unwrap()
         );
         assert_eq!(truth.emails[0].class, "personal");
         assert_eq!(
@@ -756,7 +796,7 @@ mod tests {
             "INSERT INTO emails (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
                                  from_addr, to_addrs, subject, date_utc)
              VALUES ('E1', 'personal', 0, 0, 0, 't1', 'a@example.test', 'b@example.test',
-                     's', '2025-01-01')",
+                     's', '2025-01-01T00:00:00+00:00')",
             [],
         )
         .unwrap();

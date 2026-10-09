@@ -14,6 +14,8 @@
 //! this pass; the anchoring dial then runs over the final matters.
 
 use super::super::Roster;
+use super::clocks::org_zone;
+use super::enrichment::meeting_local_times;
 use super::filler::{extend_note_context, slot};
 use super::service_mail::purpose_context;
 use super::{base_email, org_participant, participant, DateMint};
@@ -278,6 +280,8 @@ pub(super) fn mint_story_plantings(
         let event_id = format!("EV{:02}", world.timeline.events.len() + 1);
         let visit_date =
             chrono::NaiveDate::from_ymd_opt(2026, 9, 16).ok_or("plantings: visit date invalid")?;
+        let (local_start, local_end) = meeting_local_times(&event_id);
+        let organizer_zone = org_zone(world, &school.id);
         world.timeline.events.push(Event {
             id: event_id.clone(),
             date: visit_date,
@@ -290,12 +294,15 @@ pub(super) fn mint_story_plantings(
                 ),
             ),
             key: None,
+            local_start: Some(local_start.clone()),
+            local_end: Some(local_end.clone()),
+            zone: Some(organizer_zone),
         });
         let note = format!(
             "{}; the body invites the studio to the studio visit on 2026-09-16 — the same \
              September slot as last year's visit — and refers back to how useful that \
-             visit was; this invitation schedules a meeting on {visit_date} (timeline \
-             event {event_id})",
+             visit was; this invitation schedules a meeting on {visit_date} from \
+             {local_start} to {local_end} local time (timeline event {event_id})",
             purpose_context("occasion_invite", &EmailClass::Calendar),
         );
         let sender = org_participant(world, &school.id, &school_address);

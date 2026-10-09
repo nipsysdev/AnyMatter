@@ -27,8 +27,19 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn rfc_of(email_id: &str, from_addr: &str) -> String {
-    anymatter_eval::expected::expected_rfc_message_id_bare(email_id, SCENARIO, from_addr)
+/// Mirrors the manifest row each label joins against: the fixture's
+/// entity_aliases carry no addresses, so every row reads
+/// sender_is_person = false, exactly what truth's projection derives.
+fn rfc_of(email_id: &str, from_addr: &str, is_mailing_list: bool, date_utc: &str) -> String {
+    anymatter_eval::expected::expected_rfc_message_id_bare(
+        email_id,
+        SCENARIO,
+        from_addr,
+        false,
+        is_mailing_list,
+        date_utc,
+    )
+    .unwrap()
 }
 
 fn write_manifest(path: &Path) {
@@ -202,7 +213,7 @@ fn fixture_record(manifest: &Path, world_hash: &str) -> serde_json::Value {
                 },
                 "messages": [
                     {
-                        "rfc_message_id": rfc_of("E1", "sarah@north.example"),
+                        "rfc_message_id": rfc_of("E1", "sarah@north.example", false, "2026-01-02T09:00:00+00:00"),
                         "message_id": -1,
                         "mail_rowid": -1,
                         "conversation_id": 7,
@@ -211,7 +222,7 @@ fn fixture_record(manifest: &Path, world_hash: &str) -> serde_json::Value {
                         "classification": {"category": "personal", "source": "model"}
                     },
                     {
-                        "rfc_message_id": rfc_of("E2", "alerts@bank.example"),
+                        "rfc_message_id": rfc_of("E2", "alerts@bank.example", false, "2026-01-01T09:00:00+00:00"),
                         "message_id": -2,
                         "mail_rowid": -2,
                         "conversation_id": 7,
@@ -220,7 +231,7 @@ fn fixture_record(manifest: &Path, world_hash: &str) -> serde_json::Value {
                         "classification": {"category": "transactional", "source": "model"}
                     },
                     {
-                        "rfc_message_id": rfc_of("E3", "news@list.example"),
+                        "rfc_message_id": rfc_of("E3", "news@list.example", true, "2026-01-03T09:00:00+00:00"),
                         "message_id": -3,
                         "mail_rowid": -3,
                         "conversation_id": 8,

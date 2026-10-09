@@ -1,3 +1,5 @@
+use super::ZoneId;
+
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cast {
@@ -20,6 +22,10 @@ pub struct Person {
     pub trap: bool,
     #[serde(default)]
     pub appears_in: Vec<String>,
+    /// Home timezone driving this sender's local sending window.
+    /// Absent = the dense local default (America/Montreal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<ZoneId>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -32,6 +38,10 @@ pub struct Organization {
     pub addresses: Vec<String>,
     #[serde(default)]
     pub aliases: Vec<Alias>,
+    /// Home timezone of the organization's sending infrastructure.
+    /// Absent = the dense local default (America/Montreal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<ZoneId>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
