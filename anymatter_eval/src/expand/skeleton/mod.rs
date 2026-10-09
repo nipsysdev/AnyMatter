@@ -3,6 +3,7 @@ use crate::schema::*;
 use std::collections::HashSet;
 
 mod cast;
+mod clocks;
 mod enrichment;
 mod filler;
 mod gold;
@@ -24,8 +25,8 @@ use filler::{slot, solve_filler, CensusBase};
 use queries::{mint_french_question, templated_queries};
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
-    build_org_purposes, mint_list_post, mint_recent_service_mail, register_extra_addresses,
-    spread_purposes, top_up_automated, top_up_class_floors,
+    build_org_purposes, mint_dsn_wrapped_sent, mint_list_post, mint_recent_service_mail,
+    register_extra_addresses, spread_purposes, top_up_automated, top_up_class_floors,
 };
 use stress_threads::{
     complete_french_share, materialize_filler_chains, materialize_filler_singletons,
@@ -48,7 +49,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     world.meta.title = slot(&mut slots, "title", "scenario title from the outline");
 
     // ---- cast ----
-    let (person_ids, org_ids, mut persona_hints) = expand_cast(roster, &mut world, &mut slots);
+    let (person_ids, org_ids, mut persona_hints) =
+        expand_cast(roster, &mut world, &mut slots, seed);
 
     // ---- timeline ----
     for (index, event) in roster.events.iter().enumerate() {
@@ -67,6 +69,9 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
             date,
             description: event.description.clone(),
             key: event.changes.clone(),
+            local_start: None,
+            local_end: None,
+            zone: None,
         });
     }
 
@@ -494,6 +499,15 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // after the last numbered email so the frozen ids stay put, and
     // BEFORE the gold layer so the planted memberships ride along.
     plantings::mint_story_plantings(name, roster, &mut world, &mut mint, &mut slots)?;
+    // The DSN fiction wraps owner-sent mail: the sent messages append
+    // here (ids stay stable for the gold key) and the existing daemon
+    // bounces gain their delivery-status facts.
+    mint_dsn_wrapped_sent(roster, &mut world, &mut mint, &mut slots);
+    // Late person activity: the final 14 days before the observation
+    // date must hold human mail (the sender-list window's floor) —
+    // minted here so the ids append behind the DSN wrappers and ahead
+    // of the gold layer.
+    service_mail::mint_recent_person_activity(roster, &mut world, &mut mint, &mut slots);
     // The answer key lands last of all, and only for the scenario it
     // was ruled over: the rulebook gold is northlight-machine's
     // email-by-email answer key, applied AFTER every pass that reads
@@ -511,6 +525,12 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // left non-evidenced never do.
     enrichment::apply_evidence_dial(&mut world, &mut slots);
     enrichment::complete_matter_mentions(roster, &person_ids, &org_ids, &mut world, &slots);
+    // The last structural act: project every minted day into its
+    // sender's local sending window. Runs after every pass that reads
+    // dates (horizons, calendar events, the recent tail) so those
+    // day-level decisions stay authoritative and only the instants
+    // move.
+    clocks::apply_persona_clocks(&mut world);
     Ok(Skeleton { world, slots })
 }
 
@@ -575,6 +595,7 @@ fn empty_world(
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            mail_provider: None,
         },
         cast: Cast::default(),
         personas: Vec::new(),
@@ -683,6 +704,66 @@ fn default_slot() -> StyleSlot {
     }
 }
 
+/// The style slot for late-minted OUTGOING personal mail (DSN-wrapped
+/// owner sends, recent-person plantings): a fresh standalone note to
+/// a person opens with a greeting — the default slot's none/none
+/// shape is for thread replies, and a batch of greeting-less
+/// singletons tips the corpus greeting-mix band. Signoffs alternate
+/// bare-name and closer shapes so a batch cannot tip the signoff-mix
+/// band either; the length band centers the corpus median so the
+/// originals median stays put.
+pub(super) fn outgoing_style(seed_key: &str, language: Language, bare_sign: bool) -> StyleSlot {
+    let seed = hash_seed(&format!("late-style\u{1f}{seed_key}"));
+    let fr_greetings: &[(&str, u64)] = &[("bonjour", 4), ("bare_vocative", 1)];
+    let en_greetings: &[(&str, u64)] = &[
+        ("hi", 5),
+        ("hey", 2),
+        ("bare_vocative", 2),
+        ("dear", 1),
+        ("other", 1),
+    ];
+    let fr_closers: &[(&str, u64)] = &[("merci", 2), ("bien_a_vous", 1)];
+    let en_closers: &[(&str, u64)] = &[("thanks", 4), ("best", 2), ("cheers", 1), ("regards", 1)];
+    let greetings = if language == Language::Fr {
+        fr_greetings
+    } else {
+        en_greetings
+    };
+    let closers = if language == Language::Fr {
+        fr_closers
+    } else {
+        en_closers
+    };
+    let pick = |table: &[(&str, u64)], draw: u64| -> String {
+        let total: u64 = table.iter().map(|(_, weight)| *weight).sum();
+        let mut ticket = draw % total;
+        for (family, weight) in table {
+            if ticket < *weight {
+                return family.to_string();
+            }
+            ticket -= *weight;
+        }
+        table[0].0.to_string()
+    };
+    StyleSlot {
+        length_words: (60, 100),
+        formality: if seed.is_multiple_of(2) {
+            "casual".to_string()
+        } else {
+            "neutral".to_string()
+        },
+        greeting_family: pick(greetings, seed / 2),
+        signoff_family: if bare_sign {
+            "bare_name".to_string()
+        } else {
+            pick(closers, seed / 3)
+        },
+        typo_budget: 0,
+        phone_sent: false,
+        subject_shape: "words_3_5".to_string(),
+    }
+}
+
 // -- deterministic census solver (every email materializes exactly
 //    once, so the filler counts solve by direct search over small
 //    integers) --
@@ -758,6 +839,7 @@ pub(super) fn base_email(
         method: None,
         otp: None,
         evidence: None,
+        dsn: None,
         notes,
     }
 }
@@ -846,7 +928,9 @@ pub(super) fn event_month_in_window(month: &str) -> bool {
 
 /// Deterministic date minter: unique instants, thread clusters in matter
 /// months, service senders rhythmically spaced, filler spread over the
-/// span. Uniqueness by construction via a running instant cursor.
+/// span. Uniqueness by construction via a running instant cursor. The
+/// cursor walk is DAY-level only — the persona-clock pass in `clocks`
+/// finalizes each day into a sender-realistic time of day afterwards.
 pub(super) struct DateMint {
     cursor: chrono::NaiveDateTime,
     span_end: chrono::NaiveDateTime,
@@ -868,13 +952,22 @@ impl DateMint {
         }
     }
 
+    /// A hash-derived uniqueness step: colliding instants move forward
+    /// by 1..=59 seconds. A shared constant nudge is itself a forensic
+    /// tell, so the step varies per candidate.
+    fn nudge(candidate: chrono::NaiveDateTime) -> chrono::Duration {
+        let key = format!("mint-nudge\u{1f}{}", candidate.and_utc().to_rfc3339());
+        let step = 1 + (hash_seed(&key) % 59) as i64;
+        chrono::Duration::seconds(step)
+    }
+
     pub(super) fn mint(&mut self, forward_days: i64) -> chrono::NaiveDateTime {
         let mut candidate = self.cursor + chrono::Duration::days(forward_days);
         if candidate > self.span_end {
             candidate = self.span_end - chrono::Duration::hours(1);
         }
         while !self.used.insert(candidate.and_utc().to_rfc3339()) {
-            candidate += chrono::Duration::seconds(37);
+            candidate += Self::nudge(candidate);
         }
         self.cursor = candidate;
         candidate
@@ -896,12 +989,33 @@ impl DateMint {
     /// top-ups date relative to the corpus tail (newest mail minus
     /// fixed offsets), not to the cursor's forward walk, which would
     /// overshoot the span. Uniqueness keeps the mint contract — a
-    /// collision nudges forward 37 seconds, exactly like `mint`.
+    /// collision nudges forward by the hash-derived step, exactly like
+    /// `mint`.
     pub(super) fn at_instant(&mut self, candidate: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
         let mut candidate = candidate;
         while !self.used.insert(candidate.and_utc().to_rfc3339()) {
-            candidate += chrono::Duration::seconds(37);
+            candidate += Self::nudge(candidate);
         }
+        candidate
+    }
+
+    /// `at_instant` for a candidate that must stay strictly before a
+    /// ceiling (a wrapped send ahead of its own bounce): collisions
+    /// nudge BACKWARD by the hash-derived step, so the uniqueness
+    /// walk can never push the instant to or past the ceiling.
+    pub(super) fn at_instant_before(
+        &mut self,
+        candidate: chrono::NaiveDateTime,
+        ceiling: chrono::NaiveDateTime,
+    ) -> chrono::NaiveDateTime {
+        let mut candidate = candidate;
+        while !self.used.insert(candidate.and_utc().to_rfc3339()) {
+            candidate -= Self::nudge(candidate);
+        }
+        assert!(
+            candidate < ceiling,
+            "uniqueness walk pushed {candidate} to its ceiling {ceiling}"
+        );
         candidate
     }
 }

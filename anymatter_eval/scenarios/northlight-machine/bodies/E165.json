@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Wire Cutoff Schedule Update",
+    "body": "MERIDIAN BANK NOTICE - Effective 2026-04-08, wire transfer requests must be received before 12:00 PM local time for same-day processing. Submissions after 12:00 PM will be queued for the next business day. Account terms and settings are otherwise unchanged; no action is required. Direct inquiries to bulletin@meridianbank.example. Automated message - do not reply.",
+    "signature": null
+  },
+  "attempts": 4,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

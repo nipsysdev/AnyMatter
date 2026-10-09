@@ -170,6 +170,11 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
             .get(&email.id)
             .ok_or_else(|| EmitError::MissingBody(email.id.clone()))?;
         let plan = headers::plan_for(world, email);
+        let envelope_sender = inputs
+            .envelope_senders
+            .get(&email.id)
+            .cloned()
+            .unwrap_or_else(|| plan_envelope(email, &plan));
         let message = build_planned(
             world,
             &thread_map,
@@ -178,15 +183,8 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
             body,
             &plan,
             &inputs.bodies,
+            &envelope_sender,
         );
-        let envelope_sender = inputs
-            .envelope_senders
-            .get(&email.id)
-            .cloned()
-            .unwrap_or_else(|| match &plan.envelope {
-                Envelope::Sender => email.sender.address.clone(),
-                Envelope::Esp(address) | Envelope::Daemon(address) => address.clone(),
-            });
         built.push((envelope_sender, email.date, message));
     }
     let mut entries: Vec<MboxEntry> = Vec::new();
@@ -211,6 +209,15 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
     })
 }
 
+/// The envelope sender a plan implies, absent an override.
+pub fn plan_envelope(email: &Email, plan: &MailPlan) -> String {
+    match &plan.envelope {
+        Envelope::Sender => email.sender.address.clone(),
+        Envelope::Esp(address) | Envelope::Daemon(address) => address.clone(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_planned(
     world: &World,
     thread_map: &ThreadMap,
@@ -219,9 +226,10 @@ fn build_planned(
     body: &FrozenBody,
     plan: &MailPlan,
     bodies: &BTreeMap<String, FrozenBody>,
+    envelope_sender: &str,
 ) -> EmittedMessage {
     let scenario_id = world.meta.scenario_id.as_str();
-    let domain = sender_domain(&email.sender.address).to_string();
+    let zone = super::received::sender_zone(world, email);
     let mut composed = compose_body(body);
     let transfer = choose_transfer(scenario_id, &email.id, &composed);
     let message_id = message_id_for(scenario_id, email);
@@ -249,7 +257,9 @@ fn build_planned(
     }
 
     let mut message = Message::new();
-    message.date(email.date, &domain);
+    super::received::trace_for(world, email, envelope_sender, mailbox_of(world, email))
+        .push_into(&mut message);
+    message.date(email.date, zone);
     if is_dsn(email) {
         // The world's daemon address verbatim: the manifest stores the
         // same form, so wire and ground truth compare byte-for-byte.
@@ -298,7 +308,7 @@ fn build_planned(
         body: composed,
         message_id,
         transfer,
-        zone_offset_secs: dates::domain_offset(&domain).local_minus_utc(),
+        zone_offset_secs: dates::local_offset_at(email.date, zone).local_minus_utc(),
         bytes: message.render(),
         mailbox: mailbox_of(world, email),
     }
@@ -373,11 +383,12 @@ fn build_part(
             let mut parts = vec![
                 text(),
                 Part::DeliveryStatus {
-                    body: delivery_status_body(wrapped_email, &mta_domain),
+                    body: delivery_status_body(wrapped_email, &mta_domain, email.dsn.as_ref()),
                 },
             ];
             if let Some(body) = bodies.get(&wrapped_email.id) {
                 let wrapped_plan = headers::plan_for(world, wrapped_email);
+                let wrapped_envelope = plan_envelope(wrapped_email, &wrapped_plan);
                 parts.push(Part::Rfc822 {
                     bytes: build_planned(
                         world,
@@ -387,6 +398,7 @@ fn build_part(
                         body,
                         &wrapped_plan,
                         bodies,
+                        &wrapped_envelope,
                     )
                     .bytes,
                 });

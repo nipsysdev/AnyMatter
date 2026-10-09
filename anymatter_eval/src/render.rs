@@ -8,7 +8,7 @@ use crate::format::threading::ThreadMap;
 use crate::generate::compile::mint_otp;
 use crate::generate::{bare_month_day_forms, prose_dates, stable_hash, GENERATOR_VINTAGE};
 use crate::lint;
-use crate::manifest::{self, ManifestMeta};
+use crate::manifest::{self, ManifestError, ManifestMeta};
 use crate::realify::{self, RealifyContext, Severity};
 use crate::schema::{Email, OtpPlacement, World};
 use std::collections::BTreeMap;
@@ -142,6 +142,7 @@ pub fn render(
         })?;
     }
     let written = manifest::write(world, &manifest_path, &subjects, &manifest_bodies, meta)?;
+    stamp_observed_as_of(&manifest_path, world)?;
     let mbox_path = out_dir.join("corpus.mbox");
     write_bytes_atomic(&mbox_path, &corpus.mbox)?;
     let sent_mbox_path = out_dir.join("sent.mbox");
@@ -153,6 +154,41 @@ pub fn render(
         sent_mbox_path,
         manifest_path,
     })
+}
+
+/// The corpus's observation date: the day after the newest email's
+/// instant, at UTC midnight — derived from corpus content alone, never
+/// the wall clock. Pinned-clock consumers (the eval client, the
+/// livecheck corpus battery) read it from the manifest's
+/// `observed_as_of` meta row instead of memorizing a date.
+fn observed_as_of(world: &World) -> Option<String> {
+    let newest = world.emails.iter().map(|email| email.date).max()?;
+    Some(utc_midnight_after(newest))
+}
+
+fn utc_midnight_after(instant: chrono::DateTime<chrono::Utc>) -> String {
+    let next_day = instant
+        .naive_utc()
+        .date()
+        .succ_opt()
+        .expect("chrono dates always have a successor day");
+    format!("{}T00:00:00Z", next_day.format("%Y-%m-%d"))
+}
+
+/// Append the `observed_as_of` meta row to a freshly written manifest.
+/// Kept beside the mbox writes so the row is part of the same freeze
+/// the other artifacts come from.
+fn stamp_observed_as_of(manifest_path: &Path, world: &World) -> Result<(), RenderError> {
+    let Some(observed) = observed_as_of(world) else {
+        return Ok(());
+    };
+    let conn = rusqlite::Connection::open(manifest_path).map_err(ManifestError::Db)?;
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('observed_as_of', ?1)",
+        rusqlite::params![observed],
+    )
+    .map_err(ManifestError::Db)?;
+    Ok(())
 }
 
 /// Realify every body, threading parents' final text into children so
@@ -340,6 +376,58 @@ mod tests {
         assert!(
             protected.iter().any(|s| s == "Sarah"),
             "given name protected: {protected:?}"
+        );
+    }
+
+    /// The observation-date law on literal instants: always the next
+    /// UTC day's midnight, whatever the time of day — crossing month,
+    /// year, and leap-day boundaries included.
+    #[test]
+    fn utc_midnight_after_is_next_day_at_midnight() {
+        let instant = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        assert_eq!(
+            utc_midnight_after(instant("2026-03-12T23:59:59Z")),
+            "2026-03-13T00:00:00Z"
+        );
+        assert_eq!(
+            utc_midnight_after(instant("2026-03-12T00:00:00Z")),
+            "2026-03-13T00:00:00Z",
+            "a midnight instant still lands on the next day"
+        );
+        assert_eq!(
+            utc_midnight_after(instant("2024-02-28T13:37:00Z")),
+            "2024-02-29T00:00:00Z",
+            "leap day"
+        );
+        assert_eq!(
+            utc_midnight_after(instant("2024-12-31T09:00:00Z")),
+            "2025-01-01T00:00:00Z",
+            "year boundary"
+        );
+    }
+
+    /// The world wiring: the newest email's instant feeds the law, and
+    /// an email-less world observes nothing.
+    #[test]
+    fn observed_as_of_keys_on_the_newest_email() {
+        let world = crate::parse_world(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/minimal.yaml"
+        )))
+        .expect("minimal fixture parses");
+        let newest = world.emails.iter().map(|email| email.date).max().unwrap();
+        assert_eq!(
+            observed_as_of(&world),
+            Some(utc_midnight_after(newest)),
+            "derived from the fixture's newest email"
+        );
+        assert_eq!(
+            observed_as_of(&crate::schema::World {
+                emails: Vec::new(),
+                ..world.clone()
+            }),
+            None,
+            "no emails, no observation date"
         );
     }
 }

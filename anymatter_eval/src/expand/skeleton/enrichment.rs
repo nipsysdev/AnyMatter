@@ -1,5 +1,6 @@
 use super::super::{OrgHint, PersonHint, Roster};
 use super::cast::pid;
+use super::clocks::sender_zone;
 use super::filler::{extend_note, slot};
 use super::service_mail::ORG_ADDRESS_CAP;
 use super::{base_email, hash_seed, org_participant, participant, DateMint};
@@ -68,6 +69,7 @@ pub(super) fn mint_spam_trio(
             collision_group: None,
             trap: false,
             appears_in: Vec::new(),
+            zone: None,
         });
         let thread_id = format!("T{:03}", threads.len() + 1);
         let email_id = format!("E{:03}", emails.len() + 1);
@@ -1374,7 +1376,10 @@ pub(super) fn enrich_calendar_and_otp(
 /// 1..=10 days after the email from the id-derived seed, continuing the
 /// roster's EV id sequence. The description is a fill slot — roster
 /// events get their descriptions from the roster call, minted events
-/// from the fill call.
+/// from the fill call. The event also carries the meeting's local
+/// start/end window in the organizer's zone — the single source both
+/// the invitation prose and the DTSTART/DTEND derivation consume, so
+/// body-stated times and machine times agree by construction.
 fn mint_calendar_events(
     world: &mut World,
     emails: &mut [Email],
@@ -1389,6 +1394,8 @@ fn mint_calendar_events(
         let date = email.date.date_naive() + chrono::Duration::days(1 + (seed % 10) as i64);
         let event_id = format!("EV{next_index:02}");
         next_index += 1;
+        let (local_start, local_end) = meeting_local_times(&event_id);
+        let organizer_zone = sender_zone(world, email);
         let description = slot(
             slots,
             "note",
@@ -1401,17 +1408,36 @@ fn mint_calendar_events(
             date,
             description,
             key: None,
+            local_start: Some(local_start.clone()),
+            local_end: Some(local_end.clone()),
+            zone: Some(organizer_zone),
         });
         email.event_refs.push(event_id.clone());
         let claim = if email.method == Some(CalendarMethod::Cancel) {
             format!(
-                "this cancellation calls off the meeting that was scheduled for {date} (timeline event {event_id})"
+                "this cancellation calls off the meeting that was scheduled for {date} \
+                 from {local_start} to {local_end} local time (timeline event {event_id})"
             )
         } else {
-            format!("this invitation schedules a meeting on {date} (timeline event {event_id})")
+            format!(
+                "this invitation schedules a meeting on {date} from {local_start} to \
+                 {local_end} local time; state those times in the body exactly as given \
+                 (timeline event {event_id})"
+            )
         };
         extend_note(email, slots, &claim);
     }
+}
+
+/// Deterministic meeting window for a minted calendar event: a start
+/// inside business hours at half-hour granularity and a 30-120 minute
+/// duration, keyed by the event id so re-synthesis never reshuffles.
+pub(super) fn meeting_local_times(event_id: &str) -> (String, String) {
+    let seed = hash_seed(event_id);
+    let start = 9 * 60 + 30 * (seed % 15) as i32;
+    let duration = 30 * (1 + (seed / 11) % 4) as i32;
+    let fmt = |minutes: i32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    (fmt(start), fmt(start + duration))
 }
 
 /// Content-bearing attachments over the final set: transactional
@@ -2180,6 +2206,7 @@ mod style_tests {
             collision_group: None,
             trap: false,
             appears_in: Vec::new(),
+            zone: None,
         }
     }
 
@@ -2208,6 +2235,7 @@ mod style_tests {
             method: None,
             otp: None,
             evidence: None,
+            dsn: None,
             notes: None,
         }
     }

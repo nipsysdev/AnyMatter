@@ -683,6 +683,7 @@ pub(super) fn split_top10(
                     collision_group: None,
                     trap: false,
                     appears_in: Vec::new(),
+                    zone: None,
                 });
                 email.sender = Participant {
                     person: Some(id),

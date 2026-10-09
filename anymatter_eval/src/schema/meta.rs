@@ -10,6 +10,12 @@ pub struct Meta {
     pub taxonomy: Vec<String>,
     /// Fixed flag set; the lint asserts the exact list and order.
     pub flags: Vec<String>,
+    /// The fictional brand stamping the receiver trace layer
+    /// (`mx.<brand>.example`, `submission.<brand>.example`). Absent
+    /// means the stable default provider, so every world authored
+    /// before the seam exists keeps its existing trace branding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_provider: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]

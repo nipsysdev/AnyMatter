@@ -3,6 +3,7 @@ use anymatter_eval::format::{
     Message, TransferEncoding,
 };
 use anymatter_eval::parse_world;
+use anymatter_eval::schema::ZoneId;
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use mail_parser::MessageParser;
 use std::collections::BTreeMap;
@@ -307,58 +308,36 @@ fn seven_bit_choice_rejects_unsafe_body() {
 #[test]
 fn date_header_renders_exact_known_strings() {
     // 1970-01-01 was a Thursday; the instant and offsets are absolute.
+    // Zones come from the cast geography; a 1970 January instant sits
+    // in every northern zone's standard time.
     let epoch = Utc.timestamp_opt(0, 0).unwrap();
     let zones = [
-        (3600, "Thu, 01 Jan 1970 01:00:00 +0100"),
-        (7200, "Thu, 01 Jan 1970 02:00:00 +0200"),
-        (-18000, "Wed, 31 Dec 1969 19:00:00 -0500"),
-        (-28800, "Wed, 31 Dec 1969 16:00:00 -0800"),
-        (19800, "Thu, 01 Jan 1970 05:30:00 +0530"),
+        (ZoneId::Paris, "Thu, 01 Jan 1970 01:00:00 +0100"),
+        (ZoneId::Johannesburg, "Thu, 01 Jan 1970 02:00:00 +0200"),
+        (ZoneId::Montreal, "Wed, 31 Dec 1969 19:00:00 -0500"),
+        (ZoneId::LosAngeles, "Wed, 31 Dec 1969 16:00:00 -0800"),
+        (ZoneId::Kolkata, "Thu, 01 Jan 1970 05:30:00 +0530"),
     ];
-    for (seconds, expected) in zones {
-        let domain = domain_mapping_to(seconds);
-        assert_eq!(format::rfc5322_date(epoch, &domain), expected);
+    for (zone, expected) in zones {
+        assert_eq!(format::rfc5322_date(epoch, zone), expected);
     }
-}
-
-#[test]
-fn domain_zone_is_stable_and_spans_the_table() {
-    let mut seen = std::collections::BTreeSet::new();
-    for i in 0..300 {
-        let domain = format!("domain{i}.example");
-        let offset = format::domain_offset(&domain);
-        assert_eq!(
-            offset,
-            format::domain_offset(&domain),
-            "same domain, same zone"
-        );
-        seen.insert(offset.local_minus_utc());
-    }
-    assert_eq!(
-        seen.len(),
-        5,
-        "the weighted table covers all five zones: {seen:?}"
-    );
-}
-
-fn domain_mapping_to(seconds: i32) -> String {
-    (0..2000)
-        .map(|i| format!("probe{i}.example"))
-        .find(|domain| format::domain_offset(domain).local_minus_utc() == seconds)
-        .unwrap_or_else(|| panic!("no probe domain maps to offset {seconds}"))
 }
 
 #[test]
 fn weekday_is_correct_across_a_date_sweep() {
     let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    let domain = domain_mapping_to(3600);
-    let zone = FixedOffset::east_opt(3600).unwrap();
+    let zone = ZoneId::Paris;
+    let standard = FixedOffset::east_opt(3600).unwrap();
     let start = Utc.with_ymd_and_hms(2025, 1, 1, 6, 0, 0).unwrap();
     for day in 0..400 {
         let instant = start + chrono::Duration::days(day);
-        let rendered = format::rfc5322_date(instant, &domain);
+        let rendered = format::rfc5322_date(instant, zone);
         let weekday = rendered.split(',').next().unwrap();
-        let local = instant.with_timezone(&zone);
+        // Winter sweep only: January 2025 + 400 days crosses DST, so
+        // compare against the offset in force at each instant.
+        let in_force = format::local_offset_at(instant, zone);
+        let local = instant.with_timezone(&in_force);
+        let _ = standard;
         assert_eq!(
             weekday,
             names[local.weekday().num_days_from_monday() as usize]

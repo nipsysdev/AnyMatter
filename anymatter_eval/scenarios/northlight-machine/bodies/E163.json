@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Wire transfer cutoff change",
+    "body": "SYSTEM NOTICE - Effective 8 March 2026, the daily processing cutoff for outgoing wire transfers moves from 2:00 PM to 12:00 PM Eastern Time. Payment instructions received after the new cutoff will be queued and executed the following business day. Your account settings remain unchanged. For questions, contact bulletin@meridianbank.example. This message was sent automatically; replies to this address are not monitored.",
+    "signature": null
+  },
+  "attempts": 3,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

@@ -1,3 +1,5 @@
+mod common;
+
 use anymatter_eval::format::{
     self, emit, load_bodies_dir, validate, validate_mbox_roundtrip, validate_structure,
     EmissionInputs, EmitError, FrozenBody, TransferEncoding,
@@ -7,6 +9,8 @@ use anymatter_eval::schema::{ThreadKind, World};
 use mail_parser::{MessageParser, MimeHeaders};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+use common::mid_shape;
 
 fn minimal_world() -> World {
     parse_world(include_str!("fixtures/minimal.yaml")).expect("minimal fixture parses")
@@ -176,30 +180,47 @@ fn emission_is_byte_deterministic() {
 }
 
 #[test]
-fn message_ids_follow_the_locked_format() {
+fn message_ids_carry_per_persona_fingerprints() {
     let corpus = emit_fixture();
     let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
         .messages
         .iter()
         .map(|m| (m.email_id.as_str(), m))
         .collect();
-    assert_eq!(
-        by_id["E003"].message_id,
-        "<e003.minimal-fixture@northlight.studio>"
-    );
-    assert_eq!(
-        by_id["E001"].message_id, "<e001.minimal-fixture@northlight.studio>",
-        "email id lowercased"
-    );
-    assert_eq!(
-        by_id["E011"].message_id, "<e011.minimal-fixture@meridian.example>",
-        "domain comes from the From address"
-    );
+    // RHS always stays the sender domain (locked decision).
+    assert!(by_id["E001"].message_id.ends_with("@northlight.studio>"));
+    assert!(by_id["E011"].message_id.ends_with("@meridian.example>"));
+    // The owner's four sends share one client fingerprint.
+    let owner_lefts: Vec<&str> = ["E001", "E003", "E006", "E008"]
+        .iter()
+        .map(|id| by_id[*id].message_id.split('@').next().unwrap())
+        .collect();
+    let owner_shapes: std::collections::BTreeSet<&str> =
+        owner_lefts.iter().map(|left| mid_shape(left)).collect();
+    assert_eq!(owner_shapes.len(), 1, "one client per persona");
+    // The corpus leaves the id monoculture behind.
+    let shapes: std::collections::BTreeSet<&str> = corpus
+        .messages
+        .iter()
+        .map(|m| mid_shape(m.message_id.split('@').next().unwrap()))
+        .collect();
+    assert!(shapes.len() >= 2, "id shapes: {shapes:?}");
+    let distinct: std::collections::BTreeSet<&str> = corpus
+        .messages
+        .iter()
+        .map(|m| m.message_id.as_str())
+        .collect();
+    assert_eq!(distinct.len(), corpus.messages.len(), "ids unique");
 }
 
 #[test]
 fn threading_headers_match_the_truth_graph() {
     let corpus = emit_fixture();
+    let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
+        .messages
+        .iter()
+        .map(|m| (m.email_id.as_str(), m))
+        .collect();
     let bytes: BTreeMap<&str, &[u8]> = corpus
         .messages
         .iter()
@@ -216,26 +237,27 @@ fn threading_headers_match_the_truth_graph() {
             .map(|line| line.split_once(": ").unwrap().1.to_string())
     };
 
-    // Chain: E002 replies to root E001 — In-Reply-To exactly one id,
-    // References = parent's references + parent = [E001].
+    // In-Reply-To and References derive from the minted parent ids —
+    // the threading mint is the single source both sides share.
+    // Chain: E002 replies to root E001.
     assert_eq!(
         header("E002", "In-Reply-To").as_deref(),
-        Some("<e001.minimal-fixture@northlight.studio>")
+        Some(by_id["E001"].message_id.as_str())
     );
     assert_eq!(
         header("E002", "References").as_deref(),
-        Some("<e001.minimal-fixture@northlight.studio>")
+        Some(by_id["E001"].message_id.as_str())
     );
 
     // Fork: both children point at E005's twin E003 with References [E003].
     for id in ["E004", "E005"] {
         assert_eq!(
             header(id, "In-Reply-To").as_deref(),
-            Some("<e003.minimal-fixture@northlight.studio>")
+            Some(by_id["E003"].message_id.as_str())
         );
         assert_eq!(
             header(id, "References").as_deref(),
-            Some("<e003.minimal-fixture@northlight.studio>")
+            Some(by_id["E003"].message_id.as_str())
         );
     }
 
@@ -381,14 +403,14 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .expect("frozen world parses");
     let bodies =
         load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
-    assert_eq!(bodies.len(), 159, "index.json excluded from the body map");
+    assert_eq!(bodies.len(), 168, "index.json excluded from the body map");
     let inputs = EmissionInputs {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("frozen scenario emits");
-    assert_eq!(corpus.messages.len(), 159);
+    assert_eq!(corpus.messages.len(), 168);
 
     let failures = validate(&world, &corpus.messages).err().unwrap_or_default();
     assert!(
@@ -540,7 +562,7 @@ fn minimal_dsn_report_anatomy_through_mail_parser() {
     let read = format::read_mboxrd(&corpus.mbox).unwrap();
     let dsn_entry = read
         .iter()
-        .find(|m| m.bytes.starts_with(b"Date:") && m.envelope_sender.contains("mailer-daemon"))
+        .find(|m| m.envelope_sender.contains("mailer-daemon"))
         .expect("DSN From_ envelope line");
     assert_eq!(
         dsn_entry.envelope_sender, "mailer-daemon@meridian.example",
@@ -685,7 +707,7 @@ fn minimal_esp_split_and_authentication_results() {
 }
 
 #[test]
-fn minimal_one_click_string_is_exact_on_list_mail() {
+fn minimal_mailman_list_entry_is_mail_only() {
     let corpus = emit_fixture();
     let by_id: BTreeMap<&str, &format::EmittedMessage> = corpus
         .messages
@@ -694,8 +716,13 @@ fn minimal_one_click_string_is_exact_on_list_mail() {
         .collect();
     let text = String::from_utf8_lossy(&by_id["E020"].bytes);
     assert!(
-        text.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click\n"),
-        "RFC 8058 exact pair, not a bare One-Click"
+        !text.contains("List-Unsubscribe-Post"),
+        "real Mailman never emits the RFC 8058 pair"
+    );
+    assert!(
+        text.contains("List-Unsubscribe: <mailto:studio-team-unsubscribe@lists.example>"),
+        "mail-only entry: {}",
+        common::unfolded_headers(text.as_bytes(), "List-Unsubscribe").join(" ")
     );
     assert!(text.contains("List-Id: <studio-team.lists.example>"));
     assert!(text.contains("Precedence: list"));

@@ -27,6 +27,8 @@ pub enum ExpectedError {
     MissingMeta(&'static str),
     #[error("manifest predates schema 2 — re-render the scenario")]
     LegacySchema,
+    #[error("unparseable date_utc {0:?} — the row cannot mint a Message-ID")]
+    BadDate(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +57,9 @@ pub struct ExpectedEmail {
     /// True when the sender address resolves to a person entity — the
     /// OOO-skip input for sender-class seeding.
     pub sender_is_person: bool,
+    /// The manifest's list flag — one of the inputs the shared
+    /// Message-ID minting keys on.
+    pub is_mailing_list: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +98,7 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
 
     reject_legacy_emails_table(&conn)?;
     let mut email_stmt = conn.prepare(
-        "SELECT e.id, e.from_addr, e.class, e.mailbox, e.date_utc,
+        "SELECT e.id, e.from_addr, e.class, e.mailbox, e.date_utc, e.is_mailing_list,
                 EXISTS(SELECT 1 FROM entity_aliases a
                         JOIN entities en ON en.canonical_id = a.entity_id
                        WHERE a.alias = e.from_addr AND en.type = 'person')
@@ -107,7 +112,8 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
                 class: row.get(2)?,
                 mailbox: row.get(3)?,
                 date_utc: row.get(4)?,
-                sender_is_person: row.get::<_, i64>(5)? != 0,
+                is_mailing_list: row.get::<_, i64>(5)? != 0,
+                sender_is_person: row.get::<_, i64>(6)? != 0,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -174,34 +180,55 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// The domain used to mint the corpus Message-ID: the text after the
-/// LAST '@' of the sender address (same rule as
-/// `format::threading::sender_domain`).
-pub fn sender_domain_of(from_addr: &str) -> &str {
-    match from_addr.rsplit_once('@') {
-        Some((_, domain)) => domain,
-        None => from_addr,
-    }
-}
-
-/// `<{email_id_lowercase}.{scenario_id}@{sender_domain}>` — the join
-/// key matching LabelsDoc's `rfc_message_id`.
-pub fn expected_rfc_message_id(email_id: &str, scenario_id: &str, from_addr: &str) -> String {
-    format!(
-        "<{}.{}@{}>",
-        email_id.to_lowercase(),
+/// `<{id-left}@{sender_domain}>` — the join key matching LabelsDoc's
+/// `rfc_message_id`, minted by the same single function the emission
+/// layer uses (`format::threading::message_id_from_parts`), so no
+/// second id shape exists to drift. A `date_utc` that will not parse
+/// is an error, never a silent epoch fallback.
+#[allow(clippy::too_many_arguments)]
+pub fn expected_rfc_message_id(
+    email_id: &str,
+    scenario_id: &str,
+    from_addr: &str,
+    sender_is_person: bool,
+    is_mailing_list: bool,
+    date_utc: &str,
+) -> Result<String, ExpectedError> {
+    let date = chrono::DateTime::<chrono::FixedOffset>::parse_from_rfc3339(date_utc)
+        .map(|instant| instant.with_timezone(&chrono::Utc))
+        .map_err(|_| ExpectedError::BadDate(date_utc.to_string()))?;
+    Ok(crate::format::threading::message_id_from_parts(
         scenario_id,
-        sender_domain_of(from_addr)
-    )
+        email_id,
+        from_addr,
+        sender_is_person,
+        is_mailing_list,
+        date,
+    ))
 }
 
 /// The bracket-stripped form: LabelsDoc stores Message-IDs without the
 /// angle brackets.
-pub fn expected_rfc_message_id_bare(email_id: &str, scenario_id: &str, from_addr: &str) -> String {
-    expected_rfc_message_id(email_id, scenario_id, from_addr)
-        .trim_start_matches('<')
-        .trim_end_matches('>')
-        .to_string()
+#[allow(clippy::too_many_arguments)]
+pub fn expected_rfc_message_id_bare(
+    email_id: &str,
+    scenario_id: &str,
+    from_addr: &str,
+    sender_is_person: bool,
+    is_mailing_list: bool,
+    date_utc: &str,
+) -> Result<String, ExpectedError> {
+    Ok(expected_rfc_message_id(
+        email_id,
+        scenario_id,
+        from_addr,
+        sender_is_person,
+        is_mailing_list,
+        date_utc,
+    )?
+    .trim_start_matches('<')
+    .trim_end_matches('>')
+    .to_string())
 }
 
 #[cfg(test)]
@@ -231,7 +258,7 @@ mod tests {
             "the frozen fixture carries its corpus vintage"
         );
         assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
-        assert_eq!(manifest.emails.len(), 159, "frozen fixture has 159 emails");
+        assert_eq!(manifest.emails.len(), 168, "frozen fixture has 168 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -244,7 +271,7 @@ mod tests {
     }
 
     /// The seed-side projection over the frozen manifest: mailbox split
-    /// (141 archive / 10 sent), every class label known, and the OOO
+    /// (155 archive / 13 sent), every class label known, and the OOO
     /// trio — automated class from person senders — flagged as the
     /// skip case the payload builder keys on.
     #[test]
@@ -260,10 +287,14 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(149),
+            Some(155),
             "archive holds the non-owner mail"
         );
-        assert_eq!(by_mailbox.get("sent").copied(), Some(10), "owner-sent mail");
+        assert_eq!(
+            by_mailbox.get("sent").copied(),
+            Some(13),
+            "owner-sent mail (ten originals plus the DSN-wrapped externals)"
+        );
         let classes: BTreeSet<&str> = manifest
             .emails
             .iter()
@@ -304,29 +335,87 @@ mod tests {
     }
 
     #[test]
-    fn join_key_lowercases_and_uses_last_at_domain() {
-        assert_eq!(
-            expected_rfc_message_id(
-                "E001",
-                "northlight-machine",
-                "sarah.chen@northlightstudio.example"
-            ),
-            "<e001.northlight-machine@northlightstudio.example>"
+    fn join_key_mints_the_shared_id_shapes() {
+        // A person sender always lands in one of the three client
+        // fingerprint families, with the RHS on the sender domain.
+        let person = expected_rfc_message_id(
+            "E001",
+            "northlight-machine",
+            "sarah.chen@northlightstudio.example",
+            true,
+            false,
+            "2025-06-01T12:00:00+00:00",
+        )
+        .unwrap();
+        assert!(
+            person.ends_with("@northlightstudio.example>")
+                && !person.contains("northlight-machine"),
+            "person ids carry a client fingerprint, not the scenario literal: {person}"
         );
+        // Domain is after the LAST '@'.
         assert_eq!(
-            expected_rfc_message_id("E001", "northlight-machine", "weird@user@example.test"),
-            "<e001.northlight-machine@example.test>",
-            "domain is after the LAST @"
+            crate::format::threading::sender_domain("weird@user@example.test"),
+            "example.test"
         );
-        assert_eq!(
-            expected_rfc_message_id_bare(
-                "E001",
-                "northlight-machine",
-                "sarah.chen@northlightstudio.example"
-            ),
-            "e001.northlight-machine@northlightstudio.example"
+        // The daemon stamp keys on the bounce instant.
+        let dsn = expected_rfc_message_id(
+            "E045",
+            "northlight-machine",
+            "mailer-daemon@meridianbank.example",
+            false,
+            false,
+            "2025-03-04T05:06:07+00:00",
+        )
+        .unwrap();
+        assert!(
+            dsn.starts_with("<20250304050607."),
+            "daemon ids stamp the instant: {dsn}"
         );
-        assert_eq!(sender_domain_of("no-at-sign"), "no-at-sign");
+        assert!(dsn.ends_with("@meridianbank.example>"));
+        let queue_id = dsn
+            .trim_start_matches("<20250304050607.")
+            .trim_end_matches("@meridianbank.example>");
+        assert_eq!(queue_id.len(), 11);
+        assert!(
+            queue_id
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()),
+            "Postfix queue ids are upper alnum: {queue_id}"
+        );
+        let list = expected_rfc_message_id(
+            "E030",
+            "northlight-machine",
+            "fieldnotes@fieldnotesweekly.example",
+            false,
+            true,
+            "2025-01-15T09:30:00+00:00",
+        )
+        .unwrap();
+        assert!(
+            list.starts_with("<fieldnotesweekly.20250115.")
+                && list.ends_with("@fieldnotesweekly.example>"),
+            "list posts carry the list-manager stamp: {list}"
+        );
+        let bare = expected_rfc_message_id_bare(
+            "E001",
+            "northlight-machine",
+            "sarah.chen@northlightstudio.example",
+            true,
+            false,
+            "2025-06-01T12:00:00+00:00",
+        )
+        .unwrap();
+        assert!(!bare.starts_with('<') && !bare.ends_with('>'));
+        // An unparseable date errors loudly; no epoch fallback exists.
+        let bad = expected_rfc_message_id(
+            "E001",
+            "northlight-machine",
+            "sarah.chen@northlightstudio.example",
+            true,
+            false,
+            "not-a-date",
+        );
+        assert!(matches!(bad, Err(ExpectedError::BadDate(_))));
     }
 
     /// The derived join keys must equal the Message-IDs actually minted
@@ -351,7 +440,15 @@ mod tests {
             .emails
             .iter()
             .map(|email| {
-                expected_rfc_message_id_bare(&email.id, &manifest.scenario_id, &email.from_addr)
+                expected_rfc_message_id_bare(
+                    &email.id,
+                    &manifest.scenario_id,
+                    &email.from_addr,
+                    email.sender_is_person,
+                    email.is_mailing_list,
+                    &email.date_utc,
+                )
+                .unwrap()
             })
             .collect();
         derived.sort_unstable();

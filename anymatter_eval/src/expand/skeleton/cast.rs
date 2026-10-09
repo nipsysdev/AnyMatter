@@ -62,6 +62,7 @@ pub(super) fn mint_correspondent(
         collision_group: None,
         trap: false,
         appears_in: Vec::new(),
+        zone: None,
     });
     id
 }
@@ -129,6 +130,7 @@ pub(super) fn expand_cast(
     roster: &Roster,
     world: &mut World,
     slots: &mut Vec<(String, String, String)>,
+    seed: u64,
 ) -> (
     HashMap<(String, String), String>,
     HashMap<String, String>,
@@ -151,6 +153,7 @@ pub(super) fn expand_cast(
             domain: org.domain.clone(),
             addresses,
             aliases: Vec::new(),
+            zone: None,
         });
         org_ids.insert(org.name.clone(), id);
     }
@@ -241,6 +244,7 @@ pub(super) fn expand_cast(
             collision_group: None,
             trap: person.trap,
             appears_in: Vec::new(),
+            zone: None,
         });
         person_ids.insert((person.name.clone(), person.kind.clone()), id.clone());
         // Persona prose needs to know WHO it describes; roster names are
@@ -265,7 +269,48 @@ pub(super) fn expand_cast(
             person.collision_group = group_values.get(group).cloned();
         }
     }
+    assign_cast_geography(world, seed);
     (person_ids, org_ids, persona_hints)
+}
+
+/// Cast geography: the dense local cast stays on the default zone;
+/// a hash-sized handful (3..=6) of org-less correspondents — clients,
+/// vendors, one-offs writing from personal mailboxes — carry the
+/// deliberate outlier zones, so a Montréal-heavy cast still shows a
+/// few genuinely foreign senders. Staff at the studio and everyone
+/// bound to a local org stays local by construction.
+fn assign_cast_geography(world: &mut World, seed: u64) {
+    const OUTLIERS: [ZoneId; 5] = [
+        ZoneId::LosAngeles,
+        ZoneId::London,
+        ZoneId::Paris,
+        ZoneId::Kolkata,
+        ZoneId::Johannesburg,
+    ];
+    let candidates: Vec<String> = world
+        .cast
+        .people
+        .iter()
+        .filter(|person| {
+            !person.trap
+                && person.canonical.organization.is_none()
+                && person.canonical.role.as_deref() != Some("studio")
+        })
+        .map(|person| person.id.clone())
+        .collect();
+    let wanted = (3 + (seed % 4) as usize).min(candidates.len());
+    let start = (seed / 7 % candidates.len().max(1) as u64) as usize;
+    let mut assigned = 0usize;
+    for offset in 0..candidates.len() {
+        if assigned == wanted {
+            break;
+        }
+        let id = &candidates[(start + offset) % candidates.len()];
+        if let Some(person) = world.cast.people.iter_mut().find(|p| &p.id == id) {
+            person.zone = Some(OUTLIERS[assigned % OUTLIERS.len()]);
+            assigned += 1;
+        }
+    }
 }
 
 /// Personas for personal-mail writers: one persona per non-trap person

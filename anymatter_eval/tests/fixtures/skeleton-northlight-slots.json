@@ -452,17 +452,17 @@
   [
     "note-90",
     "note",
-    "note for a mailer-daemon delivery-failure bounce: the recipient's mailbox is full, so the message was returned (class Automated, sent to the studio owner)"
+    "note for a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: the recipient's mailbox is full, so the message was returned to her (class Automated, sent to the studio owner)"
   ],
   [
     "note-91",
     "note",
-    "note for a mailer-daemon delivery-failure bounce: no such recipient exists at the domain, address rejected (class Automated, sent to the studio owner)"
+    "note for a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: no such recipient exists at the domain — the address was mistyped, address rejected (class Automated, sent to the studio owner)"
   ],
   [
     "note-92",
     "note",
-    "note for a mailer-daemon delivery-failure bounce: the receiving server timed out, delivery abandoned (class Automated, sent to the studio owner)"
+    "note for a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: the message could not be routed onward — the receiving server timed out and delivery was abandoned (class Automated, sent to the studio owner)"
   ],
   [
     "note-93",
@@ -592,12 +592,12 @@
   [
     "note-118",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-08-31 (timeline event EV10); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-08-31 from 11:30 to 13:00 local time; state those times in the body exactly as given (timeline event EV10); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
   ],
   [
     "note-119",
     "note",
-    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-16 (timeline event EV11); refer to this work naturally using a phrase like 'the Studio visit (16 September 2025) project'"
+    "note for a calendar invite from an institution (class Calendar, sent to the studio owner); this invitation schedules a meeting on 2025-09-16 from 11:00 to 12:30 local time; state those times in the body exactly as given (timeline event EV11); refer to this work naturally using a phrase like 'the Studio visit (16 September 2025) project'"
   ],
   [
     "note-120",
@@ -977,7 +977,7 @@
   [
     "note-195",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-01-22 (timeline event EV12); refer to this work naturally using a phrase like 'the Portfolio review session (22 January 2026) deal'"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-01-22 from 10:30 to 11:30 local time (timeline event EV12); refer to this work naturally using a phrase like 'the Portfolio review session (22 January 2026) deal'"
   ],
   [
     "note-196",
@@ -1022,7 +1022,7 @@
   [
     "note-204",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-01-28 (timeline event EV13); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-01-28 from 10:00 to 10:30 local time; state those times in the body exactly as given (timeline event EV13); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
   ],
   [
     "note-205",
@@ -1067,7 +1067,7 @@
   [
     "note-213",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also names Chantal Dubois (a client contact) in passing; this invitation schedules a meeting on 2026-02-10 (timeline event EV14); refer to this work naturally using a phrase like 'following up on Spring roadmap client workshop'"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also names Chantal Dubois (a client contact) in passing; this invitation schedules a meeting on 2026-02-10 from 09:30 to 10:00 local time; state those times in the body exactly as given (timeline event EV14); refer to this work naturally using a phrase like 'following up on Spring roadmap client workshop'"
   ],
   [
     "note-214",
@@ -1112,7 +1112,7 @@
   [
     "note-222",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation schedules a meeting on 2026-02-12 (timeline event EV15); refer to this work naturally using a phrase like 'circling back on Team retro and planning lunch'"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Amélie Lavoie (a studio colleague) by name; this invitation schedules a meeting on 2026-02-12 from 09:00 to 11:00 local time; state those times in the body exactly as given (timeline event EV15); refer to this work naturally using a phrase like 'circling back on Team retro and planning lunch'"
   ],
   [
     "note-223",
@@ -1157,7 +1157,7 @@
   [
     "note-231",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-02-25 (timeline event EV16); refer to this work naturally using a phrase like 'the Q2 launch alignment meeting deal'"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also mentions Jonah Peters (a studio colleague) by name; this invitation schedules a meeting on 2026-02-25 from 16:00 to 17:30 local time; state those times in the body exactly as given (timeline event EV16); refer to this work naturally using a phrase like 'the Q2 launch alignment meeting deal'"
   ],
   [
     "note-232",
@@ -1202,7 +1202,7 @@
   [
     "note-240",
     "note",
-    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also names Chantal Dubois (a client contact) in passing; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-03-08 (timeline event EV17); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
+    "note for an invitation this correspondent sends: what the event is about and why that timing suits the sender; the prose also names Chantal Dubois (a client contact) in passing; this invitation was later cancelled (calendar METHOD: CANCEL); this cancellation calls off the meeting that was scheduled for 2026-03-08 from 15:30 to 17:00 local time (timeline event EV17); this email never names the ongoing work it belongs to — no project or matter name, no short form of one; the topic stays implicit"
   ],
   [
     "note-241",
@@ -2052,7 +2052,7 @@
   [
     "note-410",
     "note",
-    "note for an institution's recurring calendar invitation, next year's occurrence of an annual series (class Calendar, sent to the studio owner); the body invites the studio to the studio visit on 2026-09-16 — the same September slot as last year's visit — and refers back to how useful that visit was; this invitation schedules a meeting on 2026-09-16 (timeline event EV18); refer to this work naturally using a phrase like 'the Studio visit (16 September 2026) contract'"
+    "note for an institution's recurring calendar invitation, next year's occurrence of an annual series (class Calendar, sent to the studio owner); the body invites the studio to the studio visit on 2026-09-16 — the same September slot as last year's visit — and refers back to how useful that visit was; this invitation schedules a meeting on 2026-09-16 from 15:30 to 17:30 local time (timeline event EV18); refer to this work naturally using a phrase like 'the Studio visit (16 September 2026) contract'"
   ],
   [
     "note-411",
@@ -2063,5 +2063,65 @@
     "note-412",
     "note",
     "note for a money-sent notification from the transfer service (class Transactional, sent to the studio owner); the body states verbatim that the studio sent 420.00 CAD to Olivier Girard on 2026-09-23 for a print deposit — the counterparty name, the amount in exactly that digit form, and the date are copied exactly, never reworded"
+  ],
+  [
+    "person_name-413",
+    "person_name",
+    "external contact 59 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+  ],
+  [
+    "note-414",
+    "note",
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+  ],
+  [
+    "person_name-415",
+    "person_name",
+    "external contact 60 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+  ],
+  [
+    "note-416",
+    "note",
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+  ],
+  [
+    "person_name-417",
+    "person_name",
+    "external contact 61 — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+  ],
+  [
+    "note-418",
+    "note",
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+  ],
+  [
+    "note-419",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-420",
+    "note",
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+  ],
+  [
+    "note-421",
+    "note",
+    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+  ],
+  [
+    "note-422",
+    "note",
+    "note for a recent message from this correspondent, some time after their earlier mail: a friendly catch-up — what they have been doing lately and one question or piece of news they share; casual and warm"
+  ],
+  [
+    "note-423",
+    "note",
+    "note for a recent short message from this correspondent: a quick note touching base — a thanks, a reminder, or a one-line follow-up on something they mentioned before; casual and warm"
+  ],
+  [
+    "note-424",
+    "note",
+    "note for a recent short message from this correspondent: a quick note touching base — a thanks, a reminder, or a one-line follow-up on something they mentioned before; casual and warm"
   ]
 ]

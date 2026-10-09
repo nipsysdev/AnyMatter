@@ -966,19 +966,19 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     // pass inside a loose threshold.
     assert_eq!(
         count("greeting"),
-        54,
+        60,
         "greeting rows: {}",
         count("greeting")
     );
     assert_eq!(
         count("sign_off"),
-        106,
+        113,
         "sign_off rows: {}",
         count("sign_off")
     );
-    assert_eq!(count("header"), 315, "header rows: {}", count("header"));
+    assert_eq!(count("header"), 333, "header rows: {}", count("header"));
     assert_eq!(count("prose"), 70);
-    assert_eq!(rows.len(), 545, "total mention rows: {}", rows.len());
+    assert_eq!(rows.len(), 576, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")

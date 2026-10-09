@@ -3,7 +3,7 @@
 //! render time; the frozen `bodies/` JSON files are never rewritten.
 
 use crate::schema::StyleSlot;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, Timelike, Utc};
 
 /// Scenario-level dial. Per-email intensity is sampled around it by
 /// [`effective_intensity`]; `None` is a guaranteed byte-identical
@@ -98,6 +98,7 @@ pub fn realify(body: &str, ctx: &RealifyContext<'_>) -> String {
                 ctx.parent_alias,
                 ctx.parent_date,
                 intensity,
+                is_french(ctx.style, body),
                 &mut quote_rng,
             );
             format!("{quote}{text}")
@@ -328,17 +329,86 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-fn attribution(alias: Option<&str>, date: Option<DateTime<Utc>>) -> String {
+/// French month abbreviations as French mail clients render them.
+const MOIS: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
+
+/// The replying email's language: world truth via the style slot's
+/// French families, plus accented prose as the backstop for the
+/// none/none French slots.
+fn is_french(style: &StyleSlot, body: &str) -> bool {
+    if style.greeting_family == "bonjour" || style.signoff_family == "merci" {
+        return true;
+    }
+    body.chars().any(|c| {
+        matches!(
+            c,
+            'é' | 'è' | 'ê' | 'à' | 'ç' | 'ù' | 'ô' | 'î' | 'â' | 'û' | 'ë' | 'ï' | 'ü' | 'œ'
+        )
+    })
+}
+
+/// Quote attribution in one of three client shapes, picked by the
+/// reply's language and a stable roll: the Gmail English form, a
+/// plain ISO-date English form, and the French form. The initials
+/// and no-date renderings keep their passthrough shapes.
+fn attribution(
+    alias: Option<&str>,
+    date: Option<DateTime<Utc>>,
+    french: bool,
+    rng: &mut Rng,
+) -> String {
     let who = alias.unwrap_or("someone");
-    match date {
-        Some(date) => format!(
-            "On {} {} {}, {} wrote:",
+    let Some(date) = date else {
+        return format!("{who} wrote:");
+    };
+    let (is_pm, hour12) = date.hour12();
+    if french {
+        return format!(
+            "Le {} {} {} à {:02}:{:02}, {} a écrit :",
             date.day(),
-            MONTHS[date.month0() as usize],
+            MOIS[date.month0() as usize],
             date.year(),
+            date.hour(),
+            date.minute(),
             who
-        ),
-        None => format!("{who} wrote:"),
+        );
+    }
+    if rng.below(5) < 3 {
+        format!(
+            "On {}, {} {}, {} at {}:{:02} {}, {} wrote:",
+            weekday(date),
+            MONTHS[date.month0() as usize].split_at(3).0.to_owned(),
+            date.day(),
+            date.year(),
+            hour12,
+            date.minute(),
+            if is_pm { "PM" } else { "AM" },
+            who
+        )
+    } else {
+        format!(
+            "On {:04}-{:02}-{:02}, {} wrote:",
+            date.year(),
+            date.month(),
+            date.day(),
+            who
+        )
+    }
+}
+
+fn weekday(date: DateTime<Utc>) -> &'static str {
+    use chrono::Datelike;
+    match date.weekday() {
+        chrono::Weekday::Mon => "Mon",
+        chrono::Weekday::Tue => "Tue",
+        chrono::Weekday::Wed => "Wed",
+        chrono::Weekday::Thu => "Thu",
+        chrono::Weekday::Fri => "Fri",
+        chrono::Weekday::Sat => "Sat",
+        chrono::Weekday::Sun => "Sun",
     }
 }
 
@@ -347,6 +417,7 @@ fn quote_block(
     alias: Option<&str>,
     date: Option<DateTime<Utc>>,
     intensity: u8,
+    french: bool,
     rng: &mut Rng,
 ) -> String {
     let mut lines: Vec<&str> = parent.lines().collect();
@@ -387,7 +458,7 @@ fn quote_block(
             };
         }
     }
-    let mut block = attribution(alias, date);
+    let mut block = attribution(alias, date, french, rng);
     block.push('\n');
     block.push_str(&quoted.join("\n"));
     block.push_str("\n\n");

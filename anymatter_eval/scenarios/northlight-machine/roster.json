@@ -401,7 +401,8 @@
     "french",
     "ooo",
     "list_post",
-    "recent_service"
+    "recent_service",
+    "recent_person"
   ],
   "target_emails": 120
 }
