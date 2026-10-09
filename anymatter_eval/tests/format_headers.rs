@@ -3,11 +3,12 @@
 //! northlight-machine run asserting the matrix
 //! held for every email.
 
+mod common;
+
 use anymatter_eval::format::{
-    self, emit, is_dsn, is_esp_mail, load_bodies_dir, mint_otp, otp_code_present, pick_wrapped,
-    plan_for, validate, validate_structure, BodyShape, EmissionInputs, Envelope, FrozenBody,
+    self, emit, is_dsn, is_esp_mail, load_bodies_dir, mint_otp, otp_code_present, plan_for,
+    validate, validate_structure, BodyShape, EmissionInputs, Envelope, FrozenBody,
 };
-use anymatter_eval::generate::stable_hash;
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{
     Attachment, CalendarMethod, Canonical, Cast, Coverage, Email, EmailClass, Event, Flags,
@@ -47,6 +48,7 @@ fn person(id: &str, name: &str, address: &str) -> Person {
         collision_group: None,
         trap: false,
         appears_in: vec![],
+        zone: None,
     }
 }
 
@@ -57,6 +59,7 @@ fn org(id: &str, name: &str, domain: &str, addresses: &[&str]) -> Organization {
         domain: domain.into(),
         addresses: addresses.iter().map(|a| a.to_string()).collect(),
         aliases: vec![],
+        zone: None,
     }
 }
 
@@ -320,6 +323,7 @@ fn table_world() -> World {
                 method: spec.method,
                 otp: spec.otp.clone(),
                 evidence: None,
+                dsn: None,
                 notes: None,
             }
         })
@@ -372,6 +376,7 @@ fn table_world() -> World {
             },
             taxonomy: vec![],
             flags: vec![],
+            mail_provider: None,
         },
         cast: Cast {
             people: calibration_people,
@@ -412,6 +417,9 @@ fn table_world() -> World {
                 date: chrono::NaiveDate::from_ymd_opt(2025, 3, 20).unwrap(),
                 description: "Portfolio review".into(),
                 key: None,
+                local_start: None,
+                local_end: None,
+                zone: None,
             }],
         },
         matters: vec![],
@@ -484,36 +492,13 @@ fn header_names(bytes: &[u8]) -> BTreeSet<String> {
     let block = header_block(bytes);
     block
         .split('\n')
-        .skip(1)
         .filter(|line| !line.starts_with(' ') && !line.starts_with('\t'))
         .filter_map(|line| line.split_once(':').map(|(name, _)| name.to_string()))
         .collect()
 }
 
 fn unfolded_header(bytes: &[u8], name: &str) -> Option<String> {
-    let block = header_block(bytes);
-    let mut lines: Vec<String> = Vec::new();
-    let mut active = false;
-    for line in block.split('\n').skip(1) {
-        if line.starts_with(&format!("{name}:")) {
-            active = true;
-            lines.push(
-                line.split_once(": ")
-                    .map(|(_, v)| v)
-                    .unwrap_or("")
-                    .to_string(),
-            );
-        } else if active && (line.starts_with(' ') || line.starts_with('\t')) {
-            lines.push(line.trim_start().to_string());
-        } else {
-            active = false;
-        }
-    }
-    (!lines.is_empty()).then(|| lines.join(" "))
-}
-
-fn expected_spam_ar_present(scenario: &str, id: &str) -> bool {
-    !stable_hash(&["ar-outcome", scenario, id]).is_multiple_of(2)
+    common::unfolded_headers(bytes, name).into_iter().next()
 }
 
 #[test]
@@ -527,14 +512,24 @@ fn personal_mail_carries_no_matrix_headers() {
         "List-Unsubscribe-Post",
         "Precedence",
         "Auto-Submitted",
-        "Authentication-Results",
-        "Return-Path",
         "X-Mailman-Version",
         "X-BeenThere",
     ] {
         assert!(
             !names.contains(absent),
             "E01 must not carry {absent}: {names:?}"
+        );
+    }
+    // The receiver trace layer wraps every inbound message.
+    for present in [
+        "Return-Path",
+        "Delivered-To",
+        "Received",
+        "Authentication-Results",
+    ] {
+        assert!(
+            names.contains(present),
+            "E01 must carry {present}: {names:?}"
         );
     }
     assert_eq!(by_id["E01"].subject, "subject of E01");
@@ -550,13 +545,16 @@ fn human_list_post_gets_mailman_family_headers() {
         Some("<team.lists.example>")
     );
     let unsub = unfolded_header(bytes, "List-Unsubscribe").unwrap();
-    assert!(unsub.starts_with("<https://lists.example/unsubscribe?u="));
-    assert!(unsub.contains("<mailto:team-unsubscribe@lists.example>"));
-    assert!(unsub.contains(">, <mailto:"), "RFC 2369 pair: {unsub}");
+    // Real Mailman never emits the RFC 8058 pair: the human list's
+    // entry is mail-only.
     assert_eq!(
-        unfolded_header(bytes, "List-Unsubscribe-Post").as_deref(),
-        Some("List-Unsubscribe=One-Click"),
-        "RFC 8058 exact value"
+        unsub, "<mailto:team-unsubscribe@lists.example>",
+        "Mailman entry is mail-only: {unsub}"
+    );
+    assert_eq!(
+        unfolded_header(bytes, "List-Unsubscribe-Post"),
+        None,
+        "no One-Click on a Mailman list"
     );
     assert_eq!(
         unfolded_header(bytes, "Precedence").as_deref(),
@@ -603,7 +601,11 @@ fn esp_newsletter_vs_plain_newsletter_headers() {
         unfolded_header(unflagged, "Precedence").as_deref(),
         Some("bulk")
     );
-    assert_eq!(unfolded_header(unflagged, "Authentication-Results"), None);
+    let ar = unfolded_header(unflagged, "Authentication-Results").unwrap();
+    assert!(
+        ar.starts_with("mx.northmail.example;"),
+        "receiver A-R on plain newsletters too: {ar}"
+    );
 }
 
 #[test]
@@ -664,8 +666,7 @@ fn non_esp_transactional_gets_only_auto_submitted() {
         "List-Id",
         "List-Unsubscribe",
         "Precedence",
-        "Authentication-Results",
-        "Return-Path",
+        "X-Mailman-Version",
     ] {
         assert!(
             !names.contains(absent),
@@ -734,24 +735,19 @@ fn spam_outcome_is_deterministic_fail_or_absent() {
     let by_id = by_id(&corpus);
     for id in ["E09", "E16"] {
         let bytes = &by_id[id].bytes;
-        match unfolded_header(bytes, "Authentication-Results") {
-            Some(ar) => {
-                assert!(
-                    expected_spam_ar_present(SCENARIO, id),
-                    "{id} unexpected fail A-R"
-                );
-                assert!(
-                    ar.contains("dkim=fail") && ar.contains("dmarc=fail"),
-                    "{ar}"
-                );
-            }
-            None => {
-                assert!(
-                    !expected_spam_ar_present(SCENARIO, id),
-                    "{id} lost its fail A-R"
-                );
-            }
+        // The receiver line is the only A-R: it stamps the phish
+        // family with fail verdicts; no origin-side line exists.
+        let ars = common::unfolded_headers(bytes, "Authentication-Results");
+        assert_eq!(ars.len(), 1, "{id}: {}", ars[0]);
+        let ar = &ars[0];
+        assert!(ar.contains("mx.northmail.example"), "{id}: {ar}");
+        for method in ["spf=fail", "dkim=fail", "dmarc=fail"] {
+            assert!(ar.contains(method), "{id} misses {method}: {ar}");
         }
+        assert!(
+            !ar.starts_with("freemail.example;"),
+            "{id} no origin-side authservid: {ar}"
+        );
         assert_eq!(
             unfolded_header(bytes, "Auto-Submitted"),
             None,
@@ -837,7 +833,11 @@ fn plain_automated_confirm_is_auto_generated() {
         unfolded_header(&by_id["E12"].bytes, "Auto-Submitted").as_deref(),
         Some("auto-generated")
     );
-    assert_eq!(unfolded_header(&by_id["E12"].bytes, "Return-Path"), None);
+    assert_eq!(
+        unfolded_header(&by_id["E12"].bytes, "Return-Path").as_deref(),
+        Some("<no-reply@ledgerly.example>"),
+        "the receiver records the envelope of direct-send machine mail"
+    );
 }
 
 #[test]
@@ -850,12 +850,18 @@ fn calendar_request_and_cancel_share_uid_with_sequence_bump() {
         assert!(text.contains("multipart/alternative"));
         assert!(text.contains("BEGIN:VCALENDAR"));
         assert!(text.contains("VERSION:2.0"));
-        assert!(text.contains("PRODID:"));
+        assert!(
+            text.contains("PRODID:-//") && !text.contains("AnyMatter"),
+            "PRODID comes from the fictional vendor pool"
+        );
         assert!(text.contains("ORGANIZER:mailto:devi@studio.example"));
         assert!(text.contains("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:sarah@studio.example"));
         assert!(text.contains("DTSTAMP:2025"));
         assert!(text.contains("END:VEVENT\nEND:VCALENDAR"));
-        for line in text.split('\n') {
+        // The 75-octet fold applies to the calendar body, not the
+        // envelope's Received/A-R headers around it.
+        let calendar_at = text.find("BEGIN:VCALENDAR").expect("calendar body");
+        for line in text[calendar_at..].split('\n') {
             assert!(line.len() <= 75, "ical line folded at 75 octets: {line:?}");
         }
         let dtstart = text
@@ -1035,7 +1041,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 159);
+    assert_eq!(corpus.messages.len(), 168);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
@@ -1044,7 +1050,7 @@ fn frozen_world_holds_the_matrix_for_every_email() {
         .iter()
         .filter(|m| m.mailbox == format::Mailbox::Sent)
         .count();
-    assert_eq!(sent, 10, "the owner's ten sends split into sent.mbox");
+    assert_eq!(sent, 13, "the owner's thirteen sends split into sent.mbox");
     assert_eq!(
         frozen_corpus().mbox,
         corpus.mbox,
@@ -1088,28 +1094,28 @@ fn frozen_esp_receipt_and_phishing_stress_cases() {
         .contains("billing.questions@"));
     assert_eq!(unfolded_header(phish, "List-Id"), None);
     assert_eq!(unfolded_header(phish, "Auto-Submitted"), None);
-    match unfolded_header(phish, "Authentication-Results") {
-        Some(ar) => {
-            assert!(expected_spam_ar_present("northlight-machine", "E025"));
-            assert!(ar.contains("dkim=fail"), "{ar}");
-        }
-        None => assert!(!expected_spam_ar_present("northlight-machine", "E025")),
-    }
-    for (id, has_reply_to) in [("E026", true), ("E027", false)] {
+    for id in ["E025", "E026", "E027"] {
         let bytes = &by_id[id].bytes;
-        assert_eq!(
-            unfolded_header(bytes, "Reply-To").is_some(),
-            has_reply_to,
-            "{id} reply-to divergence comes from the world"
+        // The receiver stamps the phish family with fail verdicts;
+        // no origin-side A-R line exists anywhere.
+        let ar = unfolded_header(bytes, "Authentication-Results").unwrap();
+        assert!(ar.contains("mx.northmail.example"), "{id}: {ar}");
+        assert!(
+            ar.contains("dkim=fail") && ar.contains("dmarc=fail"),
+            "{id}: {ar}"
         );
-        match unfolded_header(bytes, "Authentication-Results") {
-            Some(ar) => {
-                assert!(expected_spam_ar_present("northlight-machine", id), "{id}");
-                assert!(ar.contains("dkim=fail"), "{ar}");
-            }
-            None => assert!(!expected_spam_ar_present("northlight-machine", id), "{id}"),
-        }
+        assert!(
+            !ar.starts_with("freemail.example;"),
+            "{id} no origin-side authservid: {ar}"
+        );
+        assert_eq!(
+            common::unfolded_headers(bytes, "Authentication-Results").len(),
+            1,
+            "{id} carries exactly one A-R"
+        );
     }
+    assert!(unfolded_header(&by_id["E026"].bytes, "Reply-To").is_some());
+    assert_eq!(unfolded_header(&by_id["E027"].bytes, "Reply-To"), None);
 }
 
 #[test]
@@ -1122,9 +1128,11 @@ fn frozen_human_list_post_and_ooo_stress_cases() {
         Some("<list.designmtl.example>")
     );
     assert_eq!(
-        unfolded_header(post, "List-Unsubscribe-Post").as_deref(),
-        Some("List-Unsubscribe=One-Click")
+        unfolded_header(post, "List-Unsubscribe").as_deref(),
+        Some("<mailto:list-unsubscribe@designmtl.example>"),
+        "Mailman entry is mail-only"
     );
+    assert_eq!(unfolded_header(post, "List-Unsubscribe-Post"), None);
     assert_eq!(unfolded_header(post, "Precedence").as_deref(), Some("list"));
     assert!(unfolded_header(post, "X-Mailman-Version").is_some());
     assert_eq!(unfolded_header(post, "Auto-Submitted"), None);
@@ -1181,6 +1189,15 @@ fn frozen_dsn_wrappers_embed_the_bounced_original() {
     let corpus = frozen_corpus();
     let by_id = by_id(&corpus);
     let world = frozen_world();
+    let owner_id = world.cast.people.first().unwrap().id.clone();
+    let owner_address = world
+        .cast
+        .people
+        .iter()
+        .find(|p| p.id == owner_id)
+        .unwrap()
+        .addresses[0]
+        .clone();
     for id in ["E045", "E046", "E047"] {
         let bytes = &by_id[id].bytes;
         let text = String::from_utf8_lossy(bytes);
@@ -1199,10 +1216,35 @@ fn frozen_dsn_wrappers_embed_the_bounced_original() {
             "{id}"
         );
         let email = world.emails.iter().find(|e| e.id == id).unwrap();
-        let wrapped = pick_wrapped(&world, email).unwrap();
+        let facts = email.dsn.as_ref().unwrap();
+        let wrapped = world
+            .emails
+            .iter()
+            .find(|e| e.id == facts.wrapped_sent)
+            .unwrap();
         assert_eq!(
-            wrapped.id, "E044",
-            "{id} wraps the latest non-spam newsletter before the bounce"
+            wrapped.sender.person.as_deref(),
+            Some(owner_id.as_str()),
+            "{id} wraps the owner-sent message"
+        );
+        assert!(
+            wrapped.date < email.date,
+            "{id} bounces after the wrapped send"
+        );
+        assert_ne!(
+            facts.final_recipient, owner_address,
+            "{id} failed party is external"
+        );
+        assert!(
+            text.contains(&format!(
+                "Final-Recipient: rfc822; {}",
+                facts.final_recipient
+            )),
+            "{id} Final-Recipient mirrors the facts"
+        );
+        assert!(
+            text.contains(&format!("Status: {}", facts.status_code)),
+            "{id} Status mirrors the facts"
         );
         let parsed = MessageParser::default().parse(bytes).expect("{id} parses");
         let inner = parsed
@@ -1210,15 +1252,19 @@ fn frozen_dsn_wrappers_embed_the_bounced_original() {
             .find(|part| part.is_message())
             .and_then(|part| part.message())
             .expect("embedded rfc822 parses");
-        assert_eq!(inner.subject(), Some(by_id["E044"].subject.as_str()));
+        assert_eq!(
+            inner.subject(),
+            Some(by_id[&facts.wrapped_sent].subject.as_str()),
+            "{id} embeds the wrapped send's subject"
+        );
         let inner_from = match inner.from() {
             Some(mail_parser::Address::List(list)) => list.first().and_then(|a| a.address.clone()),
             _ => None,
         };
         assert_eq!(
             inner_from.as_deref(),
-            Some("bulletin@meridianbank.example"),
-            "{id} wrapped From"
+            Some(owner_address.as_str()),
+            "{id} wrapped From is the owner"
         );
     }
 }
@@ -1305,4 +1351,41 @@ fn frozen_otp_codes_reach_their_placed_surface() {
             shape.placement
         );
     }
+}
+
+/// The corpus-wide Authentication-Results distribution: exactly one
+/// receiver line per inbound message (155 of them — the 168-message
+/// corpus minus the owner's 13 sends), zero origin-side lines, zero
+/// freemail values. A second A-R anywhere would hand the reader a
+/// perfect sender-class oracle.
+#[test]
+fn frozen_ar_distribution_is_one_receiver_line_per_inbound_message() {
+    let corpus = frozen_corpus();
+    let mut receiver_lines = 0;
+    for message in &corpus.messages {
+        let ars = common::unfolded_headers(&message.bytes, "Authentication-Results");
+        if message.mailbox == format::Mailbox::Sent {
+            assert!(ars.is_empty(), "{} sent copy carries A-R", message.email_id);
+            continue;
+        }
+        assert_eq!(
+            ars.len(),
+            1,
+            "{} carries one A-R: {ars:?}",
+            message.email_id
+        );
+        assert!(
+            ars[0].starts_with("mx.northmail.example;"),
+            "{}: {}",
+            message.email_id,
+            ars[0]
+        );
+        assert!(
+            !ars[0].starts_with("freemail.example;"),
+            "no origin-side authservid: {}",
+            ars[0]
+        );
+        receiver_lines += 1;
+    }
+    assert_eq!(receiver_lines, 155, "one receiver line per inbound message");
 }

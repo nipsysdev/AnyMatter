@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Canteen Menu Updated",
-    "body": "This is an automated notice from the canteen system at École de Design de Montréal. The weekly menu has been updated and is now available for viewing in your account portal. Meal credits for the current term have also been refreshed. No action is required unless you wish to adjust your meal plan preferences. Questions may be directed to communications@edsmtl.example. Do not reply to this message.",
+    "subject": "Cantine Menu Updated",
+    "body": "Automated message from the École de Design de Montréal cantine system. The current weekly menu is now available for viewing on the student portal. Kindly confirm any meal orders before 10:00 on the day of service so the kitchen can plan quantities. Replies to this address go unread. For assistance, write to communications@edsmtl.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
   "vintage": 3

@@ -244,13 +244,13 @@ pub(super) fn purpose_context(purpose: &str, class: &EmailClass) -> String {
         "notice" => "an account notification from an institution",
         "digest" => "a periodic newsletter digest",
         "dsn_mailbox" => {
-            "a mailer-daemon delivery-failure bounce: the recipient's mailbox is full, so the message was returned"
+            "a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: the recipient's mailbox is full, so the message was returned to her"
         }
         "dsn_no_user" => {
-            "a mailer-daemon delivery-failure bounce: no such recipient exists at the domain, address rejected"
+            "a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: no such recipient exists at the domain — the address was mistyped, address rejected"
         }
         "dsn_timeout" => {
-            "a mailer-daemon delivery-failure bounce: the receiving server timed out, delivery abandoned"
+            "a mailer-daemon delivery-failure bounce returning a message the studio owner had sent to an external contact: the message could not be routed onward — the receiving server timed out and delivery was abandoned"
         }
         "invoice" => "a subscription invoice from a SaaS provider",
         "price" => "a pricing-change announcement",
@@ -803,6 +803,521 @@ pub(super) fn mint_recent_service_mail(
         world.emails.push(Email {
             flags,
             ..base_email(&id, &thread_id, date, class, sender, to, note)
+        });
+        world.threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![id],
+            structure: None,
+        });
+    }
+}
+
+/// The external failed-delivery fictions keyed by RFC 3463 status:
+/// each daemon bounce wraps the owner-sent message addressed to its
+/// matching external party.
+const DSN_EXTERNAL: [(&str, &str); 3] = [
+    ("desk@vregelgraphics.example", "5.2.2"),
+    ("contato@estudiolume.example", "5.1.1"),
+    ("team@harborline.example", "5.1.2"),
+];
+
+/// Late person activity: a live observed mailbox carries recent HUMAN
+/// mail, and the corpus battery's sender-list window keys on it. The
+/// window is the 14 days ending at the pinned observation date (the
+/// day after the newest email, the same derivation the manifest's
+/// `observed_as_of` row uses). When fewer than two person-sent
+/// non-automated emails landed there, one-off correspondents (the
+/// friends/family clock window) resurface: two or three singletons
+/// dated at fixed offsets behind the newest mail. Every addition is
+/// census-guarded exactly like the other post-solver mints — when the
+/// simulation cannot fit, the pass mints less (or nothing) rather
+/// than mail the lint would reject.
+pub(super) fn mint_recent_person_activity(
+    roster: &Roster,
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+) {
+    if !roster.stress.iter().any(|s| s == "recent_person") {
+        return;
+    }
+    let Some(latest) = world.emails.iter().map(|email| email.date).max() else {
+        return;
+    };
+    let observed = latest.date_naive() + chrono::Duration::days(1);
+    let window_start = observed - chrono::Duration::days(14);
+    let in_window = |email: &Email| {
+        let day = email.date.date_naive();
+        day >= window_start && day < observed
+    };
+    let recent_person = world
+        .emails
+        .iter()
+        .filter(|email| in_window(email) && is_person_mail(email))
+        .count();
+    if recent_person >= RECENT_PERSON_FLOOR {
+        return;
+    }
+
+    let cal = world.meta.calibration.clone();
+    let mut volumes: HashMap<String, usize> = HashMap::new();
+    for email in &world.emails {
+        *volumes.entry(email.sender.address.clone()).or_default() += 1;
+    }
+    let automated = world
+        .emails
+        .iter()
+        .filter(|email| email.class.is_automated())
+        .count();
+    // One-off correspondents with no concentration risk (a sender the
+    // top-10 already claims would move the capped share), rotated
+    // deterministically by the scenario seed. Collected as owned ids
+    // so the world borrow ends before the mint below.
+    let mut candidates: Vec<(String, String, Language)> = world
+        .cast
+        .people
+        .iter()
+        .filter(|person| {
+            person.canonical.role.as_deref() == Some("oneoff")
+                && !person.trap
+                && person
+                    .addresses
+                    .first()
+                    .is_some_and(|address| volumes.get(address).is_none_or(|v| *v <= 2))
+        })
+        .filter_map(|person| {
+            let language = world
+                .emails
+                .iter()
+                .find(|email| {
+                    email.sender.person.as_deref() == Some(&person.id) && is_person_mail(email)
+                })
+                .map(|email| email.language)
+                .unwrap_or(Language::En);
+            person
+                .addresses
+                .first()
+                .cloned()
+                .map(|address| (person.id.clone(), address, language))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let rotate = (super::hash_seed(&world.meta.scenario_id) % candidates.len() as u64) as usize;
+    candidates.rotate_left(rotate);
+
+    let owner_id = world.cast.people.first().map(|person| person.id.clone());
+    let Some(owner_id) = owner_id else {
+        return;
+    };
+    let desired = RECENT_PERSON_FLOOR + 1 - recent_person.min(1);
+    for count in (RECENT_PERSON_FLOOR..=desired).rev() {
+        if count > candidates.len() {
+            continue;
+        }
+        let plants: Vec<&str> = candidates[..count]
+            .iter()
+            .map(|(_, address, _)| address.as_str())
+            .collect();
+        if !person_addition_fits(
+            &volumes,
+            automated,
+            world.emails.len(),
+            world.threads.len(),
+            world.threads.iter().filter(|t| t.emails.len() == 1).count(),
+            &cal,
+            &plants,
+        ) {
+            continue;
+        }
+        for (index, (person_id, _address, language)) in candidates.iter().take(count).enumerate() {
+            let days_behind: i64 = 3 + 5 * index as i64;
+            let day = (latest.date_naive() - chrono::Duration::days(days_behind))
+                .and_hms_opt(12, 0, 0)
+                .unwrap_or(latest.naive_utc());
+            let mut note_context = if days_behind == 3 {
+                "note for a recent message from this correspondent, some time after their \
+                 earlier mail: a friendly catch-up — what they have been doing lately and \
+                 one question or piece of news they share; casual and warm"
+                    .to_string()
+            } else {
+                "note for a recent short message from this correspondent: a quick note \
+                 touching base — a thanks, a reminder, or a one-line follow-up on something \
+                 they mentioned before; casual and warm"
+                    .to_string()
+            };
+            if *language == Language::Fr {
+                note_context.push_str(" (write the note in French)");
+            }
+            let thread_id = format!("T{:03}", world.threads.len() + 1);
+            let id = format!("E{:03}", world.emails.len() + 1);
+            let date =
+                chrono::DateTime::from_naive_utc_and_offset(mint.at_instant(day), chrono::Utc);
+            let note = slot(slots, "note", &note_context);
+            let sender = participant(world, person_id);
+            let to = vec![participant(world, &owner_id)];
+            world.emails.push(Email {
+                language: *language,
+                style_slot: super::outgoing_style(&id, *language, index % 2 == 0),
+                ..base_email(
+                    &id,
+                    &thread_id,
+                    date,
+                    EmailClass::Personal,
+                    sender,
+                    to,
+                    Some(note),
+                )
+            });
+            world.threads.push(Thread {
+                id: thread_id,
+                kind: ThreadKind::Singleton,
+                subject_pinned: None,
+                collides_with: None,
+                emails: vec![id],
+                structure: None,
+            });
+        }
+        return;
+    }
+}
+
+/// Two person-sent emails is the smallest window that is not
+/// degenerate; the pass tops up to at least that, three when the
+/// window is completely empty.
+const RECENT_PERSON_FLOOR: usize = 2;
+
+fn is_person_mail(email: &Email) -> bool {
+    email.sender.person.is_some() && !email.class.is_automated()
+}
+
+/// The census simulation over the post-solver addition: `plants` are
+/// the exact addresses that each gain one send — same guarded shares
+/// as the DSN compensation loop (top-10 max, automated band,
+/// singleton cap), plus the once-share band checked on BOTH sides
+/// because reusing one-send correspondents RETIRES a one-send address
+/// while a fresh one would mint one.
+fn person_addition_fits(
+    volumes: &HashMap<String, usize>,
+    automated: usize,
+    emails: usize,
+    threads: usize,
+    singletons: usize,
+    cal: &Calibration,
+    plants: &[&str],
+) -> bool {
+    let mut simulated = volumes.clone();
+    for address in plants {
+        *simulated.entry(address.to_string()).or_default() += 1;
+    }
+    let distinct = simulated.len();
+    let once = simulated.values().filter(|volume| **volume == 1).count();
+    let mut values: Vec<usize> = simulated.values().copied().collect();
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    let top10: usize = values.iter().take(10).sum();
+    let total = emails + plants.len();
+    top10 as f64 / total as f64 <= cal.top10_sender_share.max
+        && automated as f64 / total as f64 >= cal.automated_share.min
+        && automated as f64 / total as f64 <= cal.automated_share.max
+        && once as f64 / distinct as f64 <= cal.senders_appearing_once.max
+        && once as f64 / distinct as f64 >= cal.senders_appearing_once.min
+        && (singletons + plants.len()) as f64 / (threads + plants.len()) as f64
+            <= cal.singleton_thread_share.max
+}
+
+/// The status code a daemon bounce reports, read from its authored
+/// note context (the same phrases the generator keys on). Skeleton
+/// notes carry the fill token, so the slot context is resolved first.
+fn dsn_status_of(note: &str, slots: &[(String, String, String)]) -> Option<&'static str> {
+    let resolved = note
+        .strip_prefix("{{k:")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .and_then(|key| {
+            slots
+                .iter()
+                .find(|(slot_key, _, _)| slot_key == key)
+                .map(|(_, _, context)| context.as_str())
+        })
+        .unwrap_or(note);
+    let lower = resolved.to_lowercase();
+    if lower.contains("mailbox is full") {
+        Some("5.2.2")
+    } else if lower.contains("no such recipient") {
+        Some("5.1.1")
+    } else if lower.contains("timed out") {
+        Some("5.1.2")
+    } else {
+        None
+    }
+}
+
+/// The DSN fiction: the mailbox owner SENT messages to external
+/// parties whose delivery failed, and the daemon returned them to
+/// her. The bounces themselves minted long before (with the bank's
+/// service purposes, keeping the frozen E-numbering stable); this
+/// pass mints the wrapped sent messages at the tail, attaches the
+/// delivery-status facts to each bounce, and keeps the census inside
+/// its calibration ranges with fresh-address automated singletons —
+/// post-solver additions are always census-guarded. When the
+/// simulation cannot converge, the pass leaves the world untouched
+/// rather than minting mail the lint would reject.
+pub(super) fn mint_dsn_wrapped_sent(
+    roster: &Roster,
+    world: &mut World,
+    mint: &mut DateMint,
+    slots: &mut Vec<(String, String, String)>,
+) {
+    let bank = roster
+        .organizations
+        .iter()
+        .find(|o| o.kind == "bank")
+        .or_else(|| roster.organizations.first())
+        .and_then(|org| {
+            world
+                .cast
+                .organizations
+                .iter()
+                .find(|o| o.domain == org.domain)
+                .cloned()
+        });
+    let Some(bank) = bank else { return };
+    let daemon = bank
+        .addresses
+        .iter()
+        .find(|a| a.starts_with("mailer-daemon"))
+        .cloned();
+    let Some(daemon) = daemon else { return };
+
+    let mut bounces: Vec<(String, chrono::DateTime<chrono::Utc>, &'static str)> = Vec::new();
+    for email in &world.emails {
+        if email.sender.address != daemon || email.class != EmailClass::Automated {
+            continue;
+        }
+        let Some(note) = email.notes.as_deref() else {
+            continue;
+        };
+        let Some(status) = dsn_status_of(note, slots) else {
+            continue;
+        };
+        bounces.push((email.id.clone(), email.date, status));
+    }
+    bounces.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    if bounces.is_empty() {
+        return;
+    }
+    let Some(owner_id) = world.cast.people.first().map(|p| p.id.clone()) else {
+        return;
+    };
+
+    // Census simulation: +1 owner-sent personal email per bounce, then
+    // fresh-address automated singletons until every guarded share is
+    // back inside its calibration range.
+    let added = bounces.len();
+    let mut volumes: HashMap<String, usize> = HashMap::new();
+    for email in &world.emails {
+        *volumes.entry(email.sender.address.clone()).or_default() += 1;
+    }
+    let owner_address = world
+        .cast
+        .people
+        .iter()
+        .find(|p| p.id == owner_id)
+        .map(|p| p.addresses[0].clone())
+        .unwrap_or_default();
+    *volumes.entry(owner_address).or_default() += added;
+    let mut total = world.emails.len() + added;
+    let mut automated = world
+        .emails
+        .iter()
+        .filter(|e| e.class.is_automated())
+        .count();
+    let mut threads_total = world.threads.len() + added;
+    let mut singletons = world.threads.iter().filter(|t| t.emails.len() == 1).count() + added;
+    let cal = world.meta.calibration.clone();
+    let shares_ok = |total: usize,
+                     automated: usize,
+                     volumes: &HashMap<String, usize>,
+                     singletons: usize,
+                     threads_total: usize|
+     -> bool {
+        let mut values: Vec<usize> = volumes.values().copied().collect();
+        values.sort_unstable_by(|a, b| b.cmp(a));
+        let top10: usize = values.iter().take(10).sum();
+        let distinct = values.len();
+        let once = values.iter().filter(|v| **v == 1).count();
+        top10 as f64 / total as f64 <= cal.top10_sender_share.max
+            && automated as f64 / total as f64 >= cal.automated_share.min
+            && automated as f64 / total as f64 <= cal.automated_share.max
+            && once as f64 / distinct as f64 <= cal.senders_appearing_once.max
+            && singletons as f64 / threads_total as f64 <= cal.singleton_thread_share.max
+    };
+    let mut compensation = 0usize;
+    while !shares_ok(total, automated, &volumes, singletons, threads_total) {
+        if compensation >= 12 {
+            return;
+        }
+        compensation += 1;
+        total += 1;
+        automated += 1;
+        threads_total += 1;
+        singletons += 1;
+        volumes.insert(format!("notices{compensation}@{}", bank.domain), 1);
+    }
+
+    let owner = world
+        .cast
+        .people
+        .iter()
+        .find(|p| p.id == owner_id)
+        .cloned()
+        .unwrap();
+    let mut wrapped_ids: Vec<String> = Vec::new();
+    for (index, (_bounce_id, bounce_date, status)) in bounces.iter().enumerate() {
+        let fiction = DSN_EXTERNAL
+            .iter()
+            .find(|(_, code)| code == status)
+            .or_else(|| DSN_EXTERNAL.get(index))
+            .map(|(address, _)| *address)
+            .unwrap_or("team@harborline.example");
+        let label = world.cast.people.len() + 1;
+        let person_id = format!("P{label:02}");
+        let name_token = slot(
+            slots,
+            "person_name",
+            &format!(
+                "external contact {label} — a plausible name for an independent professional the studio owner writes to (they are abroad)"
+            ),
+        );
+        world.cast.people.push(Person {
+            id: person_id.clone(),
+            canonical: Canonical {
+                name: name_token.clone(),
+                organization: None,
+                role: Some("external".to_string()),
+            },
+            addresses: vec![fiction.to_string()],
+            aliases: vec![Alias {
+                form: name_token.clone(),
+                kind: AliasKind::DisplayName,
+                emails: Vec::new(),
+            }],
+            persona: None,
+            collision_group: None,
+            trap: false,
+            appears_in: Vec::new(),
+            zone: None,
+        });
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let sent_id = format!("E{:03}", world.emails.len() + 1);
+        let delay = 300 + super::hash_seed(&format!("dsn-wrap\u{1f}{sent_id}")) % (6 * 3600 - 300);
+        // The wrapped send sits the queue delay ahead of its bounce,
+        // and the reservation nudges backward on collision so the
+        // uniqueness walk can never reach the bounce slot itself.
+        let sent_date = chrono::DateTime::from_naive_utc_and_offset(
+            mint.at_instant_before(
+                (*bounce_date - chrono::Duration::seconds(delay as i64)).naive_utc(),
+                (*bounce_date).naive_utc(),
+            ),
+            chrono::Utc,
+        );
+        let note = slot(
+            slots,
+            "note",
+            "note for a message the studio owner sends to an external contact: a short outgoing \
+             business note — a question, a confirmation, or a follow-up about ongoing work, plain \
+             and friendly; write it as mail the owner composed herself (its delivery later \
+             fails: never mention bounces or delivery problems)",
+        );
+        world.emails.push(Email {
+            style_slot: super::outgoing_style(&sent_id, Language::En, index % 2 == 1),
+            ..base_email(
+                &sent_id,
+                &thread_id,
+                sent_date,
+                EmailClass::Personal,
+                Participant {
+                    person: Some(owner.id.clone()),
+                    organization: None,
+                    alias: owner
+                        .aliases
+                        .iter()
+                        .find(|a| a.kind == AliasKind::DisplayName)
+                        .map(|a| a.form.clone())
+                        .unwrap_or_else(|| owner.canonical.name.clone()),
+                    address: owner.addresses[0].clone(),
+                },
+                vec![Participant {
+                    person: Some(person_id),
+                    organization: None,
+                    alias: name_token,
+                    address: fiction.to_string(),
+                }],
+                Some(note),
+            )
+        });
+        world.threads.push(Thread {
+            id: thread_id,
+            kind: ThreadKind::Singleton,
+            subject_pinned: None,
+            collides_with: None,
+            emails: vec![sent_id.clone()],
+            structure: None,
+        });
+        wrapped_ids.push(sent_id);
+    }
+
+    for ((bounce_id, _, status), sent_id) in bounces.iter().zip(&wrapped_ids) {
+        let fiction = DSN_EXTERNAL
+            .iter()
+            .find(|(_, code)| code == status)
+            .map(|(address, _)| *address)
+            .unwrap_or("team@harborline.example");
+        if let Some(email) = world.emails.iter_mut().find(|e| &e.id == bounce_id) {
+            email.dsn = Some(DsnFacts {
+                wrapped_sent: sent_id.clone(),
+                final_recipient: fiction.to_string(),
+                status_code: status.to_string(),
+            });
+        }
+    }
+
+    // The census compensation: fresh automated singletons on the bank
+    // domain, one per simulated dilution step.
+    for index in 1..=compensation {
+        let address = format!("notices{index}@{}", bank.domain);
+        if let Some(org) = world
+            .cast
+            .organizations
+            .iter_mut()
+            .find(|o| o.id == bank.id)
+        {
+            if !org.addresses.contains(&address) {
+                org.addresses.push(address.clone());
+            }
+        }
+        let thread_id = format!("T{:03}", world.threads.len() + 1);
+        let id = format!("E{:03}", world.emails.len() + 1);
+        let sender = org_or_person_sender(world, &address);
+        let (class, purpose) = if index.is_multiple_of(2) {
+            (EmailClass::Transactional, "receipt")
+        } else {
+            (EmailClass::Notification, "notice")
+        };
+        let note = Some(slot(slots, "note", &purpose_context(purpose, &class)));
+        world.emails.push(Email {
+            ..base_email(
+                &id,
+                &thread_id,
+                chrono::DateTime::from_naive_utc_and_offset(mint.next_service(), chrono::Utc),
+                class,
+                sender,
+                vec![participant(world, &owner_id)],
+                note,
+            )
         });
         world.threads.push(Thread {
             id: thread_id,

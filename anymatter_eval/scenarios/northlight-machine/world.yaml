@@ -409,6 +409,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+    zone: America/Los_Angeles
   - id: P21
     canonical:
       name: Lena Kowalski
@@ -427,6 +428,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+    zone: Europe/London
   - id: P22
     canonical:
       name: Hugo Tremblay
@@ -445,6 +447,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+    zone: Europe/Paris
   - id: P23
     canonical:
       name: Priya Raman
@@ -463,6 +466,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+    zone: Asia/Kolkata
   - id: P24
     canonical:
       name: Claudia Bergström
@@ -481,6 +485,7 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+    zone: Africa/Johannesburg
   - id: P25
     canonical:
       name: IT Helpdesk
@@ -998,6 +1003,51 @@ cast:
     collision_group: null
     trap: false
     appears_in: []
+  - id: P59
+    canonical:
+      name: Marta Lindqvist
+      organization: null
+      role: external
+    addresses:
+    - desk@vregelgraphics.example
+    aliases:
+    - form: Marta Lindqvist
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P60
+    canonical:
+      name: Rafael Okafor
+      organization: null
+      role: external
+    addresses:
+    - contato@estudiolume.example
+    aliases:
+    - form: Rafael Okafor
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
+  - id: P61
+    canonical:
+      name: Camille Duret
+      organization: null
+      role: external
+    addresses:
+    - team@harborline.example
+    aliases:
+    - form: Camille Duret
+      kind: display_name
+      emails: []
+    persona: null
+    collision_group: null
+    trap: false
+    appears_in: []
   organizations:
   - id: O01
     name: Northlight Studio
@@ -1037,6 +1087,9 @@ cast:
     - mailer-daemon@meridianbank.example
     - bulletin@meridianbank.example
     - alerts@meridianbank.example
+    - notices1@meridianbank.example
+    - notices2@meridianbank.example
+    - notices3@meridianbank.example
     aliases: []
   - id: O07
     name: Ledgerly
@@ -1456,38 +1509,65 @@ timeline:
     date: 2025-08-31
     description: Kickoff meeting where the project team reviews scope and assigns first deliverables.
     key: null
+    local_start: 11:30
+    local_end: 13:00
+    zone: America/Montreal
   - id: EV11
     date: 2025-09-16
     description: Budget review session in which finance and department leads reconcile the quarterly forecast.
     key: null
+    local_start: 11:00
+    local_end: 12:30
+    zone: America/Montreal
   - id: EV12
     date: 2026-01-22
     description: Client check-in call to present interim findings and gather feedback on the draft report.
     key: null
+    local_start: 10:30
+    local_end: 11:30
+    zone: America/Los_Angeles
   - id: EV13
     date: 2026-01-28
     description: Vendor negotiation meeting between procurement and the supplier's account team on renewal terms.
     key: null
+    local_start: 10:00
+    local_end: 10:30
+    zone: America/Montreal
   - id: EV14
     date: 2026-02-10
     description: Design walkthrough where the creative team presents mockups to stakeholders for approval.
     key: null
+    local_start: 09:30
+    local_end: 10:00
+    zone: America/Montreal
   - id: EV15
     date: 2026-02-12
     description: All-hands meeting led by senior management to announce the reorganization and answer questions.
     key: null
+    local_start: 09:00
+    local_end: 11:00
+    zone: America/Montreal
   - id: EV16
     date: 2026-02-25
     description: Post-mortem retrospective where the engineering team reviews the outage timeline and mitigation steps.
     key: null
+    local_start: 16:00
+    local_end: 17:30
+    zone: America/Montreal
   - id: EV17
     date: 2026-03-08
     description: EV17 is a planning meeting between the studio owner and the client team to align on the rebrand rollout.
     key: null
+    local_start: 15:30
+    local_end: 17:00
+    zone: America/Montreal
   - id: EV18
     date: 2026-09-16
     description: EV18 is a studio visit between the institution's team and the studio owner to review ongoing work.
     key: null
+    local_start: 15:30
+    local_end: 17:30
+    zone: America/Montreal
 matters:
 - id: M01
   name: Halcyon rebrand
@@ -3189,10 +3269,73 @@ threads:
   emails:
   - E159
   structure: null
+- id: T143
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E160
+  structure: null
+- id: T144
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E161
+  structure: null
+- id: T145
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E162
+  structure: null
+- id: T146
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E163
+  structure: null
+- id: T147
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E164
+  structure: null
+- id: T148
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E165
+  structure: null
+- id: T149
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E166
+  structure: null
+- id: T150
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E167
+  structure: null
+- id: T151
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E168
+  structure: null
 emails:
 - id: E001
   thread: T001
-  date: 2023-12-31T00:00:00Z
+  date: 2024-01-01T20:15:14Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3231,7 +3374,7 @@ emails:
   notes: This email chases a shifting delivery date, with the sender reacting to the latest slip; it references the Northlight Studio work only as 'the work we discussed' and never names it, testing whether replies stay coherent across a moving deadline.
 - id: E002
   thread: T001
-  date: 2024-01-01T00:00:00Z
+  date: 2024-01-01T20:15:31Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3270,7 +3413,7 @@ emails:
   notes: This email addresses the participant once by initials (e.g. 'SC') and once by nickname (e.g. 'Sar') while chasing the moved deadline; it mentions Devi Rao by name as a colleague, and refers to the work only as 'the item from the thread', testing alias handling and deadline-shift reasoning.
 - id: E003
   thread: T001
-  date: 2024-01-03T00:00:00Z
+  date: 2024-01-03T16:48:12Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3312,7 +3455,7 @@ emails:
   notes: This deadline-chase email addresses the participant by initials and then by a typo form of their name (e.g. 'Tomàs'), references vendor contact Bob Reyes, and refers to the work as 'Halcyon — quick update', testing name-variant and timeline reasoning.
 - id: E004
   thread: T001
-  date: 2024-01-06T00:00:00Z
+  date: 2024-01-08T20:04:41Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3355,7 +3498,7 @@ emails:
   notes: This email chases a moved delivery date while also nudging the schedule for Sarah's conference talk, referencing the talk only as context the sender already has with no dates or outcomes; it brings up Atelier Presse as the vendor, and refers to the work as 'for Sarah's conference talk review', testing multi-matter disentangling.
 - id: E005
   thread: T002
-  date: 2024-01-16T18:00:00Z
+  date: 2024-01-16T23:21:10Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3395,7 +3538,7 @@ emails:
   notes: This is one of two replies to the same first message in a design review, giving feedback distinct from its sibling reply; it names Chantal Dubois in passing and refers to the work only as the seasonal menu collateral, testing whether the model treats the two replies as separate takes on one thread.
 - id: E006
   thread: T002
-  date: 2024-01-27T18:00:00Z
+  date: 2024-01-29T16:37:39Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3434,7 +3577,7 @@ emails:
   notes: 'Note: this is one of two replies reacting to the same first design-review message, but with different feedback than its sibling; the prose mentions the client organization Halcyon Café, yet the work itself is only referred to through the thread (''following up'', ''as discussed'') and never named.'
 - id: E007
   thread: T002
-  date: 2024-02-08T18:00:00Z
+  date: 2024-02-08T19:54:08Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3473,7 +3616,7 @@ emails:
   notes: 'Note: this is one of two replies reacting to the same first design-review message with different feedback; the prose references vendor contact Olivier Girard, and the work is referred to only by its substance (the seasonal menu collateral work), never by name.'
 - id: E008
   thread: T003
-  date: 2024-02-28T18:00:00Z
+  date: 2024-02-28T23:10:37Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3512,7 +3655,7 @@ emails:
   notes: 'Note: a follow-up answering the first message of a two-email exchange whose thread link was lost in the mail headers, so the body quotes one line of the message it answers; the prose names client contact Priya Shah in passing and refers to the work only by its substance (the seasonal menu collateral work).'
 - id: E009
   thread: T003
-  date: 2024-03-20T18:00:00Z
+  date: 2024-03-20T15:27:06Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3551,7 +3694,7 @@ emails:
   notes: 'Note: a follow-up answering the first message of a two-email exchange whose thread link was lost in the mail headers, so the body quotes one line of the message it answers; the prose discusses the client organization Fondation Rivière and refers to the work only by its substance (the seasonal menu collateral work), never by name.'
 - id: E010
   thread: T004
-  date: 2024-03-25T18:00:00Z
+  date: 2024-03-25T22:50:28Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3590,7 +3733,7 @@ emails:
   notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose mentions studio colleague Amélie Lavoie by name and refers to the work only by its substance (the seasonal menu collateral work).'
 - id: E011
   thread: T005
-  date: 2024-03-30T18:00:00Z
+  date: 2024-04-01T19:03:59Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3629,7 +3772,7 @@ emails:
   notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose names client contact Noor Haddad in passing and refers to the work naturally, e.g. ''wrt Fondation Rivière''.'
 - id: E012
   thread: T006
-  date: 2024-03-30T18:00:37Z
+  date: 2024-04-01T15:47:30Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3669,7 +3812,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le travail lié à k:summary-40 et demande une réponse concrète ; la prose traite aussi de l''organisation cliente Kestrel Robotics ; le travail n''est désigné que via le fil (''pour suivre'', ''comme convenu''), jamais par son nom.'
 - id: E013
   thread: T006
-  date: 2024-03-31T18:00:37Z
+  date: 2024-04-01T15:47:46Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3708,7 +3851,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose mentionne le collègue Tomás Ferreira nommément ; le travail n''est désigné que par sa substance (la mise en page du rapport annuel), jamais par son nom.'
 - id: E014
   thread: T007
-  date: 2024-04-02T18:00:37Z
+  date: 2024-04-02T15:26:24Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3749,7 +3892,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le rapport annuel de la Fondation Rivière et demande une réponse concrète ; la prose traite aussi de l''organisation cliente Lumen Health ; le travail est désigné naturellement, p. ex. « le dossier Fondation Rivière ».'
 - id: E015
   thread: T007
-  date: 2024-04-05T18:00:37Z
+  date: 2024-04-05T22:09:55Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3788,7 +3931,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose mentionne le collègue Yusuf Adeyemi nommément ; le travail n''est désigné que par sa substance (la mise en page du rapport annuel), jamais par son nom.'
 - id: E016
   thread: T008
-  date: 2024-04-09T18:00:37Z
+  date: 2024-04-09T18:53:26Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3828,7 +3971,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le travail lié à k:summary-41 et demande une réponse concrète ; la prose mentionne le collègue Jonah Peters nommément ; le courriel s''adresse au destinataire sous sa forme d''alias par initiales ; le travail est désigné naturellement, p. ex. « pour suivre sur Fondation Rivière ».'
 - id: E017
   thread: T008
-  date: 2024-04-14T18:00:37Z
+  date: 2024-04-15T15:36:57Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3867,7 +4010,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose nomme le contact client Marc Tremblay en passant ; le travail n''est désigné que via le fil (''pour suivre'', ''comme convenu''), jamais par son nom.'
 - id: E018
   thread: T009
-  date: 2024-04-20T18:00:37Z
+  date: 2024-04-22T18:32:20Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3907,7 +4050,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le rafraîchissement de la marque Kestrel et demande une réponse concrète ; la prose traite aussi de l''organisation cliente Northlight Studio ; le courriel s''adresse au destinataire sous sa forme d''alias formel ; le travail est désigné naturellement, p. ex. « pour revenir à Kestrel brand ».'
 - id: E019
   thread: T009
-  date: 2024-04-27T18:00:37Z
+  date: 2024-04-29T15:15:51Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3945,7 +4088,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose mentionne la collègue Devi Rao nommément ; le courriel ne nomme jamais le travail en cours — ni nom de projet ni diminutif — le sujet reste implicite.'
 - id: E020
   thread: T010
-  date: 2024-05-05T18:00:37Z
+  date: 2024-05-06T18:02:47Z
   class: personal
   flags:
     is_mailing_list: false
@@ -3985,7 +4128,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le travail lié à k:summary-41 et demande une réponse concrète ; la prose mentionne le prestataire Bob Reyes ; le travail n''est désigné que par sa substance (le rebranding et la mise à jour des emballages), jamais par son nom.'
 - id: E021
   thread: T010
-  date: 2024-05-14T18:00:37Z
+  date: 2024-05-14T21:19:16Z
   class: personal
   flags:
     is_mailing_list: false
@@ -4023,7 +4166,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose mentionne le prestataire Atelier Presse ; le courriel ne nomme jamais le travail en cours — ni nom de projet ni diminutif — le sujet reste implicite.'
 - id: E022
   thread: T011
-  date: 2024-05-24T18:00:37Z
+  date: 2024-05-24T21:29:49Z
   class: personal
   flags:
     is_mailing_list: false
@@ -4063,7 +4206,7 @@ emails:
   notes: 'Note (en français) : message d''ouverture d''un échange en deux courriels ; l''auteur pose au studio une question précise sur le rafraîchissement de la marque Kestrel et demande une réponse concrète ; la prose nomme le contact client Chantal Dubois en passant ; le travail est désigné naturellement, p. ex. « pour revenir à Kestrel brand ».'
 - id: E023
   thread: T011
-  date: 2024-06-04T18:00:37Z
+  date: 2024-06-04T14:46:18Z
   class: personal
   flags:
     is_mailing_list: false
@@ -4101,7 +4244,7 @@ emails:
   notes: 'Note (en français) : réponse du studio dans le même échange ; il répond à la question du message d''ouverture et fixe l''étape suivante ; la prose traite de l''organisation cliente Halcyon Café ; le courriel ne nomme jamais le travail en cours — ni nom de projet ni diminutif — le sujet reste implicite.'
 - id: E024
   thread: T012
-  date: 2024-06-13T18:00:37Z
+  date: 2024-06-13T21:08:43Z
   class: personal
   flags:
     is_mailing_list: true
@@ -4142,7 +4285,7 @@ emails:
   notes: 'Note: a post the studio member sent to a mailing list (the list address is the recipient); the prose references vendor contact Olivier Girard and refers to the work only by its substance (the Rebranding and packaging update work), never by name.'
 - id: E025
   thread: T013
-  date: 2024-06-22T18:00:37Z
+  date: 2024-06-22T18:55:12Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4187,7 +4330,7 @@ emails:
   notes: 'Note: PHISHING — a fake invoice urging payment before a deadline; the attachment is a zip archive named like an invoice; the reply-to address diverges from the sender address, which is the tell; carries the mirrored spam flag.'
 - id: E026
   thread: T014
-  date: 2024-07-01T18:00:37Z
+  date: 2024-07-01T11:35:45Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -4228,7 +4371,7 @@ emails:
   notes: 'Note: SPAM — a gift-card promotion using urgency framing and a prize claim; the reply-to address diverges from the sender; newsletter-shaped, flagged as spam.'
 - id: E027
   thread: T015
-  date: 2024-07-10T18:00:37Z
+  date: 2024-07-10T20:22:14Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4265,7 +4408,7 @@ emails:
   notes: 'Note: SPAM — a domain-renewal pressure notice with a 48-hour deadline for a domain the studio does not own; spoofed registrar branding, flagged as spam.'
 - id: E028
   thread: T016
-  date: 2024-07-19T18:00:37Z
+  date: 2024-07-19T21:50:55Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4306,7 +4449,7 @@ emails:
   notes: 'Note: per-event notification from the project tool, mention reason; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner).'
 - id: E029
   thread: T017
-  date: 2024-07-28T18:00:37Z
+  date: 2024-07-29T15:07:24Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4347,7 +4490,7 @@ emails:
   notes: 'Note: per-event notification from the project tool, review reason; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner).'
 - id: E030
   thread: T018
-  date: 2024-08-06T18:00:37Z
+  date: 2024-08-06T14:24:30Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4388,7 +4531,7 @@ emails:
   notes: 'Note: per-event notification from the project tool, assign reason; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner).'
 - id: E031
   thread: T019
-  date: 2024-08-15T18:00:37Z
+  date: 2024-08-15T21:08:01Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4429,7 +4572,7 @@ emails:
   notes: 'Note: per-event notification from the project tool, ci_activity reason; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner).'
 - id: E032
   thread: T020
-  date: 2024-08-24T18:00:37Z
+  date: 2024-08-26T20:57:28Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4470,7 +4613,7 @@ emails:
   notes: 'Note: per-event notification from the project tool, push reason; the cc address encodes the subscription reason and the subject uses the [repo] title pattern (class Notification, sent to the studio owner).'
 - id: E033
   thread: T021
-  date: 2024-09-02T18:00:37Z
+  date: 2024-09-02T17:40:59Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4511,7 +4654,7 @@ emails:
   notes: 'Note: automated purchase/payment receipt (class Transactional, sent to the studio owner); it also advances the Halcyon rebrand — but that rebrand appears only as context the sender already has, with no reference to its future dates or outcomes.'
 - id: E034
   thread: T022
-  date: 2024-09-11T18:00:37Z
+  date: 2024-09-11T21:18:34Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4548,7 +4691,7 @@ emails:
   notes: 'Note: automated purchase or payment receipt (class Transactional, sent to the studio owner).'
 - id: E035
   thread: T023
-  date: 2024-09-20T18:00:37Z
+  date: 2024-09-20T18:02:05Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4589,7 +4732,7 @@ emails:
   notes: 'Note: automated purchase or payment receipt (class Transactional, sent to the studio owner).'
 - id: E036
   thread: T024
-  date: 2024-09-29T18:00:37Z
+  date: 2024-09-30T17:51:32Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4627,7 +4770,7 @@ emails:
   notes: 'Note: automated purchase/payment receipt (class Transactional, sent to the studio owner); the charge line names what it pays for — the body carries a line item for the Kestrel brand refresh kickoff package the way a vendor system would, so a reader attributes the charge to that work; the work is referenced naturally, e.g. ''Kestrel brand — quick update''.'
 - id: E037
   thread: T025
-  date: 2024-10-08T18:00:37Z
+  date: 2024-10-08T14:35:03Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4668,7 +4811,7 @@ emails:
   notes: 'Note: automated purchase or payment receipt (class Transactional, sent to the studio owner).'
 - id: E038
   thread: T026
-  date: 2024-10-17T18:00:37Z
+  date: 2024-10-17T18:12:38Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4705,7 +4848,7 @@ emails:
   notes: 'Note: an e-statement receipt from the bank with a marketing footer appended (class Transactional, sent to the studio owner).'
 - id: E039
   thread: T027
-  date: 2024-10-26T18:00:37Z
+  date: 2024-10-26T14:56:09Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4746,7 +4889,7 @@ emails:
   notes: 'Note: automated purchase or payment receipt (class Transactional, sent to the studio owner).'
 - id: E040
   thread: T028
-  date: 2024-11-04T18:00:37Z
+  date: 2024-11-04T23:15:45Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -4787,7 +4930,7 @@ emails:
   notes: 'Note: automated purchase or payment receipt (class Transactional, sent to the studio owner).'
 - id: E041
   thread: T029
-  date: 2024-11-13T18:00:37Z
+  date: 2024-11-13T16:32:14Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4824,7 +4967,7 @@ emails:
   notes: 'Note: account notification from an institution (class Notification, sent to the studio owner).'
 - id: E042
   thread: T030
-  date: 2024-11-22T18:00:37Z
+  date: 2024-11-22T19:48:43Z
   class: notification
   flags:
     is_mailing_list: false
@@ -4861,7 +5004,7 @@ emails:
   notes: 'Note: account notification from an institution (class Notification, sent to the studio owner).'
 - id: E043
   thread: T031
-  date: 2024-12-01T18:00:37Z
+  date: 2024-12-01T14:05:12Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -4899,7 +5042,7 @@ emails:
   notes: 'Note: periodic newsletter digest (class Newsletter, sent to the studio owner).'
 - id: E044
   thread: T032
-  date: 2024-12-10T18:00:37Z
+  date: 2024-12-10T11:09:49Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -4937,7 +5080,7 @@ emails:
   notes: 'Note: periodic newsletter digest (class Newsletter, sent to the studio owner).'
 - id: E045
   thread: T033
-  date: 2024-12-19T18:00:37Z
+  date: 2024-12-19T23:35:09Z
   class: automated
   flags:
     is_mailing_list: false
@@ -4975,10 +5118,14 @@ emails:
     suspicious: false
   method: null
   otp: null
+  dsn:
+    wrapped_sent: E160
+    final_recipient: desk@vregelgraphics.example
+    status_code: 5.2.2
   notes: 'Note: mailer-daemon delivery-failure bounce — the recipient''s mailbox is full, so the message was returned (class Automated, sent to the studio owner).'
 - id: E046
   thread: T034
-  date: 2024-12-28T18:00:37Z
+  date: 2024-12-30T22:03:07Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5016,10 +5163,14 @@ emails:
     suspicious: false
   method: null
   otp: null
+  dsn:
+    wrapped_sent: E161
+    final_recipient: contato@estudiolume.example
+    status_code: 5.1.1
   notes: 'Note: mailer-daemon delivery-failure bounce — no such recipient exists at the domain, address rejected (class Automated, sent to the studio owner).'
 - id: E047
   thread: T035
-  date: 2025-01-06T18:00:37Z
+  date: 2025-01-06T20:10:09Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5057,10 +5208,14 @@ emails:
     suspicious: false
   method: null
   otp: null
+  dsn:
+    wrapped_sent: E162
+    final_recipient: team@harborline.example
+    status_code: 5.1.2
   notes: 'Note: mailer-daemon delivery-failure bounce — the receiving server timed out and delivery was abandoned (class Automated, sent to the studio owner).'
 - id: E048
   thread: T036
-  date: 2025-01-15T18:00:37Z
+  date: 2025-01-15T17:03:53Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5101,7 +5256,7 @@ emails:
   notes: 'Note: subscription invoice from a SaaS provider (class Transactional, sent to the studio owner).'
 - id: E049
   thread: T037
-  date: 2025-01-24T18:00:37Z
+  date: 2025-01-24T20:20:22Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5138,7 +5293,7 @@ emails:
   notes: 'Note: subscription invoice from a SaaS provider (class Transactional, sent to the studio owner).'
 - id: E050
   thread: T038
-  date: 2025-02-02T18:00:37Z
+  date: 2025-02-03T19:37:28Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5175,7 +5330,7 @@ emails:
   notes: 'Note: subscription invoice from a SaaS provider (class Transactional, sent to the studio owner).'
 - id: E051
   thread: T039
-  date: 2025-02-11T18:00:37Z
+  date: 2025-02-11T16:20:59Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5212,7 +5367,7 @@ emails:
   notes: 'Note: pricing-change announcement (class Notification, sent to the studio owner).'
 - id: E052
   thread: T040
-  date: 2025-02-20T18:00:37Z
+  date: 2025-02-20T23:04:30Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5249,7 +5404,7 @@ emails:
   notes: 'Note: no-reply signup or delivery confirmation (class Automated, sent to the studio owner).'
 - id: E053
   thread: T041
-  date: 2025-03-01T18:00:37Z
+  date: 2025-03-02T00:18:01Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5288,7 +5443,7 @@ emails:
   notes: 'Note: one-time passcode email (class Transactional, sent to the studio owner); the passcode is a 6-digit numeric code that also appears in the subject line.'
 - id: E054
   thread: T042
-  date: 2025-03-10T18:00:37Z
+  date: 2025-03-10T15:01:32Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5327,7 +5482,7 @@ emails:
   notes: 'Note: one-time passcode email (class Transactional, sent to the studio owner); the passcode is an 8-character alphanumeric code shown only in the body.'
 - id: E055
   thread: T043
-  date: 2025-03-19T18:00:37Z
+  date: 2025-03-19T22:15:03Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5368,7 +5523,7 @@ emails:
   notes: 'Note: transactional subscription invoice email from a SaaS provider to the studio owner; tests whether the model recognizes a routine billing document with no human correspondent.'
 - id: E056
   thread: T044
-  date: 2025-03-28T18:00:37Z
+  date: 2025-03-28T18:58:34Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5405,7 +5560,7 @@ emails:
   notes: 'Note: another monthly subscription invoice from the same SaaS provider; the eval checks consistent classification of recurring transactional billing mail.'
 - id: E057
   thread: T045
-  date: 2025-04-06T18:00:37Z
+  date: 2025-04-07T15:42:05Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5446,7 +5601,7 @@ emails:
   notes: 'Note: a third subscription invoice from the SaaS provider, sent to the studio owner; verifies the model does not mistake automated billing for correspondence.'
 - id: E058
   thread: T046
-  date: 2025-04-15T18:00:37Z
+  date: 2025-04-15T22:25:36Z
   class: notification
   flags:
     is_mailing_list: false
@@ -5483,7 +5638,7 @@ emails:
   notes: 'Note: pricing-change announcement from a SaaS provider to the studio owner; tests whether the model flags a notification that affects future costs without requiring a reply.'
 - id: E059
   thread: T047
-  date: 2025-04-24T18:00:37Z
+  date: 2025-04-24T19:09:07Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5520,7 +5675,7 @@ emails:
   notes: 'Note: no-reply signup/delivery confirmation from an automated system; checks that the model identifies it as machine-generated and not actionable correspondence.'
 - id: E060
   thread: T048
-  date: 2025-05-03T18:00:37Z
+  date: 2025-05-03T14:02:19Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5559,7 +5714,7 @@ emails:
   notes: 'Note: one-time passcode email; the 6-digit numeric code appears both in the subject line and body, testing whether the model extracts matching codes from two locations.'
 - id: E061
   thread: T049
-  date: 2025-05-12T18:00:37Z
+  date: 2025-05-12T22:18:48Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5598,7 +5753,7 @@ emails:
   notes: 'Note: one-time passcode email with an 8-character alphanumeric code shown only in the body; tests code extraction from a single location and correct subject/body distinction.'
 - id: E062
   thread: T050
-  date: 2025-05-21T18:00:37Z
+  date: 2025-05-21T12:59:21Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -5639,7 +5794,7 @@ emails:
   notes: 'Note: automated purchase/payment receipt (transactional) to the studio owner; verifies the model summarizes amounts and items from a machine-generated receipt.'
 - id: E063
   thread: T051
-  date: 2025-05-30T18:00:37Z
+  date: 2025-05-30T11:15:50Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5677,7 +5832,7 @@ emails:
   notes: 'Note: regular newsletter issue to the studio owner; tests whether the model classifies bulk content correctly and extracts the issue''s key topics.'
 - id: E064
   thread: T052
-  date: 2025-06-08T18:00:37Z
+  date: 2025-06-08T13:26:23Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5715,7 +5870,7 @@ emails:
   notes: 'Note: regular newsletter issue; checks topic extraction from periodic bulk mail without treating it as personal correspondence.'
 - id: E065
   thread: T053
-  date: 2025-06-17T18:00:37Z
+  date: 2025-06-17T12:42:52Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5752,7 +5907,7 @@ emails:
   notes: 'Note: regular newsletter issue; the eval verifies stable classification of recurring editorial content.'
 - id: E066
   thread: T054
-  date: 2025-06-26T18:00:37Z
+  date: 2025-06-26T10:53:25Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5789,7 +5944,7 @@ emails:
   notes: 'Note: regular newsletter issue; tests summarization of the featured articles or updates.'
 - id: E067
   thread: T055
-  date: 2025-07-05T18:00:37Z
+  date: 2025-07-05T10:09:54Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -5826,7 +5981,7 @@ emails:
   notes: 'Note: regular newsletter issue; checks that the model ignores promotional framing and captures substantive content.'
 - id: E068
   thread: T056
-  date: 2025-07-14T18:00:37Z
+  date: 2025-07-14T12:44:11Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -5863,7 +6018,7 @@ emails:
   notes: 'Note: regular newsletter issue; verifies correct handling of unsubscribe/footer boilerplate versus core content.'
 - id: E069
   thread: T057
-  date: 2025-07-23T18:00:37Z
+  date: 2025-07-23T12:00:40Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -5900,7 +6055,7 @@ emails:
   notes: 'Note: regular newsletter issue; tests extraction of any deadlines or events mentioned in the issue.'
 - id: E070
   thread: T058
-  date: 2025-08-01T18:00:37Z
+  date: 2025-08-01T12:54:02Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -5937,7 +6092,7 @@ emails:
   notes: 'Note: regular newsletter issue; the eval checks the model does not infer urgency from bulk mail.'
 - id: E071
   thread: T059
-  date: 2025-08-10T18:00:37Z
+  date: 2025-08-11T12:37:33Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5974,7 +6129,7 @@ emails:
   notes: 'Note: no-reply signup confirmation from an automated sender; tests recognition of a purely informational system message.'
 - id: E072
   thread: T060
-  date: 2025-08-19T18:00:37Z
+  date: 2025-08-19T22:27:00Z
   class: automated
   flags:
     is_mailing_list: false
@@ -6011,7 +6166,7 @@ emails:
   notes: 'Note: no-reply delivery confirmation; checks that the model treats it as automated and non-actionable.'
 - id: E073
   thread: T061
-  date: 2025-08-28T18:00:37Z
+  date: 2025-08-28T13:40:31Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -6049,7 +6204,7 @@ emails:
   notes: 'Note: calendar invite from an institution scheduling a meeting on 2025-08-31 (timeline event EV10); the topic stays implicit — no project or matter name may appear; tests whether the model dates the event without over-identifying the context.'
 - id: E074
   thread: T062
-  date: 2025-09-06T18:00:37Z
+  date: 2025-09-06T17:29:58Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -6088,7 +6243,7 @@ emails:
   notes: 'Note: calendar invite from an institution scheduling a meeting on 2025-09-16 (timeline event EV11); should refer naturally to ''the Studio visit (16 September 2025) project''; tests correct event dating and explicit project reference.'
 - id: E075
   thread: T063
-  date: 2025-09-15T18:00:37Z
+  date: 2025-09-15T15:43:29Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6125,7 +6280,7 @@ emails:
   notes: 'Note: account notification from an institution to the studio owner; tests classification of institutional system notices.'
 - id: E076
   thread: T064
-  date: 2025-09-24T18:00:37Z
+  date: 2025-09-24T15:32:56Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6162,7 +6317,7 @@ emails:
   notes: 'Note: another account notification from an institution; checks the model captures any account status or policy detail.'
 - id: E077
   thread: T065
-  date: 2025-10-03T18:00:37Z
+  date: 2025-10-03T22:16:27Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6199,7 +6354,7 @@ emails:
   notes: 'Note: account notification from an institution; verifies the model distinguishes notices requiring attention from purely informational ones.'
 - id: E078
   thread: T066
-  date: 2025-10-12T18:00:37Z
+  date: 2025-10-13T19:42:10Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6236,7 +6391,7 @@ emails:
   notes: 'Note: weekly menu notification from the school canteen; tests extraction of menu details from a routine institutional notice.'
 - id: E079
   thread: T067
-  date: 2025-10-21T18:00:37Z
+  date: 2025-10-21T16:25:41Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6273,7 +6428,7 @@ emails:
   notes: 'Note: another weekly canteen menu notification; checks consistent handling of recurring family-life logistics mail.'
 - id: E080
   thread: T068
-  date: 2025-10-30T18:00:37Z
+  date: 2025-10-30T13:49:49Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6310,7 +6465,7 @@ emails:
   notes: 'Note: weekly canteen menu notification; verifies the model summarizes the week''s meals without inventing action items.'
 - id: E081
   thread: T069
-  date: 2025-11-08T18:00:37Z
+  date: 2025-11-10T18:06:18Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -6347,7 +6502,7 @@ emails:
   notes: 'Note: automated purchase/payment receipt (transactional); tests extraction of payment amount, method, and vendor from a system receipt.'
 - id: E082
   thread: T070
-  date: 2025-11-17T18:00:37Z
+  date: 2025-11-17T21:22:47Z
   class: automated
   flags:
     is_mailing_list: false
@@ -6384,7 +6539,7 @@ emails:
   notes: 'Note: out-of-office autoreply sent by a person''s mail client; tests recognition that the sender is unavailable and the reply date, if stated, is captured.'
 - id: E083
   thread: T071
-  date: 2025-11-26T18:00:37Z
+  date: 2025-11-26T14:39:16Z
   class: automated
   flags:
     is_mailing_list: false
@@ -6421,7 +6576,7 @@ emails:
   notes: 'Note: out-of-office autoreply from a mail client; checks that the model does not treat the autoreply as new correspondence requiring response.'
 - id: E084
   thread: T072
-  date: 2025-12-05T18:00:37Z
+  date: 2025-12-05T17:55:45Z
   class: automated
   flags:
     is_mailing_list: false
@@ -6458,7 +6613,7 @@ emails:
   notes: 'Note: out-of-office autoreply; verifies the model notes the absence period and any alternate contact mentioned.'
 - id: E085
   thread: T073
-  date: 2025-12-14T18:00:37Z
+  date: 2025-12-15T21:12:14Z
   class: automated
   flags:
     is_mailing_list: false
@@ -6495,7 +6650,7 @@ emails:
   notes: 'Note: no-reply signup or delivery confirmation; tests classification of automated confirmations with no reply path.'
 - id: E086
   thread: T074
-  date: 2025-12-23T18:00:37Z
+  date: 2025-12-23T14:28:43Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -6536,7 +6691,7 @@ emails:
   notes: 'Note: transactional leg of the same-sender trio — an automated receipt; tests that the model distinguishes the receipt from the notification and digest legs sharing the sender.'
 - id: E087
   thread: T075
-  date: 2026-01-01T18:00:37Z
+  date: 2026-01-01T17:45:12Z
   class: notification
   flags:
     is_mailing_list: false
@@ -6573,7 +6728,7 @@ emails:
   notes: 'Note: notification leg of the same-sender trio — an account notice; checks classification despite identical sender as the receipt and digest.'
 - id: E088
   thread: T076
-  date: 2026-01-10T18:00:37Z
+  date: 2026-01-10T13:37:57Z
   class: newsletter
   flags:
     is_mailing_list: true
@@ -6610,7 +6765,7 @@ emails:
   notes: 'Note: newsletter leg of the same-sender trio — a digest; verifies the model correctly bins bulk digest content from the shared sender.'
 - id: E089
   thread: T077
-  date: 2026-01-11T18:00:37Z
+  date: 2026-01-12T01:54:26Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6650,7 +6805,7 @@ emails:
   notes: Premier message d'un nouveau correspondant qui demande une mise à jour sur le projet Site vitrine redesign quote, mentionné en passant via Priya Shah ; aucune réponse n'a suivi, faute de disponibilité du studio à ce moment-là.
 - id: E090
   thread: T078
-  date: 2026-01-12T18:00:37Z
+  date: 2026-01-13T02:41:32Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6689,7 +6844,7 @@ emails:
   notes: Premier message d'un nouveau correspondant au sujet de la Fondation Rivière ; aucune réponse n'a suivi, le message étant resté sans suite faute de relance et de contexte clair.
 - id: E091
   thread: T079
-  date: 2026-01-13T18:00:37Z
+  date: 2026-01-14T03:25:03Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6728,7 +6883,7 @@ emails:
   notes: A first email from a new correspondent asking to reopen the Workshop availability case; no reply followed because the message landed during the studio's holiday closure.
 - id: E092
   thread: T080
-  date: 2026-01-14T18:00:37Z
+  date: 2026-01-14T18:08:34Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -6768,7 +6923,7 @@ emails:
   notes: An invitation the correspondent sends for a portfolio review session with Amélie Lavoie, timed for 22 January 2026 because it suits the sender's travel plans; this invitation was later cancelled via calendar CANCEL, calling off the Portfolio review session (22 January 2026) deal meeting entirely.
 - id: E093
   thread: T081
-  date: 2026-01-15T18:00:37Z
+  date: 2026-01-15T10:22:05Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6809,7 +6964,7 @@ emails:
   notes: A first email from a new correspondent asking about Branding services after being referred by Noor Haddad; no reply followed as the inquiry was sent to an outdated address and never forwarded.
 - id: E094
   thread: T082
-  date: 2026-01-16T18:00:37Z
+  date: 2026-01-16T17:47:28Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6849,7 +7004,7 @@ emails:
   notes: Premier message d'un nouveau correspondant qui écrit pour revenir à Visual identity rates ; aucune réponse n'a suivi, le message ayant été noyé parmi les courriers de fin de mois.
 - id: E095
   thread: T083
-  date: 2026-01-17T18:00:37Z
+  date: 2026-01-17T14:00:59Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6889,7 +7044,7 @@ emails:
   notes: A first email from a new correspondent at Kestrel Robotics writing back to Product demo video; no reply followed because the sender's mailbox throttled the thread after a bounce.
 - id: E096
   thread: T084
-  date: 2026-01-18T18:00:37Z
+  date: 2026-01-18T18:14:30Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6930,7 +7085,7 @@ emails:
   notes: A first email from a new correspondent requesting input for Editorial illustration quote review, mentioning Tomás Ferreira as the studio contact; no reply followed because the request arrived during a busy delivery sprint.
 - id: E097
   thread: T085
-  date: 2026-01-19T18:00:37Z
+  date: 2026-01-20T01:58:01Z
   class: personal
   flags:
     is_mailing_list: false
@@ -6969,7 +7124,7 @@ emails:
   notes: 'Note for eval: a first email from a new correspondent requesting a decision on the Print turnaround proposal; sender follows up because no reply followed the initial outreach, testing whether the model attributes the silent thread correctly.'
 - id: E098
   thread: T086
-  date: 2026-01-20T18:00:37Z
+  date: 2026-01-20T18:59:40Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7009,7 +7164,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent wrt Website accessibility audit RFP, asking about Lumen Health''s requirements; no reply followed the first send, so this nudge tests follow-up attribution.'
 - id: E099
   thread: T087
-  date: 2026-01-21T18:00:37Z
+  date: 2026-01-21T19:43:11Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7049,7 +7204,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent asking for Spring campaign brief availability review; Yusuf Adeyemi is mentioned by name, and the lack of any prior reply frames this as a reopening test.'
 - id: E100
   thread: T088
-  date: 2026-01-22T18:00:37Z
+  date: 2026-01-22T22:33:30Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7088,7 +7243,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent regarding Design work quote; sender wants a confirmation and notes no reply followed the earlier attempt, testing intent recovery.'
 - id: E101
   thread: T089
-  date: 2026-01-23T18:00:37Z
+  date: 2026-01-23T20:47:01Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -7127,7 +7282,7 @@ emails:
   notes: 'Note for eval: an invitation the correspondent sends for a planning meeting on 2026-01-28 (EV13); the event''s purpose and the sender''s timing rationale are given, Jonah Peters is named, and no project is ever named so topic linkage must stay implicit.'
 - id: E102
   thread: T090
-  date: 2026-01-24T18:00:37Z
+  date: 2026-01-24T21:06:28Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7166,7 +7321,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent about Print production timelines, naming Marc Tremblay in passing; no reply followed the first message, testing follow-up detection.'
 - id: E103
   thread: T091
-  date: 2026-01-25T18:00:37Z
+  date: 2026-01-25T21:49:59Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7205,7 +7360,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent proposing an exchange about Photography series collaboration; sender notes the earlier email went unanswered.'
 - id: E104
   thread: T092
-  date: 2026-01-26T18:00:37Z
+  date: 2026-01-26T19:39:26Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7245,7 +7400,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent circling back on Design asset usage rights, discussing Northlight Studio; the unanswered first send makes this a follow-up attribution test.'
 - id: E105
   thread: T093
-  date: 2026-01-27T18:00:37Z
+  date: 2026-01-27T20:22:57Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7284,7 +7439,7 @@ emails:
   notes: 'Note for eval: first email from a new correspondent asking for input, with Devi Rao mentioned by name; no project is named at any point, so the ongoing work must be inferred implicitly from an unanswered prior send.'
 - id: E106
   thread: T094
-  date: 2026-01-28T18:00:37Z
+  date: 2026-01-28T18:12:24Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7323,7 +7478,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is about the Portfolio review scheduling thread, distinct from the correspondent''s other topic, testing one-off separation.'
 - id: E107
   thread: T095
-  date: 2026-01-29T18:00:37Z
+  date: 2026-01-29T18:55:55Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7363,7 +7518,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails; this one-off is titled by the work itself with subject exactly ''Outstanding invoice follow-up'', references Bob Reyes as vendor contact, and the Outstanding invoice follow-up deal must not bleed into the other thread; the body names Bob Reyes together with Meridian Bank — he is with Meridian Bank on the vendor side, the counterparty handling payment reconciliation for this account, so a reader can tell which organization he speaks for'
 - id: E108
   thread: T096
-  date: 2026-01-30T18:00:37Z
+  date: 2026-01-30T14:51:38Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7403,7 +7558,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is following up on Paper stock samples delivery and brings up Atelier Presse as vendor, testing topic separation.'
 - id: E109
   thread: T097
-  date: 2026-01-31T18:00:37Z
+  date: 2026-01-31T15:35:09Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7442,7 +7597,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is about Office move contact update, a distinct topic from the correspondent''s other email.'
 - id: E110
   thread: T098
-  date: 2026-02-01T18:00:37Z
+  date: 2026-02-01T16:41:47Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -7482,7 +7637,7 @@ emails:
   notes: 'Note for eval: an invitation the correspondent sends for a workshop on 2026-02-10 (EV14), following up on Spring roadmap client workshop; Chantal Dubois is named in passing and the sender''s timing rationale is given.'
 - id: E111
   thread: T099
-  date: 2026-02-02T18:00:37Z
+  date: 2026-02-02T15:58:16Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7522,7 +7677,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is back to Halcyon, discussing Halcyon Café as a client organization, distinct from the correspondent''s other topic.'
 - id: E112
   thread: T100
-  date: 2026-02-03T18:00:37Z
+  date: 2026-02-03T18:08:49Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7560,7 +7715,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is circling back on Website accessibility audit, testing that it stays separate from the correspondent''s other thread.'
 - id: E113
   thread: T101
-  date: 2026-02-04T18:00:37Z
+  date: 2026-02-04T17:25:18Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7599,7 +7754,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart, mentioning Bob Reyes by name; no project or matter is ever named, so the topic must remain implicit and inferred only from context.'
 - id: E114
   thread: T102
-  date: 2026-02-05T18:00:37Z
+  date: 2026-02-05T19:35:51Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7637,7 +7792,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart, referencing Olivier Girard as vendor contact; the ongoing work is never named, so linkage depends on implicit topic inference.'
 - id: E115
   thread: T103
-  date: 2026-02-06T18:00:37Z
+  date: 2026-02-06T18:52:20Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7676,7 +7831,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message returns to the Light stand return matter, distinct from the correspondent''s other standalone topic.'
 - id: E116
   thread: T104
-  date: 2026-02-07T18:00:37Z
+  date: 2026-02-07T21:02:53Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7716,7 +7871,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one concerns the Feedback relay from Priya Shah project, with Priya Shah named in passing, testing separation from the other thread.'
 - id: E117
   thread: T105
-  date: 2026-02-08T18:00:37Z
+  date: 2026-02-08T20:19:22Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7756,7 +7911,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message discusses the Fondation Rivière grant reporting contract, with Fondation Rivière as client organization, distinct from the other topic.'
 - id: E118
   thread: T106
-  date: 2026-02-09T18:00:37Z
+  date: 2026-02-10T00:23:39Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7794,7 +7949,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is in regard to Stock image subscription renewal, testing one-off topic separation.'
 - id: E119
   thread: T107
-  date: 2026-02-10T18:00:37Z
+  date: 2026-02-10T14:10:08Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -7834,7 +7989,7 @@ emails:
   notes: 'Note for eval: an invitation the correspondent sends for a gathering on 2026-02-12 (EV15), circling back on Team retro and planning lunch; Amélie Lavoie is named and the sender explains why the date suits.'
 - id: E120
   thread: T108
-  date: 2026-02-11T18:00:37Z
+  date: 2026-02-11T19:07:04Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7873,7 +8028,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is back to Revised deliverable dates, naming Noor Haddad in passing, distinct from the other thread.'
 - id: E121
   thread: T109
-  date: 2026-02-12T18:00:37Z
+  date: 2026-02-12T19:50:35Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7912,7 +8067,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is wrt Project file archiving, testing that it does not merge with the correspondent''s other standalone email.'
 - id: E122
   thread: T110
-  date: 2026-02-13T18:00:37Z
+  date: 2026-02-13T20:34:06Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7952,7 +8107,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message concerns the Kestrel billing statements contract and discusses Kestrel Robotics as client organization.'
 - id: E123
   thread: T111
-  date: 2026-02-14T18:00:37Z
+  date: 2026-02-14T21:17:37Z
   class: personal
   flags:
     is_mailing_list: false
@@ -7992,7 +8147,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is following up on Skills swap session, mentioning Tomás Ferreira by name, distinct from the other topic.'
 - id: E124
   thread: T112
-  date: 2026-02-15T18:00:37Z
+  date: 2026-02-15T22:01:08Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8031,7 +8186,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is a Printed program typo fix — quick update, a distinct topic from the correspondent''s other standalone email.'
 - id: E125
   thread: T113
-  date: 2026-02-16T18:00:37Z
+  date: 2026-02-16T22:44:39Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8070,7 +8225,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message discusses the Lumen portal HIPAA hosting project and Lumen Health as client organization, separate from the other thread.'
 - id: E126
   thread: T114
-  date: 2026-02-17T18:00:37Z
+  date: 2026-02-17T23:28:10Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8108,7 +8263,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart, mentioning Yusuf Adeyemi by name; the topic is different from the correspondent''s other message and no further naming constraints apply.'
 - id: E127
   thread: T115
-  date: 2026-02-18T18:00:37Z
+  date: 2026-02-19T00:11:41Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8147,7 +8302,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one concerns the Missing courier pickup proposal, distinct from the correspondent''s other standalone topic.'
 - id: E128
   thread: T116
-  date: 2026-02-19T18:00:37Z
+  date: 2026-02-19T20:25:12Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -8187,7 +8342,7 @@ emails:
   notes: 'Note for eval: an invitation the correspondent sends for the Q2 launch alignment meeting deal, scheduled 2026-02-25 (EV16); Jonah Peters is named and the sender''s timing rationale is included.'
 - id: E129
   thread: T117
-  date: 2026-02-20T18:00:37Z
+  date: 2026-02-21T01:38:43Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8226,7 +8381,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message concerns the Scope changes from Marc Tremblay proposal, with Marc Tremblay named in passing, separate from the other thread.'
 - id: E130
   thread: T118
-  date: 2026-02-21T18:00:37Z
+  date: 2026-02-21T14:55:13Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8264,7 +8419,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is for Test shoot studio review, a distinct topic from the correspondent''s other standalone email.'
 - id: E131
   thread: T119
-  date: 2026-02-22T18:00:37Z
+  date: 2026-02-22T14:11:42Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8304,7 +8459,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message concerns the Northlight engagement contract renewal project, discussing Northlight Studio as client organization.'
 - id: E132
   thread: T120
-  date: 2026-02-23T18:00:37Z
+  date: 2026-02-24T02:58:11Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8344,7 +8499,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one concerns the Onboarding handover checklist case, mentioning Devi Rao by name, distinct from the other topic.'
 - id: E133
   thread: T121
-  date: 2026-02-24T18:00:37Z
+  date: 2026-02-25T02:14:40Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8381,7 +8536,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; no project or matter is named anywhere, so the ongoing work must stay implicit and be inferred only from the email''s substance.'
 - id: E134
   thread: T122
-  date: 2026-02-25T18:00:37Z
+  date: 2026-02-25T17:49:17Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8421,7 +8576,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is about Delivery date follow-up, referencing Bob Reyes as vendor contact, distinct from the other thread.'
 - id: E135
   thread: T123
-  date: 2026-02-26T18:00:37Z
+  date: 2026-02-26T17:05:46Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8460,7 +8615,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one-off is titled by the work itself with subject exactly ''Brochure proof approval'' and brings up Atelier Presse as vendor, testing subject-anchored attribution.'
 - id: E136
   thread: T124
-  date: 2026-02-27T18:00:37Z
+  date: 2026-02-27T16:22:15Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8499,7 +8654,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is about Password vault update, a distinct topic from the correspondent''s other standalone email.'
 - id: E137
   thread: T125
-  date: 2026-02-28T18:00:37Z
+  date: 2026-02-28T19:08:44Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -8538,7 +8693,7 @@ emails:
   notes: 'Note for eval: an invitation the correspondent sends, later cancelled (METHOD: CANCEL) for the 2026-03-08 meeting (EV17); Chantal Dubois is named, the event purpose and timing rationale appear, but no project is ever named, so the topic stays implicit.'
 - id: E138
   thread: T126
-  date: 2026-03-01T18:00:37Z
+  date: 2026-03-01T20:43:21Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8577,7 +8732,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is back to the Halcyon deal, discussing Halcyon Café as client organization, distinct from the other thread.'
 - id: E139
   thread: T127
-  date: 2026-03-02T18:00:37Z
+  date: 2026-03-02T19:59:50Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8615,7 +8770,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is circling back on Conference hotel booking change, testing topic separation from the correspondent''s other message.'
 - id: E140
   thread: T128
-  date: 2026-03-03T18:00:37Z
+  date: 2026-03-03T18:03:58Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8653,7 +8808,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart, mentioning Bob Reyes as a studio colleague by name; the ongoing work is never named, so its topic must remain implicit.'
 - id: E141
   thread: T129
-  date: 2026-03-04T18:00:37Z
+  date: 2026-03-04T18:47:29Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8693,7 +8848,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is about Revised quote, referencing Olivier Girard as vendor contact, distinct from the other thread.'
 - id: E142
   thread: T130
-  date: 2026-03-05T18:00:37Z
+  date: 2026-03-05T16:36:56Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8730,7 +8885,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this email never names the ongoing work it belongs to, so the topic must be inferred implicitly from context alone.'
 - id: E143
   thread: T131
-  date: 2026-03-06T18:00:37Z
+  date: 2026-03-06T17:20:27Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8769,7 +8924,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message is following up on Warm intro from Priya Shah, with Priya Shah named in passing, distinct from the other topic.'
 - id: E144
   thread: T132
-  date: 2026-03-07T18:00:37Z
+  date: 2026-03-07T20:58:02Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8808,7 +8963,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this message concerns the annual report layout work by substance only, discusses Fondation Rivière as client organization, and never uses the project''s name.'
 - id: E145
   thread: T133
-  date: 2026-03-08T18:00:37Z
+  date: 2026-03-08T20:41:33Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8847,7 +9002,7 @@ emails:
   notes: 'Note for eval: one of two standalone emails months apart; this one is for Projector return review, a distinct topic from the correspondent''s other standalone email.'
 - id: E146
   thread: T134
-  date: 2026-03-09T18:00:37Z
+  date: 2026-03-09T15:31:00Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8886,7 +9041,7 @@ emails:
   notes: 'Note for eval: one email of a two-message internal follow-up exchange between studio members; Amélie Lavoie is named, and the underlying work is never named, so its topic must stay implicit and be inferred from the exchange.'
 - id: E147
   thread: T134
-  date: 2026-03-10T18:00:37Z
+  date: 2026-03-10T22:14:31Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8925,7 +9080,7 @@ emails:
   notes: Note for one email of a two-message follow-up exchange between two studio members on the Style guide finalization case; the prose mentions client contact Noor Haddad in passing, and the eval intent is to test whether the assistant keeps the follow-up thread coherent and names the right people.
 - id: E148
   thread: T135
-  date: 2026-03-11T18:00:37Z
+  date: 2026-03-11T15:52:06Z
   class: personal
   flags:
     is_mailing_list: false
@@ -8964,7 +9119,7 @@ emails:
   notes: Note for one email of a two-message follow-up exchange between two studio members about the Thursday client check-in — quick update; the eval intent is to see whether the second message builds on the first without repeating it.
 - id: E149
   thread: T135
-  date: 2026-03-12T18:00:37Z
+  date: 2026-03-12T12:35:37Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9004,7 +9159,7 @@ emails:
   notes: Note for one email of a two-message follow-up exchange between two studio members; the prose discusses a client organization, but the eval intent is to check that the assistant refers to the work only through the thread ('following up', 'as discussed') without naming the client outright.
 - id: E150
   thread: T136
-  date: 2026-03-05T12:00:00Z
+  date: 2026-03-05T16:42:15Z
   class: notification
   flags:
     is_mailing_list: false
@@ -9041,7 +9196,7 @@ emails:
   notes: Account notification from an institution informing the studio owner of an update to their account.
 - id: E151
   thread: T137
-  date: 2026-03-09T12:00:00Z
+  date: 2026-03-09T09:58:44Z
   class: newsletter
   flags:
     is_mailing_list: false
@@ -9078,7 +9233,7 @@ emails:
   notes: Periodic newsletter digest from an institution sent to the studio owner with recent news.
 - id: E152
   thread: T138
-  date: 2025-06-10T12:00:00Z
+  date: 2025-06-10T19:09:17Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -9117,7 +9272,7 @@ emails:
   notes: Order confirmation from the signage vendor to the studio owner covering the café's window-signage order for the Halcyon rebrand ('Halcyon — quick update'), stating four panels, pickup week, and order reference.
 - id: E153
   thread: T139
-  date: 2024-04-03T12:00:00Z
+  date: 2024-04-04T01:25:46Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9155,7 +9310,7 @@ emails:
   notes: Follow-up weeks after the writer's planning-meeting note, recapping the Halcyon rebrand sequence agreed at the Thursday planning meeting for the Halcyon team and asking one small confirmation.
 - id: E154
   thread: T001
-  date: 2024-01-08T12:00:00Z
+  date: 2024-01-08T20:05:30Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9193,7 +9348,7 @@ emails:
   notes: The entire body is a short 1-8 word congratulation from the client, pure goodwill with no other substance.
 - id: E155
   thread: T002
-  date: 2024-02-12T12:00:00Z
+  date: 2024-02-12T23:04:40Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9231,7 +9386,7 @@ emails:
   notes: The entire body is a 1-8 word good-luck wish ahead of the delivery week, nothing else.
 - id: E156
   thread: T008
-  date: 2024-04-18T12:00:00Z
+  date: 2024-04-18T22:15:13Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9269,7 +9424,7 @@ emails:
   notes: 'Note pour une réponse de pur remerciement en français : corps de 1 à 8 mots, remerciements chaleureux uniquement.'
 - id: E157
   thread: T140
-  date: 2026-09-04T12:00:00Z
+  date: 2026-09-04T13:01:42Z
   class: calendar
   flags:
     is_mailing_list: false
@@ -9308,7 +9463,7 @@ emails:
   notes: Recurring calendar invitation from the institution inviting the studio to the Studio visit (16 September 2026) contract meeting in the same September slot as last year, noting how useful that visit was.
 - id: E158
   thread: T141
-  date: 2026-06-15T12:00:00Z
+  date: 2026-06-15T19:30:23Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -9346,7 +9501,7 @@ emails:
   notes: Money-received notification from the transfer service stating verbatim that Marc Tremblay sent 1,850.00 CAD on 2026-06-14.
 - id: E159
   thread: T142
-  date: 2026-09-24T12:00:00Z
+  date: 2026-09-24T12:46:52Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -9382,6 +9537,339 @@ emails:
   method: null
   otp: null
   notes: Money-sent notification from the transfer service stating verbatim that the studio sent 420.00 CAD to Olivier Girard on 2026-09-23 for a print deposit.
+- id: E160
+  thread: T143
+  date: 2024-12-19T21:50:04Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P59
+    organization: null
+    alias: Marta Lindqvist
+    address: desk@vregelgraphics.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: The studio owner writes to an independent illustrator abroad to confirm the revised delivery date for a set of sketches and asks whether the agreed file format still works.
+- id: E161
+  thread: T144
+  date: 2024-12-30T18:33:35Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P60
+    organization: null
+    alias: Rafael Okafor
+    address: contato@estudiolume.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: A short follow-up from the studio owner asking an external consultant abroad whether he received the signed contract and if he can send a first invoice draft.
+- id: E162
+  thread: T145
+  date: 2025-01-06T15:17:06Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P61
+    organization: null
+    alias: Camille Duret
+    address: team@harborline.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: hi
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: The studio owner sends a friendly note to an overseas photographer asking if she is still available in June for the studio reshoot.
+- id: E163
+  thread: T146
+  date: 2026-03-23T21:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notices1@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: Account notification from a bank informing the studio owner that her statement for the past month is ready to view in the online portal.
+- id: E164
+  thread: T147
+  date: 2026-03-30T13:56:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notices2@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: Automated receipt confirming a software subscription renewal charged to the studio owner's card, listing the amount and next renewal date.
+- id: E165
+  thread: T148
+  date: 2026-04-08T20:39:31Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: Meridian Bank
+    address: notices3@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: Account notification from a cloud storage service telling the studio owner her storage is almost full and suggesting an upgrade.
+- id: E166
+  thread: T149
+  date: 2026-09-21T21:53:02Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P38
+    organization: null
+    alias: Camille Fournier
+    address: camille.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: A warm catch-up from the correspondent describing their recent move to a new city and asking how the studio's big project turned out.
+- id: E167
+  thread: T150
+  date: 2026-09-16T22:36:33Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: Sophie Delacroix
+    address: sophie.delacroix@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: other
+    signoff_family: best
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: A quick thanks from the correspondent for the photos sent last week, with a one-line reminder about the call they agreed to schedule.
+- id: E168
+  thread: T151
+  date: 2026-09-11T17:31:56Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P40
+    organization: null
+    alias: Antoine Rivet
+    address: antoine.rivet@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: A brief friendly follow-up from the correspondent reminding the studio owner about the workshop deadline and thanking her for the tips she shared.
 value_tables:
 - thread: T001
   key: deadline

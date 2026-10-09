@@ -238,12 +238,23 @@ pub fn validate_structure(
         };
 
         if email.flags.is_mailing_list {
-            match header_trimmed(&parsed, "List-Unsubscribe-Post") {
-                Some("List-Unsubscribe=One-Click") => {}
-                other => failures.push(failure(
+            if email.sender.person.is_none() {
+                match header_trimmed(&parsed, "List-Unsubscribe-Post") {
+                    Some("List-Unsubscribe=One-Click") => {}
+                    other => failures.push(failure(
+                        &message.email_id,
+                        format!(
+                            "List-Unsubscribe-Post must be the exact RFC 8058 pair, got {other:?}"
+                        ),
+                    )),
+                }
+            } else if header_trimmed(&parsed, "List-Unsubscribe-Post").is_some() {
+                // Real Mailman never emits the RFC 8058 pair — the
+                // human list's entry is mail-only.
+                failures.push(failure(
                     &message.email_id,
-                    format!("List-Unsubscribe-Post must be the exact RFC 8058 pair, got {other:?}"),
-                )),
+                    "human Mailman list carries List-Unsubscribe-Post",
+                ));
             }
             if header_trimmed(&parsed, "List-Id").is_none() {
                 failures.push(failure(&message.email_id, "list mail lacks List-Id"));
@@ -278,35 +289,98 @@ pub fn validate_structure(
             .and_then(|addr| addr.address.as_deref())
             .map(|address| sender_domain(address).to_string())
             .unwrap_or_default();
-        match header_trimmed(&parsed, "Authentication-Results") {
-            Some(results) if is_esp_mail(world, email) => {
-                if !results.contains("dkim=pass") || !results.contains("dmarc=pass") {
+        let ar_values = raw_header_values(&message.bytes, "Authentication-Results");
+        let received_values = raw_header_values(&message.bytes, "Received");
+        let hosts = super::received::receiver_hosts(world);
+        match super::emit::mailbox_of(world, email) {
+            super::emit::Mailbox::Sent => {
+                if !ar_values.is_empty() {
                     failures.push(failure(
                         &message.email_id,
-                        format!("ESP mail A-R must pass, got {results:?}"),
+                        "sent copy carries Authentication-Results",
+                    ));
+                }
+                if header_trimmed(&parsed, "Delivered-To").is_some() {
+                    failures.push(failure(&message.email_id, "sent copy carries Delivered-To"));
+                }
+                if header_trimmed(&parsed, "Return-Path").is_some() {
+                    failures.push(failure(&message.email_id, "sent copy carries Return-Path"));
+                }
+                if received_values.len() != 1
+                    || !received_values[0].contains(&hosts.submission)
+                    || !received_values[0].contains("ESMTPSA")
+                {
+                    failures.push(failure(
+                        &message.email_id,
+                        "sent copy carries exactly one client-submission hop",
                     ));
                 }
             }
-            Some(results) if email.flags.spam => {
-                if !results.contains("dkim=fail") || !results.contains("dmarc=fail") {
+            super::emit::Mailbox::Archive => {
+                // The receiver layer wraps every inbound message.
+                let Some(first) = ar_values.first().map(String::as_str) else {
                     failures.push(failure(
                         &message.email_id,
-                        format!("spam A-R must fail, got {results:?}"),
+                        "inbound mail lacks the receiver Authentication-Results",
+                    ));
+                    continue;
+                };
+                if !first.starts_with(hosts.receiver.as_str()) {
+                    failures.push(failure(
+                        &message.email_id,
+                        format!("receiver A-R not stamped first: {first:?}"),
                     ));
                 }
-            }
-            Some(results) => {
-                failures.push(failure(
-                    &message.email_id,
-                    format!("unexpected Authentication-Results: {results:?}"),
-                ));
-            }
-            None => {
-                if is_esp_mail(world, email) {
-                    failures.push(failure(&message.email_id, "ESP mail lacks A-R"));
+                // A null envelope (DSN) has no MAIL FROM for SPF to
+                // evaluate, so the receiver records spf=none (RFC 7208
+                // §2.4); every other verdict follows the spam flag.
+                let overall = if email.flags.spam { "fail" } else { "pass" };
+                let expected = [
+                    (
+                        "spf=",
+                        if super::headers::is_dsn(email) {
+                            "none"
+                        } else {
+                            overall
+                        },
+                    ),
+                    ("dkim=", overall),
+                    ("dmarc=", overall),
+                ];
+                for (method, verdict) in expected {
+                    if !first.contains(&format!("{method}{verdict}")) {
+                        failures.push(failure(
+                            &message.email_id,
+                            format!("receiver A-R misses {method}{verdict}: {first:?}"),
+                        ));
+                    }
                 }
-                if email.flags.spam && !stable_parity(scenario_id, &email.id) {
-                    failures.push(failure(&message.email_id, "spam mail lost its fail A-R"));
+                if header_trimmed(&parsed, "Delivered-To").is_none() {
+                    failures.push(failure(
+                        &message.email_id,
+                        "inbound mail lacks Delivered-To",
+                    ));
+                }
+                if received_values.is_empty()
+                    || received_values.len() > 3
+                    || !received_values[0].contains(&format!("by {}", hosts.receiver))
+                {
+                    failures.push(failure(
+                        &message.email_id,
+                        format!(
+                            "inbound trace: 1-3 hops, newest by the receiver — got {}",
+                            received_values.len()
+                        ),
+                    ));
+                }
+                // The receiver's own line is the only Authentication-
+                // Results ever minted: a second A-R would hand the
+                // reader a perfect sender-class oracle.
+                if ar_values.len() > 1 {
+                    failures.push(failure(
+                        &message.email_id,
+                        format!("more than one Authentication-Results: {ar_values:?}"),
+                    ));
                 }
             }
         }
@@ -370,7 +444,16 @@ fn validate_dsn(
         return vec![failure(email_id, "DSN lacks message/delivery-status part")];
     };
     let status = String::from_utf8_lossy(delivery.contents());
-    for needle in ["Reporting-MTA: dns;", "Action: failed", "Status: 5.1.1"] {
+    let expected_status = email
+        .dsn
+        .as_ref()
+        .map(|facts| facts.status_code.as_str())
+        .unwrap_or("5.1.1");
+    for needle in [
+        "Reporting-MTA: dns;",
+        "Action: failed",
+        &format!("Status: {expected_status}"),
+    ] {
         if !status.contains(needle) {
             failures.push(failure(
                 email_id,
@@ -378,7 +461,33 @@ fn validate_dsn(
             ));
         }
     }
-    let Some(wrapped) = pick_wrapped(world, email) else {
+    if let Some(facts) = &email.dsn {
+        if !status.contains(&format!(
+            "Final-Recipient: rfc822; {}",
+            facts.final_recipient
+        )) {
+            failures.push(failure(
+                email_id,
+                format!(
+                    "Final-Recipient must be the failed external party {}",
+                    facts.final_recipient
+                ),
+            ));
+        }
+        if facts.status_code == "5.1.2" && !status.contains("timed out") {
+            failures.push(failure(
+                email_id,
+                "the 5.1.2 diagnostic keeps its timed-out phrasing",
+            ));
+        }
+    }
+    let wrapped = email
+        .dsn
+        .as_ref()
+        .map(|facts| facts.wrapped_sent.as_str())
+        .and_then(|id| world.emails.iter().find(|candidate| candidate.id == id))
+        .or_else(|| pick_wrapped(world, email));
+    let Some(wrapped) = wrapped else {
         return failures;
     };
     let Some(inner_part) = parsed.attachments().find(|part| part.is_message()) else {
@@ -427,13 +536,40 @@ fn validate_calendar(parsed: &mail_parser::Message<'_>, email_id: &str) -> Vec<R
     }
 }
 
-fn stable_parity(scenario_id: &str, email_id: &str) -> bool {
-    crate::generate::stable_hash(&["ar-outcome", scenario_id, email_id]).is_multiple_of(2)
-}
-
 /// A plain fn so the returned borrow outlives the closure call.
 fn header_trimmed<'m>(parsed: &'m mail_parser::Message<'m>, name: &'m str) -> Option<&'m str> {
     parsed.header_raw(name).map(str::trim)
+}
+
+/// Every occurrence of a header, unfolded, straight off the wire
+/// bytes — the multiple Received and Authentication-Results lines the
+/// receiver layer stacks need per-occurrence checks mail-parser's
+/// single-value accessors can't give.
+fn raw_header_values(bytes: &[u8], name: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let header_block = text.split("\n\n").next().unwrap_or_default();
+    let prefix = format!("{name}:");
+    let mut values = Vec::new();
+    let mut current: Option<String> = None;
+    for line in header_block.split('\n') {
+        if let Some(rest) = line.strip_prefix(&prefix) {
+            if let Some(value) = current.take() {
+                values.push(value);
+            }
+            current = Some(rest.trim_start().to_string());
+        } else if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(value) = current.as_mut() {
+                value.push(' ');
+                value.push_str(line.trim());
+            }
+        } else if let Some(value) = current.take() {
+            values.push(value);
+        }
+    }
+    if let Some(value) = current.take() {
+        values.push(value);
+    }
+    values
 }
 
 fn failure(email_id: &str, detail: impl Into<String>) -> RoundtripFailure {

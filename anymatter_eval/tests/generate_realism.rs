@@ -231,6 +231,7 @@ fn job(id: &str, thread: &str, position: usize) -> EmailJob {
             method: None,
             otp: None,
             evidence: None,
+            dsn: None,
             notes: None,
         },
         spec: SpecCard {

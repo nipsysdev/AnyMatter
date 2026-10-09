@@ -358,12 +358,15 @@ impl AskEmbedder {
 }
 
 /// The ask path's observation clock: wall time, or the instant pinned
-/// by ANYMATTER_FIXED_NOW (RFC 3339, e.g. `2026-03-13T00:00:00Z`)
-/// for deterministic corpus runs. The value is trimmed before
-/// parsing, an honoured pin prints one notice per process (the GUI
-/// shares this seam, so a stale inherited pin must be visible), and
-/// an unparseable value warns with the raw text only and falls back
-/// to wall time — a broken pin must never break asking.
+/// by ANYMATTER_FIXED_NOW (RFC 3339, e.g. `2026-09-25T00:00:00Z`)
+/// for deterministic corpus runs. The env var is this seam's only pin
+/// channel; the eval client and the livecheck corpus battery source it
+/// from the corpus manifest's `observed_as_of` by default and set it
+/// before asking, so operators no longer pin from memory. The value is
+/// trimmed before parsing, an honoured pin prints one notice per
+/// process (the GUI shares this seam, so a stale inherited pin must be
+/// visible), and an unparseable value warns with the raw text only and
+/// falls back to wall time — a broken pin must never break asking.
 const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
 
 fn ask_now_unix() -> i64 {
@@ -399,6 +402,43 @@ fn wall_now_unix() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default()
+}
+
+/// Restores `ANYMATTER_FIXED_NOW` to its prior state on drop: test
+/// and battery code pins the ask clock through the process
+/// environment, and a panic between pin and reset must not leak the
+/// pin into whatever runs after the failing scope.
+#[cfg(test)]
+struct FixedNowGuard {
+    prior: Option<std::ffi::OsString>,
+}
+
+#[cfg(test)]
+impl FixedNowGuard {
+    /// Pin the ask clock, restoring the prior value on drop.
+    fn set(pin: &str) -> Self {
+        let prior = std::env::var_os(FIXED_NOW_ENV);
+        std::env::set_var(FIXED_NOW_ENV, pin);
+        Self { prior }
+    }
+
+    /// Force the wall clock by unsetting the pin, restoring the
+    /// prior value on drop.
+    fn absent() -> Self {
+        let prior = std::env::var_os(FIXED_NOW_ENV);
+        std::env::remove_var(FIXED_NOW_ENV);
+        Self { prior }
+    }
+}
+
+#[cfg(test)]
+impl Drop for FixedNowGuard {
+    fn drop(&mut self) {
+        match self.prior.as_ref() {
+            Some(value) => std::env::set_var(FIXED_NOW_ENV, value),
+            None => std::env::remove_var(FIXED_NOW_ENV),
+        }
+    }
 }
 
 /// A fixed-width ASCII-digit field (`YYYY`, `HH`, …) to its number;
@@ -4049,11 +4089,11 @@ mod tests {
     /// The observation clock seam: a parseable ANYMATTER_FIXED_NOW
     /// pins the exact instant; an absent or garbage value falls back
     /// to wall time without panicking. One sequential test because
-    /// the process environment is shared across parallel tests.
+    /// the process environment is shared across parallel tests; the
+    /// guard restores the pre-test environment even on panic.
     #[test]
     fn fixed_now_env_pins_or_falls_back_to_wall_clock() {
-        const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
-        std::env::remove_var(FIXED_NOW_ENV);
+        let _restore = FixedNowGuard::absent();
         let before = wall_now_unix();
         let wall = ask_now_unix();
         let after = wall_now_unix();
@@ -4078,7 +4118,6 @@ mod tests {
             wall >= before && wall <= after,
             "garbage env falls back to wall clock, no panic"
         );
-        std::env::remove_var(FIXED_NOW_ENV);
     }
 
     // ---- list_senders ----

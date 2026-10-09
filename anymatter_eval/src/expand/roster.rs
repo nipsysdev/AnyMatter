@@ -16,9 +16,10 @@ pub struct Roster {
     pub matters: Vec<MatterHint>,
     pub events: Vec<EventHint>,
     /// Closed set: chain, fork, broken, collision, french, ooo,
-    /// list_post, recent_service. `chain` is required; the
-    /// calibration-dependent structures (dsn bounces, spam trio, esp
-    /// receipts, revive pairs) mint unconditionally and carry no tag.
+    /// list_post, recent_service, recent_person. `chain` is required;
+    /// the calibration-dependent structures (dsn bounces, spam trio,
+    /// esp receipts, revive pairs) mint unconditionally and carry no
+    /// tag.
     #[serde(default)]
     pub stress: Vec<String>,
     pub target_emails: u32,
@@ -83,7 +84,7 @@ impl<'a> Expander<'a> {
     pub(super) fn stage_roster(&self, outline: &str) -> Result<Roster, ExpandError> {
         let system = r#"You turn a fictional email-universe outline into a NAMING roster. You name entities; you never invent structure. Return JSON only:
 
-{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str ending in ".example" (e.g. northlightstudio.example — reserved TLD only, never .com/.ca/.io), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","recent_service"], "target_emails": int}
+{"scenario_title": str, "studio_name": str, "inbox_owner": str (person name), "people": [{"name": str, "kind": "studio"|"client"|"vendor"|"oneoff", "at_org": str|null (organization NAME), "language": "en"|"fr", "trap": bool, "collision_with": str|null (name of the person sharing this exact display name)}], "organizations": [{"name": str, "domain": str ending in ".example" (e.g. northlightstudio.example — reserved TLD only, never .com/.ca/.io), "kind": "bank"|"saas"|"newsletter"|"list"|"school"|"client"|"vendor", "language": "en"|"fr"}], "matters": [{"name": str, "client": str (org name), "people": [studio person names]}], "events": [{"description": str, "month": "YYYY-MM", "changes": str|null (value key like "deadline")}], "stress": subset of ["chain","fork","broken","collision","french","ooo","list_post","recent_service","recent_person"], "target_emails": int}
 
 Rules: 12-30 people, 5-12 organizations, 3-6 matters, 4-10 events. Every person has a DISTINCT name; every organization gets a DISTINCT domain and a distinct name (the studio and its clients never share a domain). Every organization domain ends in ".example" or ".test" — reserved TLDs only, so the synthetic world can never collide with a real registration. Trap people get trap: true (they appear in others' mail, never as correspondents in matters). A collision pair is two people entries with the same name and mutual collision_with. target_emails: 90-140. Use the outline's stated numbers where given."#;
         let user = format!("Outline:\n{outline}");
@@ -132,6 +133,17 @@ fn reserved_domain(domain: &str) -> bool {
         || d.ends_with(".example.edu")
 }
 
+/// A model-minted domain must be hostname-shaped before it can ride
+/// into trace headers: lowercase letters, digits, dots, and hyphens
+/// only. Anything else (spaces, '@', newlines, uppercase) is refused
+/// so it can never surface inside a Received or Delivered-To line.
+fn hostname_safe(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+}
+
 /// Roster sanity: the naming call owns uniqueness, so duplicate names
 /// fail HERE with a clean retry — anchored fills cannot repair them
 /// (the context demands the exact name while the census demands a
@@ -173,7 +185,13 @@ pub fn validate_roster(roster: &Roster) -> Vec<String> {
         if !domains.insert(org.domain.as_str()) {
             errors.push(format!("duplicate domain {:?}", org.domain));
         }
-        if !reserved_domain(&org.domain) {
+        if !hostname_safe(&org.domain) {
+            errors.push(format!(
+                "org {:?} domain {:?} is not hostname-shaped — only lowercase \
+                 [a-z0-9.-] may ride into addresses and trace headers",
+                org.name, org.domain
+            ));
+        } else if !reserved_domain(&org.domain) {
             errors.push(format!(
                 "org {:?} domain {:?} is not reserved — synthetic worlds use .example/.test \
                  suffixes (or example.com/net/org) so they can never collide with a real \
@@ -214,6 +232,7 @@ pub fn validate_roster(roster: &Roster) -> Vec<String> {
         "ooo",
         "list_post",
         "recent_service",
+        "recent_person",
     ];
     if let Some(unknown) = roster
         .stress

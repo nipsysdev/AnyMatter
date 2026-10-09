@@ -559,14 +559,30 @@ mod tests {
             emails: vec![
                 model::TruthEmail {
                     id: "E1".to_string(),
-                    rfc_message_id: format!("e1.{SCENARIO}@north.example"),
+                    rfc_message_id: crate::expected::expected_rfc_message_id_bare(
+                        "E1",
+                        SCENARIO,
+                        "sarah@north.example",
+                        false,
+                        false,
+                        "2026-01-02T09:00:00+00:00",
+                    )
+                    .unwrap(),
                     class: "personal".to_string(),
                     flags: none.clone(),
                     thread_id: "t1".to_string(),
                 },
                 model::TruthEmail {
                     id: "E2".to_string(),
-                    rfc_message_id: format!("e2.{SCENARIO}@bank.example"),
+                    rfc_message_id: crate::expected::expected_rfc_message_id_bare(
+                        "E2",
+                        SCENARIO,
+                        "alerts@bank.example",
+                        false,
+                        false,
+                        "2026-01-01T09:00:00+00:00",
+                    )
+                    .unwrap(),
                     class: "transactional".to_string(),
                     flags: model::Flags {
                         is_mailing_list: false,
@@ -577,7 +593,15 @@ mod tests {
                 },
                 model::TruthEmail {
                     id: "E3".to_string(),
-                    rfc_message_id: format!("e3.{SCENARIO}@list.example"),
+                    rfc_message_id: crate::expected::expected_rfc_message_id_bare(
+                        "E3",
+                        SCENARIO,
+                        "news@list.example",
+                        false,
+                        true,
+                        "2026-01-03T09:00:00+00:00",
+                    )
+                    .unwrap(),
                     class: "newsletter".to_string(),
                     flags: model::Flags {
                         is_mailing_list: true,

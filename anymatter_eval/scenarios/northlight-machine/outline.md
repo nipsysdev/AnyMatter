@@ -72,6 +72,9 @@ internal notes. v1 bodies are text-only English + French.
 - **Recent service mail (2):** a Meridian account notice + a Money Tips
   digest in early March 2026 — machine mail inside the final days, so
   recent-window sender fixtures always hold an automated sender.
+- **Recent person mail (2–3):** friends/family correspondents resurface
+  in the final two weeks before the observation date, so the recent
+  sender window holds human mail too.
 
 ## Timeline (mutable facts)
 

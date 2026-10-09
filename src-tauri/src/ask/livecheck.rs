@@ -39,9 +39,12 @@
 //!
 //! Every check runs on every store — real or corpus-built (see the
 //! `corpus` submodule for the corpus-store provisioning procedure);
-//! there are no store-shape skips. The observation clock follows
-//! `ANYMATTER_FIXED_NOW`, so corpus runs pin the sender-list window
-//! to the corpus clock.
+//! there are no store-shape skips. The observation clock pins itself
+//! from the corpus manifest's `observed_as_of` (stamped beside the
+//! corpus store at provisioning — see `apply_corpus_clock_pin`), so
+//! corpus runs pin the sender-list window to the corpus clock without
+//! the operator setting anything; `ANYMATTER_FIXED_NOW` stays the
+//! manual override, and a store without the stamp stays on wall time.
 
 mod corpus;
 
@@ -67,6 +70,33 @@ use crate::mlx::runtime::{FrontDoor, DEFAULT_MODEL};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// The clock-pin file stamped beside a provisioned corpus store by
+/// `corpus` provisioning; carries the manifest's `observed_as_of`.
+const CORPUS_CLOCK_FILE: &str = "observed_as_of";
+
+/// Apply the corpus clock pin for this battery run: provisioning
+/// stamped the manifest's `observed_as_of` beside the store, and the
+/// seam (`ask_now_unix`) reads it through the env var — the manual
+/// override. Set env wins untouched; no stamp (the real store) leaves
+/// the wall clock alone. Applied once, before any ask runs, so the
+/// in-process env write never races a reader; the returned guard
+/// lifts the pin when the battery returns, so the mutation stays
+/// scoped even if the battery panics.
+fn apply_corpus_clock_pin(store: &Path) -> Option<super::FixedNowGuard> {
+    if std::env::var_os(super::FIXED_NOW_ENV).is_some() {
+        return None;
+    }
+    read_corpus_clock_pin(store).map(|pin| super::FixedNowGuard::set(&pin))
+}
+
+/// The clock pin recorded beside a store, or None when no stamp exists
+/// (the real store) or it is unreadable/blank — wall clock stands.
+fn read_corpus_clock_pin(store: &Path) -> Option<String> {
+    let pin = std::fs::read_to_string(store.parent()?.join(CORPUS_CLOCK_FILE)).ok()?;
+    let pin = pin.trim();
+    (!pin.is_empty()).then(|| pin.to_string())
+}
 
 /// The contact the two pinned exchange questions are about, as a
 /// domain token. Provided by LIVECHECK_CONTACT (the code ships a
@@ -1069,6 +1099,7 @@ fn livecheck_run() {
 
 fn livecheck_run_inner() {
     let env = LiveEnv::resolve();
+    let _clock_pin = apply_corpus_clock_pin(&env.store);
     let conn =
         open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
     let (base, model) = resolve_model()
@@ -1213,6 +1244,7 @@ fn livecheck_adhoc() {
         .map(str::to_string)
         .collect();
     let env = LiveEnv::resolve();
+    let _clock_pin = apply_corpus_clock_pin(&env.store);
     let conn =
         open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
     let (base, model) = resolve_model()
@@ -1256,6 +1288,7 @@ fn livecheck_backstop() {
 
 fn livecheck_backstop_inner() {
     let env = LiveEnv::resolve();
+    let _clock_pin = apply_corpus_clock_pin(&env.store);
     let conn =
         open_store_read_only(&env.store).expect("open live store read-only (LIVECHECK_STORE)");
     let (base, model) = resolve_model()
@@ -2014,6 +2047,28 @@ fn non_default_store_derives_its_own_out_dir() {
         scratch,
         "a parentless store path must never fall back onto the real battery dir"
     );
+}
+
+/// The clock pin a battery run would apply: read from the stamp
+/// beside the store, trimmed; absent (the real store) or blank stamps
+/// read as None so wall clock stands.
+#[test]
+fn corpus_clock_pin_reads_the_stamp_beside_the_store() {
+    let dir = crate::store::testutil::scratch("livecheck-clock-pin");
+    let store = dir.join("anymatter.db");
+    assert_eq!(read_corpus_clock_pin(&store), None, "no stamp: wall clock");
+
+    std::fs::write(dir.join(CORPUS_CLOCK_FILE), "2026-09-25T00:00:00Z\n").unwrap();
+    assert_eq!(
+        read_corpus_clock_pin(&store),
+        Some("2026-09-25T00:00:00Z".to_string()),
+        "the stamp pins, trailing newline trimmed"
+    );
+
+    std::fs::write(dir.join(CORPUS_CLOCK_FILE), "   \n").unwrap();
+    assert_eq!(read_corpus_clock_pin(&store), None, "blank stamp: no pin");
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The corpus-store shape: a multi-message thread renders one message

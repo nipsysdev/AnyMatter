@@ -580,7 +580,14 @@ async fn run_command(args: &[String]) -> ExitCode {
         world_hash: expected.world_hash.clone(),
         manifest_sha256: expected.manifest_sha256.clone(),
     });
-    let seeds = anymatter_eval::client::seed_payload(&expected.scenario_id, &expected.emails);
+    let seeds = match anymatter_eval::client::seed_payload(&expected.scenario_id, &expected.emails)
+    {
+        Ok(seeds) => seeds,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(1);
+        }
+    };
     let spec = anymatter_eval::client::RepeatSpec {
         cli_path: cli_abs.clone(),
         corpus_path: corpus_abs,

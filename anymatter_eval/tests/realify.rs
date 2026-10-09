@@ -102,11 +102,76 @@ fn quote_chain_full_at_moderate() {
         "My reply arrives now.",
         &ctx(Some(parent), &style, Severity::Moderate, seed),
     );
-    assert!(out.starts_with("On 14 March 2026, Sarah Chen wrote:\n"));
+    let gmail = "On Sat, Mar 14, 2026 at 9:30 AM, Sarah Chen wrote:\n";
+    let plain = "On 2026-03-14, Sarah Chen wrote:\n";
+    assert!(
+        out.starts_with(gmail) || out.starts_with(plain),
+        "one of the two English attribution shapes: {:?}",
+        out.split('\n').next().unwrap()
+    );
     for line in parent.lines() {
         assert!(out.contains(&format!("> {line}")), "missing quoted {line}");
     }
     assert!(out.ends_with("\n\nMy reply arrives now."));
+}
+
+#[test]
+fn quote_attribution_varies_by_language_and_roll() {
+    let parent = "Parent paragraph with words to quote.";
+    let style = slot(0, false);
+    let mut english_shapes = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let intensity = effective_intensity(Severity::Moderate, seed);
+        if intensity == 0 {
+            continue;
+        }
+        let out = realify(
+            "My reply arrives now.",
+            &ctx(Some(parent), &style, Severity::Moderate, seed),
+        );
+        let first = out.split('\n').next().unwrap();
+        assert!(first.contains("Sarah Chen wrote:"), "{first}");
+        if first.starts_with("On Sat, Mar 14, 2026 at 9:30 AM") {
+            english_shapes.insert("gmail");
+        } else if first.starts_with("On 2026-03-14") {
+            english_shapes.insert("plain");
+        } else {
+            panic!("unknown English attribution shape: {first}");
+        }
+    }
+    assert_eq!(
+        english_shapes,
+        ["gmail", "plain"].into_iter().collect(),
+        "both English shapes appear across rolls"
+    );
+
+    let mut french = slot(0, false);
+    french.greeting_family = "bonjour".to_string();
+    let seed = seed_with_intensity(Severity::Moderate, 2);
+    let out = realify(
+        "Ma réponse arrive.",
+        &ctx(Some(parent), &french, Severity::Moderate, seed),
+    );
+    assert!(
+        out.starts_with("Le 14 mars 2026 à 09:30, Sarah Chen a écrit :\n"),
+        "French attribution: {:?}",
+        out.split('\n').next().unwrap()
+    );
+
+    // Accent-free families still land French via the prose
+    // backstop: the detector reads the replying body's accents.
+    let mut bare = slot(0, false);
+    bare.greeting_family = "none".to_string();
+    bare.signoff_family = "none".to_string();
+    let out = realify(
+        "Merci beaucoup pour le croquis — c'est prêt.",
+        &ctx(Some(parent), &bare, Severity::Light, seed),
+    );
+    assert!(
+        out.starts_with("Le 14 mars 2026 à 09:30, Sarah Chen a écrit :"),
+        "accent backstop: {:?}",
+        out.split('\n').next().unwrap()
+    );
 }
 
 #[test]

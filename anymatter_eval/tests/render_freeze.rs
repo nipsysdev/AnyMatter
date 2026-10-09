@@ -94,20 +94,21 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     let committed_sent = include_bytes!("../scenarios/northlight-machine/sent.mbox");
     assert_eq!(sent_a, committed_sent[..]);
 
-    // The split: the owner's ten sends leave the archive for sent.mbox.
+    // The split: the owner's thirteen sends (ten originals plus the
+    // three DSN-wrapped externals) leave the archive for sent.mbox.
     assert_eq!(
-        report_a.email_count, 159,
+        report_a.email_count, 168,
         "the manifest still covers all emails"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&mbox_a).unwrap().len(),
-        149,
-        "archive holds the 149 non-owner messages"
+        155,
+        "archive holds the 155 non-owner messages"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&sent_a).unwrap().len(),
-        10,
-        "sent.mbox holds the owner's 10 messages"
+        13,
+        "sent.mbox holds the owner's 13 messages"
     );
 
     // The committed manifest is ratcheted too: an edit that changes
@@ -119,7 +120,27 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         answers_rows(&report_a.manifest_path),
         answers_rows(&committed_db)
     );
-    assert_eq!(meta_rows(&report_a.manifest_path), meta_rows(&committed_db));
+    assert_eq!(
+        meta_rows(&report_a.manifest_path),
+        meta_rows(&committed_db),
+        "observed_as_of is a committed row now — the full meta set ratchets"
+    );
+    let observed_of = |db: &Path| {
+        meta_rows(db)
+            .into_iter()
+            .find(|(key, _)| key == "observed_as_of")
+            .map(|(_, value)| value)
+    };
+    assert_eq!(
+        observed_of(&report_a.manifest_path).as_deref(),
+        Some("2026-09-25T00:00:00Z"),
+        "the observation date is the day after the corpus's newest email"
+    );
+    assert_eq!(
+        observed_of(&report_a.manifest_path),
+        observed_of(&report_b.manifest_path),
+        "the observation date is byte-stable across renders"
+    );
     assert_eq!(
         mention_rows(&report_a.manifest_path),
         mention_rows(&committed_db)
@@ -146,7 +167,7 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         );
     }
 
-    assert_eq!(report_a.email_count, 159);
+    assert_eq!(report_a.email_count, 168);
     assert_eq!(report_a.query_count, 10);
 
     let _ = std::fs::remove_dir_all(&first);

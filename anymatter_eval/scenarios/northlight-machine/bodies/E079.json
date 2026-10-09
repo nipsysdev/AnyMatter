@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Cantine Service Change Notice",
-    "body": "This is an automated notice from the École de Design de Montréal cantine system. Please be advised that the weekly menu for the cantine has been updated in the student portal. Orders for the current cycle must be confirmed by 10:00 on the service day. No reply to this message is required. Questions may be directed to communications@edsmtl.example.",
+    "subject": "Canteen Account Balance Updated",
+    "body": "Automated canteen notice from École de Design de Montréal. Your cafeteria account balance was adjusted today following the term's credit refresh, and the updated weekly menu has been posted to the portal. You may review your transaction history online at any time. This mailbox is unmonitored, so please do not reply; direct any questions to communications@edsmtl.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
   "vintage": 3

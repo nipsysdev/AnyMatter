@@ -1,7 +1,7 @@
 {
   "envelope": {
-    "subject": "Kickoff deposit payment confirmed",
-    "body": "This confirms receipt of the deposit invoice for the Kestrel brand refresh kickoff, dated 6 June 2024. Payment of the invoiced amount has been processed successfully. No further payment is due at this time. Work on the Kestrel brand refresh may proceed as scheduled. Questions about this receipt can be sent by replying to this email. Kestrel Robotics, info@kestrelrobotics.example. This is an automated confirmation.",
+    "subject": "Kickoff materials received",
+    "body": "This confirms receipt of the brand refresh kickoff package you sent regarding the Kestrel brand work. All files, including the brief and reference assets, arrived complete and have been logged for the project team. No further action is required from you at this time. This is an automated confirmation from Kestrel Robotics. Questions about this receipt? Reply to this email.",
     "signature": null
   },
   "attempts": 1,

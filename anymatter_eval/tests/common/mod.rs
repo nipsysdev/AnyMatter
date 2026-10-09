@@ -9,6 +9,61 @@ use anymatter_eval::lint;
 use anymatter_eval::schema::{AliasKind, CalendarMethod, EmailClass, Language, OtpFormat, World};
 use std::collections::HashMap;
 
+/// Coarse Message-ID fingerprint classes mirroring the minting pools:
+/// apple UUID, provider webmail token, exchange hex, ESP transport
+/// id, Mailman sequence, and the generic transport fallback.
+pub fn mid_shape(id_left: &str) -> &'static str {
+    let bare = id_left.trim_start_matches('<');
+    if bare.contains('-')
+        && bare.len() == 36
+        && bare.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        "uuid"
+    } else if bare.starts_with("CA") {
+        "webmail"
+    } else if bare.chars().all(|c| c.is_ascii_hexdigit()) {
+        "hex"
+    } else if bare.contains('.')
+        && bare.split('.').count() == 2
+        && bare.ends_with(|c: char| c.is_ascii_digit())
+    {
+        "esp"
+    } else if bare.split('.').count() == 3 {
+        "list-seq"
+    } else {
+        "transport"
+    }
+}
+
+/// Every value of one header in the raw header block, RFC 5322
+/// continuation lines unfolded with single spaces.
+pub fn unfolded_headers(bytes: &[u8], name: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let header_block = text.split("\n\n").next().unwrap_or_default();
+    let prefix = format!("{name}:");
+    let mut values = Vec::new();
+    let mut current: Option<String> = None;
+    for line in header_block.split('\n') {
+        if let Some(rest) = line.strip_prefix(&prefix) {
+            if let Some(value) = current.take() {
+                values.push(value);
+            }
+            current = Some(rest.trim_start().to_string());
+        } else if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(value) = current.as_mut() {
+                value.push(' ');
+                value.push_str(line.trim());
+            }
+        } else if let Some(value) = current.take() {
+            values.push(value);
+        }
+    }
+    if let Some(value) = current.take() {
+        values.push(value);
+    }
+    values
+}
+
 /// Errors from the lint gate, rendered for assertion messages.
 pub fn lint_errors(world: &World) -> Vec<String> {
     lint::run(world)
