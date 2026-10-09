@@ -176,15 +176,79 @@ pub struct TruthEntity {
     pub mentioned_in: MentionSurfaces,
 }
 
-/// One manifest query with the parts the strict tiers grade: the expected
-/// integer for count-shaped answers, and the refusal flag. Everything else
-/// stays prose (recorded, unscored) until the structured envelope lands.
+/// One manifest query with the parts the two grading tiers read. The
+/// strict tier grades refusal flags, expected counts, and name/org
+/// projections (sole or joint) — the projected fields are parsed from
+/// `answer_json`'s shape: exactly `{"name"}`, exactly
+/// `{"organization"}`, or exactly `{"name","organization"}`. Every
+/// other shape (value, date, text, list, email) stays recorded:
+/// reported in the card, never scored.
 #[derive(Debug, Clone)]
 pub struct TruthQuery {
     pub query_id: String,
     pub refusal: bool,
     pub expected_count: Option<i64>,
+    pub expected_name: Option<String>,
+    pub expected_org: Option<String>,
     pub answer_json: Option<serde_json::Value>,
+}
+
+impl TruthQuery {
+    /// Derives every graded field from the answer key: `count` keys
+    /// become expected counts, and the strict projection shapes mint
+    /// the expected name/org strings. The single place the shape rules
+    /// live, shared by the manifest loader and the fixtures.
+    pub fn from_answer(
+        query_id: String,
+        refusal: bool,
+        answer_json: Option<serde_json::Value>,
+    ) -> Self {
+        let expected_count = answer_json
+            .as_ref()
+            .and_then(|value| value.get("count"))
+            .and_then(serde_json::Value::as_i64);
+        let (expected_name, expected_org) = answer_json
+            .as_ref()
+            .and_then(|value| value.as_object())
+            .map(|object| {
+                let name = object.get("name").and_then(serde_json::Value::as_str);
+                let org = object
+                    .get("organization")
+                    .and_then(serde_json::Value::as_str);
+                let strict_shape = (object.len() == 1 && (name.is_some() || org.is_some()))
+                    || (object.len() == 2 && name.is_some() && org.is_some());
+                (
+                    name.filter(|_| strict_shape).map(str::to_string),
+                    org.filter(|_| strict_shape).map(str::to_string),
+                )
+            })
+            .unwrap_or((None, None));
+        Self {
+            query_id,
+            refusal,
+            expected_count,
+            expected_name,
+            expected_org,
+            answer_json,
+        }
+    }
+
+    /// The normalized display strings the strict tier compares the
+    /// typed form's rows against: empty for every non-projection
+    /// shape. Order carries no meaning — grading compares sets.
+    pub fn expected_displays(&self) -> Vec<String> {
+        [&self.expected_name, &self.expected_org]
+            .into_iter()
+            .flatten()
+            .map(|value| normalize_name(value))
+            .collect()
+    }
+
+    /// Whether the answer shape projects a name, an organization, or
+    /// both — the strict projection family.
+    pub fn is_projection(&self) -> bool {
+        self.expected_name.is_some() || self.expected_org.is_some()
+    }
 }
 
 /// The manifest's ground truth, fingerprinted against the run record

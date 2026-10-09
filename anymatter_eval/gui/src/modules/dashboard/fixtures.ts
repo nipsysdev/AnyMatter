@@ -99,9 +99,9 @@ export const reportFixture: ReportDoc = {
   ],
   questions: [
     { qid: "Q01", per_repeat_verdicts: ["correct", "correct", "correct"], cause: "count-form" },
-    { qid: "Q02", per_repeat_verdicts: ["incorrect", "prose", "incorrect"], cause: "no-path-outcome" },
+    { qid: "Q02", per_repeat_verdicts: ["incorrect", "recorded", "incorrect"], cause: "no-path-outcome" },
   ],
-  coverage: { strict: 4, strict_correct: 3, prose: 5, no_path: 1, no_match_literal: 0, total: 10 },
+  coverage: { strict: 4, strict_correct: 3, recorded: 5, no_path: 1, no_match_literal: 0, total: 10 },
   trust: { trap_inventions: 0, missed_refusals: 1, false_merges: 0 },
   oracle: { pass: true, baseline: { singletons_ami: 0.12, one_cluster_ari: 0 } },
 };

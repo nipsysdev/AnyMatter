@@ -29,7 +29,7 @@ function report(id: string, created: string, questions: QuestionDoc[]): ReportDo
     },
     dimensions: [],
     questions,
-    coverage: { strict: 3, strict_correct: 3, prose: 0, no_path: 0, no_match_literal: 0, total: 3 },
+    coverage: { strict: 3, strict_correct: 3, recorded: 0, no_path: 0, no_match_literal: 0, total: 3 },
     trust: { trap_inventions: 0, missed_refusals: 0, false_merges: 0 },
     oracle: { pass: true, baseline: null },
   };

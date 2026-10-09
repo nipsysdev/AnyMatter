@@ -66,8 +66,8 @@ export const detailQuestions: QuestionDoc[] = [
   },
   {
     qid: "Q11",
-    per_repeat_verdicts: ["prose", "prose", "no-path"],
-    cause: "prose-not-strict",
+    per_repeat_verdicts: ["recorded", "recorded", "no-path"],
+    cause: "recorded",
     expected_answer: JSON.stringify({ answer: "Lyon" }),
     expected_refusal: false,
     per_repeat_answers: [null, "It was probably Lyon.", null],

@@ -1,9 +1,11 @@
 //! `report <run-id>`: the score card as structured data, computed by
 //! the scoring pipeline's own internals (never re-implemented here).
 //! `--questions-detail` joins the manifest's answer key AT READ TIME
-//! to add expected answers and per-repeat observed answers — the only
-//! place expected answers may appear; they never enter the run record
-//! or the `.report.txt`.
+//! to add expected answers and per-repeat observed answers. Expected
+//! answers reach stdout through two doors and no third: the detail
+//! JSON, and the text report's recorded-tier section (recorded
+//! questions only — strict answers never leave the scoring path). They
+//! never enter the run record.
 
 use super::docs::{
     BaselineDoc, CoverageDoc, DimensionDoc, OracleDoc, QuestionDoc, ReportDoc, ReportRunDoc,
@@ -166,10 +168,10 @@ pub fn report_command(
         coverage: CoverageDoc {
             strict: ask.strict_total as u64,
             strict_correct: ask.strict_correct as u64,
-            prose: ask.prose as u64,
+            recorded: ask.recorded as u64,
             no_path: ask.no_path as u64,
             no_match_literal: ask.no_match_literal as u64,
-            total: ask.strict_total as u64 + ask.prose as u64 + ask.no_path as u64,
+            total: ask.strict_total as u64 + ask.recorded as u64 + ask.no_path as u64,
         },
         trust: TrustCountersDoc {
             trap_inventions: trust.trap_inventions as u64,
@@ -189,7 +191,7 @@ pub fn report_command(
 }
 
 /// The report/compare vocabulary for one verdict: "no-path" wins over
-/// grading, then correct/incorrect/prose.
+/// grading, then correct/incorrect/recorded.
 pub fn verdict_word(verdict: &dims::AskVerdict) -> String {
     if verdict.no_path {
         "no-path".to_string()
@@ -197,7 +199,7 @@ pub fn verdict_word(verdict: &dims::AskVerdict) -> String {
         match verdict.graded {
             Some(true) => "correct".to_string(),
             Some(false) => "incorrect".to_string(),
-            None => "prose".to_string(),
+            None => "recorded".to_string(),
         }
     }
 }
@@ -230,9 +232,10 @@ mod tests {
         assert!(REPORT_USAGE.contains("--questions-detail"));
     }
 
-    /// The law, end to end on disk: the detail join puts the answer
-    /// key in stdout JSON and nowhere else — neither the run record
-    /// nor the scorer's `.report.txt` ever carries an expected answer.
+    /// The law, end to end on disk: the detail join puts the answer key
+    /// in stdout JSON, the report's recorded section carries its
+    /// expected side, and the run record never carries one — strict
+    /// answers stay out of every stored artifact.
     #[test]
     fn detail_join_exposes_answers_in_json_only() {
         let eval_root = fixture::eval_root_with_scenario("detail");
@@ -271,13 +274,20 @@ mod tests {
             "the prose expected answer joined: {detail_json}"
         );
 
-        for stored in [&record_text, &report_text] {
-            assert!(!stored.contains(r#""count":7"#), "record/report stay clean");
-            assert!(
-                !stored.contains(r#""topic""#),
-                "the prose expected answer never reaches disk"
-            );
-        }
+        // The report's recorded section shows the recorded question's
+        // expected answer beside the actual one; the strict count key
+        // stays out of every stored artifact, and the run record never
+        // carries any expected answer.
+        assert!(
+            report_text.contains("q_prose expected") && report_text.contains("loft redesign"),
+            "the recorded section lists expected vs actual:\n{report_text}"
+        );
+        assert!(!report_text.contains(r#""count":7"#));
+        assert!(!record_text.contains(r#""count":7"#));
+        assert!(
+            !record_text.contains(r#""topic""#),
+            "the prose expected answer never reaches the run record"
+        );
 
         let question = |qid: &str| {
             detail
@@ -299,9 +309,9 @@ mod tests {
         assert_eq!(trap.per_repeat_verdicts, vec!["correct".to_string()]);
         assert_eq!(trap.cause, "refusal-form");
         assert_eq!(trap.expected_refusal, Some(true));
-        let prose = question("q_prose");
-        assert_eq!(prose.per_repeat_verdicts, vec!["prose".to_string()]);
-        assert_eq!(prose.cause, "ungraded");
+        let recorded = question("q_prose");
+        assert_eq!(recorded.per_repeat_verdicts, vec!["recorded".to_string()]);
+        assert_eq!(recorded.cause, "recorded");
 
         assert_eq!(
             detail
@@ -327,7 +337,7 @@ mod tests {
         assert!((ask.score - 0.5).abs() < 1e-9, "1 of 2 strict correct");
         assert_eq!(detail.run.repeats_scored, 1);
         assert_eq!(detail.coverage.strict, 2);
-        assert_eq!(detail.coverage.prose, 1);
+        assert_eq!(detail.coverage.recorded, 1);
         assert_eq!(detail.run.git_hash, "abc1234");
         assert_eq!(detail.run.scenario, fixture::SCENARIO);
         std::fs::remove_dir_all(&eval_root).unwrap();

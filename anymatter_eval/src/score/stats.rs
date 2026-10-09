@@ -258,12 +258,11 @@ mod tests {
                     ..model::MentionSurfaces::default()
                 },
             }],
-            queries: vec![model::TruthQuery {
-                query_id: "q1".to_string(),
-                refusal: false,
-                expected_count: Some(2),
-                answer_json: None,
-            }],
+            queries: vec![model::TruthQuery::from_answer(
+                "q1".to_string(),
+                false,
+                Some(serde_json::json!({ "count": 2 })),
+            )],
         }
     }
 

@@ -364,16 +364,7 @@ fn truth_queries(conn: &Connection) -> Result<Vec<TruthQuery>, TruthError> {
             let answer_json = answer
                 .as_deref()
                 .and_then(|text| serde_json::from_str(text).ok());
-            let expected_count = answer_json
-                .as_ref()
-                .and_then(|value: &serde_json::Value| value.get("count"))
-                .and_then(serde_json::Value::as_i64);
-            TruthQuery {
-                query_id,
-                refusal: refusal.unwrap_or(0) != 0,
-                expected_count,
-                answer_json,
-            }
+            TruthQuery::from_answer(query_id, refusal.unwrap_or(0) != 0, answer_json)
         })
         .collect())
 }
