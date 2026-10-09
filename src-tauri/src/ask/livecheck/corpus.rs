@@ -1037,13 +1037,13 @@ mod tests {
     }
 
     /// Mirrors anymatter_eval's frozen pin so the two mapping copies
-    /// cannot drift apart silently: 156 seeds from the frozen
-    /// manifest, split 89 person / 13 newsletter / 26 business /
-    /// 28 system, all mids unique.
+    /// cannot drift apart silently: 163 seeds from the frozen
+    /// manifest, split 91 person / 13 newsletter / 30 business /
+    /// 29 system, all mids unique.
     #[test]
     fn frozen_corpus_seed_payload_is_pinned() {
         let payload = corpus_seed_payload(&scenario().join("manifest_eval.db")).unwrap();
-        assert_eq!(payload.len(), 156);
+        assert_eq!(payload.len(), 163);
         let mut counts = std::collections::BTreeMap::new();
         let mut mids = std::collections::HashSet::new();
         for seed in &payload {
@@ -1053,10 +1053,10 @@ mod tests {
         assert_eq!(
             counts,
             std::collections::BTreeMap::from([
-                ("person", 89),
+                ("person", 91),
                 ("newsletter", 13),
-                ("business", 26),
-                ("system", 28),
+                ("business", 30),
+                ("system", 29),
             ])
         );
         assert!(payload.contains(&SenderClassSeed {
@@ -1099,10 +1099,14 @@ mod tests {
     /// the owner's sent reply E023 threads with its corpus-side
     /// parent E022, so marc — the designated LIVECHECK_CONTACT — has
     /// a two-member newest conversation and the corpus battery
-    /// exercises the multi-row rendering path. chantal and olivier
-    /// each joined a two-member thread too; devi and amelie still
-    /// have singleton newest conversations (late-2025 OOO
-    /// auto-replies referencing nothing). If corpus surgery or
+    /// exercises the multi-row rendering path. olivier joins a
+    /// two-member thread too. chantal's newest conversation is the
+    /// planted promise pair in reverse order — a corpus-side reply
+    /// whose owner-sent parent imports second — so it stays a
+    /// singleton: cross-import joins key on stored own message-ids,
+    /// which a reply imported before its parent never matches. devi
+    /// and amelie still have singleton newest conversations (late-2025
+    /// OOO auto-replies referencing nothing). If corpus surgery or
     /// threading changes any of this, this test breaks deliberately —
     /// revisit the designated contact and the module docs together.
     #[test]
@@ -1135,10 +1139,11 @@ mod tests {
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 2),
-            // Chantal's newest FR thread gained the corpus-v2 gesture
-            // reply (a planted pure "remerciements"), making it a
-            // three-member conversation.
-            ("chantal.dubois@fondationriviere.example", 3),
+            // The planted promise pair imports reply-first (the corpus
+            // reply lands with corpus.mbox, the owner-sent parent with
+            // sent.mbox), so the pair stays split into singletons and
+            // Chantal's newest conversation is her reply alone.
+            ("chantal.dubois@fondationriviere.example", 1),
             ("olivier.girard@atelierpresse.example", 2),
         ]
         .iter()

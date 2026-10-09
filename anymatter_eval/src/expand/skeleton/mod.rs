@@ -22,7 +22,7 @@ use enrichment::{
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
-use queries::{mint_french_question, templated_queries};
+use queries::{mint_french_question, mint_projection_org_evidence, templated_queries};
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
     build_org_purposes, mint_dsn_wrapped_sent, mint_list_post, mint_recent_service_mail,
@@ -525,6 +525,11 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // left non-evidenced never do.
     enrichment::apply_evidence_dial(&mut world, &mut slots);
     enrichment::complete_matter_mentions(roster, &person_ids, &org_ids, &mut world, &slots);
+    // The organization-projection queries' org-mention evidence: runs
+    // after the plantings and the gold layer so an already-planted
+    // co-mention counts, and before the clocks so every structural
+    // read of the email set stays ahead of the final instant moves.
+    mint_projection_org_evidence(&mut world, &mut slots);
     // The last structural act: project every minted day into its
     // sender's local sending window. Runs after every pass that reads
     // dates (horizons, calendar events, the recent tail) so those

@@ -307,14 +307,14 @@ fn happy_path_single_repeat() {
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // Q01 asks who the inbox owner is; her sent.mbox mail grounds
-    // the who-is search.
-    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
-    assert_eq!(
-        by_id("Q09")["form"]["rows"].as_array().map(Vec::len),
-        Some(3),
-        "french who-is question answers as person rows"
-    );
+    // The de-echoed who-is questions route differently: Q01's nickname
+    // anchor still parses as a who-is name, but the deterministic
+    // backstop finds no person rows for it and the question lands as
+    // the zero-hit refusal; Q09's work-descriptor anchor is no longer
+    // a who-is shape at all (article-opening), so the fake model's
+    // count_mail route answers it. The trap refusal keeps its shape.
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
+    assert_eq!(by_id("Q09")["form"]["outcome"], json!("answered"));
     assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
     assert!(by_id("Q10")["form"]["rows"].as_array().unwrap().is_empty());
 
@@ -765,7 +765,7 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
         assert_eq!(ask["status"], json!("ok"));
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
     assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
 
     assert!(

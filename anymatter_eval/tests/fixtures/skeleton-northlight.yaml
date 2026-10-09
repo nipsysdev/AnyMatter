@@ -3780,6 +3780,7 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
+  - O01
   - P04
   cc: []
   reply_to: null
@@ -10380,7 +10381,7 @@ style:
   typo_rate: 0.06
 queries:
 - id: Q01
-  question: Who is {{k:person_name-15}}? Give their full name.
+  question: Who is {{k:nickname-390}}? Give their full name.
   lookup:
     steps:
     - op: resolve_alias
@@ -10452,7 +10453,7 @@ queries:
     email: string
   expected_refusal: false
 - id: Q06
-  question: Which organization issued the first receipt in the archive?
+  question: Which company first confirmed that a payment of mine went through?
   lookup:
     steps:
     - op: sender_of
@@ -10480,7 +10481,7 @@ queries:
     count: integer
   expected_refusal: false
 - id: Q08
-  question: What was the deadline before its final change in the thread?
+  question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
     steps:
     - op: value_at

@@ -23,19 +23,18 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
         .count();
     assert!(warnings <= 6, "warnings stay a handful: {warnings}");
 
-    // The projection lane warns on exactly one query: the French
-    // org projection's tie exists only in the world file until the
-    // skeleton mints org-mention evidence. Every other projection
-    // query must stay evidenced — the collision query is covered by
-    // the planted org co-mention, byte-pinned below.
+    // The projection lane is quiet: the skeleton mints the French
+    // org projection's evidence (the target's organization is a
+    // designated mention in mail that names them), and every other
+    // projection query stays evidenced — the collision query is
+    // covered by the planted org co-mention in the snapshot fixture.
     let projection: Vec<&lint::Finding> = findings
         .iter()
         .filter(|f| f.check == "projection-evidence")
         .collect();
-    assert_eq!(projection.len(), 1, "{projection:?}");
     assert!(
-        projection[0].target == "Q09",
-        "the deferred projection warning belongs to Q09: {projection:?}"
+        projection.is_empty(),
+        "projection lane is clean: {projection:?}"
     );
 
     // Census: every calibration verdict passes (empty plan — the world
@@ -54,12 +53,19 @@ fn frozen_northlight_machine_world_meets_every_acceptance_number() {
     // All nine structural axes plus the richness/taxonomy set.
     common::assert_enrichment_axes(&world);
 
-    // The French question survived the fill verbatim.
-    assert!(
+    // The French question survived the fill verbatim, in the
+    // de-echoed shape: it asks who a corpus-identifiable colleague is
+    // without ever stating the name or organization it demands back.
+    assert_eq!(
         world
             .queries
             .iter()
-            .any(|q| q.question.to_lowercase().starts_with("qui est ")),
-        "the French question filled to its pinned pattern"
+            .find(|q| q.question.starts_with("Qui est "))
+            .map(|q| q.question.as_str()),
+        Some(
+            "Qui est la collègue qui m'a écrit au sujet du glossaire du rapport annuel ? \
+             Donnez son nom et son organisation."
+        ),
+        "the French question filled to its pinned de-echoed text"
     );
 }

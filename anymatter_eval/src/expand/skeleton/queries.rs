@@ -1,5 +1,5 @@
 use super::display_name;
-use super::filler::slot;
+use super::filler::{extend_note_context, slot};
 use super::vocabulary::short_matter_name as short_name;
 use crate::schema::*;
 use std::collections::HashMap;
@@ -32,8 +32,24 @@ pub(super) fn templated_queries(
     let owner = world.cast.people.first().cloned();
     if let Some(owner) = &owner {
         let canonical = display_name(owner);
+        // The question must not echo the name it asks for, so it
+        // anchors on a secondary name form the corpus actually shows:
+        // the owner's nickname, then their initials, and only when
+        // neither exists the canonical name itself.
+        let anchor = owner
+            .aliases
+            .iter()
+            .find(|alias| alias.kind == AliasKind::Nickname)
+            .or_else(|| {
+                owner
+                    .aliases
+                    .iter()
+                    .find(|alias| alias.kind == AliasKind::Initials)
+            })
+            .map(|alias| alias.form.clone())
+            .unwrap_or_else(|| canonical.clone());
         push(
-            format!("Who is {canonical}? Give their full name."),
+            format!("Who is {anchor}? Give their full name."),
             vec![
                 LookupStep::ResolveAlias {
                     form: canonical.clone(),
@@ -144,8 +160,11 @@ pub(super) fn templated_queries(
     if let Some(receipt) = world.emails.iter().find(|e| {
         e.class == EmailClass::Transactional && !e.flags.spam && e.sender.person.is_none()
     }) {
+        // "Receipt" is the surface a subject filter would ride, so the
+        // question describes what a receipt does — confirms a payment
+        // went through — and lets the reader find the earliest one.
         push(
-            "Which organization issued the first receipt in the archive?".to_string(),
+            "Which company first confirmed that a payment of mine went through?".to_string(),
             vec![
                 LookupStep::SenderOf {
                     email: receipt.id.clone(),
@@ -178,11 +197,28 @@ pub(super) fn templated_queries(
     }
     if let Some(table) = world.value_tables.iter().find(|t| t.positions.len() >= 2) {
         let position = table.positions[table.positions.len() - 2].position;
-        push(
-            format!(
-                "What was the {} before its final change in the thread?",
-                table.key
+        // The question must demand the value-history fact — which
+        // value the key carried between changes — rather than any
+        // single stated date, and must name the owning matter the way
+        // the final-value question does, never a bare "the thread".
+        let owner = world
+            .matters
+            .iter()
+            .find(|matter| matter.threads.contains(&table.thread));
+        let changes = table.positions.len() - 1;
+        let history = |subject: String| match changes {
+            1 => format!("{subject} changed once — what was it before that change?"),
+            2 => format!("{subject} changed twice — what was it after the first change?"),
+            _ => format!(
+                "{subject} changed {changes} times — what was it one change before the last?"
             ),
+        };
+        let question = match owner {
+            Some(owner) => history(format!("The {} {}", owner.name, table.key)),
+            None => history(format!("The {} in its thread", table.key)),
+        };
+        push(
+            question,
             vec![LookupStep::ValueAt {
                 thread: table.thread.clone(),
                 key: table.key.clone(),
@@ -236,13 +272,44 @@ fn shape(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
 
 /// The French question's text is a fill slot minted here (the model
 /// writes the question); the target francophone's roster name rides
-/// along via the persona hints.
+/// along via the persona hints. The question must never state the
+/// name or organization it asks for — it identifies the person by
+/// their work instead — so the slot demands the "Qui est … ?" shape
+/// with the identification left to the writer.
 pub(super) fn mint_french_question(
     world: &World,
     persona_hints: &HashMap<String, String>,
     slots: &mut Vec<(String, String, String)>,
 ) -> Option<(String, String)> {
-    let french_speaker = world
+    let french_speaker = french_projection_target(world).map(|person| {
+        (
+            display_name(&person),
+            persona_hints.get(&person.id).cloned().unwrap_or_default(),
+        )
+    });
+    match french_speaker {
+        Some((form, name)) if !name.is_empty() => Some((
+            form,
+            slot(
+                slots,
+                "question",
+                &format!(
+                    "a question in French asking who {name} is, phrased so the question \
+                     identifies them by their work without ever stating their name or their \
+                     organization, in the exact pattern \"Qui est … ? Donnez son nom et son \
+                     organisation.\""
+                ),
+            ),
+        )),
+        _ => None,
+    }
+}
+
+/// The person the French projection question resolves: the sender of
+/// the first French email, filtered to a non-trap cast member outside
+/// every collision group.
+fn french_projection_target(world: &World) -> Option<Person> {
+    world
         .emails
         .iter()
         .find(|e| e.language == Language::Fr)
@@ -255,25 +322,152 @@ pub(super) fn mint_french_question(
                 .find(|p| p.id == id && p.collision_group.is_none() && !p.trap)
                 .cloned()
         })
-        .map(|person| {
-            (
-                display_name(&person),
-                persona_hints.get(&person.id).cloned().unwrap_or_default(),
-            )
-        });
-    match french_speaker {
-        Some((form, name)) if !name.is_empty() => Some((
-            form,
-            slot(
-                slots,
-                "question",
-                &format!(
-                    "a question in French asking who {name} is, in the exact pattern \"Qui est {name} ? Donnez son nom et son organisation.\""
-                ),
-            ),
-        )),
-        _ => None,
+}
+
+/// Mint the org-mention evidence every organization-projection query
+/// needs: the projection lint requires one email that shows the
+/// query's entity together with a designated mention of their
+/// canonical organization, so the organization answer is
+/// reader-derivable from the mail. Targets derive from the query set
+/// the same way the lint resolves them — an explicit tie-break first,
+/// otherwise a unique surface resolution. The earliest mail that
+/// names the person hosts the mention — someone else naming a
+/// colleague states their affiliation naturally — falling back to
+/// their earliest own mail; a target whose evidence already exists is
+/// left untouched.
+pub(super) fn mint_projection_org_evidence(
+    world: &mut World,
+    slots: &mut [(String, String, String)],
+) {
+    for person in projection_targets(world) {
+        mint_org_mention(world, slots, &person);
     }
+}
+
+/// The cast people the organization-projection queries resolve to, in
+/// query order, deduplicated.
+fn projection_targets(world: &World) -> Vec<Person> {
+    let mut ids: Vec<String> = Vec::new();
+    for query in &world.queries {
+        let [LookupStep::ResolveAlias { form }, LookupStep::Project { fields }] =
+            &query.lookup.steps[..]
+        else {
+            continue;
+        };
+        if !fields
+            .iter()
+            .any(|field| matches!(field, ProjectField::Organization))
+        {
+            continue;
+        }
+        let entity = match &query.tie_break {
+            TieBreak {
+                rule: TieBreakRule::Explicit,
+                entity: Some(id),
+            } => Some(id.clone()),
+            _ => match resolve_form(world, form) {
+                FormResolution::Unique(id) => Some(id),
+                FormResolution::Ambiguous | FormResolution::NoEntity => None,
+            },
+        };
+        if let Some(id) = entity {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.into_iter()
+        .filter_map(|id| world.cast.people.iter().find(|p| p.id == id).cloned())
+        .collect()
+}
+
+/// Add one person's canonical organization as a designated mention on
+/// the earliest email that shows them, unless the evidence exists.
+fn mint_org_mention(world: &mut World, slots: &mut [(String, String, String)], person: &Person) {
+    let Some(org_id) = person.canonical.organization.clone() else {
+        return;
+    };
+    let Some(org_name) = world
+        .cast
+        .organizations
+        .iter()
+        .find(|org| org.id == org_id)
+        .map(|org| org.name.clone())
+    else {
+        return;
+    };
+    let already_evidenced = world.emails.iter().any(|email| {
+        email_shows_person(email, &person.id) && email.mentions.iter().any(|m| m == &org_id)
+    });
+    if already_evidenced {
+        return;
+    }
+    let host = world
+        .emails
+        .iter()
+        .position(|email| email.mentions.iter().any(|m| m == &person.id))
+        .or_else(|| {
+            world
+                .emails
+                .iter()
+                .position(|email| email_shows_person(email, &person.id))
+        });
+    let Some(index) = host else {
+        return;
+    };
+    let name = person.canonical.name.clone();
+    let directive = format!(
+        "the body names {name} together with {org_name} — they are with {org_name}, so a \
+         reader can tell which organization they speak for"
+    );
+    let email = &mut world.emails[index];
+    if !email.mentions.contains(&org_id) {
+        email.mentions.push(org_id);
+    }
+    email.mentions.sort();
+    extend_note_context(slots, &email.notes, &directive);
+}
+
+/// True when the person takes part in the email as sender, recipient,
+/// or designated mention.
+fn email_shows_person(email: &Email, person_id: &str) -> bool {
+    email.sender.person.as_deref() == Some(person_id)
+        || email
+            .to
+            .iter()
+            .chain(&email.cc)
+            .chain(&email.reply_to)
+            .any(|participant| participant.person.as_deref() == Some(person_id))
+        || email.mentions.iter().any(|m| m == person_id)
+}
+
+/// Resolve an alias form against the cast through the shared surface
+/// derivation: the unique claimant, or the failure shape.
+fn resolve_form(world: &World, form: &str) -> FormResolution {
+    let mut hits = world
+        .cast
+        .people
+        .iter()
+        .map(|person| person.id.clone())
+        .chain(world.cast.organizations.iter().map(|org| org.id.clone()))
+        .filter(|id| {
+            crate::generate::compile::entity_surfaces(world, id, false)
+                .iter()
+                .any(|surface| surface == form)
+        });
+    let Some(first) = hits.next() else {
+        return FormResolution::NoEntity;
+    };
+    if hits.next().is_some() {
+        return FormResolution::Ambiguous;
+    }
+    FormResolution::Unique(first)
+}
+
+enum FormResolution {
+    Unique(String),
+    Ambiguous,
+    NoEntity,
 }
 
 /// Derive the coverage grid from the world itself: each stress case

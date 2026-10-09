@@ -20,7 +20,7 @@
         "pass": true
       },
       {
-        "detail": "37 distinct greeting openers (a 1, amélie 1, apologies 1, bonjour 11, chantal 1, chouchou 1, circling 1, dear 3, devi 1, files 1, following 2, good morning 1, hej 1, hello 5, hey 6, hi 18, i 4, je 2, just 1, la 1, lighter 1, marta 1, parfait 1, pour 1, quick 5, sarah 7, so 1, still 1, thank 1, this 1, took 1, we 1, went 1, writing 2, you 1, your 1, yusuf 1), top 'hi' 18/91 (0.198 vs cap 0.6), needs ≥5 distinct",
+        "detail": "36 distinct greeting openers (a 1, apologies 1, bonjour 11, chantal 1, chouchou 1, circling 1, dear 3, devi 1, files 1, following 2, good morning 1, hej 1, hello 5, hey 6, hi 18, i 5, je 2, just 1, la 1, lighter 1, marta 1, parfait 1, pour 1, quick 5, sarah 7, so 1, still 1, thank 1, this 1, took 1, we 1, went 1, writing 2, you 1, your 1, yusuf 1), top 'hi' 18/91 (0.198 vs cap 0.6), needs ≥5 distinct",
         "name": "greeting-variety",
         "pass": true
       },
@@ -146,7 +146,7 @@
     "E010": {
       "attempts": 1,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E011": {

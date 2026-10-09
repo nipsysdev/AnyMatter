@@ -3764,6 +3764,7 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
+  - O01
   - P04
   cc: []
   reply_to: null
@@ -3771,7 +3772,7 @@ emails:
   method: null
   otp: null
   evidence: content
-  notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose mentions studio colleague Amélie Lavoie by name and refers to the work only by its substance (the seasonal menu collateral work).'
+  notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose mentions studio colleague Amélie Lavoie by name and refers to the work only by its substance (the seasonal menu collateral work); the body names Amélie Lavoie together with Northlight Studio — they are with Northlight Studio, so a reader can tell which organization they speak for'
 - id: E011
   thread: T005
   date: 2024-04-01T19:03:59Z
@@ -10290,7 +10291,7 @@ style:
   typo_rate: 0.06
 queries:
 - id: Q01
-  question: Who is Sarah Chen? Give their full name.
+  question: Who is Chouchou? Give their full name.
   lookup:
     steps:
     - op: resolve_alias
@@ -10362,7 +10363,7 @@ queries:
     email: string
   expected_refusal: false
 - id: Q06
-  question: Which organization issued the first receipt in the archive?
+  question: Which company first confirmed that a payment of mine went through?
   lookup:
     steps:
     - op: sender_of
@@ -10390,7 +10391,7 @@ queries:
     count: integer
   expected_refusal: false
 - id: Q08
-  question: What was the deadline before its final change in the thread?
+  question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
     steps:
     - op: value_at
@@ -10404,7 +10405,7 @@ queries:
     value: string
   expected_refusal: false
 - id: Q09
-  question: Qui est Amélie Lavoie ? Donnez son nom et son organisation.
+  question: Qui est la collègue qui m'a écrit au sujet du glossaire du rapport annuel ? Donnez son nom et son organisation.
   lookup:
     steps:
     - op: resolve_alias

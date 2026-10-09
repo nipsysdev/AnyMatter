@@ -3,7 +3,7 @@
 //! (docs/spec-112-corpus-v2.md §7). A counted matter whose members
 //! carry no sanctioned anchoring never freezes.
 
-use super::{error, warn, Ctx, Finding};
+use super::{error, Ctx, Finding};
 use crate::schema::{Email, Evidence, LookupStep, Matter, Query, World};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -57,44 +57,32 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Finding> {
         .chain(
             projection_errors(ctx.world)
                 .into_iter()
-                .map(|(target, message)| warn("projection-evidence", target, message)),
+                .map(|(target, message)| error("projection-evidence", target, message)),
         )
         .collect()
 }
 
-/// WARN findings for projection questions whose organization answer is
-/// not derivable from the mail. Scope: dial-present worlds, and
+/// ERROR findings for projection questions whose organization answer
+/// is not derivable from the mail. Scope: dial-present worlds, and
 /// queries whose steps are exactly `[resolve_alias, project]` with an
 /// organization field. The entity comes from an explicit tie-break
 /// when set; otherwise the alias form must resolve to exactly one cast
 /// entity through the shared surface derivation — ambiguous or
-/// unresolvable forms emit their own warning, so the rule's own
-/// defect class cannot escape detection exactly when the tie-break is
+/// unresolvable forms emit their own error, so the rule's own defect
+/// class cannot escape detection exactly when the tie-break is
 /// absent. A query passes when at least one email shows the entity
 /// (participant or designated mention) together with a designated
 /// mention of its canonical organization: the designated mention is
 /// the one surface the generator guarantees lands in a body
 /// (Anchor::Mention), so the tie stays reader-derivable.
 ///
-/// Severity is WARN, not ERROR. The violation class is real — the
-/// corpus-v2 defect this rule was written for was a collision query
-/// whose organization answer existed only in the world file. But the
-/// skeleton does not yet mint org-mention evidence for projection
-/// queries, so until that minting pass exists, dial-bearing worlds
-/// carry members that can only pass by hand-authoring mentions — the
-/// frozen corpus's French projection query (Q09) is exactly such a
-/// member and stays red until the minting pass lands. The rule
-/// remains WARN until the skeleton mints org-mention evidence for
-/// collision queries; promotion to ERROR happens together with that
-/// minting. An organization appearing as a participant (sender or
-/// recipient) rather than a designated mention does not satisfy the
-/// rule today; widening that surface is part of the same promotion.
-/// Until then, the interim regression protection for the fixed defect
-/// is the frozen byte-pins: the skeleton snapshot and frozen-world
-/// fixtures pin the planted org co-mention exactly, so losing it
-/// redds those tests even while this rule only warns. Non-organization
-/// fields, ValueAt and FirstByDate evidence, and body-level checking
-/// are deferred scope.
+/// The skeleton mints that mention for the projection shapes it
+/// serves (the French target's organization joins the earliest mail
+/// that names them), so a dial-bearing world has no excuse: an
+/// organization appearing only as a participant, or only in the world
+/// file, is exactly the answer-key-only defect this lane exists to
+/// catch, and it blocks the run. Non-organization fields, ValueAt and
+/// FirstByDate evidence, and body-level checking are deferred scope.
 pub fn projection_errors(world: &World) -> Vec<(String, String)> {
     if !dial_present(world) {
         return Vec::new();
@@ -183,7 +171,7 @@ enum FormResolution {
 }
 
 /// Resolve an alias form to exactly one cast entity; zero or multiple
-/// claimants report their own failure shape so the caller can warn.
+/// claimants report their own failure shape so the caller can report it.
 fn resolve_form(world: &World, form: &str) -> FormResolution {
     let mut hits = world
         .cast
