@@ -331,9 +331,9 @@ pub(super) fn mint_story_plantings(
         );
     }
 
-    // -- #119 corpus side: Wise money-in/out event mail. Digit-grounded
-    // notifications (counterparty, amount, date verbatim), relation-less
-    // by the rulebook — no gold rows, tags-only. --
+    // -- #119 corpus side: Wise money-out event mail (two sends).
+    // Digit-grounded notifications (counterparty, amount, date verbatim),
+    // relation-less by the rulebook — no gold rows, tags-only. --
     {
         let id = format!("E{:03}", world.emails.len() + 1);
         let thread_id = format!("T{:03}", world.threads.len() + 1);
@@ -343,10 +343,10 @@ pub(super) fn mint_story_plantings(
             .cloned()
             .ok_or("plantings: wise org has no address")?;
         let note = format!(
-            "{}; the body states verbatim that Marc Tremblay sent 1,850.00 CAD on \
-             2026-06-14 — the counterparty name, the amount in exactly that digit form, \
-             and the date are copied exactly, never reworded",
-            purpose_context("wise_in", &EmailClass::Transactional),
+            "{}; the body states verbatim that the studio sent 1,250.00 CAD to Marc \
+             Tremblay on 2026-06-15 — the counterparty name, the amount in exactly that \
+             digit form, and the date are copied exactly, never reworded",
+            purpose_context("wise_out", &EmailClass::Transactional),
         );
         push_singleton(
             world,
@@ -363,7 +363,7 @@ pub(super) fn mint_story_plantings(
         world
             .emails
             .last_mut()
-            .expect("wise money-in pushed")
+            .expect("wise money-out to Tremblay pushed")
             .mentions
             .push(marc.clone());
     }
@@ -376,10 +376,9 @@ pub(super) fn mint_story_plantings(
             .cloned()
             .ok_or("plantings: wise org has no address")?;
         let note = format!(
-            "{}; the body states verbatim that the studio sent 420.00 CAD to Olivier \
-             Girard on 2026-09-23 for a print deposit — the counterparty name, the \
-             amount in exactly that digit form, and the date are copied exactly, never \
-             reworded",
+            "{}; the body states verbatim that the studio sent 1,450.00 EUR to Olivier \
+             Girard on 2026-09-24 — the counterparty name, the amount in exactly that \
+             digit form, and the date are copied exactly, never reworded",
             purpose_context("wise_out", &EmailClass::Transactional),
         );
         push_singleton(
@@ -397,7 +396,7 @@ pub(super) fn mint_story_plantings(
         world
             .emails
             .last_mut()
-            .expect("wise money-out pushed")
+            .expect("wise money-out to Girard pushed")
             .mentions
             .push(olivier);
     }

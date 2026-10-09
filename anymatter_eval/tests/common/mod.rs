@@ -488,14 +488,14 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
     assert!(
         wise_notes
             .iter()
-            .any(|n| n.contains("money-received") && n.contains("1,850.00")),
-        "the money-in notification pins counterparty digits verbatim"
+            .any(|n| n.contains("money-sent") && n.contains("1,250.00 cad")),
+        "the Tremblay notification pins counterparty digits verbatim"
     );
     assert!(
         wise_notes
             .iter()
-            .any(|n| n.contains("money-sent") && n.contains("420.00")),
-        "the money-out notification pins counterparty digits verbatim"
+            .any(|n| n.contains("money-sent") && n.contains("1,450.00 eur")),
+        "the Girard notification pins counterparty digits verbatim"
     );
 
     // Strict-count M02 (Q07's matter) stays fully evidenced.

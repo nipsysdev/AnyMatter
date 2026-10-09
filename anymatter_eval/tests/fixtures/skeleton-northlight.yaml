@@ -1486,8 +1486,8 @@ timeline:
     description: Meridian Bank wire cutoff changes from 2pm to noon
     key: wire_cutoff
   - id: EV05
-    date: 2025-03-09
-    description: Halcyon deadline slips from March 20 to March 27
+    date: 2024-01-09
+    description: Halcyon rebrand deadline slips from 31 December 2023 to 6 January 2024
     key: deadline
   - id: EV06
     date: 2025-04-10
@@ -3525,7 +3525,7 @@ emails:
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV01
+  - EV05
   value_refs: []
   mentions:
   - P10
@@ -3564,7 +3564,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV01
   value_refs: []
   mentions:
   - O02
@@ -3603,7 +3604,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV05
   value_refs: []
   mentions:
   - P13
@@ -6992,7 +6994,7 @@ emails:
     phone_sent: false
     subject_shape: le_2_words
   event_refs:
-  - EV05
+  - EV06
   value_refs: []
   mentions: []
   cc: []
@@ -7190,8 +7192,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV05
+  event_refs: []
   value_refs: []
   mentions:
   - P06
@@ -7230,8 +7231,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV06
+  event_refs: []
   value_refs: []
   mentions: []
   cc: []
