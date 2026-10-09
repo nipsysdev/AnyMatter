@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Invoice INV-2026-06",
+    "body": "Invoice INV-2026-06 has been issued for account T153. The current balance on this account is 980, reflecting all charges and payments processed to date. You can view the full statement and download a PDF copy by logging in to your dashboard. If anything looks off, reply to this message and our billing team will take a look. This is an automated record of your account status; no reply is needed.",
+    "signature": null
+  },
+  "attempts": 2,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

@@ -94,21 +94,21 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     let committed_sent = include_bytes!("../scenarios/northlight-machine/sent.mbox");
     assert_eq!(sent_a, committed_sent[..]);
 
-    // The split: the owner's thirteen sends (ten originals plus the
+    // The split: the owner's fourteen sends (eleven originals plus the
     // three DSN-wrapped externals) leave the archive for sent.mbox.
     assert_eq!(
-        report_a.email_count, 168,
+        report_a.email_count, 175,
         "the manifest still covers all emails"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&mbox_a).unwrap().len(),
-        155,
-        "archive holds the 155 non-owner messages"
+        161,
+        "archive holds the 161 non-owner messages"
     );
     assert_eq!(
         anymatter_eval::format::read_mboxrd(&sent_a).unwrap().len(),
-        13,
-        "sent.mbox holds the owner's 13 messages"
+        14,
+        "sent.mbox holds the owner's 14 messages"
     );
 
     // The committed manifest is ratcheted too: an edit that changes
@@ -167,7 +167,7 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
         );
     }
 
-    assert_eq!(report_a.email_count, 168);
+    assert_eq!(report_a.email_count, 175);
     assert_eq!(report_a.query_count, 10);
 
     let _ = std::fs::remove_dir_all(&first);

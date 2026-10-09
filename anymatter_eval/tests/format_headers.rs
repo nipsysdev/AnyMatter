@@ -1041,7 +1041,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 168);
+    assert_eq!(corpus.messages.len(), 175);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
@@ -1050,7 +1050,7 @@ fn frozen_world_holds_the_matrix_for_every_email() {
         .iter()
         .filter(|m| m.mailbox == format::Mailbox::Sent)
         .count();
-    assert_eq!(sent, 13, "the owner's thirteen sends split into sent.mbox");
+    assert_eq!(sent, 14, "the owner's fourteen sends split into sent.mbox");
     assert_eq!(
         frozen_corpus().mbox,
         corpus.mbox,
@@ -1387,5 +1387,5 @@ fn frozen_ar_distribution_is_one_receiver_line_per_inbound_message() {
         );
         receiver_lines += 1;
     }
-    assert_eq!(receiver_lines, 155, "one receiver line per inbound message");
+    assert_eq!(receiver_lines, 161, "one receiver line per inbound message");
 }

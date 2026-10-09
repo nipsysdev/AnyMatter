@@ -199,7 +199,7 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Mon, 29 Jan 2024 11:37:39 -0500
 From: Devi Rao <devi.rao@northlightstudio.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Halcyon rebrand feedback
+Subject: Logo direction feedback
 Message-ID: <A0233732-578C-4348-9632-97D9575C350E@northlightstudio.example>
 In-Reply-To: <D179D307-72C7-48B9-A8F4-429D7E46A0A4@northlightstudio.example>
 References: <D179D307-72C7-48B9-A8F4-429D7E46A0A4@northlightstudio.example>
@@ -208,34 +208,37 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 
 TGUgMTYgamFudi4gMjAyNCDDoCAyMzoyMSwgU2FyYWggQ2hlbiBhIMOpY3JpdCA6Cj4gSGV5IERl
-dmksCj4KPiBSZWFkIHRocm91Z2ggdGhlIHJlYnJhbmQgZGVjayBzaW5jZSB0aGUgYW5uaXZlcnNh
-cnkgbHVuY2ggb24gNQo+IEphbnVhcnkgMjAyNCwgYW5kIEkga2VlcCBjaXJjbGluZyB0aGUgcGFs
-ZXR0ZS4gSXMgdGhlIHNhZ2UKPiBtZWFudCB0byBzaXQgdGhhdCBjbG9zZSB0byB0aGUgZ3JleT8g
-V291bGQgQ2hhbnRhbCBEdWJvaXMgcmVhZAo+IGl0IGFzIGNhbG0gb3IganVzdCBmbGF0PyBXaGF0
-IGlmIHdlIHB1c2hlZCB0aGUgd29yZG1hcmsgaGVhdmllcgo+IGluc3RlYWQ/IENvdWxkIHdlIHRl
-c3QgdHdvIHdlaWdodHMgYmVmb3JlIGNyaXRpcXVlPwoKRGVhciBTYXJhaCwKClRoYW5rcyBmb3Ig
-cHVzaGluZyBvbiB0aGUgcGFsZXR0ZSBxdWVzdGlvbiEgWW91IHdlcmUgYWN0dWFsbHkKbmFtZWQg
-aW4gbXkgYWN0aW9uLWl0ZW0gdHJhY2tlciB0aGlzIG1vcm5pbmcg4oCUIEkgbG9nZ2VkIHlvdSBh
-cwpvd25lciBvZiB0aGUgY29sb3VyIHJldmlldywgc28gdGhpcyBub3RlIGxhbmRlZCBhdCBleGFj
-dGx5IHRoZQpyaWdodCBtb21lbnQuCgpZb3UncmUgcmlnaHQgdGhhdCB0aGUgc2FnZSBhbmQgdGhl
-IGdyZXkgc2l0IHVuY29tZm9ydGFibHkgY2xvc2UuIEkKcHVsbGVkIGJvdGggc3dhdGNoZXMgc2lk
-ZSBieSBzaWRlIG9uIHRoZSBiaWcgbW9uaXRvciBhbmQgdGhleQpuZWFybHkgbWVyZ2UgYXQgcHJp
-bnQgcmVzb2x1dGlvbi4gVGhhdCdzIHRoZSBmbGF0bmVzcyB5b3UncmUKc2Vuc2luZywgbm90IGNh
-bG0uIEZvciBhIGNsaWVudCBsaWtlIEhhbGN5b24gQ2Fmw6ksIHdhcm10aCBpcyB0aGUKd2hvbGUg
-cG9pbnQsIHNvIGxvc2luZyBpdCBpbiB0aGUgbmV1dHJhbHMgd291bGQgdW5kZXJjdXQKZXZlcnl0
-aGluZyBlbHNlIHdlJ3ZlIGJ1aWx0IQoKSSdkIHByb3Bvc2Ugd2Ugc2VwYXJhdGUgdGhlIHZhbHVl
-cyBieSBhIGNsZWFyIHN0ZXAgYW5kIHdhcm0gdGhlCmdyZXkgYSB0b3VjaCwgdGhlbiB0ZXN0IHlv
-dXIgd29yZG1hcmsgaWRlYSBhdCB0d28gd2VpZ2h0cy4gTXkKaW5zdGluY3QgaXMgdGhlIGhlYXZp
-ZXIgY3V0IHdpbGwgY2FycnkgdGhlIHNhZ2UgbXVjaCBiZXR0ZXIsIGJ1dApsZXQncyBzZWUgYm90
-aCBtb2NrZWQgdXAgb24gdGhlIHNlYXNvbmFsIG1lbnUgY29sbGF0ZXJhbCBiZWZvcmUgd2UKYXJn
-dWUgaXQgaW4gdGhlIGFic3RyYWN0LgoKT24gd2hldGhlciB0aGUgY2xpZW50IHJlYWRzIGl0IGFz
-IGNhbG0gb3IgZmxhdCDigJQgSSB0aGluayB3ZSBjYW4KcHJlZGljdCB0aGF0IG91cnNlbHZlcyBo
-b25lc3RseS4gRmxhdC4gTm9ib2R5IGRlc2NyaWJlcwpzYWdlLW9uLWdyZXkgYXMgY2FsbSB3aGVu
-IHRoZXJlJ3Mgbm8gY29udHJhc3QgdG8gcmVzdCBhZ2FpbnN0IQoKSSdsbCBhZGQgYm90aCB3ZWln
-aHQgdGVzdHMgdG8gdGhlIHRyYWNrZXIgdG9uaWdodCBhbmQgZmxhZyBhIHNsb3QKYmVmb3JlIGNy
-aXRpcXVlLiBJZiB5b3UgY2FuIGhhdmUgdGhlIHN3YXRjaCBhZGp1c3RtZW50IHJlYWR5IGJ5CnRo
-ZW4sIHdlIHdhbGsgaW4gd2l0aCBhIGRlY2lzaW9uIGluc3RlYWQgb2YgYSBkZWJhdGUuCgpUaGFu
-a3MsIERldmk=
+dmksCj4KPiBCZWVuIHNpdHRpbmcgd2l0aCB0aGUgc2Vjb25kIGxvZ28gZGlyZWN0aW9uIHNpbmNl
+IHRoZSBkZWFkbGluZQo+IHNsaXBwZWQgb24gOSBKYW51YXJ5IDIwMjQsIGFuZCBob25lc3RseSB0
+aGUgd29yZG1hcmsgZmVlbHMgdG9vCj4gaGVhdnkgdG8gbWU/IExpa2UgdGhlIHN0cm9rZSB3ZWln
+aHQgZmlnaHRzIHRoZSBsZWFmIG1hcms/IERpZAo+IHdlIHRyeSBhIGxpZ2h0ZXIgY3V0PyBBbHNv
+LCBpcyB0aGUgYmFzZWxpbmUgbG9ja2VkPyBPbmUgbW9yZQo+IHRoaW5nIOKAlCBDaGFudGFsIER1
+Ym9pcyBtZW50aW9uZWQgdGhlIHNpZ25hZ2UgbW9ja3VwIHllc3RlcmRheSwKPiByaWdodD8gQXJl
+IHdlIGZpeGluZyB0aGUga2VybmluZyBvbiB0aGF0ICd5JyBiZWZvcmUgdGhlIG5leHQKPiBjcml0
+aXF1ZT8KCkRlYXIgU2FyYWgsCgpUaGFua3MgZm9yIHNpdHRpbmcgd2l0aCB0aGUgc2Vjb25kIGRp
+cmVjdGlvbiDigJQgdGhpcyBpcyBleGFjdGx5IHRoZQpraW5kIG9mIGZlZWRiYWNrIEkgbmVlZGVk
+IGJlZm9yZSB0aGUgbmV4dCBjcml0aXF1ZSEgWW91J3JlIHJpZ2h0CnRoYXQgdGhlIHdvcmRtYXJr
+IGlzIGZpZ2h0aW5nIHRoZSBsZWFmIG1hcmsuIFRoZSBzdHJva2Ugd2VpZ2h0IGlzCnRoZSByZWd1
+bGFyIGN1dCwgbm90IHRoZSBoZWF2eSBvbmUsIGJ1dCBhdCBzbWFsbCBzaXplcyBpdCByZWFkcwpo
+ZWF2eSBhbnl3YXksIHNvIEkgYWdyZWUgd2Ugc2hvdWxkIHRlc3QgYSBsaWdodGVyIGN1dC4gSSds
+bCBoYXZlCnR3byB2YXJpYW50cyByZWFkeSBzaWRlIGJ5IHNpZGUgc28gd2UgY2FuIGp1ZGdlIHRo
+ZW0gaG9uZXN0bHkKcmF0aGVyIHRoYW4gZnJvbSBtZW1vcnkuCgpUaGUgYmFzZWxpbmUgaXNuJ3Qg
+bG9ja2VkIHlldCwgZGVsaWJlcmF0ZWx5LiBTaW5jZSB0aGUgZGVhZGxpbmUKc2xpcHBlZCBvbiA5
+IEphbnVhcnkgMjAyNCwgd2UgaGF2ZSBhIGxpdHRsZSBicmVhdGhpbmcgcm9vbSwgYW5kCkknZCBy
+YXRoZXIga2VlcCBpdCBmbHVpZCB1bnRpbCB0aGUgbGV0dGVyZm9ybXMgc2V0dGxlLiBJJ2xsIGZs
+YWcKaXQgaW4gdGhlIHRyYWNrZXIgYXMgYW4gb3BlbiBpdGVtIHNvIGl0IGRvZXNuJ3QgZmFsbCB0
+aHJvdWdoIHRoZQpjcmFja3MuCgpPbiB5b3VyIHF1ZXN0aW9uIGFib3V0IHllc3RlcmRheTogeWVz
+LCB0aGUgc2lnbmFnZSBtb2NrdXAgY2FtZSB1cApvbiB0aGUgY2xpZW50IGNhbGwsIGFuZCB5b3Ug
+d2VyZSBtZW50aW9uZWQgdGhlcmUgYnkgbmFtZSDigJQgdGhlCmNsaWVudCBzaWRlIHNwZWNpZmlj
+YWxseSBhc2tlZCB3aGV0aGVyIHlvdSdkIGJlIHJldmlld2luZyB0aGUKc2lnbmFnZSBmaWxlcywg
+c2luY2UgeW91ciBrZXJuaW5nIHBhc3Mgb24gdGhlIGVhcmxpZXIgbWFyayBjYXVnaHQKdGhpbmdz
+IG5vYm9keSBlbHNlIHNhdyEgU28gdGhlICd5JyBmaXggaXMgb2ZmaWNpYWxseSBvbiBteSBwbGF0
+ZQpiZWZvcmUgY3JpdGlxdWUuIEknbGwgY29ycmVjdCBpdCB0b25pZ2h0LgoKQnkgdGhlIHdheSwg
+c2luY2UgdGhlIHN0dWRpbyBhbm5pdmVyc2FyeSBvbiA1IEphbnVhcnkgMjAyNCB3ZSd2ZQpzb21l
+aG93IGtlcHQgZXZlcnkgSGFsY3lvbiBDYWbDqSBkZWxpdmVyYWJsZSBtb3ZpbmcsIHdoaWNoIGZl
+bHQKd29ydGggbm90aW5nIGluIHRoaXMgbW9udGgncyBkaWdlc3QuCgpJJ2xsIHVwZGF0ZSB0aGUg
+dHJhY2tlciB0b25pZ2h0IHNvIHRoZSBvcGVuIGl0ZW1zIHJlZmxlY3QgYWxsIG9mCnRoaXMuCgpU
+aGFua3MsIERldmk=
 
 From bob.reyes@northlightstudio.example Thu Feb  8 19:54:08 2024
 Return-Path: <bob.reyes@northlightstudio.example>
@@ -252,7 +255,7 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Thu, 08 Feb 2024 14:54:08 -0500
 From: Bob Reyes <bob.reyes@northlightstudio.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Halcyon rebrand feedback
+Subject: Logo direction feedback
 Message-ID: <CA0OfLFABl+FhTej.zSdoMI+84V.V/f@northlightstudio.example>
 In-Reply-To: <D179D307-72C7-48B9-A8F4-429D7E46A0A4@northlightstudio.example>
 References: <D179D307-72C7-48B9-A8F4-429D7E46A0A4@northlightstudio.example>
@@ -263,51 +266,52 @@ Content-Transfer-Encoding: quoted-printable
 On 2024-01-16, Sarah Chen wrote:
 > Hey Devi,
 >
-> Read through the rebrand deck since the anniversary lunch on 5
-> January 2024, and I keep circling the palette. Is the sage
-> meant to sit that close to the grey? Would Chantal Dubois read
-> it as calm or just flat? What if we pushed the wordmark heavier
-> instead? Could we test two weights before critique?
+> Been sitting with the second logo direction since the deadline
+> slipped on 9 January 2024, and honestly the wordmark feels too
+> heavy to me? Like the stroke weight fights the leaf mark? Did
+> we try a lighter cut? Also, is the baseline locked? One more
+> thing =E2=80=94 Chantal Dubois mentioned the signage mockup yesterday,
+> right? Are we fixing the kerning on that 'y' before the next
+> critique?
 
 Hello Sarah,
 
-Just catching up on this thread (I was heads-down in a build all morning) a=
-nd the point about the
-sage and grey merging at print resolution is exactly right =E2=80=94 I saw=
+Jumping in late on this thread (I was heads-down on the staging build all w=
+eek), but I read both
+takes on the wordmark and I'm with the lighter cut idea. At icon sizes the=
 =20=
-it myself when I mocked up the
-menu layout last week. On screen they read fine, but the moment you flatten=
+current one blobs out
+badly =E2=80=94 I threw the mark into a quick favicon test this morning and=
 =20=
-it to CMYK they slump
-into one another. Not calm, just muddy.
+the counters basically
+vanished. Send me the raw files whenever the variants exist and I'll wire t=
+hem into a
+size-contrast page so nobody has to judge from memory. Honestly, a live pag=
+e beats squinting at
+exports every time.
 
-I'd go further than a clear value step, honestly. If we warm the grey a tou=
-ch and drop the sage
-half a point in saturation, the two stop competing and the wordmark gets so=
-mething to sit
-against. Send me the swatches as raw files rather than a write-up and I'll=
-=20=
-drop them straight
-into the prototype =E2=80=94 I can turn both weight tests around in an hour=
-=20=
-once I have them, and we can
-click through the two versions side by side instead of arguing in the abstr=
-act (which we would,
-for an hour, minimum).
+The kerning pass thing came up on my end too. I forwarded the signage mocku=
+p questions to Olivier
+Girard at the print shop so he can tell us what stroke weight actually surv=
+ives on the vinyl
+cutter (he's the one who flagged the thin hairlines last time, and he was r=
+ight). Better to hear
+that now than after fabrication, I figure.
 
-One print note from my side: Olivier Girard warned me that sage tones shift=
+Glad the deadline slipped on 9 January 2024, because that breathing room is=
 =20=
-greener on uncoated
-stock, so whatever we settle on should be proofed on the actual menu paper=
+the only reason any
+of this is fixable. If the baseline stays fluid a bit longer I'd rather we=
 =20=
-before critique, not
-after. Cheap to check now, painful to discover later.
+lock the letterforms
+first and then I can snap the layout grid to whatever we end up with =E2=80=
+=94 cheaper than re-coding it
+twice.
 
-I'll block a slot before critique once the weight tests exist. If the swatc=
-hes land by tomorrow
-morning I'll have the clickable version up by lunch =E2=80=94 that's the fa=
-stest path to a decision in
-the room rather than a debate.
+I'll be around after three today if you want to look at the favicon test to=
+gether. Try breaking
+it with weird viewport sizes in the meantime, that's usually where I've mis=
+sed something.
 
 Thanks, Bob
 
@@ -19083,13 +19087,12 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 
-Bonjour Sarah,
-
-Petite question sur Visual identity rates (encore moi, d=C3=A9sol=C3=A9) :=
-=20=
-depuis le
-report du 9 mars, je n'ai rien mis =C3=A0 jour. Peux-tu me confirmer les
-montants ? Je note tout ce soir.
+Bonjour Sarah, une petite question au sujet de l'enqu=C3=AAte sur Visual
+identity rates : depuis le 10 avril 2025 (d=C3=A9j=C3=A0 loin, =C3=A7a pass=
+e vite), as-tu
+re=C3=A7u les grilles tarifaires demand=C3=A9es ? Je veux m'assurer que rie=
+n ne
+tra=C3=AEne dans les courriels.
 
 From priya.raman@freemail.example Sat Jan 17 14:00:59 2026
 Return-Path: <priya.raman@freemail.example>
@@ -22197,7 +22200,7 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Mon, 12 Feb 2024 18:04:40 -0500
 From: Devi Rao <devi.rao@northlightstudio.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Halcyon rebrand feedback
+Subject: Logo direction feedback
 Message-ID: <FABA0859-1778-4D95-AD82-99A80EFA7003@northlightstudio.example>
 In-Reply-To: <CA0OfLFABl+FhTej.zSdoMI+84V.V/f@northlightstudio.example>
 References: <D179D307-72C7-48B9-A8F4-429D7E46A0A4@northlightstudio.example>
@@ -22210,54 +22213,59 @@ On Thu, Feb 8, 2024 at 7:54 PM, Bob Reyes wrote:
 > On 2024-01-16, Sarah Chen wrote:
 > > Hey Devi,
 > >
-> > Read through the rebrand deck since the anniversary lunch on 5
-> > January 2024, and I keep circling the palette. Is the sage
-> > meant to sit that close to the grey? Would Chantal Dubois read
-> > it as calm or just flat? What if we pushed the wordmark heavier
-> > instead? Could we test two weights before critique?
+> > Been sitting with the second logo direction since the deadline
+> > slipped on 9 January 2024, and honestly the wordmark feels too
+> > heavy to me? Like the stroke weight fights the leaf mark? Did
+> > we try a lighter cut? Also, is the baseline locked? One more
+> > thing =E2=80=94 Chantal Dubois mentioned the signage mockup yesterday,
+> > right? Are we fixing the kerning on that 'y' before the next
+> > critique?
 >
 > Hello Sarah,
 >
-> Just catching up on this thread (I was heads-down in a build all morning)=
+> Jumping in late on this thread (I was heads-down on the staging build all=
 =20=
-and the point about the
-> sage and grey merging at print resolution is exactly right =E2=80=94 I sa=
-w it myself when I mocked up the
-> menu layout last week. On screen they read fine, but the moment you flatt=
-en it to CMYK they slump
-> into one another. Not calm, just muddy.
->
-> I'd go further than a clear value step, honestly. If we warm the grey a t=
-ouch and drop the sage
-> half a point in saturation, the two stop competing and the wordmark gets=
+week), but I read both
+> takes on the wordmark and I'm with the lighter cut idea. At icon sizes th=
+e current one blobs out
+> badly =E2=80=94 I threw the mark into a quick favicon test this morning a=
+nd the counters basically
+> vanished. Send me the raw files whenever the variants exist and I'll wire=
 =20=
-something to sit
-> against. Send me the swatches as raw files rather than a write-up and I'l=
-l drop them straight
-> into the prototype =E2=80=94 I can turn both weight tests around in an ho=
-ur once I have them, and we can
-> click through the two versions side by side instead of arguing in the abs=
-tract (which we would,
-> for an hour, minimum).
+them into a
+> size-contrast page so nobody has to judge from memory. Honestly, a live p=
+age beats squinting at
+> exports every time.
 >
-> One print note from my side: Olivier Girard warned me that sage tones shi=
-ft greener on uncoated
-> stock, so whatever we settle on should be proofed on the actual menu pape=
-r before critique, not
-> after. Cheap to check now, painful to discover later.
->
-> I'll block a slot before critique once the weight tests exist. If the swa=
-tches land by tomorrow
-> morning I'll have the clickable version up by lunch =E2=80=94 that's the=
+> The kerning pass thing came up on my end too. I forwarded the signage moc=
+kup questions to Olivier
+> Girard at the print shop so he can tell us what stroke weight actually su=
+rvives on the vinyl
+> cutter (he's the one who flagged the thin hairlines last time, and he was=
 =20=
-fastest path to a decision in
-> the room rather than a debate.
+right). Better to hear
+> that now than after fabrication, I figure.
+>
+> Glad the deadline slipped on 9 January 2024, because that breathing room=
+=20=
+is the only reason any
+> of this is fixable. If the baseline stays fluid a bit longer I'd rather w=
+e lock the letterforms
+> first and then I can snap the layout grid to whatever we end up with =E2=
+=80=94 cheaper than re-coding it
+> twice.
+>
+> I'll be around after three today if you want to look at the favicon test=
+=20=
+together. Try breaking
+> it with weird viewport sizes in the meantime, that's usually where I've m=
+issed something.
 >
 > Thanks, Bob
 
-Agreed on the value step =E2=80=94 I'll add both weight tests to the tracke=
-r so we can close this out
-at critique!
+Lighter cut wins, agreed! Lock the letterforms first and I'll log the kerni=
+ng pass as an open
+item in the tracker tonight.
 
 From chantal.dubois@fondationriviere.example Thu Apr 18 22:15:13 2024
 Return-Path: <chantal.dubois@fondationriviere.example>
@@ -22617,3 +22625,240 @@ w
 what suits you.
 
 Antoine
+
+From chantal.dubois@fondationriviere.example Thu Apr 16 17:33:35 2026
+Return-Path: <chantal.dubois@fondationriviere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.fondationriviere.example (mail.fondationriviere.example.
+ [[2001:db8:96c::32d7]]) by mx.northmail.example with ESMTPS id
+ cbkiuxu69hx87te2.88 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Thu, 16 Apr 2026 13:33:36 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<chantal.dubois@fondationriviere.example>; dkim=pass
+ header.d=fondationriviere.example header.s=s1
+ header.b=CTFI0bbk7uSMcbliwgSn5miI; dmarc=pass (p=NONE)
+ header.from=fondationriviere.example
+Date: Thu, 16 Apr 2026 13:33:35 -0400
+From: Chantal Dubois <chantal.dubois@fondationriviere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Re: Annual report draft timing
+Message-ID: <CAJpVnHOyNrQGzzR.TBZ0LhCC1O.i/@fondationriviere.example>
+In-Reply-To: <17BD72B4-45A1-4CEF-8327-EEB5B2DE78E0@northlightstudio.example>
+References: <17BD72B4-45A1-4CEF-8327-EEB5B2DE78E0@northlightstudio.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+TGUgMTQgYXZyLiAyMDI2IMOgIDIwOjUwLCBTYXJhaCBDaGVuIGEgw6ljcml0IDoKPiBDaGFudGFs
+LCBoZXJlIGlzIGEgcXVpY2sgY29uZmlybWF0aW9uIG9uIHdoZXJlIHdlIHN0YW5kOiB0aGUgYW5u
+dWFsLXJlcG9ydCBkcmFmdCB3aWxsCj4gYmUgZGVsaXZlcmVkIGJ5IDggTWF5IDIwMjYuIERvZXMg
+dGhhdCBkYXRlIHN0aWxsIHdvcmsgZm9yIEZvbmRhdGlvbiBSaXZpw6hyZSdzIHJldmlldwo+IHNj
+aGVkdWxlPyBXb3VsZCB5b3UgcmF0aGVyIGdldCBpdCBpbiBvbmUgcGllY2Ugb3IgaW4gdHdvIHNl
+Y3Rpb25zIGFzIHdlIGZpbmlzaCB0aGVtPwo+IEFsc28sIHNob3VsZCBJIHBsYW4gb24gYSBjYWxs
+IG9uY2UgeW91J3ZlIHJlYWQgdGhyb3VnaCwgb3IgaXMgZW1haWwgZmVlZGJhY2sgZWFzaWVyCj4g
+dGhpcyByb3VuZD8gSGFwcHkgZWl0aGVyIHdheSDigJQganVzdCBzYXkgdGhlIHdvcmQuCj4KPiBU
+aGFua3MsIFNhcmFoCgpIaSBTYXJhaCwKCjggTWF5IHdvcmtzIHdpdGggb3VyIHJldmlldyBzY2hl
+ZHVsZS4gT25lIHRoaW5nIHRvIGNvbmZpcm0gb24Kb3VyIHNpZGU6IHRoZSBmb3VuZGF0aW9uJ3Mg
+ZmluYWwgbnVtYmVycyB3aWxsIHJlYWNoIHRoZSBzdHVkaW8KYnkgMjIgTWF5IDIwMjYsIHNvIHRo
+ZSBkcmFmdCBjYW4gdXNlIHRoZSBmaWd1cmVzIHdlIHNlbnQgaW4KTWFyY2ggYW5kIHdlIHdpbGwg
+ZmxhZyBhbnkgY2hhbmdlcyBhZnRlcndhcmQuIEZvbmRhdGlvbgpSaXZpw6hyZSB3b3VsZCBwcmVm
+ZXIgdGhlIGRyYWZ0IGluIHR3byBzZWN0aW9ucyBhcyB5b3UgZmluaXNoCnRoZW0uIEVtYWlsIGZl
+ZWRiYWNrIGlzIGVhc2llciB0aGlzIHJvdW5kLgoKQ2hhbnRhbA==
+
+From invoices@ledgerly.example Tue Jun 16 14:17:06 2026
+Return-Path: <invoices@ledgerly.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.ledgerly.example (mail.ledgerly.example. [203.0.113.194])
+ by mx.northmail.example with ESMTPS id hipl5wa692c9wsxx.29 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 16 Jun 2026 10:17:07 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<invoices@ledgerly.example>; dkim=pass
+ header.d=ledgerly.example header.s=selector1
+ header.b=V+tihPJBiCcFji2HtdQTvind; dmarc=pass (p=NONE)
+ header.from=ledgerly.example
+Date: Tue, 16 Jun 2026 10:17:06 -0400
+From: Ledgerly <invoices@ledgerly.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Invoice INV-2026-06
+Message-ID: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+Auto-Submitted: auto-generated
+
+SW52b2ljZSBJTlYtMjAyNi0wNiBoYXMgYmVlbiBpc3N1ZWQgZm9yIGFjY291bnQgVDE1My4gVGhl
+IGN1cnJlbnQKYmFsYW5jZSBvbiB0aGlzIGFjY291bnQgaXMgOTgwLCByZWZsZWN0aW5nIGFsbCBj
+aGFyZ2VzIGFuZCBwYXltZW50cwpwcm9jZXNzZWQgdG8gZGF0ZS4gWW91IGNhbiB2aWV3IHRoZSBm
+dWxsIHN0YXRlbWVudCBhbmQgZG93bmxvYWQgYQpQREYgY29weSBieSBsb2dnaW5nIGluIHRvIHlv
+dXIgZGFzaGJvYXJkLiBJZiBhbnl0aGluZyBsb29rcyBvZmYsCnJlcGx5IHRvIHRoaXMgbWVzc2Fn
+ZSBhbmQgb3VyIGJpbGxpbmcgdGVhbSB3aWxsIHRha2UgYSBsb29rLiBUaGlzCmlzIGFuIGF1dG9t
+YXRlZCByZWNvcmQgb2YgeW91ciBhY2NvdW50IHN0YXR1czsgbm8gcmVwbHkgaXMgbmVlZGVkLg==
+
+From billing@ledgerly.example Fri Jul 10 21:00:37 2026
+Return-Path: <billing@ledgerly.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.ledgerly.example (mail.ledgerly.example. [203.0.113.194])
+ by mx.northmail.example with ESMTPS id vgyiwgff7dhoiqbc.78 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Fri, 10 Jul 2026 17:00:37 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<billing@ledgerly.example>; dkim=pass header.d=ledgerly.example
+ header.s=selector1 header.b=ATiRvj58ejYNEiHEIRN19oWq; dmarc=pass (p=NONE)
+ header.from=ledgerly.example
+Date: Fri, 10 Jul 2026 17:00:37 -0400
+From: Ledgerly <billing@ledgerly.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Invoice INV-2026-06
+Message-ID: <2fbe2f8ffa2a441d06a408d42980dd68.8609093@ledgerly.example>
+In-Reply-To: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
+References: <cfdf123a295c6dbcdeba87a8c5830f5b.4467082@ledgerly.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: 7bit
+Auto-Submitted: auto-generated
+
+On 2026-06-16, Ledgerly wrote:
+> Invoice INV-2026-06 has been issued for account T153. The current
+> balance on this account is 980, reflecting all charges and payments
+> processed to date. You can view the full statement and download a
+> PDF copy by logging in to your dashboard. If anything looks off,
+> reply to this message and our billing team will take a look. This
+> is an automated record of your account status; no reply is needed.
+
+A payment has been applied to account T153 since our last
+notice. The remaining balance on this account is now 490. Your
+dashboard shows the updated statement along with a downloadable
+PDF copy of the transaction history. This message was generated
+automatically to keep your records current; no response is
+expected. For questions about a charge, contact
+invoices@ledgerly.example.
+
+From production@enseigneslumiere.example Mon Apr 27 13:56:00 2026
+Return-Path: <production@enseigneslumiere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.enseigneslumiere.example (mail.enseigneslumiere.example.
+ [[2001:db8:5024::7bea]]) by mx.northmail.example with ESMTPS id
+ j0ayxtif6hz7wcfs.49 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Mon, 27 Apr 2026 09:56:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<production@enseigneslumiere.example>; dkim=pass
+ header.d=enseigneslumiere.example header.s=s1
+ header.b=T+LqdYnZG3iHMpYpEOLgzkb+; dmarc=pass (p=NONE)
+ header.from=enseigneslumiere.example
+Date: Mon, 27 Apr 2026 09:56:00 -0400
+From: =?UTF-8?Q?Enseignes_Lumi=C3=A8re?= <production@enseigneslumiere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Entrance fascia project
+Message-ID: <7535a5363527c692d1313928f5e1d6f9.8296924@enseigneslumiere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+Auto-Submitted: auto-generated
+
+Project T154 status has been updated to design approved following sign-off=
+=20=
+recorded
+at the Halcyon Caf=C3=A9 planning meeting. You were listed as the studio co=
+ntact in the
+approval notice issued by our production team. Fabrication drawings will fo=
+llow
+under the same reference. This is an automated confirmation from Enseignes=
+=20=
+Lumi=C3=A8re
+production; no reply is required.
+
+From production@enseigneslumiere.example Tue May 19 20:39:31 2026
+Return-Path: <production@enseigneslumiere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.enseigneslumiere.example (mail.enseigneslumiere.example.
+ [[2001:db8:5024::7bea]]) by mx.northmail.example with ESMTPS id
+ l211ntq4hy7c9ksf.36 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Tue, 19 May 2026 16:39:32 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<production@enseigneslumiere.example>; dkim=pass
+ header.d=enseigneslumiere.example header.s=s1
+ header.b=+T/arsYVCYeOtqpngBHCAqKL; dmarc=pass (p=NONE)
+ header.from=enseigneslumiere.example
+Date: Tue, 19 May 2026 16:39:31 -0400
+From: =?UTF-8?Q?Enseignes_Lumi=C3=A8re?= <production@enseigneslumiere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Entrance fascia project
+Message-ID: <3fba769bd6c8399b2f3ff4539864868e.9325071@enseigneslumiere.example>
+In-Reply-To: <7535a5363527c692d1313928f5e1d6f9.8296924@enseigneslumiere.example>
+References: <7535a5363527c692d1313928f5e1d6f9.8296924@enseigneslumiere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+Auto-Submitted: auto-generated
+
+TGUgMjcgYXZyLiAyMDI2IMOgIDEzOjU2LCBFbnNlaWduZXMgTHVtacOocmUgYSDDqWNyaXQgOgo+
+IFByb2plY3QgVDE1NCBzdGF0dXMgaGFzIGJlZW4gdXBkYXRlZCB0byBkZXNpZ24gYXBwcm92ZWQg
+Zm9sbG93aW5nIHNpZ24tb2ZmIHJlY29yZGVkCj4gYXQgdGhlIEhhbGN5b24gQ2Fmw6kgcGxhbm5p
+bmcgbWVldGluZy4gWW91IHdlcmUgbGlzdGVkIGFzIHRoZSBzdHVkaW8gY29udGFjdCBpbiB0aGUK
+PiBhcHByb3ZhbCBub3RpY2UgaXNzdWVkIGJ5IG91ciBwcm9kdWN0aW9uIHRlYW0uIEZhYnJpY2F0
+aW9uIGRyYXdpbmdzIHdpbGwgZm9sbG93Cj4gdW5kZXIgdGhlIHNhbWUgcmVmZXJlbmNlLiBUaGlz
+IGlzIGFuIGF1dG9tYXRlZCBjb25maXJtYXRpb24gZnJvbSBFbnNlaWduZXMgTHVtacOocmUKPiBw
+cm9kdWN0aW9uOyBubyByZXBseSBpcyByZXF1aXJlZC4KCkZhYnJpY2F0aW9uIGhhcyBiZWd1biBv
+biB0aGUgSGFsY3lvbiBDYWbDqSBlbnRyYW5jZSBmYXNjaWEuIFQxNTQgbm93IGNhcnJpZXMgdGhl
+CnN0YXR1cyBpbiBwcm9kdWN0aW9uLCBhbmQgdGhlIHNob3AtZmxvb3Igd29yayBvcmRlciBuYW1l
+cyB5b3UgYXMgdGhlIHN0dWRpbyBjb250YWN0CmZvciBhbnkgcXVlcmllcyBkdXJpbmcgbWFudWZh
+Y3R1cmluZy4gRXN0aW1hdGVkIGNvbXBsZXRpb24gd2lsbCBiZSBjb21tdW5pY2F0ZWQgb25jZQp0
+aGUgYnVpbGQgc2NoZWR1bGUgaXMgY29uZmlybWVkLiBUaGlzIGlzIGFuIGF1dG9tYXRlZCBub3Rp
+Y2Ugc2VudCBieSBFbnNlaWduZXMKTHVtacOocmUgcHJvZHVjdGlvbjsgbm8gcmVwbHkgaXMgcmVx
+dWlyZWQu
+
+From production@enseigneslumiere.example Thu Jun 18 17:23:02 2026
+Return-Path: <production@enseigneslumiere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.enseigneslumiere.example (mail.enseigneslumiere.example.
+ [[2001:db8:5024::7bea]]) by mx.northmail.example with ESMTPS id
+ 67i4gzoh7c5dr4jp.55 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Thu, 18 Jun 2026 13:23:03 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<production@enseigneslumiere.example>; dkim=pass
+ header.d=enseigneslumiere.example header.s=s1
+ header.b=R+ozZgFyqsoI0x6Mc+Gu2nPg; dmarc=pass (p=NONE)
+ header.from=enseigneslumiere.example
+Date: Thu, 18 Jun 2026 13:23:02 -0400
+From: =?UTF-8?Q?Enseignes_Lumi=C3=A8re?= <production@enseigneslumiere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Entrance fascia project
+Message-ID: <54ec6df98fff5e50723c127e9ba4c55f.5807398@enseigneslumiere.example>
+In-Reply-To: <3fba769bd6c8399b2f3ff4539864868e.9325071@enseigneslumiere.example>
+References: <7535a5363527c692d1313928f5e1d6f9.8296924@enseigneslumiere.example>
+ <3fba769bd6c8399b2f3ff4539864868e.9325071@enseigneslumiere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+Auto-Submitted: auto-generated
+
+Le 19 mai 2026 =C3=A0 20:39, Enseignes Lumi=C3=A8re a =C3=A9crit :
+> Le 27 avr. 2026 =C3=A0 13:56, Enseignes Lumi=C3=A8re a =C3=A9crit :
+> > Project T154 status has been updated to design approved following sign-=
+off recorded
+> > at the Halcyon Caf=C3=A9 planning meeting. You were listed as the studi=
+o contact in the
+> > approval notice issued by our production team. Fabrication drawings wil=
+l follow
+> > under the same reference. This is an automated confirmation from Enseig=
+nes Lumi=C3=A8re
+> > production; no reply is required.
+>
+> Fabrication has begun on the Halcyon Caf=C3=A9 entrance fascia. T154 now=
+=20=
+carries the
+> status in production, and the shop-floor work order names you as the stud=
+io contact
+> for any queries during manufacturing. Estimated completion will be commun=
+icated once
+> the build schedule is confirmed. This is an automated notice sent by Ense=
+ignes
+> Lumi=C3=A8re production; no reply is required.
+
+Installation of the entrance fascia at Halcyon Caf=C3=A9 was completed toda=
+y by our
+fitting crew. T154 is now recorded as signage installed. The completion not=
+ice
+issued by our production office names you as the studio contact for any
+post-installation queries. This is an automated notice from Enseignes Lumi=
+=C3=A8re
+production; no reply is required.

@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 168);
+    assert_eq!(jobs.len(), 175);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {

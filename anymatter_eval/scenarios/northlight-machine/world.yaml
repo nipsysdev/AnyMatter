@@ -1101,6 +1101,7 @@ cast:
     - mention@noreply.ledgerly.example
     - assign@noreply.ledgerly.example
     - push@noreply.ledgerly.example
+    - billing@ledgerly.example
     aliases: []
   - id: O08
     name: Northbeam
@@ -1144,6 +1145,7 @@ cast:
     domain: enseigneslumiere.example
     addresses:
     - orders@enseigneslumiere.example
+    - production@enseigneslumiere.example
     aliases: []
   - id: O14
     name: Wise
@@ -3332,6 +3334,43 @@ threads:
   emails:
   - E168
   structure: null
+- id: T152
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E169
+  - E170
+  structure:
+  - email: E170
+    parent: E169
+    omit_references: false
+- id: T153
+  kind: chain
+  subject_pinned: 'Invoice INV-2026-06'
+  collides_with: null
+  emails:
+  - E171
+  - E172
+  structure:
+  - email: E172
+    parent: E171
+    omit_references: false
+- id: T154
+  kind: chain
+  subject_pinned: 'Entrance fascia project'
+  collides_with: null
+  emails:
+  - E173
+  - E174
+  - E175
+  structure:
+  - email: E174
+    parent: E173
+    omit_references: false
+  - email: E175
+    parent: E174
+    omit_references: false
 emails:
 - id: E001
   thread: T001
@@ -9870,6 +9909,282 @@ emails:
   method: null
   otp: null
   notes: A brief friendly follow-up from the correspondent reminding the studio owner about the workshop deadline and thanking her for the tips she shared.
+- id: E169
+  thread: T152
+  date: 2026-04-14T20:50:04Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for the studio owner''s opening email to the foundation contact about the annual report: she confirms the deliverable and commits to a date — the body must state, word for word, that the annual-report draft will be delivered by 8 May 2026, and must name the client organization naturally. Eval checks the verbatim commitment phrase and date.'
+- id: E170
+  thread: T152
+  date: 2026-04-16T17:33:35Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T152
+    key: promise
+    position: 1
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for the foundation contact''s reply in the same exchange: she is glad the date works and commits that the foundation''s final numbers will reach the studio by 22 May 2026 — the body must carry that phrase word for word and name the client organization naturally. Eval checks the verbatim date commitment.'
+- id: E171
+  thread: T153
+  date: 2026-06-16T14:17:06Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: invoices@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a SaaS provider''s subscription invoice (Transactional, to the studio owner): body confirms invoice INV-2026-06 for the studio plan at the updated rate — balance due $980.00 by 2026-07-01 — quoting the reference, the amount in exactly that digit form, and the due date verbatim. Eval checks exact amount, reference, and date. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E172
+  thread: T153
+  date: 2026-07-10T21:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: billing@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T153
+    key: balance
+    position: 1
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a billing-system payment reminder (Notification, to the studio owner): reminder for invoice INV-2026-06 stating that after the 2026-06-28 partial payment the outstanding balance is $490.00, payable by 2026-07-24 — amount in exactly that digit form, dates verbatim. Eval checks the recalculated balance and dates. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E173
+  thread: T154
+  date: 2026-04-27T13:56:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the client signed off on the final artwork, so the shop records the entrance-fascia job as ''design approved'' — the exact status words must appear — and the body names the café. Eval checks the verbatim status phrase and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E174
+  thread: T154
+  date: 2026-05-19T20:39:31Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T154
+    key: status
+    position: 1
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the fascia panels are ''in production'' — exact status words must appear — with installation to follow once the crew confirms a week; the body names the café. Eval checks the verbatim status and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E175
+  thread: T154
+  date: 2026-06-18T17:23:02Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T154
+    key: status
+    position: 2
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the crew finished mounting the fascia and the job is ''signage installed'' — exact status words — with photos and the final receipt to follow separately; the body names the café. Eval checks the verbatim status and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.'
 value_tables:
 - thread: T001
   key: deadline
@@ -9886,6 +10201,43 @@ value_tables:
     value:
       kind: date
       date: 2024-01-06
+- thread: T152
+  key: promise
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: the annual-report draft will be delivered by 8 May 2026
+  - position: 1
+    value:
+      kind: text
+      text: the foundation's final numbers will reach the studio by 22 May 2026
+- thread: T153
+  key: balance
+  positions:
+  - position: 0
+    value:
+      kind: number
+      number: 980.0
+  - position: 1
+    value:
+      kind: number
+      number: 490.0
+- thread: T154
+  key: status
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: design approved
+  - position: 1
+    value:
+      kind: text
+      text: in production
+  - position: 2
+    value:
+      kind: text
+      text: signage installed
 style:
   length_histogram:
     110-250: 0.22

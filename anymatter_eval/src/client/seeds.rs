@@ -406,16 +406,16 @@ mod tests {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
         let payload = seed_payload(&manifest.scenario_id, &manifest.emails).unwrap();
-        assert_eq!(payload.len(), 156);
+        assert_eq!(payload.len(), 163);
         let by_class: BTreeMap<String, usize> =
             payload.iter().fold(BTreeMap::new(), |mut counts, seed| {
                 *counts.entry(seed.sender_class.clone()).or_insert(0) += 1;
                 counts
             });
-        assert_eq!(by_class.get("person").copied(), Some(89));
+        assert_eq!(by_class.get("person").copied(), Some(91));
         assert_eq!(by_class.get("newsletter").copied(), Some(13));
-        assert_eq!(by_class.get("business").copied(), Some(26));
-        assert_eq!(by_class.get("system").copied(), Some(28));
+        assert_eq!(by_class.get("business").copied(), Some(30));
+        assert_eq!(by_class.get("system").copied(), Some(29));
         let mids: std::collections::HashSet<&str> = payload
             .iter()
             .map(|seed| seed.rfc_message_id.as_str())
@@ -466,7 +466,8 @@ mod tests {
             vec![
                 "E136", "E137", "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145",
                 "E146", "E147", "E148", "E149", "E150", "E151", "E157", "E158", "E159", "E163",
-                "E164", "E165", "E166", "E167", "E168",
+                "E164", "E165", "E166", "E167", "E168", "E169", "E170", "E171", "E172", "E173",
+                "E174", "E175",
             ],
             "the final 14 days of the corpus"
         );
@@ -483,9 +484,11 @@ mod tests {
             [
                 "antoine.rivet@freemail.example",
                 "camille.fournier@freemail.example",
+                "chantal.dubois@fondationriviere.example",
                 "damien.roche@freemail.example",
                 "fanny.ollier@freemail.example",
                 "lucie.chevalier@freemail.example",
+                "sarah.chen@northlightstudio.example",
                 "sarah.kubler@freemail.example",
                 "sophie.delacroix@freemail.example",
                 "tom.s.ferreira@northlightstudio.example",
@@ -495,7 +498,7 @@ mod tests {
             .join(" | "),
             "the human fixtures: the seven corpus-v2 persons plus the three \
              recent-person plantings (antoine.rivet, camille.fournier, \
-             sophie.delacroix) pinned person"
+             sophie.delacroix) and the foundation contact pinned person"
         );
 
         let mut automated: Vec<(&str, &str)> = window
@@ -513,17 +516,21 @@ mod tests {
         assert_eq!(
             automated,
             vec![
+                ("billing@ledgerly.example", "system"),
                 ("bulletin@meridianbank.example", "newsletter"),
                 ("bulletin@meridianbank.example", "system"),
+                ("invoices@ledgerly.example", "business"),
                 ("notices1@meridianbank.example", "system"),
                 ("notices2@meridianbank.example", "business"),
                 ("notices3@meridianbank.example", "system"),
                 ("notifications@wise.example", "business"),
+                ("production@enseigneslumiere.example", "business"),
             ],
             "the automated fixtures: the bank bulletin speaks in-window as both a \
              notification (E150 → system) and the issue-#4 digest (E151 → newsletter), \
              the digest newest so the sender's effective class is newsletter; the \
-             census-dilution notices1-3@ singletons round out the machine half"
+             census-dilution notices1-3@ singletons plus the Ledgerly invoice/billing \
+             pair and the signage status stream round out the machine half"
         );
     }
 }

@@ -403,14 +403,14 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .expect("frozen world parses");
     let bodies =
         load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
-    assert_eq!(bodies.len(), 168, "index.json excluded from the body map");
+    assert_eq!(bodies.len(), 175, "index.json excluded from the body map");
     let inputs = EmissionInputs {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("frozen scenario emits");
-    assert_eq!(corpus.messages.len(), 168);
+    assert_eq!(corpus.messages.len(), 175);
 
     let failures = validate(&world, &corpus.messages).err().unwrap_or_default();
     assert!(
@@ -430,7 +430,7 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         "stacked model prefixes collapse"
     );
     assert_eq!(
-        by_id["E006"].subject, "Halcyon rebrand feedback",
+        by_id["E006"].subject, "Logo direction feedback",
         "fork keeps the parent line"
     );
     assert_eq!(

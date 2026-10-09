@@ -258,7 +258,7 @@ mod tests {
             "the frozen fixture carries its corpus vintage"
         );
         assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
-        assert_eq!(manifest.emails.len(), 168, "frozen fixture has 168 emails");
+        assert_eq!(manifest.emails.len(), 175, "frozen fixture has 175 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -287,13 +287,13 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(155),
+            Some(161),
             "archive holds the non-owner mail"
         );
         assert_eq!(
             by_mailbox.get("sent").copied(),
-            Some(13),
-            "owner-sent mail (ten originals plus the DSN-wrapped externals)"
+            Some(14),
+            "owner-sent mail (eleven originals plus the DSN-wrapped externals)"
         );
         let classes: BTreeSet<&str> = manifest
             .emails
