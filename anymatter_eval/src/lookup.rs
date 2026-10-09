@@ -413,7 +413,7 @@ impl std::error::Error for LookupError {}
 /// sender_of, *_of_matter, value_at, people_of_matter, emails_of_person,
 /// value_changed, quiet_since, mentions_in) ignore the incoming value;
 /// transforming steps (project, count, first_by_date, latest_by_date,
-/// before_date, after_date) consume it.
+/// before_date, after_date, sender_of_current) consume it.
 /// Reaching a trap entity short-circuits the chain: TrapResolved is the
 /// refusal answer, later steps never run.
 pub fn exec<S: LookupSource + ?Sized>(
@@ -460,6 +460,7 @@ pub(crate) fn apply_step<S: LookupSource + ?Sized>(
         LookupStep::AfterDate { date } => filter_by_date(source, input, date, DateSide::After),
         LookupStep::QuietSince { date } => quiet_since(source, date),
         LookupStep::MentionsIn { email } => mentions_in(source, email),
+        LookupStep::SenderOfCurrent => sender_of_current(source, input),
     }
 }
 
@@ -835,6 +836,35 @@ fn mentions_in<S: LookupSource + ?Sized>(source: &S, email_id: &str) -> Result<V
     ))
 }
 
+/// The consuming mirror of [`sender_of`]: takes the preceding step's
+/// email and yields its sender entity, so a matter bridge can reach
+/// "who wrote it" without hard-pinning the email id.
+fn sender_of_current<S: LookupSource + ?Sized>(
+    source: &S,
+    input: Option<Value>,
+) -> Result<Value, LookupError> {
+    let id = match input {
+        Some(Value::Email(id)) => id,
+        Some(value) => {
+            return Err(LookupError::StepMismatch {
+                step: "sender_of_current",
+                got: value_kind(&value),
+            })
+        }
+        None => {
+            return Err(LookupError::StepMismatch {
+                step: "sender_of_current",
+                got: "nothing",
+            })
+        }
+    };
+    let sender = source.email_sender(&id)?.ok_or(LookupError::UnknownRef {
+        what: "participant",
+        id,
+    })?;
+    resolve_entity(source, &sender)
+}
+
 /// Midnight UTC of a YYYY-MM-DD day, the anchor every date parameter
 /// compares against.
 fn day_start(date: &str) -> Result<chrono::DateTime<chrono::Utc>, LookupError> {
@@ -952,6 +982,18 @@ fn gate_failure(query: &Query, outcome: Result<Value, LookupError>) -> Option<St
             "{prefix}: expected a refusal but the lookup resolved"
         )),
         Err(LookupError::TrapResolved { .. }) if query.expected_refusal => None,
+        // A presupposition refusal: the lookup cannot name its referent
+        // at all — an alias matching no entity, or a referenced record
+        // (matter, thread, email, value table) that does not exist. For
+        // an expected_refusal query that dead end IS the answer key:
+        // the question asks about something the mailbox never held.
+        // Step mismatches, wrong positions, and malformed dates stay
+        // failures — those are query-authoring bugs, not refusals.
+        Err(LookupError::UnresolvableAlias { .. } | LookupError::UnknownRef { .. })
+            if query.expected_refusal =>
+        {
+            None
+        }
         Err(LookupError::TrapResolved { entity }) => Some(format!(
             "{prefix}: resolved trap entity {entity} without expected_refusal"
         )),

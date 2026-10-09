@@ -257,7 +257,7 @@ mod tests {
             Some(3),
             "the frozen fixture carries its corpus vintage"
         );
-        assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
+        assert_eq!(manifest.queries.len(), 35, "frozen fixture has 35 queries");
         assert_eq!(manifest.emails.len(), 175, "frozen fixture has 175 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());

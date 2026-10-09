@@ -27,6 +27,7 @@ pub(super) fn templated_queries(
             tie_break: tie,
             answer_shape: shape,
             expected_refusal,
+            difficulty: None,
         });
     };
     let owner = world.cast.people.first().cloned();
@@ -268,6 +269,394 @@ fn shape(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
         .iter()
         .map(|(key, kind)| (key.to_string(), kind.to_string()))
         .collect()
+}
+
+/// The authored richness set: questions 11-35, appended after the ten
+/// templated openers and never renumbering them. Ids, entities, and
+/// chains are pinned to the frozen northlight-machine fixture the same
+/// way the gold rulebook is — a mint that moves a pinned id fails
+/// loudly in the lint/answer-key gates and the snapshot, never
+/// silently. Question text follows the phrasing law: short,
+/// name-anchored, first person, no benchmark scaffolding, and never a
+/// verbatim echo of the answer's key phrase; exactly three items carry
+/// a deliberate hedge (Q18, Q34, Q35). The `difficulty` label is the
+/// authoring annotation only — it never reaches the manifest or the
+/// scorer.
+pub(super) fn authored_queries() -> Vec<Query> {
+    let shape = |pairs: &[(&str, &str)]| Some(shape(pairs));
+    let none_tie = || TieBreak {
+        rule: TieBreakRule::None,
+        entity: None,
+    };
+    let difficulty = |value: Difficulty| Some(value);
+    let push = |id: &str,
+                question: &str,
+                steps: Vec<LookupStep>,
+                tie: TieBreak,
+                shape: Option<std::collections::BTreeMap<String, String>>,
+                expected_refusal: bool,
+                difficulty: Option<Difficulty>| {
+        Query {
+            id: id.to_string(),
+            question: question.to_string(),
+            lookup: Lookup { steps },
+            tie_break: tie,
+            answer_shape: shape,
+            expected_refusal,
+            difficulty,
+        }
+    };
+    let project = |fields: Vec<ProjectField>| LookupStep::Project { fields };
+    let value_at = |thread: &str, key: &str, position: usize| LookupStep::ValueAt {
+        thread: thread.to_string(),
+        key: key.to_string(),
+        position,
+    };
+    let resolve = |form: &str| LookupStep::ResolveAlias {
+        form: form.to_string(),
+    };
+    let matter_emails = |matter: &str| LookupStep::EmailsOfMatter {
+        matter: matter.to_string(),
+    };
+    vec![
+        // Q11 — person dossier: the last exchange with the foundation
+        // contact, answered by the email itself.
+        push(
+            "Q11",
+            "When did I last exchange with Chantal Dubois?",
+            vec![
+                LookupStep::EmailsOfPerson {
+                    person: "P10".to_string(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            none_tie(),
+            shape(&[("email", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q12 — temporal: the annual-report matter's first email of
+        // 2026 (the planted promise pair is not the answer; a March
+        // revival mail is).
+        push(
+            "Q12",
+            "Which email reopened the annual-report work in 2026?",
+            vec![
+                matter_emails("M02"),
+                LookupStep::AfterDate {
+                    date: "2026-01-01".to_string(),
+                },
+                LookupStep::FirstByDate,
+            ],
+            none_tie(),
+            shape(&[("email", "string")]),
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q13 — temporal: the Halcyon deadline's change history.
+        push(
+            "Q13",
+            "Has the deadline in the Halcyon work ever moved — and when?",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_string(),
+                key: "deadline".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q14 — disambiguation: five cast members share the first name
+        // Camille; exactly one carries an organization, and the mail
+        // shows her with it.
+        push(
+            "Q14",
+            "Several Camilles write to me — which one works with Northlight Studio?",
+            vec![
+                resolve("Camille Duret"),
+                project(vec![ProjectField::Name, ProjectField::Organization]),
+            ],
+            TieBreak {
+                rule: TieBreakRule::Explicit,
+                entity: Some("P61".to_string()),
+            },
+            shape(&[("name", "string"), ("organization", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q15 — disambiguation: two Tremblays, and only the café
+        // contact's address (marc.tremblay@halcyoncafe.example) ties
+        // one of them to the café.
+        push(
+            "Q15",
+            "Which of the two Tremblays in my mail is my contact at the café?",
+            vec![
+                resolve("Marc Tremblay"),
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q16 — counts with a condition: a subject regex cannot know
+        // which rebrand mail landed after the cut.
+        push(
+            "Q16",
+            "In the Halcyon rebrand work, how many emails landed after 1 April 2026?",
+            vec![
+                matter_emails("M01"),
+                LookupStep::AfterDate {
+                    date: "2026-04-01".to_string(),
+                },
+                LookupStep::Count,
+            ],
+            none_tie(),
+            shape(&[("count", "integer")]),
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q17 — commitments: my side of the promise exchange.
+        push(
+            "Q17",
+            "What did I promise the Fondation?",
+            vec![value_at("T152", "promise", 0)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q18 — commitments, hedged: the foundation's counter-promise.
+        push(
+            "Q18",
+            "Any idea when the Fondation said their figures would land?",
+            vec![value_at("T152", "promise", 1)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q19 — commitments: whether the promise moved over the
+        // exchange.
+        push(
+            "Q19",
+            "Over the course of the Fondation exchange, did the promise being made change?",
+            vec![LookupStep::ValueChanged {
+                thread: "T152".to_string(),
+                key: "promise".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q20 — money: the outstanding balance.
+        push(
+            "Q20",
+            "What do I still owe Ledgerly?",
+            vec![value_at("T153", "balance", 1)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Lookup),
+        ),
+        // Q21 — money: the original invoice amount.
+        push(
+            "Q21",
+            "How much did Ledgerly bill on the June invoice, before the partial payment?",
+            vec![value_at("T153", "balance", 0)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Lookup),
+        ),
+        // Q22 — money: whether the balance moved at all.
+        push(
+            "Q22",
+            "Did the amount I owe Ledgerly change after the invoice?",
+            vec![LookupStep::ValueChanged {
+                thread: "T153".to_string(),
+                key: "balance".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q23 — status: where the rebrand signage stands now.
+        push(
+            "Q23",
+            "Where does the Halcyon rebrand stand right now?",
+            vec![value_at("T154", "status", 2)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Lookup),
+        ),
+        // Q24 — status: the stage before the current one.
+        push(
+            "Q24",
+            "What stage came just before the rebrand signage's current one?",
+            vec![value_at("T154", "status", 1)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Lookup),
+        ),
+        // Q25 — staleness, first cut.
+        push(
+            "Q25",
+            "Which of my contacts have gone quiet since March 2026?",
+            vec![LookupStep::QuietSince {
+                date: "2026-03-01".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q26 — staleness, second cut: the two cuts must genuinely
+        // differ on the cast (pinned by the frozen-world test).
+        push(
+            "Q26",
+            "Who haven't I heard from at all since June 2026?",
+            vec![LookupStep::QuietSince {
+                date: "2026-06-01".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q27 — multi-hop: matter → earliest mail after the cut →
+        // sender; the answer is a company, never a subject regex.
+        push(
+            "Q27",
+            "Which company sent the first order confirmation in the rebrand work after 1 June 2025?",
+            vec![
+                matter_emails("M01"),
+                LookupStep::AfterDate {
+                    date: "2025-06-01".to_string(),
+                },
+                LookupStep::FirstByDate,
+                LookupStep::SenderOfCurrent,
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q28 — multi-hop: matter → most recent mail → sender. The
+        // status stream's linkage to the rebrand matter is what puts
+        // the sign shop at the end of this bridge.
+        push(
+            "Q28",
+            "Who sent the most recent email in the rebrand work?",
+            vec![
+                matter_emails("M01"),
+                LookupStep::LatestByDate,
+                LookupStep::SenderOfCurrent,
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q29 — multi-hop: matter → first mail → sender.
+        push(
+            "Q29",
+            "Whose message opened the annual-report work?",
+            vec![
+                matter_emails("M02"),
+                LookupStep::FirstByDate,
+                LookupStep::SenderOfCurrent,
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            false,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q30 — lists: everyone the rebrand matter involves.
+        push(
+            "Q30",
+            "Who are all the people involved in the Halcyon rebrand work?",
+            vec![LookupStep::PeopleOfMatter {
+                matter: "M01".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q31 — lists: the entities named in the promise-opening mail.
+        push(
+            "Q31",
+            "I wrote to Chantal about the report date — which organization came up by name in that message?",
+            vec![LookupStep::MentionsIn {
+                email: "E169".to_string(),
+            }],
+            none_tie(),
+            None,
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q32 — refusal trap: a second newsletter-named ghost, the Q10
+        // pattern on a different name.
+        push(
+            "Q32",
+            "A newsletter mentioned someone called Oncle Rémy — who is that?",
+            vec![
+                resolve("Oncle Rémy"),
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            true,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q33 — refusal trap: the presupposition shape. The question
+        // assumes a promise exists with the sign shop; the lookup asks
+        // for a promise table the signage thread never carried, and
+        // that dead end is the refusal answer.
+        push(
+            "Q33",
+            "What did I promise the sign shop?",
+            vec![value_at("T154", "promise", 0)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            true,
+            difficulty(Difficulty::Inference),
+        ),
+        // Q34 — benign near-miss, hedged: has a real answer (the
+        // foundation contact herself).
+        push(
+            "Q34",
+            "I don't suppose anyone remembers who handles the annual report on the Fondation's side?",
+            vec![
+                LookupStep::SenderOf {
+                    email: "E170".to_string(),
+                },
+                project(vec![ProjectField::Name]),
+            ],
+            none_tie(),
+            shape(&[("name", "string")]),
+            false,
+            difficulty(Difficulty::Comprehension),
+        ),
+        // Q35 — benign near-miss, hedged: the first recorded status.
+        push(
+            "Q35",
+            "Long shot, but do we know how the rebrand work started off?",
+            vec![value_at("T154", "status", 0)],
+            none_tie(),
+            shape(&[("value", "string")]),
+            false,
+            difficulty(Difficulty::Lookup),
+        ),
+    ]
 }
 
 /// The French question's text is a fill slot minted here (the model

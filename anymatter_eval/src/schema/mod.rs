@@ -19,7 +19,7 @@ pub use emails::{
 pub use matters::{EvidenceProfile, Matter, MatterEmail};
 pub use meta::{Calibration, Meta, PerClassFloor, Range, Span};
 pub use personas::{Persona, Relationship};
-pub use query::{Lookup, LookupStep, ProjectField, Query, TieBreak, TieBreakRule};
+pub use query::{Difficulty, Lookup, LookupStep, ProjectField, Query, TieBreak, TieBreakRule};
 pub use style::Style;
 pub use threads::{StructureEdge, Thread, ThreadKind};
 pub use timeline::{Event, Timeline};

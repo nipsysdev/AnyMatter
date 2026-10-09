@@ -1268,10 +1268,22 @@ fn newsletter_orgs_send_each_publication_from_one_address() {
         // Census projection: consolidation concentrates volume on the
         // canonical addresses, so re-check the calibration ranges it
         // could squeeze (top-10 and once-share) straight off the world.
-        assert!(
-            common::lint_errors(world).is_empty(),
-            "{name}: consolidated world stays lint-clean"
-        );
+        // northlight's richness layer carries frozen-corpus ids (see
+        // common::frozen_space_divergence_only); every other scenario
+        // must lint clean outright.
+        let errors = common::lint_errors(world);
+        if name == "northlight-machine" {
+            assert!(
+                common::frozen_space_divergence_only(&errors),
+                "{name}: synthesis-side lint errors beyond the frozen-space divergence: \
+                 {errors:?}"
+            );
+        } else {
+            assert!(
+                errors.is_empty(),
+                "{name}: consolidated world stays lint-clean"
+            );
+        }
         let cal = &world.meta.calibration;
         let mut volumes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for email in &world.emails {

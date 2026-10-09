@@ -513,9 +513,16 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // email-by-email answer key, applied AFTER every pass that reads
     // membership for corpus semantics so threads/emails/notes keep
     // their minted shape and only the gold moves. Other scenarios
-    // keep the mint's cast matters.
+    // keep the mint's cast matters. The affiliation gold and the
+    // authored richness set ride the same gate — they name the planted
+    // threads' tables, the rulebook matters, and the final cast, none
+    // of which exist in another scenario's mint. They run before the
+    // evidence dial and the projection-evidence mint so a
+    // dial-bearing world covers every query it now serves.
     if name == "northlight-machine" {
+        plantings::anchor_disambiguation_affiliation(&mut world, roster)?;
         gold::apply(&mut world)?;
+        world.queries.extend(queries::authored_queries());
     }
     // The evidence dial runs over the FINAL matters: the gold layer
     // replaces world.matters wholesale, so per-matter profiles and

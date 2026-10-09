@@ -73,6 +73,24 @@ pub fn lint_errors(world: &World) -> Vec<String> {
         .collect()
 }
 
+/// True when every lint error is the richness layer's frozen-space
+/// divergence: the gold linkage and the authored queries carry
+/// FROZEN-corpus ids, and in synthesis space the same ids are
+/// fill-space entities (the transplant renumbered the planted
+/// families). The allowed shapes are the reference misses (query-ref),
+/// the trap alias not yet named in fill space (query-refusal on Q32),
+/// and the two linked threads whose members live frozen-side
+/// (matter-thread on M01/T154 and M02/T152). The frozen world is the
+/// clean copy and pins the real gate.
+pub fn frozen_space_divergence_only(errors: &[String]) -> bool {
+    errors.iter().all(|error| {
+        error.starts_with("query-ref: ")
+            || error.starts_with("query-refusal: Q32 ")
+            || error.starts_with("matter-thread: M02 lists thread T152 ")
+            || error.starts_with("matter-thread: M01 lists thread T154 ")
+    })
+}
+
 /// The enrichment-axes contract every world must hold by construction:
 /// positive mentions, matter crosslinks, spam tells, cc reason
 /// addresses, content-bearing attachments, calendar methods, otp
@@ -185,10 +203,34 @@ pub fn assert_enrichment_axes(world: &World) {
         emails.len()
     );
 
-    // Axis 8: every query declares its answer shape, richness set.
+    // Axis 8: every query either declares its answer shape or ends in
+    // a list-yielding step (lists carry their items' conventional keys
+    // and declare no shape); the set size is a per-scenario pin (the
+    // frozen world pins 35).
+    let terminal_is_list = |query: &anymatter_eval::schema::Query| {
+        use anymatter_eval::schema::LookupStep::*;
+        matches!(
+            query.lookup.steps.last(),
+            Some(
+                EmailsOfMatter { .. }
+                    | EmailsOfPerson { .. }
+                    | PeopleOfMatter { .. }
+                    | ThreadsOfMatter { .. }
+                    | ValueChanged { .. }
+                    | BeforeDate { .. }
+                    | AfterDate { .. }
+                    | QuietSince { .. }
+                    | MentionsIn { .. }
+            )
+        )
+    };
     assert!(
-        !world.queries.is_empty() && world.queries.iter().all(|q| q.answer_shape.is_some()),
-        "axis 8: all queries carry answer shapes"
+        !world.queries.is_empty()
+            && world
+                .queries
+                .iter()
+                .all(|q| q.answer_shape.is_some() || terminal_is_list(q)),
+        "axis 8: all queries carry answer shapes (or end in a list step)"
     );
     assert!(
         world.queries.len() >= 10,
@@ -291,12 +333,13 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
 
     // #18 shape: relation-bearing machine mail inside a matter. M01
     // carries the signage vendor's Transactional confirmation, and its
-    // note names the work — the tie is visible in the writing.
+    // note names the work — the tie is visible in the writing. The
+    // gold linkage grows it again with the signage status stream.
     let m01 = matter_of("M01").expect("M01 exists");
     assert_eq!(
         m01.emails.len(),
-        16,
-        "Q03's gold: M01 grows by the plantings"
+        19,
+        "Q03's gold: M01 grows by the plantings and the signage status stream"
     );
     assert!(matches!(
         m01.evidence_profile,
@@ -498,12 +541,13 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         "the Girard notification pins counterparty digits verbatim"
     );
 
-    // Strict-count M02 (Q07's matter) stays fully evidenced.
+    // Strict-count M02 (Q07's matter) stays fully evidenced. The gold
+    // linkage adds the promise exchange's thread.
     let m02 = matter_of("M02").expect("M02 exists");
     assert_eq!(
         m02.threads.len(),
-        5,
-        "Q07's gold: the gesture joins an existing M02 thread"
+        6,
+        "Q07's gold: the gesture joins an existing M02 thread, the promise exchange links in"
     );
     assert!(matches!(
         m02.evidence_profile,

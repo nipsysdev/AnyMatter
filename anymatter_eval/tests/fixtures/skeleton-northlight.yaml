@@ -1036,7 +1036,7 @@ cast:
   - id: P61
     canonical:
       name: '{{k:person_name-424}}'
-      organization: null
+      organization: O01
       role: external
     addresses:
     - team@harborline.example
@@ -1609,6 +1609,12 @@ matters:
     primary: false
   - email: E155
     primary: false
+  - email: E173
+    primary: false
+  - email: E174
+    primary: false
+  - email: E175
+    primary: false
   threads:
   - T001
   - T002
@@ -1618,6 +1624,7 @@ matters:
   - T126
   - T138
   - T139
+  - T154
   evidence_profile: fully_evidenced
 - id: M02
   name: Fondation Rivière annual report
@@ -1641,12 +1648,17 @@ matters:
     primary: false
   - email: E156
     primary: false
+  - email: E169
+    primary: false
+  - email: E170
+    primary: false
   threads:
   - T005
   - T006
   - T007
   - T008
   - T132
+  - T152
   evidence_profile: fully_evidenced
 - id: M03
   name: Kestrel brand refresh
@@ -3506,7 +3518,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: name
+  evidence: chain
   notes: '{{k:note-47}}'
 - id: E004
   thread: T001
@@ -3985,7 +3997,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: content
+  evidence: name
   notes: '{{k:note-60}}'
 - id: E016
   thread: T008
@@ -9015,7 +9027,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: content
+  evidence: name
   notes: '{{k:note-247}}'
 - id: E145
   thread: T133
@@ -9973,12 +9985,14 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O01
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
+  evidence: content
   notes: '{{k:note-425}}'
 - id: E170
   thread: T149
@@ -10016,6 +10030,7 @@ emails:
   attachments: []
   method: null
   otp: null
+  evidence: content
   notes: '{{k:note-426}}'
 - id: E171
   thread: T150
@@ -10127,6 +10142,7 @@ emails:
   attachments: []
   method: null
   otp: null
+  evidence: name
   notes: '{{k:note-429}}'
 - id: E174
   thread: T153
@@ -10164,6 +10180,7 @@ emails:
   attachments: []
   method: null
   otp: null
+  evidence: content
   notes: '{{k:note-430}}'
 - id: E175
   thread: T154
@@ -10201,6 +10218,7 @@ emails:
   attachments: []
   method: null
   otp: null
+  evidence: name
   notes: '{{k:note-431}}'
 - id: E176
   thread: T155
@@ -10395,6 +10413,7 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
+  difficulty: null
 - id: Q02
   question: Which {{k:person_name-17}} works at {{k:org_name-6}}?
   lookup:
@@ -10412,6 +10431,7 @@ queries:
     name: string
     organization: string
   expected_refusal: false
+  difficulty: null
 - id: Q03
   question: How many emails are about Halcyon?
   lookup:
@@ -10425,6 +10445,7 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
+  difficulty: null
 - id: Q04
   question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
@@ -10439,6 +10460,7 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
+  difficulty: null
 - id: Q05
   question: Which email opened the Halcyon work?
   lookup:
@@ -10452,6 +10474,7 @@ queries:
   answer_shape:
     email: string
   expected_refusal: false
+  difficulty: null
 - id: Q06
   question: Which company first confirmed that a payment of mine went through?
   lookup:
@@ -10467,6 +10490,7 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
+  difficulty: null
 - id: Q07
   question: How many threads does the Fondation Rivière annual report span?
   lookup:
@@ -10480,6 +10504,7 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
+  difficulty: null
 - id: Q08
   question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
@@ -10494,6 +10519,7 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
+  difficulty: null
 - id: Q09
   question: '{{k:question-401}}'
   lookup:
@@ -10511,6 +10537,7 @@ queries:
     name: string
     organization: string
   expected_refusal: false
+  difficulty: null
 - id: Q10
   question: Who is {{k:person_name-27}}, mentioned in the newsletter?
   lookup:
@@ -10526,6 +10553,382 @@ queries:
   answer_shape:
     name: string
   expected_refusal: true
+  difficulty: null
+- id: Q11
+  question: When did I last exchange with Chantal Dubois?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P10
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q12
+  question: Which email reopened the annual-report work in 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: after_date
+      date: 2026-01-01
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q13
+  question: Has the deadline in the Halcyon work ever moved — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T001
+      key: deadline
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q14
+  question: Several Camilles write to me — which one works with Northlight Studio?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Camille Duret
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P61
+  answer_shape:
+    name: string
+    organization: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q15
+  question: Which of the two Tremblays in my mail is my contact at the café?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Marc Tremblay
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q16
+  question: In the Halcyon rebrand work, how many emails landed after 1 April 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2026-04-01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: inference
+- id: Q17
+  question: What did I promise the Fondation?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q18
+  question: Any idea when the Fondation said their figures would land?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q19
+  question: Over the course of the Fondation exchange, did the promise being made change?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T152
+      key: promise
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q20
+  question: What do I still owe Ledgerly?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q21
+  question: How much did Ledgerly bill on the June invoice, before the partial payment?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q22
+  question: Did the amount I owe Ledgerly change after the invoice?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T153
+      key: balance
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q23
+  question: Where does the Halcyon rebrand stand right now?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 2
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q24
+  question: What stage came just before the rebrand signage's current one?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q25
+  question: Which of my contacts have gone quiet since March 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-03-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q26
+  question: Who haven't I heard from at all since June 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-06-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q27
+  question: Which company sent the first order confirmation in the rebrand work after 1 June 2025?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2025-06-01
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q28
+  question: Who sent the most recent email in the rebrand work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: latest_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q29
+  question: Whose message opened the annual-report work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q30
+  question: Who are all the people involved in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q31
+  question: I wrote to Chantal about the report date — which organization came up by name in that message?
+  lookup:
+    steps:
+    - op: mentions_in
+      email: E169
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q32
+  question: A newsletter mentioned someone called Oncle Rémy — who is that?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Oncle Rémy
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: true
+  difficulty: comprehension
+- id: Q33
+  question: What did I promise the sign shop?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: true
+  difficulty: inference
+- id: Q34
+  question: I don't suppose anyone remembers who handles the annual report on the Fondation's side?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E170
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q35
+  question: Long shot, but do we know how the rebrand work started off?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
 coverage:
   stress_cases:
   - case: esp_receipt_marketing_footer

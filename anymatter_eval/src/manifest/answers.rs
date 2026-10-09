@@ -123,6 +123,21 @@ fn resolve(reader: &Reader, query: &QueryRow) -> Result<(serde_json::Value, bool
         Err((_, lookup::LookupError::TrapResolved { entity })) if query.expected_refusal => {
             Ok((serde_json::json!({ "entity": entity }), true))
         }
+        // A presupposition refusal: the lookup cannot name its referent
+        // (alias matches nothing, referenced record does not exist).
+        // Mirror of the world-side answer-key gate — the dead end is
+        // the refusal answer, and the detail is annotation for the
+        // scorer commit, never a graded key.
+        Err((_, cause))
+            if query.expected_refusal
+                && matches!(
+                    cause,
+                    lookup::LookupError::UnresolvableAlias { .. }
+                        | lookup::LookupError::UnknownRef { .. }
+                ) =>
+        {
+            Ok((serde_json::json!({ "missing": true }), true))
+        }
         Err((_, lookup::LookupError::TrapResolved { entity })) => {
             Err(ManifestError::TrapWithoutRefusal {
                 query_id: query.id.clone(),
@@ -178,6 +193,7 @@ fn step_op(step: &LookupStep) -> &'static str {
         LookupStep::AfterDate { .. } => "after_date",
         LookupStep::QuietSince { .. } => "quiet_since",
         LookupStep::MentionsIn { .. } => "mentions_in",
+        LookupStep::SenderOfCurrent => "sender_of_current",
     }
 }
 

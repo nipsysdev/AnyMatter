@@ -636,6 +636,49 @@ pub(super) fn mint_story_plantings(
     Ok(())
 }
 
+/// The disambiguation gold: the external-collaborator Camille gets her
+/// studio affiliation on the record, so the five-way first-name
+/// near-collision resolves through the one cast member the mail shows
+/// together with an organization. She is the recipient of the third
+/// owner-sent note — synthesis id E169, transplanted into the frozen
+/// scenario as E162, her only mail — and the projection-evidence mint
+/// lands the co-mention there once real names exist. Runs after the
+/// late person-activity mints (the cast is final only then) and before
+/// the gold layer, whose queries resolve her. Failing loudly keeps the
+/// mint from silently moving to a different Camille.
+pub(super) fn anchor_disambiguation_affiliation(
+    world: &mut World,
+    roster: &Roster,
+) -> Result<(), String> {
+    let studio_org = org_by_domain(world, roster, "Northlight Studio")?;
+    let duret_id = world
+        .emails
+        .iter()
+        .find(|email| email.id == "E169")
+        .and_then(|email| email.to.first().and_then(|to| to.person.clone()))
+        .ok_or("the affiliation gold: E169 names no recipient person (the external Camille)")?;
+    let duret = world
+        .cast
+        .people
+        .iter_mut()
+        .find(|person| person.id == duret_id)
+        .ok_or("the affiliation gold: E169's recipient is missing from the cast")?;
+    if duret.canonical.role.as_deref() != Some("external") {
+        return Err(format!(
+            "the affiliation gold: E169 recipient {duret_id} has role {:?}",
+            duret.canonical.role
+        ));
+    }
+    if duret.canonical.organization.is_some() {
+        return Err(
+            "the affiliation gold: the external Camille already carries an organization"
+                .to_string(),
+        );
+    }
+    duret.canonical.organization = Some(studio_org.id.clone());
+    Ok(())
+}
+
 fn org_by_domain(world: &World, roster: &Roster, name: &str) -> Result<Organization, String> {
     let domain = roster
         .organizations

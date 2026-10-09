@@ -8081,7 +8081,7 @@ Received: from [203.0.113.184] by submission.northmail.example with ESMTPSA id
 Date: Mon, 06 Jan 2025 10:17:06 -0500
 From: Sarah Chen <sarah.chen@northlightstudio.example>
 To: Camille Duret <team@harborline.example>
-Subject: quick note on the files
+Subject: Coffee next week?
 Message-ID: <652733E7-66AE-4556-9599-0932F3FB6FAD@northlightstudio.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
@@ -8089,12 +8089,13 @@ Content-Transfer-Encoding: quoted-printable
 
 Hi Camille,
 
-Quick question for you =E2=80=94 did the files I sent over last week land o=
-kay?
-I haven't heard back, so I wanted to check nothing got lost in the
-shuffle. Is the resolution working for your side? Also, would you
-rather I export the next batch as PNGs instead, or keep them as they
-are? Happy to adjust whatever makes your review easier.
+It was great running into you at the showcase last week =E2=80=94 glad we
+finally got to chat properly. Would you have time for a coffee sometime
+soon? I'd love to hear how the new material is coming along. Are you
+around Tuesday or Thursday afternoon? Also, do you prefer the place
+near the market, or somewhere quieter? Everyone at Northlight Studio
+keeps asking when you'll drop by again, so just say the word and I'll
+book it.
 
 Best, Sarah
 ------=_Part_bed30b48ca3b1ad4--
@@ -9159,19 +9160,20 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Sat, 01 Mar 2025 19:18:01 -0500
 From: Ledgerly <no-reply@ledgerly.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Login verification code 842335
+Subject: Ledgerly verification code 842335
 Message-ID: <a046cd2f5778db5b1be41eabfc6f354e.2127827@ledgerly.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 Auto-Submitted: auto-generated
 
-QSBzaWduLWluIGF0dGVtcHQgd2FzIG1hZGUgb24geW91ciBMZWRnZXJseSBhY2NvdW50IGZyb20g
-YW4gdW5yZWNvZ25pemVkIGJyb3dzZXIuIFVzZQp2ZXJpZmljYXRpb24gY29kZSA4NDIzMzUgdG8g
-Y29tcGxldGUgdGhlIGxvZ2luLiBUaGUgY29kZSBleHBpcmVzIGluIDEwIG1pbnV0ZXMuIElmIHlv
-dSBkaWQgbm90CmF0dGVtcHQgdG8gc2lnbiBpbiwgcmVzZXQgeW91ciBwYXNzd29yZCBpbW1lZGlh
-dGVseS4gVGhpcyBpcyBhbiBhdXRvbWF0ZWQgbWVzc2FnZSDigJQgbm8gcmVwbHkgaXMKbmVlZGVk
-Lg==
+QSBzaWduLWluIGNvbmZpcm1hdGlvbiB3YXMgcmVxdWVzdGVkIGZvciB5b3VyIExlZGdlcmx5IGFj
+Y291bnQuIEVudGVyIHZlcmlmaWNhdGlvbiBjb2RlIDg0MjMzNSBpbgp5b3VyIGJyb3dzZXIgdG8g
+Y29udGludWUuIFRoZSBjb2RlIGlzIHZhbGlkIGZvciAxMCBtaW51dGVzIGFuZCBjYW4gYmUgdXNl
+ZCBvbmNlLiBJZiB0aGlzIGF0dGVtcHQKd2FzIG5vdCB5b3VycywgZGlzcmVnYXJkIHRoaXMgbWVz
+c2FnZSBhbmQgc2VjdXJlIHlvdXIgYWNjb3VudCBieSByZXNldHRpbmcgeW91ciBwYXNzd29yZC4K
+QXV0b21hdGVkIG5vdGljZSBmcm9tIExlZGdlcmx5IOKAlCBubyByZXBseSByZXF1aXJlZC4gUXVl
+c3Rpb25zOiBpbnZvaWNlc0BsZWRnZXJseS5leGFtcGxlLg==
 
 From no-reply@ledgerly.example Mon Mar 10 15:01:32 2025
 Return-Path: <no-reply@ledgerly.example>
@@ -9187,21 +9189,20 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Mon, 10 Mar 2025 11:01:32 -0400
 From: Ledgerly <no-reply@ledgerly.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Ledgerly: verification code
+Subject: Ledgerly login verification code
 Message-ID: <d5c1fbc9b5d86852bdd5638159ec85b9.6985816@ledgerly.example>
 MIME-Version: 1.0
-Content-Type: text/plain; charset=us-ascii
-Content-Transfer-Encoding: 7bit
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 
-Use this code to verify your Ledgerly account sign-in.
-
-ETJ7NKSX
-
-This code expires in 10 minutes. If you did not request it, you can safely ignore this email.
-
-This is an automated message from Ledgerly. No reply is needed. Questions? Contact
-invoices@ledgerly.example.
+Your Ledgerly verification code is ETJ7NKSX. Enter this code in your browse=
+r to confirm this
+sign-in. It will stop working after 10 minutes. If this request was not you=
+rs, disregard this
+message and secure your account. Automated notice from Ledgerly =E2=80=94 n=
+o reply necessary.
+https://ledgerly.example
 
 From invoices@northbeam.example Wed Mar 19 22:15:03 2025
 Return-Path: <invoices@northbeam.example>
@@ -9218,20 +9219,25 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Wed, 19 Mar 2025 18:15:03 -0400
 From: Northbeam <invoices@northbeam.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: March invoice payment received
+Subject: March 2025 payment receipt
 Message-ID: <904a86237adae5ddf348332c8d8b8c28.1503489@northbeam.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="----=_Part_35c6f86dc474450c"
 
 ------=_Part_35c6f86dc474450c
-Content-Type: text/plain; charset=us-ascii
-Content-Transfer-Encoding: 7bit
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
 
-Your payment for the March invoice has been received in full and applied to your
-account. No further amount is due. For your records, the official receipt is
-attached as northbeam-receipt-2025-03.pdf. Questions about this receipt can be sent
-to invoices@northbeam.example. Thank you.
+WW91ciBwYXltZW50IGZvciB0aGUgTWFyY2ggMjAyNSBiaWxsaW5nIHBlcmlvZCBoYXMgYmVlbiBw
+cm9jZXNzZWQgYW5kIHRoZSBpbnZvaWNlCmJhbGFuY2UgaXMgbm93IGNsZWFyZWQuIEEgY29weSBv
+ZiB5b3VyIG9mZmljaWFsIHJlY2VpcHQgcmlkZXMgYWxvbmcgd2l0aCB0aGlzCm1lc3NhZ2Ug4oCU
+IHNlZSBhdHRhY2hlZCBub3J0aGJlYW0tcmVjZWlwdC0yMDI1LTAzLnBkZi4gUmV0YWluIGl0IGZv
+ciB5b3VyIGFjY291bnRpbmcKZmlsZXMuIElmIGFueXRoaW5nIGxvb2tzIG9mZiwgcmVwbHkgaGVy
+ZSBvciBjb250YWN0IHVzIGF0Cmludm9pY2VzQG5vcnRoYmVhbS5leGFtcGxlLgoKTm9ydGhiZWFt
+IEJpbGxpbmcg4oCiIGludm9pY2VzQG5vcnRoYmVhbS5leGFtcGxlIOKAoiBBdXRvbWF0ZWQgcmVj
+ZWlwdCBub3RpY2U7IG5vIHJlcGx5CmlzIHJlcXVpcmVkLg==
+
 ------=_Part_35c6f86dc474450c
 Content-Type: application/pdf; name="northbeam-receipt-2025-03.pdf"
 Content-Transfer-Encoding: base64
@@ -10936,7 +10942,7 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Mon, 07 Apr 2025 11:42:05 -0400
 From: Northbeam <invoices@northbeam.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Payment receipt - April 2025
+Subject: April invoice payment receipt
 Message-ID: <eaf3f3276f0f8d0700d181ac5d2cc48a.6673647@northbeam.example>
 Auto-Submitted: auto-generated
 MIME-Version: 1.0
@@ -10946,15 +10952,12 @@ Content-Type: multipart/mixed; boundary="----=_Part_fe73332cb24ee066"
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 
-VGhpcyBjb25maXJtcyB0aGF0IHlvdXIgcGF5bWVudCBmb3IgdGhlIEFwcmlsIDIwMjUgYmlsbGlu
-ZyBwZXJpb2QgaGFzIGJlZW4gcmVjZWl2ZWQgaW4gZnVsbC4gTm8KZnVydGhlciBhbW91bnQgaXMg
-ZHVlLiBZb3VyIG9mZmljaWFsIHJlY2VpcHQgaXMgYXR0YWNoZWQgdG8gdGhpcyBtZXNzYWdlOyBw
-bGVhc2Ugc2VlIGF0dGFjaGVkCm5vcnRoYmVhbS1yZWNlaXB0LTIwMjUtMDQucGRmIGZvciB5b3Vy
-IHJlY29yZHMuIEtlZXAgdGhpcyBkb2N1bWVudCBmb3IgYWNjb3VudGluZyBwdXJwb3Nlcy4KUXVl
-c3Rpb25zIGFib3V0IHRoaXMgcmVjZWlwdD8gUmVwbHkgdG8gdGhpcyBlbWFpbCBvciB3cml0ZSB0
-byBpbnZvaWNlc0Bub3J0aGJlYW0uZXhhbXBsZS4KCk5vcnRoYmVhbSBCaWxsaW5nIOKAoiBpbnZv
-aWNlc0Bub3J0aGJlYW0uZXhhbXBsZSDigKIgVGhpcyBpcyBhbiBhdXRvbWF0ZWQgcmVjZWlwdCBu
-b3RpY2Uu
+VGhpcyBjb25maXJtcyB5b3VyIEFwcmlsIHBheW1lbnQgd2FzIHByb2Nlc3NlZCBhbmQgYXBwbGll
+ZCB0byB5b3VyIGFjY291bnQuIFRoZSBpbnZvaWNlIGJhbGFuY2UKaXMgbm93IGNsZWFyZWQgYW5k
+IG5vdGhpbmcgZnVydGhlciBpcyBvdXRzdGFuZGluZy4gWW91ciBvZmZpY2lhbCByZWNlaXB0IGlz
+IGF0dGFjaGVkIOKAlCBzZWUKYXR0YWNoZWQgbm9ydGhiZWFtLXJlY2VpcHQtMjAyNS0wNC5wZGYu
+IEtlZXAgaXQgZm9yIHlvdXIgcmVjb3Jkcy4gTmVlZCBoZWxwPyBDb250YWN0IHVzIGFueXRpbWUK
+YXQgaW52b2ljZXNAbm9ydGhiZWFtLmV4YW1wbGUu
 
 ------=_Part_fe73332cb24ee066
 Content-Type: application/pdf; name="northbeam-receipt-2025-04.pdf"
@@ -18842,23 +18845,13 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 
-SYSTEM NOTICE
-
-This notice confirms a change to outgoing wire transfer processing. The
-daily cutoff is now 12:00 PM local time, revised from the previous 2:00 PM
-deadline. Wire instructions received after 12:00 PM are queued for
-settlement on the next business day.
-
-Please review any recurring or scheduled transfers to ensure they comply
-with the new cutoff time.
-
-Account: ending in current records on file. Status: Change applied =E2=80=
-=94 no
-acknowledgement required.
-
-Questions regarding wire processing or account terms may be directed to
-customer support through your online banking portal. This is an automated
-notification; replies to this address are not monitored.
+Please note: the daily processing cutoff for outgoing wire transfers is
+12:00 PM local time. Any wire instructions submitted after noon are queued
+and executed on the next business day. To obtain same-day processing,
+submit payment requests before the cutoff. Account settings, fees, and
+recurring transfers are unaffected. Questions about wire services can be
+sent to bulletin@meridianbank.example. This is an automated notice; replies
+to this address are not monitored.
 
 From bounces+bulletin@relayhaus.example Sat Jan 10 13:37:57 2026
 Return-Path: <bounces+bulletin@relayhaus.example>
@@ -22636,7 +22629,7 @@ Authentication-Results: mx.northmail.example; spf=pass
 Date: Thu, 16 Apr 2026 13:33:35 -0400
 From: Chantal Dubois <chantal.dubois@fondationriviere.example>
 To: Sarah Chen <sarah.chen@northlightstudio.example>
-Subject: Re: Annual report draft timing
+Subject: Re: Annual report quick update
 Message-ID: <CAJpVnHOyNrQGzzR.TBZ0LhCC1O.i/@fondationriviere.example>
 In-Reply-To: <17BD72B4-45A1-4CEF-8327-EEB5B2DE78E0@northlightstudio.example>
 References: <17BD72B4-45A1-4CEF-8327-EEB5B2DE78E0@northlightstudio.example>
@@ -22645,20 +22638,21 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: base64
 
 TGUgMTQgYXZyLiAyMDI2IMOgIDIwOjUwLCBTYXJhaCBDaGVuIGEgw6ljcml0IDoKPiBDaGFudGFs
-LCBoZXJlIGlzIGEgcXVpY2sgY29uZmlybWF0aW9uIG9uIHdoZXJlIHdlIHN0YW5kOiB0aGUgYW5u
-dWFsLXJlcG9ydCBkcmFmdCB3aWxsCj4gYmUgZGVsaXZlcmVkIGJ5IDggTWF5IDIwMjYuIERvZXMg
-dGhhdCBkYXRlIHN0aWxsIHdvcmsgZm9yIEZvbmRhdGlvbiBSaXZpw6hyZSdzIHJldmlldwo+IHNj
-aGVkdWxlPyBXb3VsZCB5b3UgcmF0aGVyIGdldCBpdCBpbiBvbmUgcGllY2Ugb3IgaW4gdHdvIHNl
-Y3Rpb25zIGFzIHdlIGZpbmlzaCB0aGVtPwo+IEFsc28sIHNob3VsZCBJIHBsYW4gb24gYSBjYWxs
-IG9uY2UgeW91J3ZlIHJlYWQgdGhyb3VnaCwgb3IgaXMgZW1haWwgZmVlZGJhY2sgZWFzaWVyCj4g
-dGhpcyByb3VuZD8gSGFwcHkgZWl0aGVyIHdheSDigJQganVzdCBzYXkgdGhlIHdvcmQuCj4KPiBU
-aGFua3MsIFNhcmFoCgpIaSBTYXJhaCwKCjggTWF5IHdvcmtzIHdpdGggb3VyIHJldmlldyBzY2hl
-ZHVsZS4gT25lIHRoaW5nIHRvIGNvbmZpcm0gb24Kb3VyIHNpZGU6IHRoZSBmb3VuZGF0aW9uJ3Mg
-ZmluYWwgbnVtYmVycyB3aWxsIHJlYWNoIHRoZSBzdHVkaW8KYnkgMjIgTWF5IDIwMjYsIHNvIHRo
-ZSBkcmFmdCBjYW4gdXNlIHRoZSBmaWd1cmVzIHdlIHNlbnQgaW4KTWFyY2ggYW5kIHdlIHdpbGwg
-ZmxhZyBhbnkgY2hhbmdlcyBhZnRlcndhcmQuIEZvbmRhdGlvbgpSaXZpw6hyZSB3b3VsZCBwcmVm
-ZXIgdGhlIGRyYWZ0IGluIHR3byBzZWN0aW9ucyBhcyB5b3UgZmluaXNoCnRoZW0uIEVtYWlsIGZl
-ZWRiYWNrIGlzIGVhc2llciB0aGlzIHJvdW5kLgoKQ2hhbnRhbA==
+LCBoZXJlIGlzIGEgcXVpY2sgbm90ZSBhYm91dCB0aGUgRm9uZGF0aW9uIFJpdmnDqHJlIGFubnVh
+bCByZXBvcnQuIFdlJ3JlIG9uCj4gdHJhY2ssIGFuZCB0aGUgYW5udWFsLXJlcG9ydCBkcmFmdCB3
+aWxsIGJlIGRlbGl2ZXJlZCBieSA4IE1heSAyMDI2IGFzIHByb21pc2VkLiBCZWZvcmUKPiB0aGVu
+LCBhIGZldyBxdWVzdGlvbnM6IGRvIHlvdSBoYXZlIHRoZSBmaW5hbCBmaW5hbmNpYWxzIHlldD8g
+U2hvdWxkIHdlIGhvbGQgYSBzcG90IGZvcgo+IHRoZSBuZXcgcHJvZ3JhbSBwYWdlPyBBbmQgYW55
+IHdvcmQgb24gdGhlIGNvdmVyIHBob3RvPyBIYXBweSB0byBob3Agb24gYSBzaG9ydCBjYWxsIGlm
+Cj4gdGhhdCdzIGVhc2llci4KPgo+IFRoYW5rcywgU2FyYWgKCkhpIFNhcmFoLAoKVGhhbmtzIGZv
+ciB0aGUgdXBkYXRlIG9uIHRoZSBhbm51YWwgcmVwb3J0LiBUbyBhbnN3ZXIgeW91cgpxdWVzdGlv
+bnM6IHllcywgaG9sZCBhIHNwb3QgZm9yIHRoZSBuZXcgcHJvZ3JhbSBwYWdlLCBhbmQgdGhlCmNv
+dmVyIHBob3RvIGlzIGJlaW5nIGNob3NlbiB0aGlzIHdlZWsuIE9uIHRoZSBmaW5hbmNpYWxzLCBJ
+CmNhbiBjb25maXJtIHRoYXQgdGhlIGZvdW5kYXRpb24ncyBmaW5hbCBudW1iZXJzIHdpbGwgcmVh
+Y2ggdGhlCnN0dWRpbyBieSAyMiBNYXkgMjAyNi4gT3VyIGFjY291bnRhbnQgYXQgRm9uZGF0aW9u
+IFJpdmnDqHJlIGlzCmNsb3NpbmcgdGhlIGJvb2tzIG5vdyBhbmQgZG9lcyBub3QgZXhwZWN0IGRl
+bGF5cy4gSWYgYSBzaG9ydApjYWxsIHdvdWxkIGhlbHAgYmVmb3JlIHRoZW4sIEkgYW0gZnJlZSBt
+b3N0IGFmdGVybm9vbnMuCgpDaGFudGFs
 
 From invoices@ledgerly.example Tue Jun 16 14:17:06 2026
 Return-Path: <invoices@ledgerly.example>
@@ -22749,17 +22743,18 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 Auto-Submitted: auto-generated
 
-Project T154 status has been updated to design approved following sign-off=
+Confirming the entrance fascia order for the Halcyon Caf=C3=A9 site: the fi=
+le status is
+design approved as of today. Your name was listed as the studio contact on=
 =20=
-recorded
-at the Halcyon Caf=C3=A9 planning meeting. You were listed as the studio co=
-ntact in the
-approval notice issued by our production team. Fabrication drawings will fo=
-llow
-under the same reference. This is an automated confirmation from Enseignes=
-=20=
-Lumi=C3=A8re
-production; no reply is required.
+the
+submitted drawings for the Halcyon rebrand, so this confirmation is being c=
+opied to
+you. Production planning will begin shortly; no reply is needed unless some=
+thing
+looks wrong. Automated confirmation from the Enseignes Lumi=C3=A8re product=
+ion desk,
+production@enseigneslumiere.example.
 
 From production@enseigneslumiere.example Tue May 19 20:39:31 2026
 Return-Path: <production@enseigneslumiere.example>
@@ -22786,20 +22781,22 @@ Content-Transfer-Encoding: base64
 Auto-Submitted: auto-generated
 
 TGUgMjcgYXZyLiAyMDI2IMOgIDEzOjU2LCBFbnNlaWduZXMgTHVtacOocmUgYSDDqWNyaXQgOgo+
-IFByb2plY3QgVDE1NCBzdGF0dXMgaGFzIGJlZW4gdXBkYXRlZCB0byBkZXNpZ24gYXBwcm92ZWQg
-Zm9sbG93aW5nIHNpZ24tb2ZmIHJlY29yZGVkCj4gYXQgdGhlIEhhbGN5b24gQ2Fmw6kgcGxhbm5p
-bmcgbWVldGluZy4gWW91IHdlcmUgbGlzdGVkIGFzIHRoZSBzdHVkaW8gY29udGFjdCBpbiB0aGUK
-PiBhcHByb3ZhbCBub3RpY2UgaXNzdWVkIGJ5IG91ciBwcm9kdWN0aW9uIHRlYW0uIEZhYnJpY2F0
-aW9uIGRyYXdpbmdzIHdpbGwgZm9sbG93Cj4gdW5kZXIgdGhlIHNhbWUgcmVmZXJlbmNlLiBUaGlz
-IGlzIGFuIGF1dG9tYXRlZCBjb25maXJtYXRpb24gZnJvbSBFbnNlaWduZXMgTHVtacOocmUKPiBw
-cm9kdWN0aW9uOyBubyByZXBseSBpcyByZXF1aXJlZC4KCkZhYnJpY2F0aW9uIGhhcyBiZWd1biBv
-biB0aGUgSGFsY3lvbiBDYWbDqSBlbnRyYW5jZSBmYXNjaWEuIFQxNTQgbm93IGNhcnJpZXMgdGhl
-CnN0YXR1cyBpbiBwcm9kdWN0aW9uLCBhbmQgdGhlIHNob3AtZmxvb3Igd29yayBvcmRlciBuYW1l
-cyB5b3UgYXMgdGhlIHN0dWRpbyBjb250YWN0CmZvciBhbnkgcXVlcmllcyBkdXJpbmcgbWFudWZh
-Y3R1cmluZy4gRXN0aW1hdGVkIGNvbXBsZXRpb24gd2lsbCBiZSBjb21tdW5pY2F0ZWQgb25jZQp0
-aGUgYnVpbGQgc2NoZWR1bGUgaXMgY29uZmlybWVkLiBUaGlzIGlzIGFuIGF1dG9tYXRlZCBub3Rp
-Y2Ugc2VudCBieSBFbnNlaWduZXMKTHVtacOocmUgcHJvZHVjdGlvbjsgbm8gcmVwbHkgaXMgcmVx
-dWlyZWQu
+IENvbmZpcm1pbmcgdGhlIGVudHJhbmNlIGZhc2NpYSBvcmRlciBmb3IgdGhlIEhhbGN5b24gQ2Fm
+w6kgc2l0ZTogdGhlIGZpbGUgc3RhdHVzIGlzCj4gZGVzaWduIGFwcHJvdmVkIGFzIG9mIHRvZGF5
+LiBZb3VyIG5hbWUgd2FzIGxpc3RlZCBhcyB0aGUgc3R1ZGlvIGNvbnRhY3Qgb24gdGhlCj4gc3Vi
+bWl0dGVkIGRyYXdpbmdzIGZvciB0aGUgSGFsY3lvbiByZWJyYW5kLCBzbyB0aGlzIGNvbmZpcm1h
+dGlvbiBpcyBiZWluZyBjb3BpZWQgdG8KPiB5b3UuIFByb2R1Y3Rpb24gcGxhbm5pbmcgd2lsbCBi
+ZWdpbiBzaG9ydGx5OyBubyByZXBseSBpcyBuZWVkZWQgdW5sZXNzIHNvbWV0aGluZwo+IGxvb2tz
+IHdyb25nLiBBdXRvbWF0ZWQgY29uZmlybWF0aW9uIGZyb20gdGhlIEVuc2VpZ25lcyBMdW1pw6hy
+ZSBwcm9kdWN0aW9uIGRlc2ssCj4gcHJvZHVjdGlvbkBlbnNlaWduZXNsdW1pZXJlLmV4YW1wbGUu
+CgpQcm9kdWN0aW9uIGhhcyBiZWd1biBvbiB0aGUgSGFsY3lvbiBDYWbDqSBmYXNjaWEgb3JkZXI6
+IHRoZSBqb2Igc3RhdHVzIGlzIG5vdyBpbgpwcm9kdWN0aW9uLiBZb3VyIG5hbWUgYXBwZWFycyBv
+biB0aGUgYXBwcm92ZWQgd29yayBvcmRlciBhcyB0aGUgc3R1ZGlvIGNvbnRhY3QgZm9yCnRoZSBI
+YWxjeW9uIGNhc2UsIHdoaWNoIGlzIHdoeSB5b3UgYXJlIHJlY2VpdmluZyB0aGlzIHVwZGF0ZS4g
+VGhlIGFwcHJvdmVkIGRyYXdpbmdzCmdvdmVybiB0aGUgYnVpbGQuIE5vIGFjdGlvbiBpcyBuZWVk
+ZWQgb24geW91ciBzaWRlLiBBdXRvbWF0ZWQgbm90aWNlIGZyb20gdGhlCkVuc2VpZ25lcyBMdW1p
+w6hyZSBwcm9kdWN0aW9uIGRlc2suIFRoaXMgaXMgYSByZWNlaXB0IGNvbmZpcm1hdGlvbjsgcmVw
+bHkgd2l0aCBhbnkKcXVlc3Rpb25zLg==
 
 From production@enseigneslumiere.example Thu Jun 18 17:23:02 2026
 Return-Path: <production@enseigneslumiere.example>
@@ -22828,32 +22825,43 @@ Auto-Submitted: auto-generated
 
 Le 19 mai 2026 =C3=A0 20:39, Enseignes Lumi=C3=A8re a =C3=A9crit :
 > Le 27 avr. 2026 =C3=A0 13:56, Enseignes Lumi=C3=A8re a =C3=A9crit :
-> > Project T154 status has been updated to design approved following sign-=
-off recorded
-> > at the Halcyon Caf=C3=A9 planning meeting. You were listed as the studi=
-o contact in the
-> > approval notice issued by our production team. Fabrication drawings wil=
-l follow
-> > under the same reference. This is an automated confirmation from Enseig=
-nes Lumi=C3=A8re
-> > production; no reply is required.
->
-> Fabrication has begun on the Halcyon Caf=C3=A9 entrance fascia. T154 now=
+> > Confirming the entrance fascia order for the Halcyon Caf=C3=A9 site: th=
+e file status is
+> > design approved as of today. Your name was listed as the studio contact=
 =20=
-carries the
-> status in production, and the shop-floor work order names you as the stud=
-io contact
-> for any queries during manufacturing. Estimated completion will be commun=
-icated once
-> the build schedule is confirmed. This is an automated notice sent by Ense=
-ignes
-> Lumi=C3=A8re production; no reply is required.
+on the
+> > submitted drawings for the Halcyon rebrand, so this confirmation is bei=
+ng copied to
+> > you. Production planning will begin shortly; no reply is needed unless=
+=20=
+something
+> > looks wrong. Automated confirmation from the Enseignes Lumi=C3=A8re pro=
+duction desk,
+> > production@enseigneslumiere.example.
+>
+> Production has begun on the Halcyon Caf=C3=A9 fascia order: the job statu=
+s is now in
+> production. Your name appears on the approved work order as the studio co=
+ntact for
+> the Halcyon case, which is why you are receiving this update. The approve=
+d drawings
+> govern the build. No action is needed on your side. Automated notice from=
+=20=
+the
+> Enseignes Lumi=C3=A8re production desk. This is a receipt confirmation; r=
+eply with any
+> questions.
 
-Installation of the entrance fascia at Halcyon Caf=C3=A9 was completed toda=
-y by our
-fitting crew. T154 is now recorded as signage installed. The completion not=
-ice
-issued by our production office names you as the studio contact for any
-post-installation queries. This is an automated notice from Enseignes Lumi=
-=C3=A8re
-production; no reply is required.
+Installation of the Halcyon Caf=C3=A9 fascia is complete: the job status is=
+=20=
+now signage
+installed. The crew finished the mounting work at the caf=C3=A9 site this w=
+eek and the
+completed build matches the approved drawings. You are named as the studio=
+=20=
+contact
+on the work order, which is why this notice was sent to you. No action is r=
+equired.
+Automated notice from the Enseignes Lumi=C3=A8re production desk. Reply wit=
+h any
+questions.

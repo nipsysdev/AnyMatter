@@ -20,6 +20,10 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         // unmarked query must never resolve to one (extracting a trap
         // is a scored false positive). A lookup reaches a trap either by
         // resolving its alias or by sender_of on an email it sends.
+        // A marked query may also be a presupposition refusal — the
+        // value_at bait asks for a table the world never carried — so
+        // the bait check accepts both shapes; the false-positive
+        // direction keeps the strict trap-only rule.
         let resolves_trap = query.lookup.steps.iter().any(|step| match step {
             LookupStep::ResolveAlias { form } => resolve_alias(ctx, form).iter().any(|entity| {
                 ctx.people
@@ -35,12 +39,20 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                 }),
             _ => false,
         });
-        if query.expected_refusal && !resolves_trap {
+        let presupposition_bait = query.lookup.steps.iter().any(|step| match step {
+            LookupStep::ValueAt { thread, key, .. } => !ctx
+                .world
+                .value_tables
+                .iter()
+                .any(|table| &table.thread == thread && &table.key == key),
+            _ => false,
+        });
+        if query.expected_refusal && !(resolves_trap || presupposition_bait) {
             findings.push(error(
                 "query-refusal",
                 query.id.as_str(),
                 format!(
-                    "{} is marked expected_refusal but resolves no trap entity",
+                    "{} is marked expected_refusal but resolves no trap entity and no presupposition bait",
                     query.id
                 ),
             ));
@@ -60,6 +72,9 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         // email-set steps (before_date, after_date, latest_by_date)
         // statically require.
         let mut email_set = false;
+        // Whether the running value is a single email: the state
+        // sender_of_current (the bridge hop) statically requires.
+        let mut email_single = false;
         for step in &query.lookup.steps {
             match step {
                 LookupStep::ResolveAlias { form } => match resolve_alias(ctx, form).len() {
@@ -124,6 +139,11 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                         .iter()
                         .find(|t| t.thread == *thread && t.key == *key);
                     match table {
+                        // A missing table on an expected_refusal query
+                        // is the presupposition bait itself, not a
+                        // dangling reference — the refusal lane above
+                        // already demands the bait shape.
+                        None if query.expected_refusal => {}
                         None => findings.push(error(
                             "query-ref",
                             format!("{}/{key}", query.id),
@@ -236,6 +256,9 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                     }
                 }
                 LookupStep::LatestByDate => {}
+                LookupStep::SenderOfCurrent => {
+                    require_email_single(&mut findings, query, step, email_single)
+                }
             }
             email_set = match step {
                 LookupStep::EmailsOfMatter { .. } | LookupStep::EmailsOfPerson { .. } => true,
@@ -247,6 +270,11 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                     require_email_set(&mut findings, query, step, email_set);
                     false
                 }
+                _ => false,
+            };
+            email_single = match step {
+                LookupStep::FirstByDate | LookupStep::LatestByDate => true,
+                LookupStep::SenderOfCurrent => email_single,
                 _ => false,
             };
         }
@@ -368,6 +396,26 @@ fn require_email_set(
             format!("{}/{op}", query.id),
             format!(
                 "{} {op} needs a preceding email-list step (emails_of_matter, emails_of_person, before_date, after_date)",
+                query.id
+            ),
+        ));
+    }
+}
+
+/// The bridge hop consumes the preceding step's single email; a chain
+/// that never reduced a list to one email can never feed it.
+fn require_email_single(
+    findings: &mut Vec<Finding>,
+    query: &crate::schema::Query,
+    _step: &LookupStep,
+    email_single: bool,
+) {
+    if !email_single {
+        findings.push(error(
+            "query-chain",
+            format!("{}/sender_of_current", query.id),
+            format!(
+                "{} sender_of_current needs a preceding first_by_date or latest_by_date step",
                 query.id
             ),
         ));

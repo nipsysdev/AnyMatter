@@ -168,7 +168,7 @@ fn frozen_render_is_byte_stable_and_matches_committed_corpus() {
     }
 
     assert_eq!(report_a.email_count, 175);
-    assert_eq!(report_a.query_count, 10);
+    assert_eq!(report_a.query_count, 35);
 
     let _ = std::fs::remove_dir_all(&first);
     let _ = std::fs::remove_dir_all(&second);

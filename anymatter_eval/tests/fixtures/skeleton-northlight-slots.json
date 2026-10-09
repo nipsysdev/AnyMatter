@@ -237,7 +237,7 @@
   [
     "note-47",
     "note",
-    "note for one email of a deadline chase: the delivery date for the work under discussion moves as the exchange progresses and each side reacts to the shift; the prose also references Bob Reyes (a vendor contact); this email addresses the participant by their initials alias form; this email addresses the participant by their typo alias form; refer to this work naturally using a phrase like 'Halcyon — quick update'"
+    "note for one email of a deadline chase: the delivery date for the work under discussion moves as the exchange progresses and each side reacts to the shift; the prose also references Bob Reyes (a vendor contact); this email addresses the participant by their initials alias form; this email addresses the participant by their typo alias form; refer to this work only through the thread ('following up', 'as discussed') — do NOT use its name"
   ],
   [
     "note-48",
@@ -302,7 +302,7 @@
   [
     "note-60",
     "note",
-    "note for the reply in the same exchange: the studio answers the question from the opening note and settles the next step; write the note in French; the prose also mentions Yusuf Adeyemi (a studio colleague) by name; refer to this work by its substance only (the Annual report layout work) — do NOT use its name"
+    "note for the reply in the same exchange: the studio answers the question from the opening note and settles the next step; write the note in French; the prose also mentions Yusuf Adeyemi (a studio colleague) by name; refer to this work naturally using a phrase like 'le dossier Fondation Rivière'"
   ],
   [
     "note-61",
@@ -1237,7 +1237,7 @@
   [
     "note-247",
     "note",
-    "note for one of two standalone emails from this correspondent, months apart: a different topic than their other message; the prose also discusses Fondation Rivière (a client organization); refer to this work by its substance only (the Annual report layout work) — do NOT use its name"
+    "note for one of two standalone emails from this correspondent, months apart: a different topic than their other message; the prose also discusses Fondation Rivière (a client organization); refer to this work naturally using a phrase like 'wrt Fondation Rivière'"
   ],
   [
     "note-248",
@@ -2127,12 +2127,12 @@
   [
     "note-425",
     "note",
-    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems)"
+    "note for a message the studio owner sends to an external contact: a short outgoing business note — a question, a confirmation, or a follow-up about ongoing work, plain and friendly; write it as mail the owner composed herself (its delivery later fails: never mention bounces or delivery problems); refer to this work by its substance only (the Annual report layout work) — do NOT use its name; the body names {{k:person_name-424}} together with {{k:org_name-1}} — they are with {{k:org_name-1}}, so a reader can tell which organization they speak for"
   ],
   [
     "note-426",
     "note",
-    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+    "note for an account notification from an institution (class Notification, sent to the studio owner); refer to this work by its substance only (the Annual report layout work) — do NOT use its name"
   ],
   [
     "note-427",
@@ -2147,17 +2147,17 @@
   [
     "note-429",
     "note",
-    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner)"
+    "note for an automated purchase or payment receipt (class Transactional, sent to the studio owner); refer to this work naturally using a phrase like 'the Halcyon case'"
   ],
   [
     "note-430",
     "note",
-    "note for an account notification from an institution (class Notification, sent to the studio owner)"
+    "note for an account notification from an institution (class Notification, sent to the studio owner); refer to this work by its substance only (the seasonal menu collateral work) — do NOT use its name"
   ],
   [
     "note-431",
     "note",
-    "note for a recent message from this correspondent, some time after their earlier mail: a friendly catch-up — what they have been doing lately and one question or piece of news they share; casual and warm"
+    "note for a recent message from this correspondent, some time after their earlier mail: a friendly catch-up — what they have been doing lately and one question or piece of news they share; casual and warm; refer to this work naturally using a phrase like 'back to Halcyon'"
   ],
   [
     "note-432",

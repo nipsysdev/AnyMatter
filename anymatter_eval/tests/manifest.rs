@@ -77,6 +77,7 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
         tie_break: no_tie(),
         answer_shape: None,
         expected_refusal,
+        difficulty: None,
     }
 }
 
@@ -171,6 +172,20 @@ fn assert_manifest_matches_world(conn: &Connection, world: &World) {
                 assert!(q.expected_refusal, "{}", q.id);
                 assert_eq!(refusal, 1, "{}", q.id);
                 assert_eq!(answer, serde_json::json!({ "entity": entity }), "{}", q.id);
+            }
+            // The presupposition refusal: world-side execution dead-ends
+            // on the missing referent and the manifest answers the
+            // refusal.
+            Err(
+                error @ (LookupError::UnresolvableAlias { .. } | LookupError::UnknownRef { .. }),
+            ) => {
+                assert!(
+                    q.expected_refusal,
+                    "{}: unexpected lookup failure {error:?}",
+                    q.id
+                );
+                assert_eq!(refusal, 1, "{}", q.id);
+                assert_eq!(answer, serde_json::json!({ "missing": true }), "{}", q.id);
             }
             Err(other) => panic!("{}: unexpected lookup failure {other:?}", q.id),
         }
@@ -1359,8 +1374,8 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
         count("sign_off")
     );
     assert_eq!(count("header"), 347, "header rows: {}", count("header"));
-    assert_eq!(count("prose"), 76);
-    assert_eq!(rows.len(), 604, "total mention rows: {}", rows.len());
+    assert_eq!(count("prose"), 77);
+    assert_eq!(rows.len(), 605, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")
@@ -1498,4 +1513,37 @@ fn answer_json_maps_terminal_values_to_scored_keys() {
         answer_json(&Value::Fields(bare), Some(&missing)).unwrap_err(),
         ManifestError::ShapeKey(_)
     ));
+}
+
+#[test]
+fn queries_table_carries_no_authoring_annotations() {
+    // The difficulty label is design-only: it must never reach the
+    // manifest the scorer reads, so the column set is pinned here and
+    // a new annotation column fails loudly instead of leaking into
+    // grading.
+    let db = temp_db("query-columns");
+    let _ = std::fs::remove_file(&db);
+    let world = write_minimal(&db, &BTreeMap::new(), full_meta());
+    let conn = Connection::open(&db).expect("open manifest");
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('queries') ORDER BY cid")
+        .expect("prepare");
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("rows");
+    assert_eq!(
+        columns,
+        vec![
+            "id",
+            "question",
+            "lookup_rule",
+            "tie_break",
+            "expected_refusal",
+            "answer_shape"
+        ],
+        "the queries table carries exactly the scorer-facing columns"
+    );
+    let _ = &world;
 }

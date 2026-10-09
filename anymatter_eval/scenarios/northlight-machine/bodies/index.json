@@ -5,17 +5,17 @@
     "trap_leaks": [],
     "verdicts": [
       {
-        "detail": "174/175 bodies within the ±25% band (0.994 vs floor 0.85)",
+        "detail": "175/175 bodies within the ±25% band (1.000 vs floor 0.85)",
         "name": "length-fidelity",
         "pass": true
       },
       {
-        "detail": "mean same-sender bigram type/token ratio 0.861 vs floor 0.35 over 15 senders",
+        "detail": "mean same-sender bigram type/token ratio 0.859 vs floor 0.35 over 15 senders",
         "name": "distinct-2",
         "pass": true
       },
       {
-        "detail": "max same-sender 3-gram Jaccard 0.169 < 0.25",
+        "detail": "max same-sender 3-gram Jaccard 0.159 < 0.25",
         "name": "nn-similarity",
         "pass": true
       },
@@ -30,7 +30,7 @@
         "pass": true
       },
       {
-        "detail": "9/9 name-evidenced members carry the matter surface (spec-112 §7 evidence gate)",
+        "detail": "12/12 name-evidenced members carry the matter surface (spec-112 §7 evidence gate)",
         "name": "strict-evidence-surfaces",
         "pass": true
       },
@@ -75,7 +75,7 @@
         "pass": true
       },
       {
-        "detail": "member-evidence 0.85 (band 0.65-0.88), strict-count min 1.00 over 2 matters (must be 1.00), profiles fully 0.27/0.20-0.30, loose 0.53/0.50-0.65, mute 0.19/0.10-0.20 of 62 matters, (style-guide-realism §3)",
+        "detail": "member-evidence 0.86 (band 0.65-0.88), strict-count min 1.00 over 2 matters (must be 1.00), profiles fully 0.27/0.20-0.30, loose 0.53/0.50-0.65, mute 0.19/0.10-0.20 of 62 matters, (style-guide-realism §3)",
         "name": "anchoring-band",
         "pass": true
       },
@@ -146,7 +146,7 @@
     "E010": {
       "attempts": 1,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E011": {
@@ -402,19 +402,19 @@
       "warns": 0
     },
     "E053": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
     },
     "E054": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
     },
     "E055": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -426,7 +426,7 @@
       "warns": 0
     },
     "E057": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -606,10 +606,10 @@
       "warns": 0
     },
     "E087": {
-      "attempts": 4,
+      "attempts": 7,
       "flagged": false,
       "reused": true,
-      "warns": 1
+      "warns": 0
     },
     "E088": {
       "attempts": 1,
@@ -1056,9 +1056,9 @@
       "warns": 0
     },
     "E162": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E163": {
@@ -1098,15 +1098,15 @@
       "warns": 0
     },
     "E169": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E170": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E171": {
@@ -1122,21 +1122,21 @@
       "warns": 0
     },
     "E173": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E174": {
       "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     },
     "E175": {
       "attempts": 2,
       "flagged": false,
-      "reused": true,
+      "reused": false,
       "warns": 0
     }
   },

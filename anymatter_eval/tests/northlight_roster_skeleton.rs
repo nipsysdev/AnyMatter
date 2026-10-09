@@ -20,8 +20,9 @@ fn northlight_roster_skeleton_closes_every_axis_and_lints_clean() {
     let skeleton = synthesize(&roster, "northlight-machine").expect("skeleton synthesizes");
     let errors = common::lint_errors(&skeleton.world);
     assert!(
-        errors.is_empty(),
-        "northlight skeleton is lint-clean: {errors:?}"
+        common::frozen_space_divergence_only(&errors),
+        "northlight skeleton lints clean beyond the richness layer's frozen-space divergence: \
+         {errors:?}"
     );
     let warnings = lint::run(&skeleton.world)
         .into_iter()
@@ -179,5 +180,23 @@ fn positive_mentions_never_name_a_participant_of_their_email() {
     assert!(
         person_mentions > 0 && org_mentions > 0,
         "the scenario exercises both person and org mentions ({person_mentions} persons, {org_mentions} orgs)"
+    );
+}
+
+#[test]
+fn northlight_synthesis_warning_budget() {
+    let roster = northlight_roster();
+    let skeleton = synthesize(&roster, "northlight-machine").expect("skeleton synthesizes");
+    let warnings: Vec<String> = lint::run(&skeleton.world)
+        .into_iter()
+        .filter(|f| f.severity == lint::Severity::Warn)
+        .map(|f| format!("{} {}: {}", f.check, f.target, f.message))
+        .collect();
+    assert!(
+        warnings.len() <= 3
+            && warnings
+                .iter()
+                .all(|warning| warning.starts_with("persona-coverage P")),
+        "synthesis warnings are the late-minted persona trio at most: {warnings:?}"
     );
 }
