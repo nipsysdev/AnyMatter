@@ -45,9 +45,30 @@ pub struct Email {
     /// matter stays loose there). World-authored by the evidence dial.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
+    /// Delivery-status ground truth for a mailer-daemon bounce: the
+    /// owner-sent message it returns (which arrived in her sent set
+    /// minutes to hours before the bounce came back), the external
+    /// party the delivery failed to reach, and the RFC 3463 status
+    /// code. The emission layer renders Final-Recipient, Status, and
+    /// Diagnostic-Code from these fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsn: Option<DsnFacts>,
     /// Free-form authoring note; never manifest material.
     #[serde(default)]
     pub notes: Option<String>,
+}
+
+/// The coherent bounce fiction: Sarah sent mail to an external party,
+/// that delivery failed, and the remote MTA returned it to her.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DsnFacts {
+    /// Email id of the owner-sent message the bounce wraps.
+    pub wrapped_sent: String,
+    /// The external fictional address delivery failed to reach.
+    pub final_recipient: String,
+    /// RFC 3463 status code (e.g. "5.1.1").
+    pub status_code: String,
 }
 
 /// How a member email evidences the matters it informs (the corpus-v2

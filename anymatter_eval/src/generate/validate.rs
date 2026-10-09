@@ -94,6 +94,14 @@ const SUBJECT_FRENCH_RATIO_CAP: f64 = 0.25;
 const TU_FORMS: &[&str] = &["tu", "toi", "ton", "ta", "tes", "t'es", "as-tu", "es-tu"];
 const FORMAL_FRENCH_CLOSINGS: &[&str] = &["bien à vous", "cordialement"];
 const SUBJECT_MAX_CHARS: usize = 120;
+/// How far a transactional body's stated date may sit BEHIND the
+/// mail's own send date: receipts confirm recent events, never
+/// months-old ones.
+const TRANSACTIONAL_DATE_WINDOW_DAYS: i64 = 45;
+/// How far a stated date may sit AHEAD of the send date: obligations
+/// legitimately reference far-future events (annual renewals,
+/// next-billing dates, warranty expiry), so the future band is wide.
+const TRANSACTIONAL_DATE_FUTURE_WINDOW_DAYS: i64 = 400;
 /// Word-band tolerance shared with corpus's length floor so the two
 /// agree on what "in band" means.
 pub(crate) const STYLE_TOLERANCE: f64 = 0.25;
@@ -114,8 +122,10 @@ pub fn validate_email(job: &EmailJob, envelope: &BodyEnvelope) -> Vec<GenFinding
     iso_date_scan(job, envelope, &mut findings);
     ooo_return_window(job, envelope, &mut findings);
     stale_notice_date(job, envelope, &mut findings);
+    transactional_date_agreement(job, envelope, &mut findings);
     cold_shape_scan(job, envelope, &mut findings);
     newsletter_scan(job, envelope, &mut findings);
+    unsubscribe_consistency(job, envelope, &mut findings);
     envelope_shape(&job.email, envelope, &mut findings);
     language_check(&job.email, envelope, &mut findings);
     subject_language(job, envelope, &mut findings);
@@ -696,6 +706,53 @@ fn stale_notice_date(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec
     }
 }
 
+/// Transactional mail confirms events that sit close to the send
+/// date: a receipt whose body dates its event months away from the
+/// mail's own Date header contradicts itself. For transactional-class
+/// mail, every body-stated date must fall within 45 days behind the
+/// send date or 400 days ahead of it (legitimately future-dated
+/// obligations: annual renewals, next billing, warranty expiry);
+/// yearless mentions resolve to their nearest reading. Bare years and
+/// month-year periods ("December 2024") never parse as dates, and
+/// calendar event times are not dates, so neither can trip the scan.
+fn transactional_date_agreement(
+    job: &EmailJob,
+    envelope: &BodyEnvelope,
+    findings: &mut Vec<GenFinding>,
+) {
+    if job.email.class != EmailClass::Transactional {
+        return;
+    }
+    let send = job.email.date.date_naive();
+    let scan_text = format!("{}\n{}", envelope.subject, envelope.body);
+    for mention in mentioned_dates(&scan_text) {
+        let resolved = match mention.year {
+            Some(year) => NaiveDate::from_ymd_opt(year, mention.month, mention.day),
+            None => nearest_year_date(send, mention.month, mention.day),
+        };
+        let Some(resolved) = resolved else {
+            continue;
+        };
+        let days = (resolved - send).num_days();
+        if !(-TRANSACTIONAL_DATE_WINDOW_DAYS..=TRANSACTIONAL_DATE_FUTURE_WINDOW_DAYS)
+            .contains(&days)
+        {
+            findings.push(gen_error(
+                "transactional-date-agreement",
+                format!("{}/{}", job.spec.email_id, mention.text),
+                format!(
+                    "the receipt writes '{}' ({resolved}), {days} days from the send date \
+                     {send}; a transactional confirmation must date its event within \
+                     {TRANSACTIONAL_DATE_WINDOW_DAYS} days before sending or \
+                     {TRANSACTIONAL_DATE_FUTURE_WINDOW_DAYS} days after — fix the stated \
+                     date or the contradiction",
+                    mention.text
+                ),
+            ));
+        }
+    }
+}
+
 /// Standalone YYYY-MM-DD runs in the text, deduplicated.
 fn iso_dates_in(text: &str) -> Vec<NaiveDate> {
     let mut found: Vec<NaiveDate> = Vec::new();
@@ -823,6 +880,131 @@ fn newsletter_scan(job: &EmailJob, envelope: &BodyEnvelope, findings: &mut Vec<G
         }
     }
 }
+
+/// Body-footer unsubscribe instructions must agree with the
+/// List-Unsubscribe entry emission will mint. A web-URL entry must not
+/// coexist with a footer telling the reader to reply to unsubscribe;
+/// a mail-only entry must not coexist with a footer telling the reader
+/// to click a link. Pointing at the list's address, or linking the
+/// list's page, is no instruction and never fires.
+fn unsubscribe_consistency(
+    job: &EmailJob,
+    envelope: &BodyEnvelope,
+    findings: &mut Vec<GenFinding>,
+) {
+    let Some(entry) = list_unsubscribe_entry(&job.email) else {
+        return;
+    };
+    findings.extend(unsubscribe_mismatches(
+        &job.spec.email_id,
+        entry,
+        &envelope.body,
+    ));
+}
+
+fn unsubscribe_mismatches(email_id: &str, entry: UnsubscribeEntry, body: &str) -> Vec<GenFinding> {
+    let mut findings = Vec::new();
+    let mut reported: Vec<String> = Vec::new();
+    for segment in instruction_segments(body) {
+        if reported.contains(&segment) {
+            continue;
+        }
+        let reply = REPLY_TOKENS
+            .iter()
+            .any(|token| term_present(&segment, token, true));
+        let click = CLICK_TOKENS
+            .iter()
+            .any(|token| term_present(&segment, token, true));
+        let unsubscribes = UNSUBSCRIBE_TOKENS
+            .iter()
+            .any(|token| term_present(&segment, token, true));
+        if !unsubscribes {
+            continue;
+        }
+        if entry.https && reply {
+            reported.push(segment.clone());
+            findings.push(gen_error(
+                "unsubscribe-consistency",
+                email_id,
+                format!(
+                    "the footer says \"{segment}\" — replying to unsubscribe — while this email's List-Unsubscribe entry carries a web address (https://…); align the footer with the header's unsubscribe channel, or drop the reply instruction"
+                ),
+            ));
+        }
+        if !entry.https && entry.mailto && click {
+            reported.push(segment.clone());
+            findings.push(gen_error(
+                "unsubscribe-consistency",
+                email_id,
+                format!(
+                    "the footer says \"{segment}\" — clicking a link to unsubscribe — while this email's List-Unsubscribe entry is mail-only (mailto:…); align the footer with the header's unsubscribe channel"
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// The List-Unsubscribe entry emission mints for this email, mirroring
+/// `format/headers.rs` `list_headers`: list-flagged mail and ESP-sent
+/// transactional mail both carry the header. Human Mailman lists are
+/// mail-only (real Mailman never emits List-Unsubscribe-Post), so a
+/// click-the-link footer contradicts them; org-sent bulk mail keeps
+/// the web-plus-mailto pair, so a reply-to-unsubscribe footer
+/// contradicts it. The transactional gate is wider than the ESP subset
+/// the formatter sees — a receipt instructing unsubscribe actions is
+/// its own contradiction whatever the transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UnsubscribeEntry {
+    https: bool,
+    mailto: bool,
+}
+
+fn list_unsubscribe_entry(email: &Email) -> Option<UnsubscribeEntry> {
+    let carries = email.flags.is_mailing_list || email.class == EmailClass::Transactional;
+    if !carries {
+        return None;
+    }
+    let human_list = email.flags.is_mailing_list && email.sender.person.is_some();
+    Some(UnsubscribeEntry {
+        https: !human_list,
+        mailto: true,
+    })
+}
+
+/// Footer text split into sentence-sized segments: instruction words
+/// must co-occur inside one segment, so "Reply to confirm your
+/// attendance." can never pair with a later "Unsubscribe links are in
+/// the footer."
+fn instruction_segments(text: &str) -> Vec<String> {
+    text.split(['.', '!', '?', '\n'])
+        .map(|segment| segment.trim().to_lowercase())
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+const REPLY_TOKENS: &[&str] = &[
+    "reply",
+    "replies",
+    "respond",
+    "répondez",
+    "répondre",
+    "réponse",
+];
+
+const CLICK_TOKENS: &[&str] = &["click", "cliquez", "cliquer", "suivez", "suivre", "tap"];
+
+const UNSUBSCRIBE_TOKENS: &[&str] = &[
+    "unsubscribe",
+    "unsubscribing",
+    "unsubscribed",
+    "désabonner",
+    "désabonnez",
+    "désabonnement",
+    "désinscrire",
+    "désinscrivez",
+    "désinscription",
+];
 
 /// `issue #?N` anywhere in the text, case-insensitive, word-bounded.
 fn issue_number_present(text: &str, issue: usize) -> bool {
@@ -1719,7 +1901,83 @@ fn word_bounded(chars: &[char], start: usize, len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::spec::{ContextPack, SpecCard};
     use super::strip_reply_prefix;
+    use super::*;
+    use crate::schema::{Flags, Participant, StyleSlot};
+
+    fn job(class: EmailClass, send: &str, mailing_list: bool) -> EmailJob {
+        EmailJob {
+            email: Email {
+                id: "E901".to_string(),
+                thread: "T901".to_string(),
+                date: send.parse().unwrap(),
+                class,
+                flags: Flags {
+                    is_mailing_list: mailing_list,
+                    ..Flags::default()
+                },
+                sender: Participant {
+                    person: None,
+                    organization: Some("Meridian Bank".to_string()),
+                    alias: "Meridian Bank".to_string(),
+                    address: "bulletin@meridianbank.example".to_string(),
+                },
+                to: Vec::new(),
+                language: Language::En,
+                style_slot: StyleSlot {
+                    length_words: (40, 60),
+                    formality: "formal".to_string(),
+                    greeting_family: "none".to_string(),
+                    signoff_family: "none".to_string(),
+                    typo_budget: 0,
+                    phone_sent: false,
+                    subject_shape: "words_3_5".to_string(),
+                },
+                event_refs: Vec::new(),
+                value_refs: Vec::new(),
+                mentions: Vec::new(),
+                cc: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
+                method: None,
+                otp: None,
+                dsn: None,
+                evidence: None,
+                notes: None,
+            },
+            spec: SpecCard {
+                email_id: "E901".to_string(),
+                thread_id: "T901".to_string(),
+                position_in_thread: 0,
+                subject_pinned: None,
+                cold_shape: false,
+                newsletter_issue: None,
+                aliases: Vec::new(),
+                forbidden_aliases: Vec::new(),
+                required: Vec::new(),
+                forbidden: Vec::new(),
+                otp: None,
+                body_guidance: Vec::new(),
+                subject_brief: String::new(),
+                meta_terms: Vec::new(),
+            },
+            context: ContextPack {
+                cast_directory: Vec::new(),
+                matters: Vec::new(),
+                timeline: Vec::new(),
+                thread_state: Vec::new(),
+            },
+        }
+    }
+
+    fn envelope(subject: &str, body: &str) -> BodyEnvelope {
+        BodyEnvelope {
+            subject: subject.to_string(),
+            body: body.to_string(),
+            signature: None,
+        }
+    }
 
     #[test]
     fn reply_prefix_strips_through_case_folding_expansion() {
@@ -1729,5 +1987,227 @@ mod tests {
             Some("RE: Dİnner plans")
         );
         assert_eq!(strip_reply_prefix("Dİnner plans"), None);
+    }
+
+    #[test]
+    fn transactional_body_dates_within_window_pass() {
+        let job = job(EmailClass::Transactional, "2025-03-01T09:00:00Z", false);
+        let envelope = envelope(
+            "Payment received",
+            "We confirm your payment received on 15 February 2025. \
+             Your next statement is due 20 March 2025. Amount paid: $1,480.00.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&job, &envelope, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn transactional_body_date_months_from_send_fails() {
+        let job = job(EmailClass::Transactional, "2026-06-15T14:00:00Z", false);
+        let envelope = envelope(
+            "Transfer confirmed",
+            "Your transfer has been completed. The funds left your account \
+             on 10 March 2026 and were delivered the same business day.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&job, &envelope, &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].check, "transactional-date-agreement");
+        assert!(findings[0].message.contains("10 March 2026"));
+        assert!(findings[0].message.contains("2026-06-15"));
+        assert!(findings[0].message.contains("97 days"));
+    }
+
+    #[test]
+    fn transactional_yearless_dates_resolve_to_the_nearest_year() {
+        let stale_job = job(EmailClass::Transactional, "2024-09-11T09:00:00Z", false);
+        let stale_body = envelope(
+            "Catering order confirmed",
+            "This confirms receipt of your catering order for delivery on \
+             Friday, June 7. Payment was processed successfully.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&stale_job, &stale_body, &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("2024-06-07"));
+
+        let fresh_job = job(EmailClass::Transactional, "2025-03-01T09:00:00Z", false);
+        let fresh_body = envelope("Order confirmed", "Your order ships on February 20.");
+        let mut findings = Vec::new();
+        transactional_date_agreement(&fresh_job, &fresh_body, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn transactional_month_years_and_bare_years_are_exempt() {
+        let job = job(EmailClass::Transactional, "2024-10-17T13:00:00Z", false);
+        let envelope = envelope(
+            "Statement confirmed",
+            "Your request to download the December 2024 account statement \
+             covering the 2024 period has been completed.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&job, &envelope, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn transactional_future_obligations_pass_inside_the_wide_band() {
+        // Annual renewal ~10 months out and a next-billing date a
+        // year ahead are legitimate future-dated obligations.
+        let job = job(EmailClass::Transactional, "2025-06-01T09:00:00Z", false);
+        let envelope = envelope(
+            "Subscription renewed",
+            "Your plan renews on 15 April 2026. Your next billing date \
+             is 1 June 2026. Nothing further is owed today.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&job, &envelope, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn transactional_date_far_beyond_the_future_band_fails() {
+        let job = job(EmailClass::Transactional, "2025-06-01T09:00:00Z", false);
+        let envelope = envelope(
+            "Warranty registered",
+            "Your extended warranty is registered and expires on 15 July 2028.",
+        );
+        let mut findings = Vec::new();
+        transactional_date_agreement(&job, &envelope, &mut findings);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].check, "transactional-date-agreement");
+        assert!(findings[0].message.contains("15 July 2028"));
+    }
+
+    #[test]
+    fn date_agreement_scans_only_transactional_class() {
+        let envelope = envelope(
+            "Follow-up",
+            "As discussed on 10 March 2026, the deadline moved back.",
+        );
+        for class in [EmailClass::Personal, EmailClass::Notification] {
+            let job = job(class, "2026-06-15T09:00:00Z", false);
+            let mut findings = Vec::new();
+            transactional_date_agreement(&job, &envelope, &mut findings);
+            assert!(findings.is_empty(), "{class:?}: {findings:?}");
+        }
+    }
+
+    #[test]
+    fn unsubscribe_reply_instruction_fails_against_https_entry() {
+        let job = job(EmailClass::Newsletter, "2024-12-01T13:00:00Z", true);
+        let findings = unsubscribe_mismatches(
+            &job.spec.email_id,
+            list_unsubscribe_entry(&job.email).unwrap(),
+            "You received this from bulletin-list@meridianbank.example. To unsubscribe,\n\
+             reply with the subject \"unsubscribe\".",
+        );
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].check, "unsubscribe-consistency");
+        assert!(findings[0].message.contains("reply with the subject"));
+        assert!(findings[0].message.contains("https"));
+    }
+
+    #[test]
+    fn unsubscribe_french_reply_instruction_fails_against_https_entry() {
+        let findings = unsubscribe_mismatches(
+            "E901",
+            UnsubscribeEntry {
+                https: true,
+                mailto: true,
+            },
+            "Merci de votre lecture. Pour vous désabonner, répondez à ce courriel.",
+        );
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("désabonner"));
+    }
+
+    #[test]
+    fn unsubscribe_click_instruction_passes_against_https_entry() {
+        let findings = unsubscribe_mismatches(
+            "E901",
+            UnsubscribeEntry {
+                https: true,
+                mailto: true,
+            },
+            "Prefer not to hear from us? Click the link below to unsubscribe.",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn unsubscribe_click_instruction_fails_against_mailto_only_entry() {
+        let findings = unsubscribe_mismatches(
+            "E901",
+            UnsubscribeEntry {
+                https: false,
+                mailto: true,
+            },
+            "Visit our preferences page and click here to unsubscribe at any time.",
+        );
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("mailto"));
+    }
+
+    #[test]
+    fn unsubscribe_address_pointers_and_question_replies_are_not_instructions() {
+        let entry = UnsubscribeEntry {
+            https: true,
+            mailto: true,
+        };
+        for body in [
+            "Unsubscribe anytime: news-list@fieldnotesweekly.example.",
+            "To unsubscribe, email unsubscribe@fieldnotesweekly.example.",
+            "To manage your membership, use the link included at the bottom \
+             of every list message.",
+            "Questions? Reply to this email or write to info@halcyoncafe.example.",
+        ] {
+            let findings = unsubscribe_mismatches("E901", entry, body);
+            assert!(findings.is_empty(), "{body}: {findings:?}");
+        }
+    }
+
+    #[test]
+    fn unsubscribe_needs_the_words_in_one_sentence() {
+        let entry = UnsubscribeEntry {
+            https: true,
+            mailto: true,
+        };
+        let findings = unsubscribe_mismatches(
+            "E901",
+            entry,
+            "Reply to confirm your attendance. Unsubscribe links are in the footer.",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn unsubscribe_scans_only_mail_that_carries_the_entry() {
+        let job = job(EmailClass::Personal, "2026-01-17T09:00:00Z", false);
+        let envelope = envelope("Note", "To unsubscribe, reply with the word stop.");
+        let mut findings = Vec::new();
+        unsubscribe_consistency(&job, &envelope, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn validate_email_registers_both_new_checks() {
+        let job = job(EmailClass::Transactional, "2026-06-15T14:00:00Z", true);
+        let envelope = envelope(
+            "Transfer confirmed",
+            "The funds left your account on 10 March 2026. To unsubscribe,\n\
+             reply with the subject \"unsubscribe\".",
+        );
+        let checks: Vec<&str> = validate_email(&job, &envelope)
+            .iter()
+            .map(|finding| finding.check)
+            .collect();
+        assert!(
+            checks.contains(&"transactional-date-agreement"),
+            "{checks:?}"
+        );
+        assert!(checks.contains(&"unsubscribe-consistency"), "{checks:?}");
     }
 }

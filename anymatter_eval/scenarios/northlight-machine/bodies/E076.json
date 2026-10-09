@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Alumni guest lecture registration",
-    "body": "This is an automated notice from the École de Design de Montréal. Your registration for the upcoming alumni guest lecture series has been confirmed. A calendar invitation with the session link has been sent separately. This mailbox is not monitored; do not reply. Questions may be directed to communications@edsmtl.example.",
+    "subject": "Cantine Weekly Menu Updated",
+    "body": "Automated notice: the École de Design de Montréal cantine has posted its updated weekly menu. Log in to the portal to view this week's selections and confirm any orders before 10:00 on the day of service. This message is system generated and does not accept replies. For assistance, contact communications@edsmtl.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
   "vintage": 3

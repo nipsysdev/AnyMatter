@@ -16,7 +16,7 @@ pub use seeds::{seed_payload, sender_class_for, SenderClassSeed};
 pub use session::{CliSession, SessionError, SharedTail, StderrTail};
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// One ask to run per repeat, in query-id order. Expected answers stay
@@ -54,8 +54,33 @@ pub const MODEL_ENV_KEYS: [&str; 4] = [
 ];
 
 /// The ask path's deterministic-clock pin (RFC 3339), forwarded when
-/// set so corpus runs observe a fixed "now" for every recency window.
+/// resolved so corpus runs observe a fixed "now" for every recency
+/// window. Resolution order: this env var when set (the manual
+/// override), else the scenario manifest's `observed_as_of` meta row,
+/// else nothing — the child falls back to its own wall clock.
 pub const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
+
+/// The manifest meta key carrying the scenario's observation date
+/// (rendered as the day after the newest email, at UTC midnight).
+pub const OBSERVED_AS_OF_KEY: &str = "observed_as_of";
+
+/// The scenario's observation date from the manifest beside
+/// `corpus_path`. Any missing piece — file, table, row — reads as
+/// None: a pre-observation-date manifest simply pins nothing.
+pub fn manifest_observed_as_of(corpus_path: &Path) -> Option<String> {
+    let manifest = corpus_path.with_file_name("manifest_eval.db");
+    let conn = rusqlite::Connection::open_with_flags(
+        &manifest,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        rusqlite::params![OBSERVED_AS_OF_KEY],
+        |row| row.get(0),
+    )
+    .ok()
+}
 
 pub const PHASES: [&str; 7] = [
     "handshake",
@@ -104,8 +129,15 @@ fn env_set(key: &str) -> bool {
 /// resolved endpoint (`Some`) replaces the model-var forwarding: the
 /// child gets exactly that base URL (plus the model-id hints) and no
 /// sidecar var, so a child of a door-holding engine runs external-mode
-/// and takes no locks — the door contract.
-pub fn apply_child_env(cmd: &mut tokio::process::Command, resolved_base_url: Option<&str>) {
+/// and takes no locks — the door contract. The clock pin resolves
+/// env-first: `ANYMATTER_FIXED_NOW` when the operator set it, else the
+/// scenario manifest's `observed_as_of` (`corpus_path`), else nothing
+/// and the child observes wall time.
+pub fn apply_child_env(
+    cmd: &mut tokio::process::Command,
+    resolved_base_url: Option<&str>,
+    corpus_path: Option<&Path>,
+) {
     cmd.env_clear();
     for key in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(key) {
@@ -129,7 +161,12 @@ pub fn apply_child_env(cmd: &mut tokio::process::Command, resolved_base_url: Opt
             }
         }
     }
-    if let Some(value) = std::env::var_os(FIXED_NOW_ENV) {
+    let pinned_now = std::env::var_os(FIXED_NOW_ENV).or_else(|| {
+        corpus_path
+            .and_then(manifest_observed_as_of)
+            .map(std::ffi::OsString::from)
+    });
+    if let Some(value) = pinned_now {
         cmd.env(FIXED_NOW_ENV, value);
     }
 }
@@ -202,7 +239,7 @@ mod tests {
     #[test]
     fn child_env_carries_only_path_home_model_vars_and_the_clock_pin() {
         let mut cmd = tokio::process::Command::new("unused");
-        apply_child_env(&mut cmd, None);
+        apply_child_env(&mut cmd, None, None);
         let keys: Vec<&str> = cmd
             .as_std()
             .get_envs()
@@ -227,7 +264,7 @@ mod tests {
     #[test]
     fn resolved_endpoint_replaces_model_vars_and_never_forwards_a_sidecar() {
         let mut cmd = tokio::process::Command::new("unused");
-        apply_child_env(&mut cmd, Some("http://127.0.0.1:47611"));
+        apply_child_env(&mut cmd, Some("http://127.0.0.1:47611"), None);
         let std_cmd = cmd.as_std();
         let value_of = |needle: &str| {
             std_cmd.get_envs().find_map(|(key, value)| {
@@ -244,6 +281,107 @@ mod tests {
             None,
             "no sidecar forward: children of a door holder take no locks"
         );
+    }
+
+    /// A fixture scenario dir: `manifest_eval.db` beside a corpus.mbox
+    /// path, with or without the `observed_as_of` meta row. Removed on
+    /// drop so parallel tests never share it.
+    struct FixtureDir(PathBuf);
+
+    impl FixtureDir {
+        fn create(tag: &str, observed_as_of: Option<&str>) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "anymatter-eval-client-fixednow-{tag}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let conn = rusqlite::Connection::open(dir.join("manifest_eval.db")).unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                .unwrap();
+            if let Some(value) = observed_as_of {
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                    rusqlite::params![OBSERVED_AS_OF_KEY, value],
+                )
+                .unwrap();
+            }
+            Self(dir)
+        }
+
+        fn corpus_path(&self) -> PathBuf {
+            self.0.join("corpus.mbox")
+        }
+    }
+
+    impl Drop for FixtureDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn child_fixed_now(cmd: &tokio::process::Command) -> Option<std::ffi::OsString> {
+        cmd.as_std().get_envs().find_map(|(key, value)| {
+            (key == std::ffi::OsStr::new(FIXED_NOW_ENV))
+                .then(|| value.map(|v| v.to_os_string()))
+                .flatten()
+        })
+    }
+
+    /// The three-level precedence, read off the built child env. The
+    /// env-var arm branches on the ambient process env so the test
+    /// stays deterministic whether or not the operator exported a pin.
+    #[test]
+    fn fixed_now_resolves_env_override_then_manifest_then_wall_clock() {
+        let fixture = FixtureDir::create("prec", Some("2030-05-06T00:00:00Z"));
+        let mut cmd = tokio::process::Command::new("unused");
+        apply_child_env(&mut cmd, None, Some(&fixture.corpus_path()));
+        match std::env::var_os(FIXED_NOW_ENV) {
+            Some(ambient) => assert_eq!(
+                child_fixed_now(&cmd),
+                Some(ambient),
+                "a set env var is the manual override, manifest loses"
+            ),
+            None => assert_eq!(
+                child_fixed_now(&cmd).as_deref(),
+                Some(std::ffi::OsStr::new("2030-05-06T00:00:00Z")),
+                "no env var: the manifest's observed_as_of pins the child"
+            ),
+        }
+
+        let no_row = FixtureDir::create("no-row", None);
+        assert_eq!(
+            manifest_observed_as_of(&no_row.corpus_path()),
+            None,
+            "a manifest without the row pins nothing"
+        );
+        let mut cmd = tokio::process::Command::new("unused");
+        apply_child_env(&mut cmd, None, Some(&no_row.corpus_path()));
+        match std::env::var_os(FIXED_NOW_ENV) {
+            Some(ambient) => assert_eq!(child_fixed_now(&cmd), Some(ambient)),
+            None => assert_eq!(
+                child_fixed_now(&cmd),
+                None,
+                "no env var and no row: the child stays on wall clock"
+            ),
+        }
+
+        let mut cmd = tokio::process::Command::new("unused");
+        apply_child_env(&mut cmd, None, None);
+        match std::env::var_os(FIXED_NOW_ENV) {
+            Some(ambient) => assert_eq!(child_fixed_now(&cmd), Some(ambient)),
+            None => assert_eq!(
+                child_fixed_now(&cmd),
+                None,
+                "no env var and no corpus path: the child stays on wall clock"
+            ),
+        }
+    }
+
+    #[test]
+    fn manifest_reader_tolerates_a_missing_database() {
+        let nowhere = PathBuf::from("/nonexistent/anymatter-eval/corpus.mbox");
+        assert_eq!(manifest_observed_as_of(&nowhere), None);
     }
 
     #[test]

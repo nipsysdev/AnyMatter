@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Wire transfer cutoff time change",
-    "body": "Please note that effective 9 March 2026, the daily cutoff for outgoing wire transfers will change from 2:00 PM to 12:00 PM Eastern Time. Transfer requests submitted after the new cutoff will be processed on the next business day. No action is required on your part. Questions may be directed to our support line. Thank you for banking with Meridian Bank.",
+    "subject": "Wire Transfer Cutoff Change",
+    "body": "Effective 5 March 2026, outgoing wire transfers must be initiated before 12:00 PM local time to receive same-day processing. Requests submitted after the noon deadline will settle on the following business day. Accounts already scheduled around this cutoff need no changes. For questions about wire services, log in to your online banking portal. Automated notice; replies to this address are not monitored.",
     "signature": null
   },
-  "attempts": 2,
+  "attempts": 4,
   "flagged": false,
   "findings": [],
   "vintage": 3

@@ -82,7 +82,10 @@ pub fn sender_class_for(
 /// maps, keyed by its corpus Message-ID. Human-class participation
 /// is precomputed once from the whole corpus, then applied per
 /// email.
-pub fn seed_payload(scenario_id: &str, emails: &[ExpectedEmail]) -> Vec<SenderClassSeed> {
+pub fn seed_payload(
+    scenario_id: &str,
+    emails: &[ExpectedEmail],
+) -> Result<Vec<SenderClassSeed>, crate::expected::ExpectedError> {
     let human_mail_senders = senders_with_human_class_mail(emails);
     emails
         .iter()
@@ -92,13 +95,18 @@ pub fn seed_payload(scenario_id: &str, emails: &[ExpectedEmail]) -> Vec<SenderCl
                 email.sender_is_person,
                 human_mail_senders.contains(email.from_addr.as_str()),
             )
-            .map(|class| SenderClassSeed {
-                rfc_message_id: expected_rfc_message_id_bare(
-                    &email.id,
-                    scenario_id,
-                    &email.from_addr,
-                ),
-                sender_class: class.to_string(),
+            .map(|class| {
+                Ok(SenderClassSeed {
+                    rfc_message_id: expected_rfc_message_id_bare(
+                        &email.id,
+                        scenario_id,
+                        &email.from_addr,
+                        email.sender_is_person,
+                        email.is_mailing_list,
+                        &email.date_utc,
+                    )?,
+                    sender_class: class.to_string(),
+                })
             })
         })
         .collect()
@@ -119,6 +127,7 @@ mod tests {
             mailbox: "archive".to_string(),
             date_utc: "2026-01-01T00:00:00+00:00".to_string(),
             sender_is_person: person,
+            is_mailing_list: false,
         }
     }
 
@@ -201,24 +210,35 @@ mod tests {
             email("E085", "list@designmtl.example", "automated", false),
             email("E137", "damien.rocher@freemail.example", "calendar", true),
         ];
-        let payload = seed_payload("northlight-machine", &emails);
+        let payload = seed_payload("northlight-machine", &emails).unwrap();
+        let mid_of = |id: &str, from: &str, person: bool| {
+            expected_rfc_message_id_bare(
+                id,
+                "northlight-machine",
+                from,
+                person,
+                false,
+                "2026-01-01T00:00:00+00:00",
+            )
+            .unwrap()
+        };
         assert_eq!(
             payload,
             vec![
                 SenderClassSeed {
-                    rfc_message_id: "e001.northlight-machine@northlightstudio.example".to_string(),
+                    rfc_message_id: mid_of("E001", "sarah.chen@northlightstudio.example", true),
                     sender_class: "person".to_string(),
                 },
                 SenderClassSeed {
-                    rfc_message_id: "e002.northlight-machine@ledgerly.example".to_string(),
+                    rfc_message_id: mid_of("E002", "no-reply@ledgerly.example", false),
                     sender_class: "business".to_string(),
                 },
                 SenderClassSeed {
-                    rfc_message_id: "e006.northlight-machine@northlightstudio.example".to_string(),
+                    rfc_message_id: mid_of("E006", "devi.rao@northlightstudio.example", true),
                     sender_class: "person".to_string(),
                 },
                 SenderClassSeed {
-                    rfc_message_id: "e085.northlight-machine@designmtl.example".to_string(),
+                    rfc_message_id: mid_of("E085", "list@designmtl.example", false),
                     sender_class: "system".to_string(),
                 },
             ]
@@ -249,15 +269,26 @@ mod tests {
                 false,
             ),
         ];
-        let payload = seed_payload("northlight-machine", &role_account);
+        let payload = seed_payload("northlight-machine", &role_account).unwrap();
+        let mid_of = |id: &str| {
+            expected_rfc_message_id_bare(
+                id,
+                "northlight-machine",
+                "communications@edsmtl.example",
+                false,
+                false,
+                "2026-01-01T00:00:00+00:00",
+            )
+            .unwrap()
+        };
         assert_eq!(
             payload
                 .iter()
                 .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
                 .collect::<Vec<_>>(),
             vec![
-                ("e075.northlight-machine@edsmtl.example", "system"),
-                ("e076.northlight-machine@edsmtl.example", "system"),
+                (mid_of("E075").as_str(), "system"),
+                (mid_of("E076").as_str(), "system")
             ]
         );
 
@@ -281,13 +312,25 @@ mod tests {
                 true,
             ),
         ];
-        let payload = seed_payload("northlight-machine", &person);
+        let payload = seed_payload("northlight-machine", &person).unwrap();
         assert_eq!(
             payload
                 .iter()
                 .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
                 .collect::<Vec<_>>(),
-            vec![("e006.northlight-machine@northlightstudio.example", "person")]
+            vec![(
+                expected_rfc_message_id_bare(
+                    "E006",
+                    "northlight-machine",
+                    "devi.rao@northlightstudio.example",
+                    true,
+                    false,
+                    "2026-01-01T00:00:00+00:00",
+                )
+                .unwrap()
+                .as_str(),
+                "person",
+            )]
         );
 
         // A person whose only corpus mail is machine-shaped has no
@@ -298,13 +341,25 @@ mod tests {
             "notification",
             true,
         )];
-        let payload = seed_payload("northlight-machine", &machine_only_person);
+        let payload = seed_payload("northlight-machine", &machine_only_person).unwrap();
         assert_eq!(
             payload
                 .iter()
                 .map(|seed| (seed.rfc_message_id.as_str(), seed.sender_class.as_str()))
                 .collect::<Vec<_>>(),
-            vec![("e027.northlight-machine@registrar-press.example", "system")]
+            vec![(
+                expected_rfc_message_id_bare(
+                    "E027",
+                    "northlight-machine",
+                    "domains@registrar-press.example",
+                    true,
+                    false,
+                    "2026-01-01T00:00:00+00:00",
+                )
+                .unwrap()
+                .as_str(),
+                "system",
+            )]
         );
     }
 
@@ -342,27 +397,25 @@ mod tests {
     }
 
     /// The frozen corpus's seed payload: every mapped class counted,
-    /// the person auto-replies and all calendar mail skipped. 69+10
-    /// personal, 13 newsletter (12 machine mailboxes plus the
-    /// machine-only person at promotions@winbig), 22 transactional
-    /// (plus invoice.desk), 18 notification (plus registrar-press)
-    /// and 8 automated from machine mailboxes → 26 system, 3 person
-    /// auto-replies skipped, 8 calendar → 140 seeds.
+    /// the person auto-replies and all calendar mail skipped. The
+    /// realism re-freeze adds the DSN-wrapped owner sends and the
+    /// recent-person plantings to person, and the fresh-address
+    /// dilution split across business/system.
     #[test]
     fn fixture_payload_counts_match_the_frozen_corpus() {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
-        let payload = seed_payload(&manifest.scenario_id, &manifest.emails);
-        assert_eq!(payload.len(), 147);
+        let payload = seed_payload(&manifest.scenario_id, &manifest.emails).unwrap();
+        assert_eq!(payload.len(), 156);
         let by_class: BTreeMap<String, usize> =
             payload.iter().fold(BTreeMap::new(), |mut counts, seed| {
                 *counts.entry(seed.sender_class.clone()).or_insert(0) += 1;
                 counts
             });
-        assert_eq!(by_class.get("person").copied(), Some(83));
+        assert_eq!(by_class.get("person").copied(), Some(89));
         assert_eq!(by_class.get("newsletter").copied(), Some(13));
-        assert_eq!(by_class.get("business").copied(), Some(25));
-        assert_eq!(by_class.get("system").copied(), Some(26));
+        assert_eq!(by_class.get("business").copied(), Some(26));
+        assert_eq!(by_class.get("system").copied(), Some(28));
         let mids: std::collections::HashSet<&str> = payload
             .iter()
             .map(|seed| seed.rfc_message_id.as_str())
@@ -412,7 +465,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "E136", "E137", "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145",
-                "E146", "E147", "E148", "E149", "E150", "E151", "E157", "E158", "E159",
+                "E146", "E147", "E148", "E149", "E150", "E151", "E157", "E158", "E159", "E163",
+                "E164", "E165", "E166", "E167", "E168",
             ],
             "the final 14 days of the corpus"
         );
@@ -425,17 +479,23 @@ mod tests {
         humans.sort_unstable();
         humans.dedup();
         assert_eq!(
-            humans,
-            vec![
+            humans.join(" | "),
+            [
+                "antoine.rivet@freemail.example",
+                "camille.fournier@freemail.example",
                 "damien.roche@freemail.example",
                 "fanny.ollier@freemail.example",
                 "lucie.chevalier@freemail.example",
                 "sarah.kubler@freemail.example",
+                "sophie.delacroix@freemail.example",
                 "tom.s.ferreira@northlightstudio.example",
                 "yohan.demange@freemail.example",
                 "yusuf.adeyemi@northlightstudio.example",
-            ],
-            "the human fixtures: seven persons pinned person"
+            ]
+            .join(" | "),
+            "the human fixtures: the seven corpus-v2 persons plus the three \
+             recent-person plantings (antoine.rivet, camille.fournier, \
+             sophie.delacroix) pinned person"
         );
 
         let mut automated: Vec<(&str, &str)> = window
@@ -455,11 +515,15 @@ mod tests {
             vec![
                 ("bulletin@meridianbank.example", "newsletter"),
                 ("bulletin@meridianbank.example", "system"),
+                ("notices1@meridianbank.example", "system"),
+                ("notices2@meridianbank.example", "business"),
+                ("notices3@meridianbank.example", "system"),
                 ("notifications@wise.example", "business"),
             ],
             "the automated fixtures: the bank bulletin speaks in-window as both a \
              notification (E150 → system) and the issue-#4 digest (E151 → newsletter), \
-             the digest newest so the sender's effective class is newsletter"
+             the digest newest so the sender's effective class is newsletter; the \
+             census-dilution notices1-3@ singletons round out the machine half"
         );
     }
 }

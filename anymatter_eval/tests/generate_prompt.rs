@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 159);
+    assert_eq!(jobs.len(), 168);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {
@@ -436,11 +436,11 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
         .iter()
         .find(|job| {
             job.spec
-                .required
+                .body_guidance
                 .iter()
-                .any(|anchor| matches!(anchor, Anchor::EventDate { .. } | Anchor::Value { .. }))
+                .any(|line| line.contains("relative to this email"))
         })
-        .expect("a job with a date anchor");
+        .expect("a job with a date-relation guidance line");
     let inputs = PromptInputs {
         job: dated,
         sender_dossier: None,

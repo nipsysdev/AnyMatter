@@ -9,6 +9,7 @@ use super::encode::{
     encode_body, encode_words, is_seven_bit_safe, needs_word_encoding, TransferEncoding,
     HARD_LINE_LIMIT, SOFT_LINE_LIMIT,
 };
+use crate::schema::ZoneId;
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,9 +129,10 @@ impl Message {
         Message::default()
     }
 
-    /// `Date:` rendered in the sender domain's stable home timezone.
-    pub fn date(&mut self, instant: DateTime<Utc>, sender_domain: &str) -> &mut Self {
-        self.raw_header("Date", &dates::rfc5322_date(instant, sender_domain))
+    /// `Date:` rendered in the sender's home timezone (cast
+    /// geography; domain strings resolve to the local default).
+    pub fn date(&mut self, instant: DateTime<Utc>, zone: impl Into<ZoneId>) -> &mut Self {
+        self.raw_header("Date", &dates::rfc5322_date(instant, zone))
     }
 
     pub fn from(&mut self, address: &Address) -> &mut Self {
