@@ -4,7 +4,7 @@
 
 use crate::schema::{
     Email, Lookup, LookupStep, Matter, Organization, Person, ProjectField, Query, TieBreak,
-    TieBreakRule, ValueTable, World,
+    TieBreakRule, TypedValue, ValueTable, World,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -28,9 +28,9 @@ pub trait LookupSource {
     /// Threads of a matter in listed order, deduped; errors on unknown
     /// matter or dangling thread link.
     fn matter_threads(&self, matter_id: &str) -> Result<Vec<String>, LookupError>;
-    /// (position, value) entries sorted by position; None when the
-    /// thread carries no such table.
-    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, String)>>;
+    /// (position, typed value) entries sorted by position; None when
+    /// the thread carries no such table.
+    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, TypedValue)>>;
     /// Persons (never organizations) participating as sender or
     /// to-recipient in the matter's emails, deduped in corpus order;
     /// errors on unknown matter or dangling email link.
@@ -211,7 +211,7 @@ impl LookupSource for Views {
         Ok(out)
     }
 
-    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, String)>> {
+    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, TypedValue)>> {
         self.value_tables
             .get(&(thread.to_owned(), key.to_owned()))
             .map(|table| {
@@ -252,7 +252,10 @@ impl LookupSource for Views {
         for (index, id) in self.email_order.iter().enumerate() {
             let email = &self.emails[id];
             let participates = email.sender.person.as_deref() == Some(person_id)
-                || email.to.iter().any(|p| p.person.as_deref() == Some(person_id));
+                || email
+                    .to
+                    .iter()
+                    .any(|p| p.person.as_deref() == Some(person_id));
             if participates {
                 matched.push((email.date, index, id.clone()));
             }
@@ -281,10 +284,7 @@ impl LookupSource for Views {
     }
 
     fn thread_emails(&self, thread_id: &str) -> Vec<String> {
-        self.threads
-            .get(thread_id)
-            .cloned()
-            .unwrap_or_default()
+        self.threads.get(thread_id).cloned().unwrap_or_default()
     }
 
     fn email_mentions(&self, email_id: &str) -> Result<Vec<String>, LookupError> {
@@ -325,7 +325,7 @@ impl LookupSource for Views {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// Entity id (person or organization).
     Entity(String),
@@ -334,8 +334,8 @@ pub enum Value {
     /// Thread id.
     Thread(String),
     Count(usize),
-    /// Value-table value.
-    Str(String),
+    /// A value-table entry's typed value (date, text, or number).
+    Typed(TypedValue),
     /// Project output: "name"/"organization"/"role" -> rendered value.
     Fields(BTreeMap<String, String>),
     List(Vec<Value>),
@@ -383,7 +383,7 @@ impl std::fmt::Display for LookupError {
                 write!(f, "alias '{form}' resolves against no entity")
             }
             LookupError::UnknownRef { what, id } => write!(f, "unknown {what} '{id}'"),
-            LookupError::            NoValueAt {
+            LookupError::NoValueAt {
                 thread,
                 key,
                 position,
@@ -580,7 +580,7 @@ fn value_at<S: LookupSource + ?Sized>(
     entries
         .iter()
         .rfind(|(at, _)| *at <= position)
-        .map(|(_, value)| Value::Str(value.clone()))
+        .map(|(_, value)| Value::Typed(value.clone()))
         .ok_or_else(|| LookupError::NoValueAt {
             thread: thread.to_owned(),
             key: key.to_owned(),
@@ -735,23 +735,22 @@ fn value_changed<S: LookupSource + ?Sized>(
         })?;
     let thread_emails = source.thread_emails(thread);
     let mut changes: Vec<Value> = Vec::new();
-    let mut previous: Option<&str> = None;
+    let mut previous: Option<&TypedValue> = None;
     for (position, value) in &entries {
-        if previous.is_some_and(|before| before != value.as_str()) {
-            let email_id =
-                thread_emails
-                    .get(*position)
-                    .ok_or_else(|| LookupError::UnknownRef {
-                        what: "thread_position",
-                        id: format!("{thread} at position {position}"),
-                    })?;
+        if previous.is_some_and(|before| before != value) {
+            let email_id = thread_emails
+                .get(*position)
+                .ok_or_else(|| LookupError::UnknownRef {
+                    what: "thread_position",
+                    id: format!("{thread} at position {position}"),
+                })?;
             let date = source.email_date(email_id)?;
             let mut fields = BTreeMap::new();
             fields.insert("date".to_owned(), date.to_rfc3339());
-            fields.insert("value".to_owned(), value.clone());
+            fields.insert("value".to_owned(), value.canonical());
             changes.push(Value::Fields(fields));
         }
-        previous = Some(value.as_str());
+        previous = Some(value);
     }
     Ok(Value::List(changes))
 }
@@ -797,10 +796,7 @@ fn filter_by_date<S: LookupSource + ?Sized>(
     let mut kept = Vec::new();
     for item in items {
         let Value::Email(id) = item else {
-            return Err(LookupError::StepMismatch {
-                step,
-                got: "list",
-            });
+            return Err(LookupError::StepMismatch { step, got: "list" });
         };
         let date = source.email_date(&id)?;
         let in_range = match side {
@@ -814,10 +810,7 @@ fn filter_by_date<S: LookupSource + ?Sized>(
     Ok(Value::List(kept))
 }
 
-fn quiet_since<S: LookupSource + ?Sized>(
-    source: &S,
-    date: &str,
-) -> Result<Value, LookupError> {
+fn quiet_since<S: LookupSource + ?Sized>(source: &S, date: &str) -> Result<Value, LookupError> {
     let cutoff = day_start(date)?;
     let mut quiet = Vec::new();
     for person in source.participating_persons() {
@@ -832,10 +825,7 @@ fn quiet_since<S: LookupSource + ?Sized>(
     Ok(Value::List(quiet))
 }
 
-fn mentions_in<S: LookupSource + ?Sized>(
-    source: &S,
-    email_id: &str,
-) -> Result<Value, LookupError> {
+fn mentions_in<S: LookupSource + ?Sized>(source: &S, email_id: &str) -> Result<Value, LookupError> {
     Ok(Value::List(
         source
             .email_mentions(email_id)?
@@ -932,7 +922,7 @@ fn value_kind(value: &Value) -> &'static str {
         Value::Email(_) => "email",
         Value::Thread(_) => "thread",
         Value::Count(_) => "count",
-        Value::Str(_) => "string",
+        Value::Typed(_) => "table value",
         Value::Fields(_) => "fields",
         Value::List(_) => "list",
     }

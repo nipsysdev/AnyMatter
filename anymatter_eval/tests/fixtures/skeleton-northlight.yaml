@@ -9875,11 +9875,17 @@ value_tables:
   key: deadline
   positions:
   - position: 0
-    value: 2023-12-31
+    value:
+      kind: date
+      date: 2023-12-31
   - position: 2
-    value: 2024-01-03
+    value:
+      kind: date
+      date: 2024-01-03
   - position: 3
-    value: 2024-01-06
+    value:
+      kind: date
+      date: 2024-01-06
 style:
   length_histogram:
     110-250: 0.22

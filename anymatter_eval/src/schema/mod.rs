@@ -14,7 +14,7 @@ pub use cast::{Alias, AliasKind, Canonical, Cast, Organization, Person};
 pub use coverage::{Coverage, StressCase};
 pub use emails::{
     Attachment, CalendarMethod, DsnFacts, Email, EmailClass, Evidence, Flags, Language, OtpFormat,
-    OtpPlacement, OtpShape, Participant, StyleSlot, ValueAt, ValueRef, ValueTable,
+    OtpPlacement, OtpShape, Participant, StyleSlot, TypedValue, ValueAt, ValueRef, ValueTable,
 };
 pub use matters::{EvidenceProfile, Matter, MatterEmail};
 pub use meta::{Calibration, Meta, PerClassFloor, Range, Span};

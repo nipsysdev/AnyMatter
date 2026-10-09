@@ -3,11 +3,25 @@ use anymatter_eval::parse_world;
 use anymatter_eval::schema::ValueAt as TableEntry;
 use anymatter_eval::schema::{
     Lookup, LookupStep, Matter, MatterEmail, ProjectField, Query, TieBreak, TieBreakRule,
-    ValueTable, World,
+    TypedValue, ValueTable, World,
 };
 
 fn minimal() -> World {
     parse_world(include_str!("fixtures/minimal.yaml")).expect("minimal fixture parses")
+}
+
+fn typed_date(day: chrono::NaiveDate) -> Value {
+    Value::Typed(TypedValue::Date { date: day })
+}
+
+fn typed_number(number: f64) -> Value {
+    Value::Typed(TypedValue::Number { number })
+}
+
+fn typed_text(text: &str) -> Value {
+    Value::Typed(TypedValue::Text {
+        text: text.to_owned(),
+    })
 }
 
 fn run(world: &World, steps: Vec<LookupStep>) -> Result<Value, LookupError> {
@@ -238,11 +252,15 @@ fn value_at_reads_explicit_positions() {
     };
     assert_eq!(
         run(&world, vec![at(0)]),
-        Ok(Value::Str("2025-03-20".into()))
+        Ok(typed_date(
+            chrono::NaiveDate::from_ymd_opt(2025, 3, 20).unwrap()
+        ))
     );
     assert_eq!(
         run(&world, vec![at(1)]),
-        Ok(Value::Str("2025-03-27".into()))
+        Ok(typed_date(
+            chrono::NaiveDate::from_ymd_opt(2025, 3, 27).unwrap()
+        ))
     );
 }
 
@@ -274,11 +292,11 @@ fn value_at_gap_position_yields_the_applicable_value() {
         positions: vec![
             TableEntry {
                 position: 0,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 2,
-                value: "700".to_owned(),
+                value: TypedValue::Number { number: 700.0 },
             },
         ],
     });
@@ -287,9 +305,9 @@ fn value_at_gap_position_yields_the_applicable_value() {
         key: "budget".to_owned(),
         position,
     };
-    assert_eq!(run(&world, vec![at(1)]), Ok(Value::Str("500".into())));
+    assert_eq!(run(&world, vec![at(1)]), Ok(typed_number(500.0)));
     // Beyond the last entry it stays in force.
-    assert_eq!(run(&world, vec![at(5)]), Ok(Value::Str("700".into())));
+    assert_eq!(run(&world, vec![at(5)]), Ok(typed_number(700.0)));
 }
 
 #[test]
@@ -301,11 +319,11 @@ fn value_at_before_every_entry_errors() {
         positions: vec![
             TableEntry {
                 position: 2,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 4,
-                value: "700".to_owned(),
+                value: TypedValue::Number { number: 700.0 },
             },
         ],
     });
@@ -321,6 +339,73 @@ fn value_at_before_every_entry_errors() {
             key: "budget".to_owned(),
             position: 1
         })
+    );
+}
+
+#[test]
+fn value_at_reads_text_values_verbatim() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            TableEntry {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    let at = |position: usize| LookupStep::ValueAt {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        position,
+    };
+    assert_eq!(run(&world, vec![at(0)]), Ok(typed_text("discovery")));
+    // Position 1 sits in the position-0 entry's range.
+    assert_eq!(run(&world, vec![at(1)]), Ok(typed_text("discovery")));
+    assert_eq!(run(&world, vec![at(2)]), Ok(typed_text("final delivery")));
+}
+
+#[test]
+fn value_changed_lists_text_changes_with_their_dates() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            TableEntry {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    let steps = vec![LookupStep::ValueChanged {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+    }];
+    // The change email is T002's third email E005.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![change(
+            "2025-03-05T16:45:00+00:00",
+            "final delivery"
+        )]))
     );
 }
 
@@ -351,7 +436,7 @@ fn count_rejects_non_list_input() {
         run(&world, steps),
         Err(LookupError::StepMismatch {
             step: "count",
-            got: "string"
+            got: "table value"
         })
     );
 }
@@ -672,15 +757,15 @@ fn value_changed_skips_reasserted_values() {
         positions: vec![
             TableEntry {
                 position: 0,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 1,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 2,
-                value: "700".to_owned(),
+                value: TypedValue::Number { number: 700.0 },
             },
         ],
     });

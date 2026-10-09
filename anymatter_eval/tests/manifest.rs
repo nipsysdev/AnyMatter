@@ -3,7 +3,8 @@ use anymatter_eval::lookup::{self, LookupError, Value, Views};
 use anymatter_eval::manifest::{self, answer_json, ManifestError, ManifestMeta};
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{
-    Lookup, LookupStep, Participant, ProjectField, Query, TieBreak, TieBreakRule, World,
+    Lookup, LookupStep, Participant, ProjectField, Query, TieBreak, TieBreakRule, TypedValue,
+    ValueAt, ValueTable, World,
 };
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -345,10 +346,10 @@ fn tables_carry_the_world() {
     assert_eq!(
         col(
             &conn,
-            "SELECT position || '=' || value FROM value_tables
+            "SELECT position || '=' || kind || '=' || value FROM value_tables
              WHERE thread_id = 'T001' AND key = 'deadline' ORDER BY position"
         ),
-        vec!["0=2025-03-20", "1=2025-03-27"]
+        vec!["0=date=2025-03-20", "1=date=2025-03-27"]
     );
 
     let (rule, tie): (String, Option<String>) = conn
@@ -376,7 +377,7 @@ fn tables_carry_the_world() {
 
     for (key, want) in [
         ("scenario_id", "minimal-fixture"),
-        ("schema_version", "2"),
+        ("schema_version", "3"),
         ("generator", "anymatter_eval render"),
         ("realifier_severity", "nominal"),
         ("bodies_vintage", "2"),
@@ -388,7 +389,7 @@ fn tables_carry_the_world() {
     assert_eq!(hash.len(), 16, "world_hash is 16 hex digits: {hash}");
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 
-    assert_eq!(scalar(&conn, "PRAGMA user_version"), 2);
+    assert_eq!(scalar(&conn, "PRAGMA user_version"), 3);
 
     assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
     assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
@@ -748,6 +749,146 @@ fn frozen_northlight_new_verbs_answer_identically_on_both_substrates() {
         .and_then(|list| list.as_array())
         .expect("value_changed yields a list");
     assert_eq!(items.len(), 2, "{changes}");
+    let _ = std::fs::remove_file(&db);
+}
+
+/// One value table per kind (date from the fixture, text and number
+/// minted here on T002): value_at and value_changed must answer
+/// identically on both substrates and serialize each kind to the same
+/// canonical string.
+#[test]
+fn typed_value_tables_answer_identically_on_both_substrates() {
+    let db = temp_db("typed-tables");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            ValueAt {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            ValueAt {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+        positions: vec![
+            ValueAt {
+                position: 0,
+                value: TypedValue::Number { number: 500.0 },
+            },
+            ValueAt {
+                position: 2,
+                value: TypedValue::Number { number: 1840.5 },
+            },
+        ],
+    });
+    world.queries = vec![
+        query(
+            "QT1",
+            vec![LookupStep::ValueAt {
+                thread: "T002".to_owned(),
+                key: "stage".to_owned(),
+                position: 2,
+            }],
+            false,
+        ),
+        query(
+            "QT2",
+            vec![LookupStep::ValueChanged {
+                thread: "T002".to_owned(),
+                key: "stage".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QT3",
+            vec![LookupStep::ValueAt {
+                thread: "T002".to_owned(),
+                key: "budget".to_owned(),
+                position: 1,
+            }],
+            false,
+        ),
+        query(
+            "QT4",
+            vec![LookupStep::ValueChanged {
+                thread: "T002".to_owned(),
+                key: "budget".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QT5",
+            vec![LookupStep::ValueAt {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+                position: 1,
+            }],
+            false,
+        ),
+        query(
+            "QT6",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect("manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // The stored form carries the kind explicitly.
+    assert_eq!(
+        col(
+            &conn,
+            "SELECT position || '=' || kind || '=' || value FROM value_tables
+             WHERE thread_id = 'T002' ORDER BY key, position"
+        ),
+        vec![
+            "0=number=500",
+            "2=number=1840.5",
+            "0=text=discovery",
+            "2=text=final delivery"
+        ]
+    );
+
+    // One exact JSON per kind: value_at yields the canonical string,
+    // value_changed pairs it with the change email's RFC 3339 date.
+    let (text_at, _) = answer_row(&conn, "QT1");
+    assert_eq!(text_at, serde_json::json!({ "value": "final delivery" }));
+    let (number_at, _) = answer_row(&conn, "QT3");
+    assert_eq!(number_at, serde_json::json!({ "value": "500" }));
+    let (date_at, _) = answer_row(&conn, "QT5");
+    assert_eq!(date_at, serde_json::json!({ "value": "2025-03-27" }));
+    let (number_changes, _) = answer_row(&conn, "QT4");
+    assert_eq!(
+        number_changes,
+        serde_json::json!({
+            "list": [
+                { "date": "2025-03-05T16:45:00+00:00", "value": "1840.5" }
+            ]
+        })
+    );
     let _ = std::fs::remove_file(&db);
 }
 
@@ -1321,8 +1462,29 @@ fn answer_json_maps_terminal_values_to_scored_keys() {
         serde_json::json!({ "count": 3 })
     );
     assert_eq!(
-        answer_json(&Value::Str("2025-03-27".into()), None).unwrap(),
+        answer_json(
+            &Value::Typed(TypedValue::Date {
+                date: chrono::NaiveDate::from_ymd_opt(2025, 3, 27).unwrap()
+            }),
+            None
+        )
+        .unwrap(),
         serde_json::json!({ "value": "2025-03-27" })
+    );
+    assert_eq!(
+        answer_json(&Value::Typed(TypedValue::Number { number: 1840.0 }), None).unwrap(),
+        serde_json::json!({ "value": "1840" }),
+        "integral numbers drop the trailing .0"
+    );
+    assert_eq!(
+        answer_json(
+            &Value::Typed(TypedValue::Text {
+                text: "final delivery".into()
+            }),
+            None
+        )
+        .unwrap(),
+        serde_json::json!({ "value": "final delivery" })
     );
     assert_eq!(
         answer_json(&Value::Email("E001".into()), None).unwrap(),

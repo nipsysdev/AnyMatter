@@ -192,8 +192,8 @@ fn value_refs_may_not_see_future_positions() {
 #[test]
 fn value_table_positions_stay_in_bounds() {
     let findings = lint_mutated(
-        "      - {position: 1, value: \"2025-03-27\"}",
-        "      - {position: 9, value: \"2025-03-27\"}",
+        "      - {position: 1, value: {kind: date, date: \"2025-03-27\"}}",
+        "      - {position: 9, value: {kind: date, date: \"2025-03-27\"}}",
     );
     assert_check(&findings, "value-table-positions");
 }
@@ -589,8 +589,8 @@ fn event_refs_must_reference_declared_events() {
 #[test]
 fn value_tables_may_not_be_declared_twice() {
     let findings = lint_mutated(
-        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}",
-        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}\n  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: \"2025-03-20\"}\n      - {position: 1, value: \"2025-03-27\"}",
+        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: {kind: date, date: \"2025-03-20\"}}\n      - {position: 1, value: {kind: date, date: \"2025-03-27\"}}",
+        "  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: {kind: date, date: \"2025-03-20\"}}\n      - {position: 1, value: {kind: date, date: \"2025-03-27\"}}\n  - thread: T001\n    key: deadline\n    positions:\n      - {position: 0, value: {kind: date, date: \"2025-03-20\"}}\n      - {position: 1, value: {kind: date, date: \"2025-03-27\"}}",
     );
     assert_check(&findings, "value-table-duplicate");
 }
@@ -604,6 +604,25 @@ fn value_tables_must_reference_declared_threads() {
         "thread: T999\n    key: deadline",
     );
     assert_check(&findings, "value-table-ref");
+}
+
+#[test]
+fn value_table_text_values_may_not_be_empty() {
+    let findings = lint_mutated(
+        "      - {position: 0, value: {kind: date, date: \"2025-03-20\"}}",
+        "      - {position: 0, value: {kind: text, text: \"   \"}}",
+    );
+    assert_check(&findings, "value-table-value");
+}
+
+#[test]
+fn value_table_numbers_must_be_finite() {
+    // .nan parses as a YAML float, so only the lint can reject it.
+    let findings = lint_mutated(
+        "      - {position: 0, value: {kind: date, date: \"2025-03-20\"}}",
+        "      - {position: 0, value: {kind: number, number: .nan}}",
+    );
+    assert_check(&findings, "value-table-value");
 }
 
 #[test]
@@ -840,9 +859,9 @@ fn people_of_matter_references_real_matters() {
         "- {op: people_of_matter, matter: M99}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("people_of_matter references unknown matter M99")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("people_of_matter references unknown matter M99")));
 }
 
 #[test]
@@ -852,9 +871,9 @@ fn emails_of_person_references_real_people() {
         "- {op: emails_of_person, person: P999}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("emails_of_person references unknown person P999")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("emails_of_person references unknown person P999")));
 }
 
 #[test]
@@ -864,9 +883,9 @@ fn mentions_in_references_real_emails() {
         "- {op: mentions_in, email: E999}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("mentions_in references unknown email E999")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("mentions_in references unknown email E999")));
 }
 
 #[test]
@@ -876,17 +895,17 @@ fn value_changed_references_real_tables() {
         "- {op: value_changed, thread: T999, key: deadline}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("value_changed references unknown table T999/deadline")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("value_changed references unknown table T999/deadline")));
 }
 
 #[test]
 fn value_changed_positions_must_land_on_thread_emails() {
     let mutated = MINIMAL
         .replacen(
-            "      - {position: 1, value: \"2025-03-27\"}",
-            "      - {position: 9, value: \"2025-03-27\"}",
+            "      - {position: 1, value: {kind: date, date: \"2025-03-27\"}}",
+            "      - {position: 9, value: {kind: date, date: \"2025-03-27\"}}",
             1,
         )
         .replacen(
@@ -897,9 +916,9 @@ fn value_changed_positions_must_land_on_thread_emails() {
     let world = parse_world(&mutated).expect("mutated world must still parse");
     let findings = lint::run(&world);
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("value_changed position 9 is beyond thread T001's 2 emails")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("value_changed position 9 is beyond thread T001's 2 emails")));
 }
 
 #[test]
@@ -909,18 +928,18 @@ fn date_parameters_must_be_iso_dates() {
         "- {op: quiet_since, date: summer}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("quiet_since date 'summer' is not a YYYY-MM-DD date")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("quiet_since date 'summer' is not a YYYY-MM-DD date")));
 
     let findings = lint_mutated(
         "- {op: resolve_alias, form: \"S. Chen\"}\n        - {op: project, fields: [name, organization]}",
         "- {op: before_date, date: \"March 3\"}",
     );
     assert_check(&findings, "query-ref");
-    assert!(findings
-        .iter()
-        .any(|f| f.message.contains("before_date date 'March 3' is not a YYYY-MM-DD date")));
+    assert!(findings.iter().any(|f| f
+        .message
+        .contains("before_date date 'March 3' is not a YYYY-MM-DD date")));
 }
 
 #[test]

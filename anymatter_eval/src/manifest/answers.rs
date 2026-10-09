@@ -1,6 +1,6 @@
 use super::ManifestError;
 use crate::lookup::{self, EntityKind, LookupSource, Projection, Value};
-use crate::schema::{Lookup, LookupStep, TieBreak, TieBreakRule};
+use crate::schema::{Lookup, LookupStep, TieBreak, TieBreakRule, TypedValue};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashSet};
 
@@ -32,7 +32,7 @@ pub fn answer_json(
             ),
         },
         Value::Count(count) => serde_json::json!({ "count": count }),
-        Value::Str(text) => serde_json::json!({ "value": text }),
+        Value::Typed(typed) => serde_json::json!({ "value": typed.canonical() }),
         Value::Email(id) => serde_json::json!({ "email": id }),
         Value::Thread(id) => serde_json::json!({ "thread": id }),
         Value::Entity(id) => serde_json::json!({ "entity": id }),
@@ -281,26 +281,29 @@ impl LookupSource for Reader<'_> {
         ))
     }
 
-    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, String)>> {
+    fn value_entries(&self, thread: &str, key: &str) -> Option<Vec<(usize, TypedValue)>> {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT position, value FROM value_tables
+                "SELECT position, kind, value FROM value_tables
                  WHERE thread_id = ?1 AND key = ?2 ORDER BY position",
             )
             .ok()?;
         let rows = stmt
             .query_map(params![thread, key], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
             })
             .ok()?;
-        let entries: Vec<(i64, String)> = rows.flatten().collect();
-        (!entries.is_empty()).then(|| {
-            entries
-                .into_iter()
-                .map(|(position, value)| (position as usize, value))
-                .collect()
-        })
+        let mut entries: Vec<(usize, TypedValue)> = Vec::new();
+        for (position, kind, value) in rows.flatten() {
+            let typed = TypedValue::parse(&kind, &value)?;
+            entries.push((position as usize, typed));
+        }
+        (!entries.is_empty()).then_some(entries)
     }
 
     fn matter_persons(&self, matter_id: &str) -> Result<Vec<String>, lookup::LookupError> {
@@ -322,7 +325,9 @@ impl LookupSource for Reader<'_> {
             // person filter sees exactly the email's human participants.
             for address in std::iter::once(from_addr.as_str()).chain(to_addrs.split(',')) {
                 for entity in self.alias_candidates(address) {
-                    if self.entity_kind(&entity) == Some(EntityKind::Person) && seen.insert(entity.clone()) {
+                    if self.entity_kind(&entity) == Some(EntityKind::Person)
+                        && seen.insert(entity.clone())
+                    {
                         persons.push(entity);
                     }
                 }
@@ -341,15 +346,17 @@ impl LookupSource for Reader<'_> {
         // The entity's surfaces include its addresses; names never
         // appear in from_addr/to_addrs, so matching against all of them
         // is safe.
-        let surfaces: HashSet<String> =
-            query_strings(self.conn, "SELECT alias FROM entity_aliases WHERE entity_id = ?1", [
-                person_id,
-            ])
-            .into_iter()
-            .collect();
-        let Ok(mut stmt) = self.conn.prepare(
-            "SELECT id, from_addr, to_addrs, date_utc, rowid FROM emails ORDER BY rowid",
-        ) else {
+        let surfaces: HashSet<String> = query_strings(
+            self.conn,
+            "SELECT alias FROM entity_aliases WHERE entity_id = ?1",
+            [person_id],
+        )
+        .into_iter()
+        .collect();
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT id, from_addr, to_addrs, date_utc, rowid FROM emails ORDER BY rowid")
+        else {
             return Ok(Vec::new());
         };
         let Ok(rows) = stmt.query_map([], |row| {
@@ -366,7 +373,9 @@ impl LookupSource for Reader<'_> {
         let mut matched: Vec<(String, i64, String)> = Vec::new();
         for (id, from_addr, to_addrs, date_utc, rowid) in rows.flatten() {
             let participates = surfaces.contains(&from_addr)
-                || to_addrs.split(',').any(|address| surfaces.contains(address));
+                || to_addrs
+                    .split(',')
+                    .any(|address| surfaces.contains(address));
             if participates {
                 matched.push((date_utc, rowid, id));
             }

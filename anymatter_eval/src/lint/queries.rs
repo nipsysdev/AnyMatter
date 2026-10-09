@@ -217,7 +217,9 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                         },
                     }
                 }
-                LookupStep::QuietSince { date } => check_date(&mut findings, query, "quiet_since", date),
+                LookupStep::QuietSince { date } => {
+                    check_date(&mut findings, query, "quiet_since", date)
+                }
                 LookupStep::BeforeDate { date } => {
                     check_date(&mut findings, query, "before_date", date)
                 }
@@ -341,10 +343,7 @@ fn check_date(findings: &mut Vec<Finding>, query: &crate::schema::Query, op: &st
         findings.push(error(
             "query-ref",
             format!("{}/{date}", query.id),
-            format!(
-                "{} {op} date '{date}' is not a YYYY-MM-DD date",
-                query.id
-            ),
+            format!("{} {op} date '{date}' is not a YYYY-MM-DD date", query.id),
         ));
     }
 }

@@ -123,6 +123,29 @@ fn value_tables(ctx: &Ctx) -> Vec<Finding> {
                     ),
                 ));
             }
+            match &point.value {
+                crate::schema::TypedValue::Text { text } if text.trim().is_empty() => {
+                    findings.push(error(
+                        "value-table-value",
+                        label.as_str(),
+                        format!(
+                            "value table {label} position {} carries an empty text value",
+                            point.position
+                        ),
+                    ));
+                }
+                crate::schema::TypedValue::Number { number } if !number.is_finite() => {
+                    findings.push(error(
+                        "value-table-value",
+                        label.as_str(),
+                        format!(
+                            "value table {label} position {} carries a non-finite number",
+                            point.position
+                        ),
+                    ));
+                }
+                _ => {}
+            }
         }
         findings.extend(change_announced(ctx, table, &label));
     }
