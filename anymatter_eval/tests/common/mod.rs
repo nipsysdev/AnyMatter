@@ -77,17 +77,17 @@ pub fn lint_errors(world: &World) -> Vec<String> {
 /// divergence: the gold linkage and the authored queries carry
 /// FROZEN-corpus ids, and in synthesis space the same ids are
 /// fill-space entities (the transplant renumbered the planted
-/// families). The allowed shapes are the reference misses (query-ref),
-/// the trap alias not yet named in fill space (query-refusal on Q32),
-/// and the two linked threads whose members live frozen-side
-/// (matter-thread on M01/T154 and M02/T152). The frozen world is the
-/// clean copy and pins the real gate.
+/// families). The allowed shapes are the reference misses (query-ref)
+/// and the trap alias not yet named in fill space (query-refusal on
+/// Q32); the only matter-thread miss is M02's authored promise thread,
+/// whose members live frozen-side (M01's rebrand threads all exist in
+/// synthesis space, so it lints clean). The frozen world is the clean
+/// copy and pins the real gate.
 pub fn frozen_space_divergence_only(errors: &[String]) -> bool {
     errors.iter().all(|error| {
         error.starts_with("query-ref: ")
             || error.starts_with("query-refusal: Q32 ")
             || error.starts_with("matter-thread: M02 lists thread T152 ")
-            || error.starts_with("matter-thread: M01 lists thread T154 ")
     })
 }
 
@@ -232,9 +232,15 @@ pub fn assert_enrichment_axes(world: &World) {
                 .all(|q| q.answer_shape.is_some() || terminal_is_list(q)),
         "axis 8: all queries carry answer shapes (or end in a list step)"
     );
+    // The absolute floor: the ten base openers every world mints.
+    // The templated families above it are guarded — a thin roster
+    // simply skips the families whose structure it lacks (the
+    // degradation law on templated_queries), so only the base set is
+    // guaranteed here; rich rosters must clear 25 core+drawer rows
+    // (asserted on the studio fixture and the northlight preview).
     assert!(
         world.queries.len() >= 10,
-        "axis 8: richness set of 10 queries, found {}",
+        "axis 8: base query set of 10, found {}",
         world.queries.len()
     );
 

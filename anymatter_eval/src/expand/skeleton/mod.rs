@@ -487,7 +487,17 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // minted here (the model writes the question); the target
     // francophone's roster name rides along via the persona hints.
     let french_target = mint_french_question(&world, &persona_hints, &mut slots);
-    world.queries = templated_queries(&world, french_target);
+    // The gated scenario appends the authored richness set (frozen ids
+    // Q11-Q35) and the frozen artifact reserves Q36-Q42 for the locked
+    // drawer, so its templated rows number above that band and both
+    // families keep their pinned ids; fresh worlds number from Q01.
+    let id_base = if name == "northlight-machine" {
+        queries::AUTHORED_ID_RESERVE
+    } else {
+        0
+    };
+    world.queries = templated_queries(&world, french_target, id_base);
+    let templated_count = world.queries.len();
     world.coverage = queries::derive_coverage(&world);
     // The final structural act: fresh service mail near the corpus
     // tail, dated behind the newest existing mail so recent-window
@@ -537,6 +547,10 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // co-mention counts, and before the clocks so every structural
     // read of the email set stays ahead of the final instant moves.
     mint_projection_org_evidence(&mut world, &mut slots);
+    // The mentions question reads the COMPLETED mention surface —
+    // completion and projection evidence included — so it mints after
+    // both passes, continuing the templated numbering past the drawer.
+    queries::mint_mentions_query(&mut world, id_base + templated_count + 1);
     // The last structural act: project every minted day into its
     // sender's local sending window. Runs after every pass that reads
     // dates (horizons, calendar events, the recent tail) so those

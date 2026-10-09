@@ -39,6 +39,14 @@ fn northlight_roster_skeleton_closes_every_axis_and_lints_clean() {
         skeleton.slots.iter().any(|(_, kind, _)| kind == "question"),
         "the French question's text is a fill slot"
     );
+    // Rich-roster floor: the templated families fire on this roster
+    // and the authored set rides on top (its frozen-id misses are the
+    // divergence set above).
+    assert!(
+        skeleton.world.queries.len() >= 25,
+        "rich roster clears the 25-query floor, found {}",
+        skeleton.world.queries.len()
+    );
 
     // Census: every calibration verdict passes on the planted
     // skeleton, exactly as the frozen ratchet demands post re-freeze.

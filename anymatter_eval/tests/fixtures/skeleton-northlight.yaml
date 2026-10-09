@@ -10398,7 +10398,7 @@ style:
     words_6_plus: 0.3
   typo_rate: 0.06
 queries:
-- id: Q01
+- id: Q43
   question: Who is {{k:nickname-390}}? Give their full name.
   lookup:
     steps:
@@ -10415,7 +10415,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q02
+- id: Q44
   question: Which {{k:person_name-17}} works at {{k:org_name-6}}?
   lookup:
     steps:
@@ -10434,7 +10434,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q03
+- id: Q45
   question: How many emails are about Halcyon?
   lookup:
     steps:
@@ -10449,7 +10449,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q04
+- id: Q46
   question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
     steps:
@@ -10465,7 +10465,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q05
+- id: Q47
   question: Which email opened the Halcyon work?
   lookup:
     steps:
@@ -10480,7 +10480,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q06
+- id: Q48
   question: Which company first confirmed that a payment of mine went through?
   lookup:
     steps:
@@ -10497,7 +10497,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q07
+- id: Q49
   question: How many threads does the Fondation Rivière annual report span?
   lookup:
     steps:
@@ -10512,7 +10512,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q08
+- id: Q50
   question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
     steps:
@@ -10528,7 +10528,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q09
+- id: Q51
   question: '{{k:question-401}}'
   lookup:
     steps:
@@ -10547,7 +10547,7 @@ queries:
   expected_refusal: false
   difficulty: null
   drawer: false
-- id: Q10
+- id: Q52
   question: Who is {{k:person_name-27}}, mentioned in the newsletter?
   lookup:
     steps:
@@ -10564,6 +10564,265 @@ queries:
   expected_refusal: true
   difficulty: null
   drawer: false
+- id: Q53
+  question: Who are all the people involved in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q54
+  question: Who are all the people involved in the Fondation Rivière annual report work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M02
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q55
+  question: Who are all the people involved in the Kestrel brand refresh work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M03
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q56
+  question: When did I last exchange with {{k:person_name-16}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P02
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q57
+  question: When did I last exchange with {{k:person_name-18}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P04
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q58
+  question: Which email from {{k:person_name-19}} reached me first?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P05
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q59
+  question: Who does {{k:person_name-18}} work for?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: '{{k:person_name-18}}'
+    - op: project
+      fields:
+      - organization
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    organization: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q60
+  question: Which email closed out the first half of the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: before_date
+      date: 2024-05-02
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q61
+  question: In the Fondation Rivière annual report work, how many emails landed after 6 April 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: after_date
+      date: 2024-04-06
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q62
+  question: Has the deadline in the Halcyon rebrand work ever moved — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T001
+      key: deadline
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q63
+  question: Which of my contacts have gone quiet since May 2025?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2025-05-16
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q64
+  question: Which of my contacts have gone quiet since January 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-01-22
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q65
+  question: Long shot, but do we remember the original deadline in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T001
+      key: deadline
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q66
+  question: Which company sent the first email in the Halcyon rebrand work after 1 September 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2024-09-01
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q67
+  question: Which email closed out the first half of the Kestrel brand refresh work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M03
+    - op: before_date
+      date: 2024-05-17
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
+- id: Q68
+  question: When did I last exchange with {{k:person_name-22}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P09
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
+- id: Q69
+  question: Which email from {{k:person_name-23}} reached me first?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P10
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
 - id: Q11
   question: When did I last exchange with Chantal Dubois?
   lookup:
@@ -10963,6 +11222,19 @@ queries:
     value: string
   expected_refusal: false
   difficulty: lookup
+  drawer: false
+- id: Q70
+  question: In a note from {{k:person_name-253}}, which names came up?
+  lookup:
+    steps:
+    - op: mentions_in
+      email: E010
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
   drawer: false
 coverage:
   stress_cases:

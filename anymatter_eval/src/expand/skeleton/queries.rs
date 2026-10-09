@@ -2,11 +2,59 @@ use super::display_name;
 use super::filler::{extend_note_context, slot};
 use super::vocabulary::short_matter_name as short_name;
 use crate::schema::*;
+use chrono::Datelike;
 use std::collections::HashMap;
 
+/// Synthesis-space templated ids start above this band when the
+/// scenario receives the authored richness set: the authored block is
+/// pinned to the frozen artifact's Q11-Q35 and the artifact reserves
+/// Q36-Q42 for the locked drawer, so both families keep their ids only
+/// if the templated rows number past 42. Fresh scenarios number from
+/// Q01.
+pub(super) const AUTHORED_ID_RESERVE: usize = 42;
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+fn month_year(date: chrono::NaiveDate) -> String {
+    format!("{} {}", MONTHS[date.month0() as usize], date.year())
+}
+
+fn day_month_year(date: chrono::NaiveDate) -> String {
+    format!(
+        "{} {} {}",
+        date.day(),
+        MONTHS[date.month0() as usize],
+        date.year()
+    )
+}
+
+/// The templated query set minted for every fresh world: the base ten
+/// openers plus one row per family whose guard finds the structure it
+/// needs (people lists, person dossiers, temporal windows, value
+/// history, staleness, mentions, the multi-hop bridge). The guards are
+/// the degradation law: a thin roster simply skips the families whose
+/// structure it lacks and lands near the ten-row base, while a rich
+/// roster fires every family and clears 25 core+drawer rows — the
+/// count is earned from the world, never padded. Everything here
+/// resolves against entities the mint has already made, so the set is
+/// lint-clean by construction.
 pub(super) fn templated_queries(
     world: &World,
     french_target: Option<(String, String)>,
+    id_base: usize,
 ) -> Vec<Query> {
     const NO_TIE: TieBreak = TieBreak {
         rule: TieBreakRule::None,
@@ -18,17 +66,18 @@ pub(super) fn templated_queries(
                     steps: Vec<LookupStep>,
                     tie: TieBreak,
                     shape: Option<std::collections::BTreeMap<String, String>>,
-                    expected_refusal: bool| {
+                    expected_refusal: bool,
+                    drawer: bool| {
         query_index += 1;
         queries.push(Query {
-            id: format!("Q{query_index:02}"),
+            id: format!("Q{:02}", id_base + query_index),
             question,
             lookup: Lookup { steps },
             tie_break: tie,
             answer_shape: shape,
             expected_refusal,
             difficulty: None,
-            drawer: false,
+            drawer,
         });
     };
     let owner = world.cast.people.first().cloned();
@@ -63,6 +112,7 @@ pub(super) fn templated_queries(
             NO_TIE,
             Some(shape(&[("name", "string")])),
             false,
+            false,
         );
     }
     let collision: Vec<&Person> = world
@@ -96,6 +146,7 @@ pub(super) fn templated_queries(
             },
             Some(shape(&[("name", "string"), ("organization", "string")])),
             false,
+            false,
         );
     }
     if let Some(matter) = world.matters.first() {
@@ -109,6 +160,7 @@ pub(super) fn templated_queries(
             ],
             NO_TIE,
             Some(shape(&[("count", "integer")])),
+            false,
             false,
         );
     }
@@ -140,6 +192,7 @@ pub(super) fn templated_queries(
             NO_TIE,
             Some(shape(&[("value", "string")])),
             false,
+            false,
         );
     }
     // The richness set: earliest-email, receipt sender, thread span,
@@ -156,6 +209,7 @@ pub(super) fn templated_queries(
             ],
             NO_TIE,
             Some(shape(&[("email", "string")])),
+            false,
             false,
         );
     }
@@ -178,6 +232,7 @@ pub(super) fn templated_queries(
             NO_TIE,
             Some(shape(&[("name", "string")])),
             false,
+            false,
         );
     }
     if let Some(matter) = world.matters.get(1).or_else(|| world.matters.first()) {
@@ -194,6 +249,7 @@ pub(super) fn templated_queries(
             ],
             NO_TIE,
             Some(shape(&[("count", "integer")])),
+            false,
             false,
         );
     }
@@ -229,6 +285,7 @@ pub(super) fn templated_queries(
             NO_TIE,
             Some(shape(&[("value", "string")])),
             false,
+            false,
         );
     }
     if let Some((form, question)) = french_target {
@@ -242,6 +299,7 @@ pub(super) fn templated_queries(
             ],
             NO_TIE,
             Some(shape(&[("name", "string"), ("organization", "string")])),
+            false,
             false,
         );
     }
@@ -259,9 +317,533 @@ pub(super) fn templated_queries(
             NO_TIE,
             Some(shape(&[("name", "string")])),
             true,
+            false,
+        );
+    }
+
+    // ---- the richness families: one row per structure the world
+    // actually carries, skipped wholesale when it does not. Picks are
+    // cast/matter/email order everywhere, so the set is deterministic.
+    let owner_id = world.cast.people.first().map(|p| p.id.as_str());
+    let matters_with_people: Vec<&Matter> = world
+        .matters
+        .iter()
+        .filter(|matter| {
+            matter_person_participants(world, matter).len() >= 2
+        })
+        .take(3)
+        .collect();
+    for matter in &matters_with_people {
+        push(
+            format!(
+                "Who are all the people involved in the {} work?",
+                matter.name
+            ),
+            vec![LookupStep::PeopleOfMatter {
+                matter: matter.id.clone(),
+            }],
+            NO_TIE,
+            None,
+            false,
+            false,
+        );
+    }
+    let candidates = rich_query_persons(world, owner_id);
+    for person in candidates.iter().take(2) {
+        push(
+            format!("When did I last exchange with {}?", display_name(person)),
+            vec![
+                LookupStep::EmailsOfPerson {
+                    person: person.id.clone(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            NO_TIE,
+            Some(shape(&[("email", "string")])),
+            false,
+            false,
+        );
+    }
+    if let Some(person) = candidates.get(2) {
+        push(
+            format!(
+                "Which email from {} reached me first?",
+                display_name(person)
+            ),
+            vec![
+                LookupStep::EmailsOfPerson {
+                    person: person.id.clone(),
+                },
+                LookupStep::FirstByDate,
+            ],
+            NO_TIE,
+            Some(shape(&[("email", "string")])),
+            false,
+            false,
+        );
+    }
+    let dossier_person = candidates
+        .iter()
+        .filter(|p| p.canonical.organization.is_some())
+        .nth(1)
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|p| p.canonical.organization.is_some())
+        });
+    if let Some(person) = dossier_person {
+        // The organization answer must be reader-derivable, so the
+        // query-derived evidence mint (which scans every
+        // resolve+project shape) anchors the tie on the mail.
+        push(
+            format!("Who does {} work for?", display_name(person)),
+            vec![
+                LookupStep::ResolveAlias {
+                    form: display_name(person),
+                },
+                LookupStep::Project {
+                    fields: vec![ProjectField::Organization],
+                },
+            ],
+            NO_TIE,
+            Some(shape(&[("organization", "string")])),
+            false,
+            false,
+        );
+    }
+    let cuts = meaningful_matter_cuts(world);
+    for (index, (matter, mid)) in cuts.iter().enumerate().take(2) {
+        match index {
+            0 => push(
+                format!(
+                    "Which email closed out the first half of the {} work?",
+                    matter.name
+                ),
+                vec![
+                    LookupStep::EmailsOfMatter {
+                        matter: matter.id.clone(),
+                    },
+                    LookupStep::BeforeDate {
+                        date: mid.to_string(),
+                    },
+                    LookupStep::FirstByDate,
+                ],
+                NO_TIE,
+                Some(shape(&[("email", "string")])),
+                false,
+                false,
+            ),
+            _ => push(
+                format!(
+                    "In the {} work, how many emails landed after {}?",
+                    matter.name,
+                    day_month_year(*mid)
+                ),
+                vec![
+                    LookupStep::EmailsOfMatter {
+                        matter: matter.id.clone(),
+                    },
+                    LookupStep::AfterDate {
+                        date: mid.to_string(),
+                    },
+                    LookupStep::Count,
+                ],
+                NO_TIE,
+                Some(shape(&[("count", "integer")])),
+                false,
+                false,
+            ),
+        }
+    }
+    let changing_tables: Vec<&ValueTable> = world
+        .value_tables
+        .iter()
+        .filter(|table| {
+            table.positions.len() >= 2
+                && table
+                    .positions
+                    .windows(2)
+                    .any(|pair| pair[0].value != pair[1].value)
+        })
+        .take(2)
+        .collect();
+    for table in &changing_tables {
+        if let Some(owner) = world
+            .matters
+            .iter()
+            .find(|matter| matter.threads.contains(&table.thread))
+        {
+            push(
+                format!(
+                    "Has the {} in the {} work ever moved — and when?",
+                    table.key, owner.name
+                ),
+                vec![LookupStep::ValueChanged {
+                    thread: table.thread.clone(),
+                    key: table.key.clone(),
+                }],
+                NO_TIE,
+                None,
+                false,
+                false,
+            );
+        }
+    }
+    let span_days = (world.meta.span.end - world.meta.span.start).num_days();
+    let staleness_cuts = [
+        world.meta.span.start + chrono::Duration::days(span_days / 2),
+        world.meta.span.start + chrono::Duration::days(span_days * 3 / 4),
+    ];
+    for cut in &staleness_cuts {
+        if quiet_person_count(world, *cut) > 0 {
+            push(
+                format!(
+                    "Which of my contacts have gone quiet since {}?",
+                    month_year(*cut)
+                ),
+                vec![LookupStep::QuietSince {
+                    date: cut.to_string(),
+                }],
+                NO_TIE,
+                None,
+                false,
+                false,
+            );
+        }
+    }
+    if let Some(table) = world.value_tables.first() {
+        if let Some(owner) = world
+            .matters
+            .iter()
+            .find(|matter| matter.threads.contains(&table.thread))
+        {
+            if let Some(entry) = table.positions.first() {
+                let position = entry.position;
+                // The hedged lane needs a real answer underneath it —
+                // the table's first recorded value — so the hedge is
+                // phrasing, not a bait.
+                push(
+                    format!(
+                        "Long shot, but do we remember the original {} in the {} work?",
+                        table.key, owner.name
+                    ),
+                    vec![LookupStep::ValueAt {
+                        thread: table.thread.clone(),
+                        key: table.key.clone(),
+                        position,
+                    }],
+                    NO_TIE,
+                    Some(shape(&[("value", "string")])),
+                    false,
+                    false,
+                );
+            }
+        }
+    }
+    if let Some((matter, org_email)) = org_bridge_candidate(world) {
+        // The bridge lands on the org-issued mail itself: the cut is
+        // the day before its date, and the ±3-day margins mean the
+        // persona-clock moves (same-day or one-day forward) can never
+        // reorder the bridge's first-after-cut pick.
+        let cut = org_email.date.date_naive() - chrono::Duration::days(1);
+        push(
+            format!(
+                "Which company sent the first email in the {} work after {}?",
+                matter.name,
+                day_month_year(cut)
+            ),
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: matter.id.clone(),
+                },
+                LookupStep::AfterDate {
+                    date: cut.to_string(),
+                },
+                LookupStep::FirstByDate,
+                LookupStep::SenderOfCurrent,
+                LookupStep::Project {
+                    fields: vec![ProjectField::Name],
+                },
+            ],
+            NO_TIE,
+            Some(shape(&[("name", "string")])),
+            false,
+            false,
+        );
+    }
+
+    // The drawer: the same families minted past the core guarantees,
+    // flagged checkpoint-only. Fresh worlds get a drawer too, but the
+    // French/trap essentials above always outnumber and precede it.
+    if let Some((matter, mid)) = cuts.get(2) {
+        push(
+            format!(
+                "Which email closed out the first half of the {} work?",
+                matter.name
+            ),
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: matter.id.clone(),
+                },
+                LookupStep::BeforeDate {
+                    date: mid.to_string(),
+                },
+                LookupStep::FirstByDate,
+            ],
+            NO_TIE,
+            Some(shape(&[("email", "string")])),
+            false,
+            true,
+        );
+    }
+    for index in [4, 5] {
+        let Some(person) = candidates.get(index) else {
+            continue;
+        };
+        let latest = index == 4;
+        let question = if latest {
+            format!("When did I last exchange with {}?", display_name(person))
+        } else {
+            format!(
+                "Which email from {} reached me first?",
+                display_name(person)
+            )
+        };
+        let terminal = if latest {
+            LookupStep::LatestByDate
+        } else {
+            LookupStep::FirstByDate
+        };
+        push(
+            question,
+            vec![
+                LookupStep::EmailsOfPerson {
+                    person: person.id.clone(),
+                },
+                terminal,
+            ],
+            NO_TIE,
+            Some(shape(&[("email", "string")])),
+            false,
+            true,
         );
     }
     queries
+}
+
+/// The matter's emails in world order, through its direct links.
+fn matter_emails_of<'a>(world: &'a World, matter: &Matter) -> Vec<&'a Email> {
+    matter
+        .emails
+        .iter()
+        .filter_map(|link| world.emails.iter().find(|e| e.id == link.email))
+        .collect()
+}
+
+/// The cast persons taking part in the matter's mail as sender or
+/// to-recipient, deduplicated in corpus order — the same surface the
+/// people_of_matter executor reads.
+fn matter_person_participants<'a>(world: &'a World, matter: &Matter) -> Vec<&'a str> {
+    let mut seen: Vec<&'a str> = Vec::new();
+    for email in matter_emails_of(world, matter) {
+        for id in std::iter::once(email.sender.person.as_deref())
+            .chain(email.to.iter().map(|p| p.person.as_deref()))
+            .flatten()
+        {
+            if world.cast.people.iter().any(|p| p.id == id) && !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+    }
+    seen
+}
+
+/// True when the person sends or receives the email — the
+/// participation surface the person-email executor matches on.
+fn person_participates(email: &Email, person_id: &str) -> bool {
+    email.sender.person.as_deref() == Some(person_id)
+        || email.to.iter().any(|p| p.person.as_deref() == Some(person_id))
+}
+
+/// The person's participation email count over the whole corpus.
+fn person_email_count(world: &World, person_id: &str) -> usize {
+    world
+        .emails
+        .iter()
+        .filter(|email| person_participates(email, person_id))
+        .count()
+}
+
+/// Cast members with enough corpus presence to anchor person-dossier
+/// questions: never the owner, a trap, or a shared-name twin (their
+/// canonical form must resolve to exactly one entity).
+fn rich_query_persons<'a>(world: &'a World, owner_id: Option<&str>) -> Vec<&'a Person> {
+    world
+        .cast
+        .people
+        .iter()
+        .filter(|p| Some(p.id.as_str()) != owner_id && !p.trap && p.collision_group.is_none())
+        .filter(|p| person_email_count(world, &p.id) >= 2)
+        .collect()
+}
+
+/// Matters whose email span splits at the midpoint into two non-empty
+/// halves — the only cut a before/after question can honestly ride.
+fn meaningful_matter_cuts(world: &World) -> Vec<(&Matter, chrono::NaiveDate)> {
+    let mut cuts = Vec::new();
+    for matter in &world.matters {
+        let emails = matter_emails_of(world, matter);
+        if emails.len() < 2 {
+            continue;
+        }
+        let min = emails.iter().map(|e| e.date.date_naive()).min();
+        let max = emails.iter().map(|e| e.date.date_naive()).max();
+        let (Some(min), Some(max)) = (min, max) else {
+            continue;
+        };
+        let mid = min + (max - min) / 2;
+        let before = emails.iter().any(|e| e.date.date_naive() < mid);
+        let after = emails
+            .iter()
+            .any(|e| e.date.date_naive() >= mid + chrono::Duration::days(1));
+        if before && after {
+            cuts.push((matter, mid));
+        }
+    }
+    cuts
+}
+
+/// Cast persons whose last participation predates the cut — the
+/// staleness answer's live population.
+fn quiet_person_count(world: &World, cut: chrono::NaiveDate) -> usize {
+    world
+        .cast
+        .people
+        .iter()
+        .filter(|person| {
+            world
+                .emails
+                .iter()
+                .filter(|email| person_participates(email, &person.id))
+                .map(|email| email.date.date_naive())
+                .max()
+                .is_some_and(|last| last < cut)
+        })
+        .count()
+}
+
+/// The mentions question: one templated row minted late, after the
+/// mention-completion passes have finished naming entities, so its
+/// guard counts the same non-trap surface the executor reads back.
+/// Worlds without a twice-named email simply skip it. `index`
+/// continues the templated numbering this pass rides on.
+pub(super) fn mint_mentions_query(world: &mut World, index: usize) {
+    let owner_id = world.cast.people.first().map(|p| p.id.as_str());
+    let trap_ids: std::collections::HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|p| p.trap)
+        .map(|p| p.id.as_str())
+        .collect();
+    let Some((email, anchor)) = mention_question_email(world, owner_id, &trap_ids) else {
+        return;
+    };
+    let question = match email.sender.person.as_deref() {
+        Some(sender) if Some(sender) != owner_id => {
+            format!("In a note from {}, which names came up?", display_name(anchor))
+        }
+        _ => format!(
+            "In the note I sent {}, which names came up?",
+            display_name(anchor)
+        ),
+    };
+    let email_id = email.id.clone();
+    world.queries.push(Query {
+        id: format!("Q{index:02}"),
+        question,
+        lookup: Lookup {
+            steps: vec![LookupStep::MentionsIn { email: email_id }],
+        },
+        tie_break: TieBreak {
+            rule: TieBreakRule::None,
+            entity: None,
+        },
+        answer_shape: None,
+        expected_refusal: false,
+        difficulty: None,
+        drawer: false,
+    });
+}
+
+/// The email a mentions question rides: at least two non-trap named
+/// entities (the executor drops traps from the answer) and a person on
+/// the other side of the exchange to anchor the phrasing on.
+fn mention_question_email<'a>(
+    world: &'a World,
+    owner_id: Option<&str>,
+    trap_ids: &std::collections::HashSet<&str>,
+) -> Option<(&'a Email, &'a Person)> {
+    fn anchor_of<'a>(
+        world: &'a World,
+        owner_id: Option<&str>,
+        email: &Email,
+    ) -> Option<&'a Person> {
+        let sender_other = email
+            .sender
+            .person
+            .as_deref()
+            .filter(|id| Some(*id) != owner_id);
+        let id = sender_other
+            .or_else(|| email.to.iter().find_map(|p| p.person.as_deref()))?;
+        world.cast.people.iter().find(|p| p.id == id)
+    }
+    world.emails.iter().find_map(|email| {
+        let named = email
+            .mentions
+            .iter()
+            .filter(|m| !trap_ids.contains(m.as_str()))
+            .count();
+        if named >= 2 {
+            anchor_of(world, owner_id, email).map(|person| (email, person))
+        } else {
+            None
+        }
+    })
+}
+
+/// The first matter whose mail carries an org-issued email the bridge
+/// can land on deterministically: unique on its calendar day, with the
+/// neighbouring matter mail at least three days away on both sides, so
+/// the persona-clock instants can never reorder the first-after-cut
+/// pick away from it.
+fn org_bridge_candidate(world: &World) -> Option<(&Matter, &Email)> {
+    for matter in &world.matters {
+        let mut emails = matter_emails_of(world, matter);
+        emails.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+        for (index, candidate) in emails.iter().enumerate() {
+            if candidate.sender.person.is_some() || candidate.flags.spam {
+                continue;
+            }
+            let day = candidate.date.date_naive();
+            if emails
+                .iter()
+                .filter(|e| e.date.date_naive() == day)
+                .count()
+                != 1
+            {
+                continue;
+            }
+            let prev_clear = index == 0
+                || (day - emails[index - 1].date.date_naive()).num_days() >= 3;
+            let next_clear = index + 1 == emails.len()
+                || (emails[index + 1].date.date_naive() - day).num_days() >= 3;
+            if prev_clear && next_clear {
+                return Some((matter, candidate));
+            }
+        }
+    }
+    None
 }
 
 /// Answer-shape map for a templated query: field name -> primitive type.

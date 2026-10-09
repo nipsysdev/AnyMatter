@@ -98,6 +98,51 @@ fn skeleton_closes_every_enrichment_axis() {
     let world = &skeleton.world;
     common::assert_enrichment_axes(world);
 
+    // Rich-roster floor: every templated family guard fires on this
+    // roster — people lists, person dossiers, temporal windows, value
+    // history, staleness cuts, the mentions question, the hedged
+    // near-miss — so the minted set clears 25 core+drawer rows, with a
+    // drawer subset of its own. Thin rosters degrade family-by-family
+    // and only owe the ten-row base the shared axes enforce.
+    assert!(
+        world.queries.len() >= 25,
+        "rich roster clears the 25-query floor, found {}",
+        world.queries.len()
+    );
+    let drawer = world.queries.iter().filter(|q| q.drawer).count();
+    assert!(
+        (2..=3).contains(&drawer),
+        "the templated drawer mints two or three checkpoint rows, found {drawer}"
+    );
+
+    // The freshness proof: every non-refusal templated query must
+    // execute against the world the way the scorer will run it, and
+    // the staleness cut must answer with at least one contact.
+    let views = anymatter_eval::lookup::Views::from_world(world);
+    for query in &world.queries {
+        if query.expected_refusal {
+            continue;
+        }
+        let executed = anymatter_eval::lookup::exec(&views, &query.lookup, &query.tie_break);
+        assert!(
+            executed.is_ok(),
+            "{} ({}) must execute: {:?}",
+            query.id,
+            query.question,
+            executed.err()
+        );
+        if matches!(
+            query.lookup.steps.first(),
+            Some(anymatter_eval::schema::LookupStep::QuietSince { .. })
+        ) {
+            let answer = executed.unwrap();
+            assert!(
+                !matches!(answer, anymatter_eval::lookup::Value::List(items) if items.is_empty()),
+                "the staleness question answers non-empty on this roster"
+            );
+        }
+    }
+
     // Skeleton-specific: the query set covers every lookup shape, and
     // the French question's text is a fill slot, tokenized pre-fill.
     let lookup_kinds: Vec<String> = world
